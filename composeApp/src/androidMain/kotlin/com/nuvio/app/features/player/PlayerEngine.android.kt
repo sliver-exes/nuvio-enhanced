@@ -2233,6 +2233,15 @@ private fun LibmpvPlayerSurface(
                                 latestOnSnapshot.value(snapshot)
                                 nowPlayingController?.syncPlayback(snapshot)
                                 view.keepScreenOn = snapshot.isPlaying || snapshot.isLoading
+                                // A file ending far before its duration (server cut, segment
+                                // failure) is a failure, not an end: surface it so the normal
+                                // error path (credential refresh, Exo failover) can run.
+                                // Genuine ends (within 10s of duration) are untouched.
+                                if (snapshot.isEnded && snapshot.durationMs > 0L &&
+                                    snapshot.positionMs < snapshot.durationMs - 10_000L
+                                ) {
+                                    latestOnError.value("Playback ended before the end of the video")
+                                }
                             }
                         }
                     }
@@ -2345,11 +2354,52 @@ private fun LibmpvPlayerSurface(
 
     LaunchedEffect(playerViewRef) {
         val view = playerViewRef ?: return@LaunchedEffect
+        // Mid-playback stall watchdog (MpvStartupWatchdogPolicy covers a file that
+        // never loaded, so this only runs once the file is loaded). Libmpv has no
+        // network timeout, so a server that
+        // stops sending (but keeps the connection open) leaves the player in
+        // paused-for-cache / loading forever with no error. If loading with
+        // play requested and neither position nor buffered position moves
+        // for 30s, report it as an error once, so the normal error path
+        // (failover to Exo when enabled, otherwise a visible error with
+        // retry) runs instead of an infinite buffering screen. Progress
+        // resets the timer; a reported stall is not re-reported until
+        // progress resumes.
+        var lastProgressPositionMs = -1L
+        var lastProgressBufferedMs = -1L
+        var stallSinceMs = 0L
+        var stallReported = false
         while (isActive) {
             val snapshot = view.snapshot()
             latestOnSnapshot.value(snapshot)
             nowPlayingController?.syncPlayback(snapshot)
             view.keepScreenOn = snapshot.isPlaying || snapshot.isLoading
+            val nowMs = SystemClock.elapsedRealtime()
+            if (snapshot.isLoading && !snapshot.isEnded && view.isFileLoaded() && latestPlayWhenReady.value) {
+                if (snapshot.positionMs != lastProgressPositionMs ||
+                    snapshot.bufferedPositionMs != lastProgressBufferedMs
+                ) {
+                    lastProgressPositionMs = snapshot.positionMs
+                    lastProgressBufferedMs = snapshot.bufferedPositionMs
+                    stallSinceMs = nowMs
+                    stallReported = false
+                } else if (stallSinceMs == 0L) {
+                    stallSinceMs = nowMs
+                } else if (!stallReported && nowMs - stallSinceMs >= 30_000L) {
+                    stallReported = true
+                    InAppLogger.warn(
+                        "MPV/Android",
+                        "stall watchdog: no position/buffer progress for 30s " +
+                            "positionMs=${snapshot.positionMs} bufferedMs=${snapshot.bufferedPositionMs}",
+                    )
+                    latestOnError.value("Playback stalled while buffering")
+                }
+            } else {
+                lastProgressPositionMs = snapshot.positionMs
+                lastProgressBufferedMs = snapshot.bufferedPositionMs
+                stallSinceMs = 0L
+                stallReported = false
+            }
             delay(250L)
         }
     }

@@ -198,6 +198,7 @@ open class MainActivity : AppCompatActivity() {
         DownloadsStoragePlatform.initialize(applicationContext)
         DownloadsPlatformDownloader.initialize(applicationContext)
         DownloadsLiveStatusPlatform.initialize(applicationContext)
+        DownloadsLiveStatusPlatform.bindActivity(this)
         DownloadsSettingsStorage.initialize(applicationContext)
         DownloadNetworkGuard.initialize(applicationContext)
         AndroidAppUpdaterPlatform.initialize(applicationContext)
@@ -249,6 +250,7 @@ open class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         startupScope.cancel()
         EpisodeReleaseNotificationPlatform.unbindActivity(this)
+        DownloadsLiveStatusPlatform.unbindActivity(this)
         super.onDestroy()
     }
 
@@ -258,6 +260,9 @@ open class MainActivity : AppCompatActivity() {
         grantResults: IntArray,
     ) {
         if (EpisodeReleaseNotificationPlatform.handlePermissionRequestResult(requestCode, grantResults)) {
+            return
+        }
+        if (DownloadsLiveStatusPlatform.handlePermissionRequestResult(requestCode)) {
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)

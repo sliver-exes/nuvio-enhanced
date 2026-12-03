@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -21,18 +23,36 @@ internal actual object DownloadsLiveStatusPlatform {
     private const val channelId = "downloads_live_status"
     private const val notificationsPrefName = "nuvio_download_live_notifications"
     private const val trackedDownloadIdsKey = "tracked_download_ids"
+    private const val permissionRequestCode = 4608
 
     private var appContext: Context? = null
     private val lastRenderStateById = mutableMapOf<String, RenderState>()
     private val speedTracker = DownloadSpeedTracker()
+    private var currentActivity: ComponentActivity? = null
+    private var permissionRequested = false
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
         ensureNotificationChannel()
     }
 
+    fun bindActivity(activity: ComponentActivity) {
+        currentActivity = activity
+    }
+
+    fun unbindActivity(activity: ComponentActivity) {
+        if (currentActivity === activity) currentActivity = null
+    }
+
+    fun handlePermissionRequestResult(requestCode: Int): Boolean {
+        if (requestCode != permissionRequestCode) return false
+        ensureNotificationChannel()
+        return true
+    }
+
     actual fun onItemsChanged(items: List<DownloadItem>) {
         val context = appContext ?: return
+        if (items.any { it.status == DownloadStatus.Downloading }) requestNotificationPermission(context)
         if (!canPostNotifications(context)) return
 
         val manager = NotificationManagerCompat.from(context)
@@ -341,6 +361,22 @@ internal actual object DownloadsLiveStatusPlatform {
             }
         }
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    private fun requestNotificationPermission(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || permissionRequested) return
+        val activity = currentActivity ?: return
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) return
+        permissionRequested = true
+        activity.runOnUiThread {
+            ActivityCompat.requestPermissions(
+                activity,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                permissionRequestCode,
+            )
+        }
     }
 
     private fun preferences(context: Context) =

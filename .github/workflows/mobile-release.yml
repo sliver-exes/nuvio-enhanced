@@ -451,7 +451,7 @@ jobs:
       RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.tag }}
-      RELEASE_BRANCH: ${{ github.ref_name }}
+      RELEASE_BRANCH: ${{ github.ref_type == 'tag' && github.sha || github.ref_name }}
 
     steps:
       - name: Download release notes
@@ -514,7 +514,7 @@ jobs:
       RELEASE_TARGET: ${{ needs.prepare.outputs.target }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.tag }}
-      RELEASE_BRANCH: ${{ github.ref_name }}
+      RELEASE_BRANCH: ${{ github.ref_type == 'tag' && github.sha || github.ref_name }}
 
     steps:
       - name: Download release notes

@@ -325,8 +325,8 @@ jobs:
         run: |
           ./gradlew :androidApp:assembleFullRelease \
             -Pnuvio.app.versionName="${RELEASE_VERSION}" \
-            -Dorg.gradle.jvmargs="-Xmx3g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
-            -Pkotlin.daemon.jvmargs="-Xmx2g -Xms512m -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
+            -Dorg.gradle.jvmargs="-Xmx6g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
+            -Pkotlin.compiler.execution.strategy=in-process \
             --max-workers=2 \
             --stacktrace
 

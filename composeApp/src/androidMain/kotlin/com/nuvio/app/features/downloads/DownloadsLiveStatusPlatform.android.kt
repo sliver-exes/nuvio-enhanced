@@ -147,6 +147,7 @@ internal actual object DownloadsLiveStatusPlatform {
                             fileName = item.fileName,
                         ),
                     )
+                    .addAction(cancelAction(context, item))
 
                 val progress = progressPercent(item)
                 if (progress >= 0) {
@@ -174,7 +175,9 @@ internal actual object DownloadsLiveStatusPlatform {
                     .setProgress(0, 0, false)
                     .addAction(
                         0,
-                        runBlocking { getString(Res.string.action_resume) },
+                        runBlocking {
+                            getString(if (item.status == DownloadStatus.Failed) Res.string.action_retry else Res.string.action_resume)
+                        },
                         buildActionPendingIntent(
                             context = context,
                             action = DownloadsNotificationActionReceiver.actionResume,
@@ -182,11 +185,23 @@ internal actual object DownloadsLiveStatusPlatform {
                             fileName = item.fileName,
                         ),
                     )
+                    .addAction(cancelAction(context, item))
             }
         }
 
         return notificationBuilder.build()
     }
+
+    private fun cancelAction(context: Context, item: DownloadItem) = NotificationCompat.Action(
+        0,
+        runBlocking { getString(Res.string.action_cancel) },
+        buildActionPendingIntent(
+            context = context,
+            action = DownloadsNotificationActionReceiver.actionCancel,
+            downloadId = item.id,
+            fileName = item.fileName,
+        ),
+    )
 
     private fun buildSubtitle(item: DownloadItem): String {
         val detail = item.displaySubtitle

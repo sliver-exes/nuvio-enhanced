@@ -132,6 +132,8 @@ internal actual object DownloadsLiveStatusPlatform {
             .setContentIntent(launchPendingIntent)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
 
+        DownloadNotificationArtwork.bitmap(item)?.let(notificationBuilder::setLargeIcon)
+
         when (item.status) {
             DownloadStatus.Downloading -> {
                 notificationBuilder

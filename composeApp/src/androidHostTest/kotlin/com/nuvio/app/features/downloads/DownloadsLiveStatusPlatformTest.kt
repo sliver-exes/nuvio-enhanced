@@ -1,5 +1,6 @@
 package com.nuvio.app.features.downloads
 
+import android.app.Notification
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -7,6 +8,7 @@ import org.robolectric.annotation.Config
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -28,6 +30,15 @@ class DownloadsLiveStatusPlatformTest {
     fun pausedAndFailedOfferResumeAndCancel() {
         assertEquals(2, actionCount(DownloadStatus.Paused))
         assertEquals(2, actionCount(DownloadStatus.Failed))
+    }
+
+    @Test
+    fun completedIsDismissibleWithoutActions() {
+        val notification = DownloadsLiveStatusPlatform
+            .buildNotification(context, downloadItem().copy(status = DownloadStatus.Completed))
+        assertEquals(0, notification.actions?.size ?: 0)
+        assertTrue(notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
+        assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT == 0)
     }
 
     @Test

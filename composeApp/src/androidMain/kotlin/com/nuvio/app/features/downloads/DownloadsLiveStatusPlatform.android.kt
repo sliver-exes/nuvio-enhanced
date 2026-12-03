@@ -90,6 +90,7 @@ internal actual object DownloadsLiveStatusPlatform {
         if (item.status == DownloadStatus.Downloading) recordSpeed(item) else forgetSpeed(item.id)
         if (item.status == DownloadStatus.Completed) {
             removeNotification(item.id)
+            manager.notify(notificationId("done:${item.id}"), buildNotification(context, item))
         } else {
             val active = item.status == DownloadStatus.Downloading
             manager.cancel(notificationId(if (active) "inactive:${item.id}" else item.id))
@@ -103,6 +104,7 @@ internal actual object DownloadsLiveStatusPlatform {
         NotificationManagerCompat.from(context).apply {
             cancel(notificationId(downloadId))
             cancel(notificationId("inactive:$downloadId"))
+            cancel(notificationId("done:$downloadId"))
         }
     }
 
@@ -159,9 +161,17 @@ internal actual object DownloadsLiveStatusPlatform {
                 }
             }
 
+            DownloadStatus.Completed -> {
+                notificationBuilder
+                    .setOngoing(false)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .setProgress(0, 0, false)
+            }
+
             DownloadStatus.Paused,
             DownloadStatus.Failed,
-            DownloadStatus.Completed,
             DownloadStatus.Queued,
             -> {
                 notificationBuilder

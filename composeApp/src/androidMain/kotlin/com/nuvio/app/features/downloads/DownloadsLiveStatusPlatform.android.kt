@@ -24,6 +24,7 @@ internal actual object DownloadsLiveStatusPlatform {
 
     private var appContext: Context? = null
     private val lastRenderStateById = mutableMapOf<String, RenderState>()
+    private val speedTracker = DownloadSpeedTracker()
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
@@ -63,6 +64,7 @@ internal actual object DownloadsLiveStatusPlatform {
                 return@forEach
             }
 
+            recordSpeed(item)
             manager.notify(notificationId(item.id), buildNotification(context, item))
             lastRenderStateById[item.id] = renderState
             trackedNow += item.id
@@ -72,6 +74,7 @@ internal actual object DownloadsLiveStatusPlatform {
         staleIds.forEach { downloadId ->
             manager.cancel(notificationId(downloadId))
             lastRenderStateById.remove(downloadId)
+            forgetSpeed(downloadId)
         }
 
         preferences(context)
@@ -84,6 +87,7 @@ internal actual object DownloadsLiveStatusPlatform {
         val context = appContext ?: return
         if (!canPostNotifications(context)) return
         val manager = NotificationManagerCompat.from(context)
+        if (item.status == DownloadStatus.Downloading) recordSpeed(item) else forgetSpeed(item.id)
         if (item.status == DownloadStatus.Completed) {
             removeNotification(item.id)
         } else {
@@ -94,6 +98,7 @@ internal actual object DownloadsLiveStatusPlatform {
     }
 
     internal fun removeNotification(downloadId: String) {
+        forgetSpeed(downloadId)
         val context = appContext ?: return
         NotificationManagerCompat.from(context).apply {
             cancel(notificationId(downloadId))
@@ -189,11 +194,12 @@ internal actual object DownloadsLiveStatusPlatform {
             DownloadStatus.Downloading -> {
                 val downloaded = formatBytes(item.downloadedBytes)
                 val total = item.totalBytes?.let(::formatBytes)
-                if (total != null) {
+                val progress = if (total != null) {
                     runBlocking { getString(Res.string.downloads_live_downloading_with_total, detail, downloaded, total) }
                 } else {
                     runBlocking { getString(Res.string.downloads_live_downloading, detail, downloaded) }
                 }
+                (listOf(progress) + speedAndTimeLeft(item)).joinToString(DownloadTextSeparator)
             }
 
             DownloadStatus.Paused -> runBlocking { getString(Res.string.downloads_live_paused, detail) }
@@ -201,6 +207,31 @@ internal actual object DownloadsLiveStatusPlatform {
             DownloadStatus.Completed -> runBlocking { getString(Res.string.downloads_live_completed) }
             DownloadStatus.Queued -> runBlocking { getString(Res.string.downloads_status_queued) }
         }
+    }
+
+    private fun speedAndTimeLeft(item: DownloadItem): List<String> {
+        val speed = synchronized(speedTracker) { speedTracker.speeds[item.id] }?.takeIf { it > 0L }
+            ?: return emptyList()
+        val speedText = runBlocking { getString(Res.string.downloads_speed, formatBytes(speed)) }
+        val total = item.totalBytes?.takeIf { it > 0L } ?: return listOf(speedText)
+        val remainingMs = (total - item.downloadedBytes).coerceAtLeast(0L) * 1_000L / speed
+        val totalMinutes = (remainingMs / 60_000L).coerceAtLeast(1L)
+        val timeLeft = runBlocking {
+            if (totalMinutes >= 60L) {
+                getString(Res.string.home_continue_watching_hours_minutes_left, totalMinutes / 60L, totalMinutes % 60L)
+            } else {
+                getString(Res.string.home_continue_watching_minutes_left, totalMinutes)
+            }
+        }
+        return listOf(speedText, timeLeft)
+    }
+
+    private fun recordSpeed(item: DownloadItem) {
+        synchronized(speedTracker) { speedTracker.record(item) }
+    }
+
+    private fun forgetSpeed(downloadId: String) {
+        synchronized(speedTracker) { speedTracker.forget(downloadId) }
     }
 
     private fun formatBytes(bytes: Long): String {

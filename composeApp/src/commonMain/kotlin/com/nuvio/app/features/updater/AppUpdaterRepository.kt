@@ -24,6 +24,7 @@ internal data class GitHubReleaseDto(
 
 @Serializable
 internal data class GitHubAssetDto(
+    val id: Long? = null,
     val name: String,
     @SerialName("browser_download_url") val browserDownloadUrl: String,
     val size: Long? = null,
@@ -33,8 +34,27 @@ internal data class GitHubAssetDto(
 internal class NoChannelReleaseException : IllegalStateException()
 
 internal const val GITHUB_API_BASE = "https://api.github.com"
-internal const val GITHUB_OWNER = "luqmanfadlli"
-internal const val GITHUB_REPO = "NuvioMobile-Enhanced"
+private const val DEFAULT_RELEASE_REPO = "luqmanfadlli/NuvioMobile-Enhanced"
+
+internal fun parseReleaseRepo(value: String): Pair<String, String> {
+    val parts = value.trim().split('/')
+    return if (parts.size == 2 && parts.all { it.isNotBlank() }) {
+        parts[0] to parts[1]
+    } else {
+        parseReleaseRepo(DEFAULT_RELEASE_REPO)
+    }
+}
+
+internal val GITHUB_OWNER = parseReleaseRepo(UpdaterConfig.REPO).first
+internal val GITHUB_REPO = parseReleaseRepo(UpdaterConfig.REPO).second
+
+internal fun githubApiHeaders(token: String = UpdaterConfig.TOKEN): Map<String, String> = buildMap {
+    put("Accept", "application/vnd.github+json")
+    put("User-Agent", "NuvioMobile")
+    if (token.isNotBlank()) put("Authorization", "Bearer $token")
+}
+
+internal fun isGithubApiUrl(url: String): Boolean = url.startsWith("$GITHUB_API_BASE/")
 
 internal object AppUpdaterRepository {
     private val json = Json {
@@ -46,10 +66,7 @@ internal object AppUpdaterRepository {
         val response = httpRequestRaw(
             method = "GET",
             url = "$GITHUB_API_BASE/repos/$GITHUB_OWNER/$GITHUB_REPO/${releasePath(channel)}",
-            headers = mapOf(
-                "Accept" to "application/vnd.github+json",
-                "User-Agent" to "NuvioMobile",
-            ),
+            headers = githubApiHeaders(),
             body = "",
         )
         currentCoroutineContext().ensureActive()
@@ -70,6 +87,7 @@ internal object AppUpdaterRepository {
         responseBody: String,
         channel: UpdateChannel,
         supportedAbis: List<String>,
+        useApiAssetUrl: Boolean = UpdaterConfig.TOKEN.isNotBlank(),
     ): AppUpdate? {
         val releases = when (channel) {
             UpdateChannel.STABLE -> listOf(json.decodeFromString<GitHubReleaseDto>(responseBody))
@@ -85,11 +103,18 @@ internal object AppUpdaterRepository {
                 notes = release.body.orEmpty(),
                 releaseUrl = release.htmlUrl,
                 assetName = asset.name,
-                assetUrl = asset.browserDownloadUrl,
+                assetUrl = assetDownloadUrl(asset, useApiAssetUrl),
                 assetSizeBytes = asset.size,
             )
         }
     }
+
+    private fun assetDownloadUrl(asset: GitHubAssetDto, useApiAssetUrl: Boolean): String =
+        if (useApiAssetUrl && asset.id != null) {
+            "$GITHUB_API_BASE/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/assets/${asset.id}"
+        } else {
+            asset.browserDownloadUrl
+        }
 
     private fun chooseBestApkAsset(
         assets: List<GitHubAssetDto>,

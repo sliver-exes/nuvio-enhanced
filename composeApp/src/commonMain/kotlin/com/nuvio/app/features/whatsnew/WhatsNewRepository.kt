@@ -9,6 +9,7 @@ import com.nuvio.app.features.updater.GITHUB_REPO
 import com.nuvio.app.features.updater.GitHubReleaseDto
 import com.nuvio.app.features.updater.ReleaseSelector
 import com.nuvio.app.features.updater.UpdateChannel
+import com.nuvio.app.features.updater.githubApiHeaders
 import com.nuvio.app.features.updater.UpdatePreferences
 import com.nuvio.app.features.updater.VersionUtils
 import kotlinx.coroutines.CancellationException
@@ -101,8 +102,7 @@ internal object WhatsNewRepository {
                 method = "GET",
                 url = "$GITHUB_API_BASE/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=$RELEASE_PAGE_SIZE&page=1",
                 headers = buildMap {
-                    put("Accept", "application/vnd.github+json")
-                    put("User-Agent", "NuvioMobile")
+                    putAll(githubApiHeaders())
                     cachedContent?.let {
                         cached?.etag?.takeIf { it.isNotBlank() }?.let { put("If-None-Match", it) }
                     }

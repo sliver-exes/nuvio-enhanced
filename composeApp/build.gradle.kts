@@ -112,6 +112,20 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
             )
         }
 
+        outDir.resolve("com/nuvio/app/features/updater").apply {
+            mkdirs()
+            resolve("UpdaterConfig.kt").writeText(
+                """
+                |package com.nuvio.app.features.updater
+                |
+                |object UpdaterConfig {
+                |    const val REPO = "${props.getProperty("NUVIO_UPDATER_REPO", "").trim()}"
+                |    const val TOKEN = "${props.getProperty("NUVIO_UPDATER_TOKEN", "").trim()}"
+                |}
+                """.trimMargin()
+            )
+        }
+
         outDir.resolve("com/nuvio/app/features/simkl").apply {
             mkdirs()
             resolve("SimklConfig.kt").writeText(

@@ -2,7 +2,9 @@ package com.nuvio.app.features.updater
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class AppUpdaterRepositoryTest {
     @Test
@@ -69,6 +71,37 @@ class AppUpdaterRepositoryTest {
             "app-universal.apk",
             AppUpdaterRepository.selectUpdate(response, UpdateChannel.STABLE, listOf("armeabi-v7a"))?.assetName,
         )
+    }
+
+    @Test
+    fun releaseRepoFallsBackToUpstreamWhenUnsetOrMalformed() {
+        assertEquals("sliver-exes" to "nuvio-enhanced", parseReleaseRepo(" sliver-exes/nuvio-enhanced "))
+        val upstream = "luqmanfadlli" to "NuvioMobile-Enhanced"
+        listOf("", "nuvio", "a/b/c", "/repo", "owner/").forEach { assertEquals(upstream, parseReleaseRepo(it)) }
+    }
+
+    @Test
+    fun authHeaderIsSentOnlyWithAToken() {
+        assertFalse(githubApiHeaders(token = "").containsKey("Authorization"))
+        assertFalse(githubApiHeaders(token = "  ").containsKey("Authorization"))
+        assertEquals("Bearer abc123", githubApiHeaders(token = "abc123")["Authorization"])
+    }
+
+    @Test
+    fun assetsUseTheApiUrlOnlyWhenRequested() {
+        val response = """{
+            "tag_name": "1.1.0", "assets": [
+                {"id": 42, "name": "app.apk", "browser_download_url": "https://example.com/app.apk"}
+            ]
+        }"""
+        val abis = listOf("arm64-v8a")
+        assertEquals(
+            "https://example.com/app.apk",
+            AppUpdaterRepository.selectUpdate(response, UpdateChannel.STABLE, abis, useApiAssetUrl = false)?.assetUrl,
+        )
+        val apiUrl = AppUpdaterRepository.selectUpdate(response, UpdateChannel.STABLE, abis, useApiAssetUrl = true)?.assetUrl
+        assertTrue(apiUrl!!.startsWith("$GITHUB_API_BASE/repos/"))
+        assertTrue(apiUrl.endsWith("/releases/assets/42"))
     }
 
     private fun select(response: String, channel: UpdateChannel): AppUpdate? =

@@ -312,8 +312,22 @@ jobs:
           rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
           cargo install cargo-ndk --locked
 
+      - name: Add swap
+        run: |
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
+
       - name: Build full release APKs
-        run: ./gradlew :androidApp:assembleFullRelease -Pnuvio.app.versionName="${RELEASE_VERSION}" --stacktrace
+        run: |
+          ./gradlew :androidApp:assembleFullRelease \
+            -Pnuvio.app.versionName="${RELEASE_VERSION}" \
+            -Dorg.gradle.jvmargs="-Xmx3g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
+            -Pkotlin.daemon.jvmargs="-Xmx2g -Xms512m -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
+            --max-workers=2 \
+            --stacktrace
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v7

@@ -2,6 +2,9 @@ name: Build Mobile Release
 run-name: ${{ inputs.description != '' && format('Build Mobile Release - {0}', inputs.description) || 'Build Mobile Release' }}
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       mode:
@@ -63,10 +66,13 @@ concurrency:
 
 jobs:
   prepare:
-    name: Prepare ${{ inputs.mode }} release
+    name: Prepare ${{ inputs.mode || 'publish' }} release
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.release.outputs.tag }}
+      mode: ${{ steps.options.outputs.mode }}
+      channel: ${{ steps.options.outputs.channel }}
+      target: ${{ steps.options.outputs.target }}
+      tag: ${{ steps.pushed.outputs.tag || steps.release.outputs.tag }}
       version: ${{ steps.release.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -80,27 +86,55 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Resolve run options
+        id: options
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_TARGET: ${{ inputs.target }}
+        run: |
+          {
+            echo "mode=${INPUT_MODE:-publish}"
+            echo "channel=${INPUT_CHANNEL:-stable}"
+            echo "target=${INPUT_TARGET:-android-only}"
+          } >> "${GITHUB_OUTPUT}"
+
       - name: Read release metadata
         id: release
         env:
-          RELEASE_CHANNEL: ${{ inputs.channel }}
+          RELEASE_CHANNEL: ${{ steps.options.outputs.channel }}
         run: ./scripts/release-metadata.sh "${GITHUB_SHA}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check the pushed tag
+        id: pushed
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          if [[ "${GITHUB_REF_NAME#v}" != "${RELEASE_VERSION}" ]]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match the version ${RELEASE_VERSION} in the version file." >&2
+            exit 1
+          fi
+          echo "tag=${GITHUB_REF_NAME}" >> "${GITHUB_OUTPUT}"
 
       - name: Validate release state
         env:
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_TAG: ${{ steps.pushed.outputs.tag || steps.release.outputs.tag }}
           CURRENT_BUMP: ${{ steps.release.outputs.current_bump }}
           RELEASE_COMMIT: ${{ steps.release.outputs.release_commit }}
           RELEASE_BRANCH: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RELEASE_REF_TYPE: ${{ github.ref_type }}
-          RELEASE_MODE: ${{ inputs.mode }}
+          RELEASE_EVENT: ${{ github.event_name }}
+          RELEASE_MODE: ${{ steps.options.outputs.mode }}
         run: |
-          if [[ "${RELEASE_REF_TYPE}" != "branch" ]]; then
+          if [[ "${RELEASE_EVENT}" == "workflow_dispatch" && "${RELEASE_REF_TYPE}" != "branch" ]]; then
             echo "Releases must be dispatched from a branch, not ${RELEASE_REF_TYPE}." >&2
             exit 1
           fi
-          if [[ "${RELEASE_MODE}" == "draft" || "${RELEASE_MODE}" == "publish" ]]; then
+          if [[ "${RELEASE_REF_TYPE}" == "tag" ]]; then
+            echo "Tag ${RELEASE_BRANCH} was pushed: releasing it as ${RELEASE_TAG}."
+          elif [[ "${RELEASE_MODE}" == "draft" || "${RELEASE_MODE}" == "publish" ]]; then
             if [[ "${RELEASE_BRANCH}" != "${DEFAULT_BRANCH}" ]]; then
               echo "Mode '${RELEASE_MODE}' creates a tag, so it must be dispatched from the default branch (${DEFAULT_BRANCH})." >&2
               echo "Use mode 'test-build' to build '${RELEASE_BRANCH}' without tagging." >&2
@@ -111,7 +145,7 @@ jobs:
           fi
 
           if [[ "${RELEASE_MODE}" != "test-build" ]]; then
-            if git rev-parse --verify --quiet "refs/tags/${RELEASE_TAG}"; then
+            if [[ "${RELEASE_REF_TYPE}" == "branch" ]] && git rev-parse --verify --quiet "refs/tags/${RELEASE_TAG}"; then
               echo "Tag ${RELEASE_TAG} already exists." >&2
               exit 1
             fi
@@ -208,7 +242,7 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload release notes
-        if: inputs.mode != 'dry-run'
+        if: steps.options.outputs.mode != 'dry-run'
         uses: actions/upload-artifact@v7
         with:
           name: release-notes
@@ -217,7 +251,7 @@ jobs:
 
   android:
     name: Build Android APKs
-    if: inputs.mode != 'dry-run' && (inputs.target == 'all' || inputs.target == 'android-only')
+    if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'android-only')
     needs: prepare
     runs-on: ubuntu-latest
     env:
@@ -283,7 +317,7 @@ jobs:
 
   ios:
     name: Build iOS IPA
-    if: inputs.mode != 'dry-run' && (inputs.target == 'all' || inputs.target == 'ios-only')
+    if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'ios-only')
     needs: prepare
     runs-on: xcode-27
     timeout-minutes: 180
@@ -381,8 +415,8 @@ jobs:
 
   # Creates the release with the APKs as soon as Android succeeds — does not wait for iOS.
   release:
-    name: Create ${{ inputs.mode }} release
-    if: (inputs.mode == 'draft' || inputs.mode == 'publish') && (inputs.target == 'all' || inputs.target == 'android-only')
+    name: Create ${{ needs.prepare.outputs.mode }} release
+    if: (needs.prepare.outputs.mode == 'draft' || needs.prepare.outputs.mode == 'publish') && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'android-only')
     needs:
       - prepare
       - android
@@ -391,8 +425,8 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_MODE: ${{ inputs.mode }}
-      RELEASE_CHANNEL: ${{ inputs.channel }}
+      RELEASE_MODE: ${{ needs.prepare.outputs.mode }}
+      RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.tag }}
       RELEASE_BRANCH: ${{ github.ref_name }}
@@ -437,13 +471,13 @@ jobs:
   # Attaches the IPA to the release created above once iOS finishes.
   # For ios-only runs there is no Android release, so this job creates the release itself.
   release-ios:
-    name: Attach iOS IPA to ${{ inputs.mode }} release
+    name: Attach iOS IPA to ${{ needs.prepare.outputs.mode }} release
     if: >-
       always()
-      && (inputs.mode == 'draft' || inputs.mode == 'publish')
+      && (needs.prepare.outputs.mode == 'draft' || needs.prepare.outputs.mode == 'publish')
       && needs.prepare.result == 'success'
       && needs.ios.result == 'success'
-      && (needs.release.result == 'success' || inputs.target == 'ios-only')
+      && (needs.release.result == 'success' || needs.prepare.outputs.target == 'ios-only')
     needs:
       - prepare
       - ios
@@ -453,9 +487,9 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      RELEASE_MODE: ${{ inputs.mode }}
-      RELEASE_CHANNEL: ${{ inputs.channel }}
-      RELEASE_TARGET: ${{ inputs.target }}
+      RELEASE_MODE: ${{ needs.prepare.outputs.mode }}
+      RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+      RELEASE_TARGET: ${{ needs.prepare.outputs.target }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.tag }}
       RELEASE_BRANCH: ${{ github.ref_name }}
@@ -503,7 +537,7 @@ jobs:
 
   store:
     name: Update sideload source
-    if: always() && inputs.mode == 'publish' && needs.prepare.result == 'success' && needs.release-ios.result == 'success'
+    if: always() && needs.prepare.outputs.mode == 'publish' && needs.prepare.result == 'success' && needs.release-ios.result == 'success'
     needs:
       - prepare
       - release-ios
@@ -513,4 +547,4 @@ jobs:
     with:
       tag: ${{ needs.prepare.outputs.tag }}
       version: ${{ needs.prepare.outputs.version }}
-      prerelease: ${{ inputs.channel == 'beta' }}
+      prerelease: ${{ needs.prepare.outputs.channel == 'beta' }}

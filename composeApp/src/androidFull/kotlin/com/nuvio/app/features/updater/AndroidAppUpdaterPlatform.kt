@@ -18,6 +18,7 @@ import nuvio.composeapp.generated.resources.updates_downloaded_file_missing
 import nuvio.composeapp.generated.resources.updates_empty_download_body
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.jetbrains.compose.resources.getString
 import java.io.File
 import java.io.FileOutputStream
@@ -36,6 +37,11 @@ object AndroidAppUpdaterPlatform {
         .writeTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .build()
+
+    private val apiHttpClient = httpClient.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private var appContext: Context? = null
@@ -92,11 +98,7 @@ object AndroidAppUpdaterPlatform {
                 destination.delete()
             }
 
-            val request = Request.Builder()
-                .url(assetUrl)
-                .build()
-
-            httpClient.newCall(request).execute().use { response ->
+            openAsset(assetUrl).use { response ->
                 if (!response.isSuccessful) {
                     error(runBlocking { getString(Res.string.updates_download_failed_http, response.code) })
                 }
@@ -123,6 +125,24 @@ object AndroidAppUpdaterPlatform {
 
             destination.absolutePath
         }
+    }
+
+    private fun openAsset(assetUrl: String): Response {
+        if (!isGithubApiUrl(assetUrl) || UpdaterConfig.TOKEN.isBlank()) {
+            return httpClient.newCall(Request.Builder().url(assetUrl).build()).execute()
+        }
+        val apiRequest = Request.Builder()
+            .url(assetUrl)
+            .header("Accept", "application/octet-stream")
+            .header("User-Agent", "NuvioMobile")
+            .header("Authorization", "Bearer ${UpdaterConfig.TOKEN}")
+            .build()
+        val redirect = apiHttpClient.newCall(apiRequest).execute()
+        val location = redirect.header("Location")
+        if (!redirect.isRedirect || location == null) return redirect
+        redirect.close()
+        val target = redirect.request.url.resolve(location) ?: error("Bad redirect from the release API")
+        return httpClient.newCall(Request.Builder().url(target).build()).execute()
     }
 
     fun canRequestPackageInstalls(): Boolean {

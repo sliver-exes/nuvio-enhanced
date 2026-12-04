@@ -42,6 +42,17 @@ class DownloadsLiveStatusPlatformTest {
     }
 
     @Test
+    fun completedKeepsTitleAndStaysOutOfTheActiveGroup() {
+        val item = downloadItem()
+        val active = DownloadsLiveStatusPlatform
+            .buildNotification(context, item.copy(status = DownloadStatus.Downloading))
+        val done = DownloadsLiveStatusPlatform
+            .buildNotification(context, item.copy(status = DownloadStatus.Completed))
+        assertEquals(item.title, done.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        assertTrue(done.group != null && done.group != active.group)
+    }
+
+    @Test
     fun artworkPrefersEpisodeThumbnailThenPosterThenBackground() {
         val item = downloadItem().copy(
             episodeThumbnail = "https://img.example/thumb.jpg",

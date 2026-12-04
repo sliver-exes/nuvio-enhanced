@@ -248,7 +248,7 @@ jobs:
 
   android:
     name: Build Android APKs
-    if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'android-only')
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'android-only') }}
     needs:
       - prepare
       - box-start

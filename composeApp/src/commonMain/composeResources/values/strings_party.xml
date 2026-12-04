@@ -48,6 +48,8 @@
     <string name="party_error_ended">This watch party has ended.</string>
     <string name="party_error_rate_limited">Too many attempts. Try again in a few minutes.</string>
     <string name="party_error_network">Couldn't reach the watch party. Check your connection.</string>
+    <string name="party_autoplay_title">Autoplay the host's stream</string>
+    <string name="party_autoplay_description">As a guest, start the host's shared stream automatically when your sources list it</string>
     <string name="party_settings_description">Join friends with a party code</string>
     <string name="party_source">Party's source</string>
     <string name="party_episode_format">S%1$d E%2$d</string>

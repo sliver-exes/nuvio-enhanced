@@ -1,6 +1,7 @@
 package com.nuvio.app.features.party
 
 import com.nuvio.app.core.ui.background.LocalAppBackgroundActive
+import com.nuvio.app.features.settings.SettingsSwitchRow
 import com.nuvio.app.core.ui.background.appGlassBackdrop
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -67,6 +68,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.party_autoplay_description
+import nuvio.composeapp.generated.resources.party_autoplay_title
 import nuvio.composeapp.generated.resources.party_host_hint
 import nuvio.composeapp.generated.resources.party_hosted_by
 import nuvio.composeapp.generated.resources.party_join_action
@@ -152,6 +155,22 @@ private fun PartyHome(
                     title = stringResource(Res.string.party_title),
                     onBack = onBack,
                 )
+            }
+            item {
+                val autoplay by PartyAutoplaySettings.enabled.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) { PartyAutoplaySettings.ensureLoaded() }
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    SettingsSwitchRow(
+                        title = stringResource(Res.string.party_autoplay_title),
+                        description = stringResource(Res.string.party_autoplay_description),
+                        checked = autoplay,
+                        isTablet = false,
+                        onCheckedChange = PartyAutoplaySettings::setEnabled,
+                    )
+                }
             }
             item {
                 Box(

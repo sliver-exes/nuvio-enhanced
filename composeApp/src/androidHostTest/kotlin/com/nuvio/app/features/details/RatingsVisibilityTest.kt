@@ -16,7 +16,6 @@ import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import kotlin.test.Ignore
 import kotlin.test.Test
 
 @RunWith(RobolectricTestRunner::class)
@@ -61,7 +60,6 @@ class RatingsVisibilityTest {
     }
 
     @Test
-    @Ignore("Stale UI test, needs rewriting against the current UI")
     fun allEpisodeLayoutsRespectVisibilityForFetchedAndAddonRatings() {
         val visibility = mutableStateOf(EpisodeRatingsVisibility.SHOW_ALL)
         val watchedKeys = mutableStateOf(emptySet<String>())
@@ -108,8 +106,9 @@ class RatingsVisibilityTest {
                 progress.value = emptyMap()
                 ratings.value = mapOf((1 to 1) to 8.4)
             }
+            // The fetched rating and the addon's own rating are separate badges.
             compose.onNodeWithText("8.4").assertIsDisplayed()
-            compose.onNodeWithText("6.2").assertDoesNotExist()
+            compose.onNodeWithText("6.2").assertIsDisplayed()
 
             compose.runOnIdle { visibility.value = EpisodeRatingsVisibility.HIDE_UNWATCHED_EPISODES }
             compose.onNodeWithText("8.4").assertDoesNotExist()
@@ -117,6 +116,7 @@ class RatingsVisibilityTest {
 
             compose.runOnIdle { watchedKeys.value = watchedItemKeys(meta.type, meta.id, 1, 1).toSet() }
             compose.onNodeWithText("8.4").assertIsDisplayed()
+            compose.onNodeWithText("6.2").assertIsDisplayed()
 
             compose.runOnIdle { visibility.value = EpisodeRatingsVisibility.HIDE_EPISODES }
             compose.onNodeWithText("8.4").assertDoesNotExist()

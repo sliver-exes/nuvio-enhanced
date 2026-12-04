@@ -9,24 +9,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.LinearGradientShader
-import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.lerp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.pow
+import kotlin.math.round
 
 /*
  * Animated accent gradient, flow style.
  * Adapted from yesnt10/NuvioMobile-Enhanced (GPL-3.0), AnimatedTheme.kt, PR #17 by AKRusso.
  *
- * Unlike upstream, the phase lives in a plain state that is only read while drawing, so a
- * frame invalidates the draw of the gradients on screen and never recomposes anything.
+ * Unlike upstream, the phase is not provided through a composition local: only the scopes that
+ * build an accent brush while the switch is on read it, so nothing else recomposes.
  */
 internal object AccentMotion {
     var playerOpen by mutableStateOf(false)
@@ -34,6 +36,7 @@ internal object AccentMotion {
 }
 
 private const val FlowPeriodNanos = 14_000_000_000.0
+private const val PhaseSteps = 420f
 
 /** Advances [AccentMotion.phase]. Composes nothing and runs no frames unless [enabled]. */
 @Composable
@@ -48,37 +51,34 @@ internal fun AnimatedAccentClock(enabled: Boolean) {
         while (true) {
             withFrameNanos { now ->
                 val next = AccentMotion.phase.floatValue + ((now - last) / FlowPeriodNanos).toFloat()
-                AccentMotion.phase.floatValue = next - kotlin.math.floor(next)
+                // 30 steps a second is plenty for a 14 s loop and halves the recompositions.
+                AccentMotion.phase.floatValue = round((next - floor(next)) * PhaseSteps) / PhaseSteps
                 last = now
             }
         }
     }
 }
 
-internal class AnimatedAccentBrush(colors: List<Color>) : Brush() {
+internal class AnimatedAccentBrush(colors: List<Color>, private val phase: Float) : ShaderBrush() {
     private val source = accentStops(colors)
-    private val palette = smoothPalette(source)
 
-    override val intrinsicSize: Size = Size.Unspecified
-
-    override fun applyTo(size: Size, p: Paint, alpha: Float) {
+    override fun createShader(size: Size): Shader {
         val width = size.width.coerceAtLeast(1f)
         val height = size.height.coerceAtLeast(1f)
         val period = max(width * 2.15f, height * 6f)
-        val shift = AccentMotion.phase.floatValue * period
-        p.color = Color.Black
-        p.shader = LinearGradientShader(
+        val shift = phase * period
+        return LinearGradientShader(
             from = Offset(-period + shift, -height * 0.35f),
             to = Offset(shift, height * 1.35f),
-            colors = palette,
+            colors = smoothPalette(source),
             tileMode = TileMode.Repeated,
         )
-        p.alpha = alpha
     }
 
-    override fun equals(other: Any?): Boolean = other is AnimatedAccentBrush && other.source == source
+    override fun equals(other: Any?): Boolean =
+        other is AnimatedAccentBrush && other.phase == phase && other.source == source
 
-    override fun hashCode(): Int = source.hashCode()
+    override fun hashCode(): Int = 31 * source.hashCode() + phase.hashCode()
 }
 
 /** A flat accent (per-title) gets a light and a dark neighbour so there is something to flow through. */

@@ -23,6 +23,6 @@ class AnimatedAccentTest {
         assertEquals(Color.Red, flat.first())
         val gradient = listOf(Color.Red, Color.Blue)
         assertEquals(gradient, accentStops(gradient))
-        assertTrue(AnimatedAccentBrush(gradient) == AnimatedAccentBrush(gradient))
+        assertTrue(AnimatedAccentBrush(gradient, 0f) == AnimatedAccentBrush(gradient, 0f))
     }
 }

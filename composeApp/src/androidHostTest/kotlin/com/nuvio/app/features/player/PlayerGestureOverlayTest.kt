@@ -13,6 +13,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -23,7 +24,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.math.abs
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -94,13 +94,12 @@ class PlayerGestureOverlayTest {
     }
 
     @Test
-    @Ignore("Stale: numeric gesture feedback exists but is reported as not displayed; check against the current overlay animation")
     fun swipingRightShowsTheSeekTargetWhileTheFingerIsDown() {
         setPlayerContent()
         // A twelfth of the width is 5 s: swipes on titles under 30 minutes span 60 s.
         compose.onNodeWithTag("surface").performTouchInput {
             down(center)
-            moveBy(Offset(width / 12f, 0f))
+            dragPastSlop(width / 12f)
         }
 
         val target = compose.onNodeWithText("01:05").assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -127,14 +126,13 @@ class PlayerGestureOverlayTest {
     }
 
     @Test
-    @Ignore("Stale: numeric gesture feedback exists but is reported as not displayed; check against the current overlay animation")
     fun longTitlesShowHoursAndSeekFurtherPerSwipe() {
         // Titles of an hour or more span 120 s across the width.
         runtime.playbackSnapshot = runtime.playbackSnapshot.copy(positionMs = 3_600_000L, durationMs = 7_200_000L)
         setPlayerContent()
         compose.onNodeWithTag("surface").performTouchInput {
             down(center)
-            moveBy(Offset(width / 12f, 0f))
+            dragPastSlop(width / 12f)
         }
 
         compose.onNodeWithText("1:00:10").assertIsDisplayed()
@@ -186,13 +184,12 @@ class PlayerGestureOverlayTest {
     }
 
     @Test
-    @Ignore("Stale: numeric gesture feedback exists but is reported as not displayed; check against the current overlay animation")
     fun releasingSeeksToThePreviewedTargetAndHidesThePreview() {
         setPlayerContent()
         val surface = compose.onNodeWithTag("surface")
         surface.performTouchInput {
             down(center)
-            moveBy(Offset(width / 12f, 0f))
+            dragPastSlop(width / 12f)
         }
         compose.onNodeWithText("+5s").assertIsDisplayed()
 
@@ -207,13 +204,12 @@ class PlayerGestureOverlayTest {
     }
 
     @Test
-    @Ignore("Stale: numeric gesture feedback exists but is reported as not displayed; check against the current overlay animation")
     fun legacyLayoutStillShowsTheSeekTarget() {
         useLegacyLayout.value = true
         setPlayerContent()
         compose.onNodeWithTag("surface").performTouchInput {
             down(center)
-            moveBy(Offset(width / 12f, 0f))
+            dragPastSlop(width / 12f)
         }
 
         compose.onNodeWithText("01:05").assertIsDisplayed()
@@ -234,7 +230,6 @@ class PlayerGestureOverlayTest {
     }
 
     @Test
-    @Ignore("Stale: numeric gesture feedback exists but is reported as not displayed; check against the current overlay animation")
     fun speedAndBrightnessFeedbackAreUnchanged() {
         setPlayerContent()
         compose.runOnIdle {
@@ -246,8 +241,14 @@ class PlayerGestureOverlayTest {
             runtime.liveGestureFeedback = null
             runtime.showBrightnessFeedback(0.4f)
         }
-        compose.onNodeWithText("40").assertIsDisplayed()
+        compose.onNodeWithText("40%").assertIsDisplayed()
         compose.onNodeWithText("2x").assertDoesNotExist()
+    }
+
+    /** Presses and drags a net [dx] pixels, first overshooting so the gesture activates past the touch slop. */
+    private fun TouchInjectionScope.dragPastSlop(dx: Float) {
+        moveBy(Offset(width / 4f, 0f))
+        moveBy(Offset(dx - width / 4f, 0f))
     }
 
     private class RecordingController(private val seeks: MutableList<Long>) : PlayerEngineController {

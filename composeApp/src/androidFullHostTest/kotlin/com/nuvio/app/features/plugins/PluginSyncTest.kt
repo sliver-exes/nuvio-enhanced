@@ -151,9 +151,9 @@ class PluginSyncTest {
     }
 
     @Test
-    @Ignore("Suspected regression: first pull with an empty server re-uploads local addons even when the synced baseline says they were removed elsewhere")
     fun emptyRemoteRemovesCachedAddonsWithoutUploadingAndStaysEmptyAfterReload(): Unit = runBlocking {
         AddonStorage.saveInstalledAddonUrls(1, listOf(manifestUrl))
+        AddonStorage.saveSyncedAddonUrls(1, listOf(manifestUrl))
         AddonStorage.saveAddonEnabledStates(1, mapOf(manifestUrl to false))
         AddonRepository.initialize()
         assertEquals(1, AddonRepository.uiState.value.addons.size)

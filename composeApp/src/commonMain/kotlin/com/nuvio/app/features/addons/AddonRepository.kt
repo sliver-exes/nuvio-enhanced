@@ -170,7 +170,9 @@ object AddonRepository {
             InAppLogger.info("Addons/Repository", "pullFromServer serverRows=${rows.size} uniqueUrls=${urls.size}")
             urls.forEachIndexed { i, u -> log.d { "  server[$i]: $u" } }
 
-            if (urls.isEmpty() && !pulledFromServer) {
+            // A non-empty synced baseline means this device already synced: an empty server then
+            // means the addons were removed elsewhere, so only a never-synced device migrates up.
+            if (urls.isEmpty() && !pulledFromServer && AddonStorage.loadSyncedAddonUrls(currentProfileId).isEmpty()) {
                 val localUrls = dedupeManifestUrls(AddonStorage.loadInstalledAddonUrls(currentProfileId))
                 log.i { "pullFromServer() — server empty, local has ${localUrls.size} addons" }
                 if (localUrls.isNotEmpty()) {

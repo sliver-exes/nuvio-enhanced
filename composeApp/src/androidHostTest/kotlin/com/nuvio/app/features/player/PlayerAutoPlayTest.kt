@@ -327,6 +327,8 @@ class PlayerAutoPlayTest {
     }
 
     private fun startRuntime(settings: PlayerSettingsUiState? = null): PlayerScreenRuntime {
+        // Without this the test only passes when an earlier class in the same JVM initialised it.
+        PlayerSettingsStorage.initialize(RuntimeEnvironment.getApplication())
         WatchProgressStorage.initialize(RuntimeEnvironment.getApplication())
         WatchProgressRepository.clearLocalState()
         val runtime = runtime()

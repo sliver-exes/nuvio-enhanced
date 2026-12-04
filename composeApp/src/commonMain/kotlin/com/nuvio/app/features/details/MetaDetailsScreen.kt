@@ -186,6 +186,8 @@ import com.nuvio.app.features.watchprogress.buildPlaybackVideoId
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import com.nuvio.app.features.watching.application.WatchingActions
 import com.nuvio.app.features.watching.application.WatchingState
+import com.nuvio.app.core.ui.TitleAccentBoxWithConstraints
+import com.nuvio.app.core.ui.rememberArtworkAccentColor
 import com.nuvio.app.core.ui.rememberArtworkDominantColor
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -1134,7 +1136,10 @@ fun MetaDetailsScreen(
                     ?.audioUrl
                     ?.takeIf { heroTrailerSourceUrl != null && it.isNotBlank() }
 
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                TitleAccentBoxWithConstraints(
+                    accent = rememberArtworkAccentColor(meta.background ?: meta.poster),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                     val colorScheme = MaterialTheme.colorScheme
                     val useTabletLayout = minOf(maxWidth, maxHeight) >= 600.dp
                     val screenHeight = maxHeight
@@ -1151,7 +1156,7 @@ fun MetaDetailsScreen(
                         imageUrl = backdropUrl.takeIf { cinematicBackground },
                         enabled = deferredMetaWorkAllowed,
                     )
-                    val dominantColorEnabled = backgroundMode == MetaScreenBackgroundMode.DominantColor &&
+                    val dominantColorEnabled = backgroundMode != MetaScreenBackgroundMode.Cinematic &&
                         !backdropUrl.isNullOrBlank()
                     val extractedDominantColor = rememberArtworkDominantColor(
                         url = backdropUrl,
@@ -1229,7 +1234,6 @@ fun MetaDetailsScreen(
                                         )
                                     }
                                 } else when (backgroundMode) {
-                                    MetaScreenBackgroundMode.Normal -> Unit
                                     MetaScreenBackgroundMode.Cinematic -> if (cinematicBackground) {
                                         ArtworkBackdrop(
                                             image = cinematicBackdrop,
@@ -1237,7 +1241,9 @@ fun MetaDetailsScreen(
                                             scrim = SolidColor(colorScheme.background.copy(alpha = 0.36f)),
                                         )
                                     }
-                                    MetaScreenBackgroundMode.DominantColor -> {
+                                    MetaScreenBackgroundMode.Normal,
+                                    MetaScreenBackgroundMode.DominantColor,
+                                    -> {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()

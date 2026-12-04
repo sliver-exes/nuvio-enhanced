@@ -90,8 +90,10 @@ fun DetailMetaInfo(
             ?.toDoubleOrNull()
             ?.takeIf { it > 0.0 }
             ?.let(::formatOneDecimal)
+        val genresText = meta.genres.take(3).joinToString(" \u2022 ").takeIf { it.isNotBlank() }
         val hasMetaRow = releaseLine != null ||
             runtimeText != null ||
+            genresText != null ||
             ageBadge != null ||
             validImdbRating != null
         if (hasMetaRow) {
@@ -134,6 +136,16 @@ fun DetailMetaInfo(
                             color = ImdbYellow,
                         )
                     }
+                }
+                genresText?.let { genres ->
+                    Text(
+                        text = genres,
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

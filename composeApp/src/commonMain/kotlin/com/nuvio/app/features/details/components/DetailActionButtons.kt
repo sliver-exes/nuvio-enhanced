@@ -52,9 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.rounded.Download
 import com.nuvio.app.core.ui.AppIconResource
-import com.nuvio.app.core.ui.accentBrush
 import com.nuvio.app.core.ui.nuvio
-import com.nuvio.app.core.ui.themePalette
 import com.nuvio.app.core.ui.appIconPainter
 import com.nuvio.app.core.ui.backdropControlColor
 import nuvio.composeapp.generated.resources.Res
@@ -732,7 +730,7 @@ private fun PlayButton(
                     if (playEnabled) {
                         Modifier
                             .clip(playShape)
-                            .background(MaterialTheme.themePalette.accentBrush())
+                            .background(MaterialTheme.colorScheme.onBackground)
                     } else {
                         Modifier
                     },
@@ -740,7 +738,7 @@ private fun PlayButton(
             shape = playShape,
             color = if (playEnabled) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
             contentColor = if (playEnabled) {
-                MaterialTheme.nuvio.colors.onAccent
+                MaterialTheme.nuvio.colors.textInverse
             } else {
                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
             },

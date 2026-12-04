@@ -202,7 +202,7 @@ jobs:
           fi
 
           exclude="$(printf '%s' "${EXCLUDE_COMMITS}" | tr ',' ' ')"
-          git log "${range}" --no-merges --format='%h %s' | while read -r hash subject; do
+          git log "${range}" --first-parent --no-merges --format='%h %s' | while read -r hash subject; do
             skip=0
             for ex in ${exclude}; do
               [[ "${hash}" == "${ex:0:7}"* || "${ex}" == "${hash}"* ]] && skip=1

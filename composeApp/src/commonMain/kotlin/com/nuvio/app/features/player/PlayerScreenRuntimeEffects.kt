@@ -21,6 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.nuvio.app.features.addons.AddonPlayerAction
 import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.OfflineMetadataRepository
 import com.nuvio.app.features.downloads.SmartDownloadsManager
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.P2pStreamRequest
@@ -72,6 +74,10 @@ private data class PlayerSnapshotSignals(
  * True when the app already knows it has no usable connection. Unknown/Checking states are
  * treated as "not offline" so we never suppress work we are not sure about.
  */
+private fun savedDownloadSkipIntervals(videoId: String?): List<SkipInterval> =
+    DownloadsRepository.findPlayableDownloadByVideoId(videoId)?.skipIntervals.orEmpty()
+        .map { SkipInterval(it.startTime, it.endTime, it.type, it.provider) }
+
 internal fun isNetworkOffline(): Boolean =
     NetworkStatusRepository.uiState.value.condition == NetworkCondition.NoInternet
 
@@ -95,6 +101,13 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         playerMeta = MetaDetailsRepository.peek(parentMetaType, parentMetaId)
         playerMetaVideos = playerMeta?.videos.orEmpty()
         if (playerMetaVideos.isEmpty()) {
+            // Downloaded series keep their episode list on disk, so Next Episode works offline.
+            OfflineMetadataRepository.getSavedMetaDetails(parentMetaId)?.let { saved ->
+                playerMeta = playerMeta ?: saved
+                playerMetaVideos = saved.videos
+            }
+        }
+        if (playerMeta?.videos.isNullOrEmpty()) {
             MetaDetailsRepository.fetch(parentMetaType, parentMetaId)?.let { meta ->
                 playerMeta = meta
                 playerMetaVideos = meta.videos
@@ -722,13 +735,17 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         if (!playerSettingsUiState.skipIntroEnabled) return@LaunchedEffect
         if ((contentType ?: parentMetaType).equals("movie", ignoreCase = true)) {
             val api = SkipIntroRepository.getMovieSkipIntervals(parentMetaId, vid)
-            apiSkipIntervals = api
+            apiSkipIntervals = api.ifEmpty { savedDownloadSkipIntervals(vid) }
             recomputeMergedSkipIntervals()
             return@LaunchedEffect
         }
         if (season == null || episode == null || vid == null) return@LaunchedEffect
-        // Skip intervals come from remote providers: pointless to look them up without a network.
-        if (isNetworkOffline()) return@LaunchedEffect
+        // Skip intervals come from remote providers: offline, use the ones saved with the download.
+        if (isNetworkOffline()) {
+            apiSkipIntervals = savedDownloadSkipIntervals(vid)
+            recomputeMergedSkipIntervals()
+            return@LaunchedEffect
+        }
 
         launch {
             // Bounded so a slow provider never stalls the player.
@@ -738,23 +755,15 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                         ?.takeIf { it.id == parentMetaId }
                         ?.imdbId
                         ?.takeIf { it.startsWith("tt") }
-                when {
-                    vid.startsWith("mal:") -> {
-                        val malId = vid.removePrefix("mal:").substringBefore(':')
-                        SkipIntroRepository.getSkipIntervalsForMal(malId = malId, episode = episode, imdbId = imdbFromContent, imdbSeason = season, imdbEpisode = episode)
-                    }
-                    vid.startsWith("kitsu:") -> {
-                        val kitsuId = vid.removePrefix("kitsu:").substringBefore(':')
-                        SkipIntroRepository.getSkipIntervalsForKitsu(kitsuId = kitsuId, episode = episode, imdbId = imdbFromContent, imdbSeason = season, imdbEpisode = episode)
-                    }
-                    else -> SkipIntroRepository.getSkipIntervals(
-                        imdbId = vid.substringBefore(':').takeIf { it.startsWith("tt") },
-                        season = season,
-                        episode = episode,
-                    )
-                }
+                SkipIntroRepository.getEpisodeSkipIntervals(
+                    videoId = vid,
+                    season = season,
+                    episode = episode,
+                    imdbFromContent = imdbFromContent,
+                )
             }
-            apiSkipIntervals = intervals ?: return@launch
+            apiSkipIntervals = intervals?.ifEmpty { savedDownloadSkipIntervals(vid) }
+                ?: savedDownloadSkipIntervals(vid).ifEmpty { return@launch }
             recomputeMergedSkipIntervals()
         }
     }

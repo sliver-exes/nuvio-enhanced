@@ -86,6 +86,15 @@ data class SmartDownloadsSettings(
     }
 }
 
+/** Intro/outro range saved at download time so skipping works offline. */
+@Serializable
+data class DownloadSkipInterval(
+    val startTime: Double,
+    val endTime: Double,
+    val type: String,
+    val provider: String,
+)
+
 @Serializable
 data class DownloadItem(
     val id: String,
@@ -112,6 +121,7 @@ data class DownloadItem(
     val subtitleRequests: List<SubtitleAddonRequest> = emptyList(),
     val sourceSubtitles: List<StreamSubtitle> = emptyList(),
     val localFileUri: String? = null,
+    val skipIntervals: List<DownloadSkipInterval> = emptyList(),
     val fileName: String,
     val status: DownloadStatus,
     val downloadedBytes: Long = 0L,

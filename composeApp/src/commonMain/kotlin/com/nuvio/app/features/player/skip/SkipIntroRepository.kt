@@ -23,6 +23,38 @@ object SkipIntroRepository {
     private val introDbConfigured: Boolean
         get() = IntroDbConfig.URL.isNotBlank()
 
+    /** Resolves episode intervals from the video id scheme (IMDb, MAL or Kitsu). */
+    suspend fun getEpisodeSkipIntervals(
+        videoId: String,
+        season: Int,
+        episode: Int,
+        imdbFromContent: String?,
+        requireSkipIntroEnabled: Boolean = true,
+    ): List<SkipInterval> = when {
+        videoId.startsWith("mal:") -> getSkipIntervalsForMal(
+            malId = videoId.removePrefix("mal:").substringBefore(':'),
+            episode = episode,
+            requireSkipIntroEnabled = requireSkipIntroEnabled,
+            imdbId = imdbFromContent,
+            imdbSeason = season,
+            imdbEpisode = episode,
+        )
+        videoId.startsWith("kitsu:") -> getSkipIntervalsForKitsu(
+            kitsuId = videoId.removePrefix("kitsu:").substringBefore(':'),
+            episode = episode,
+            requireSkipIntroEnabled = requireSkipIntroEnabled,
+            imdbId = imdbFromContent,
+            imdbSeason = season,
+            imdbEpisode = episode,
+        )
+        else -> getSkipIntervals(
+            imdbId = videoId.substringBefore(':').takeIf { it.startsWith("tt") },
+            season = season,
+            episode = episode,
+            requireSkipIntroEnabled = requireSkipIntroEnabled,
+        )
+    }
+
     suspend fun getMovieSkipIntervals(
         contentId: String?,
         videoId: String?,

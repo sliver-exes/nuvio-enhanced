@@ -5,6 +5,7 @@ import com.nuvio.app.core.sync.AppForegroundMonitor
 import com.nuvio.app.core.sync.AppVisibility
 import com.nuvio.app.features.player.SubtitleRequestExtras
 import com.nuvio.app.features.player.addonSubtitleRequests
+import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.streams.StreamItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -600,6 +602,7 @@ object DownloadsRepository {
                         )
                     }
                     advanceDownloadQueue()
+                    saveSkipIntervals(item.id)
                 }
             },
             onFailure = { message ->
@@ -640,6 +643,33 @@ object DownloadsRepository {
         )
 
         activeHandles[item.id] = handle
+    }
+
+    private suspend fun saveSkipIntervals(downloadId: String) {
+        val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
+        val intervals = runCatching {
+            withTimeoutOrNull(SKIP_INTERVAL_SAVE_TIMEOUT_MS) {
+                val season = item.seasonNumber
+                val episode = item.episodeNumber
+                if (season != null && episode != null) {
+                    SkipIntroRepository.getEpisodeSkipIntervals(
+                        videoId = item.videoId,
+                        season = season,
+                        episode = episode,
+                        imdbFromContent = item.parentMetaId.takeIf { it.startsWith("tt") },
+                        requireSkipIntroEnabled = false,
+                    )
+                } else {
+                    SkipIntroRepository.getMovieSkipIntervals(item.parentMetaId, item.videoId, requireSkipIntroEnabled = false)
+                }
+            }
+        }.getOrNull().orEmpty()
+        if (intervals.isEmpty()) return
+        mutateItem(downloadId) { current ->
+            current.copy(
+                skipIntervals = intervals.map { DownloadSkipInterval(it.startTime, it.endTime, it.type, it.provider) },
+            )
+        }
     }
 
     private fun mutateItem(downloadId: String, transform: (DownloadItem) -> DownloadItem) {
@@ -764,6 +794,7 @@ internal object DownloadsCodec {
 }
 
 private const val PROGRESS_PERSIST_INTERVAL_MS = 5_000L
+private const val SKIP_INTERVAL_SAVE_TIMEOUT_MS = 15_000L
 
 private fun sanitizeRequestHeaders(headers: Map<String, String>?): Map<String, String> =
     headers

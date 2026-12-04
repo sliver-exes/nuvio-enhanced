@@ -210,7 +210,6 @@ class SettingsPagesTest {
     }
 
     @Test
-    @Ignore("App bug: settings search registers the key playback-exo-chapters twice (Interface and Buffer sections)")
     fun searchOpensTheMovedControlsAndFiltersUnsupportedBufferOptions() {
         var entries = emptyList<SettingsSearchEntry>()
         compose.setContent {

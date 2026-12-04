@@ -22,7 +22,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.math.abs
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -34,7 +33,6 @@ class AvatarPickerTest {
     val compose = createComposeRule()
 
     @Test
-    @Ignore("Stale UI test, needs rewriting against the current UI")
     fun rowsFillTheWidthAcrossDensitiesAndLayoutDirections() {
         val sizes = listOf(
             GridSize(333, 3f, 5),
@@ -55,7 +53,11 @@ class AvatarPickerTest {
                     Box(Modifier.width(size.width.dp)) {
                         AvatarPicker(
                             avatars = List(size.columns + 1) { index ->
-                                AvatarCatalogItem(id = "$index", displayName = "Avatar $index")
+                                AvatarCatalogItem(
+                                    id = "$index",
+                                    displayName = "Avatar $index",
+                                    localImageUrl = "https://example.com/avatar-$index.png",
+                                )
                             },
                             selectedAvatarId = null,
                             onAvatarSelected = { selectedId = it.id },

@@ -2120,6 +2120,10 @@
     <string name="downloads_live_completed">Download completed</string>
     <string name="downloads_live_downloading">Downloading %1$s • %2$s</string>
     <string name="downloads_live_downloading_with_total">Downloading %1$s • %2$s / %3$s</string>
+    <string name="downloads_folder_access_lost_title">Download folder access lost</string>
+    <string name="downloads_folder_access_lost_message">Nuvio can no longer read your download folder, so these downloads cannot play. Select the folder again to restore them.</string>
+    <string name="downloads_folder_access_lost_action">Select folder</string>
+    <string name="downloads_local_copy_unavailable">Local copy unavailable, streaming instead</string>
     <string name="downloads_live_failed">Download failed</string>
     <string name="downloads_live_group_summary">%1$d downloading</string>
     <string name="downloads_live_paused">Paused %1$s</string>

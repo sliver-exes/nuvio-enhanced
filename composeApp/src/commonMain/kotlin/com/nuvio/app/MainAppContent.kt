@@ -72,6 +72,10 @@ import com.nuvio.app.core.sync.AppForegroundMonitor
 import com.nuvio.app.core.sync.AppVisibility
 import com.nuvio.app.core.sync.ProfileSettingsSync
 import com.nuvio.app.core.sync.SyncManager
+import com.nuvio.app.core.ui.DialogButton
+import com.nuvio.app.core.ui.DialogButtonStyle
+import com.nuvio.app.core.ui.DialogButtons
+import com.nuvio.app.core.ui.DialogSurface
 import com.nuvio.app.core.ui.DisintegrationRequestController
 import com.nuvio.app.core.ui.NativeTabBridge
 import androidx.compose.ui.unit.dp
@@ -172,7 +176,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import com.nuvio.app.features.settings.AccountSettingsScreen
 import com.nuvio.app.features.settings.AddonsSettingsScreen
 import com.nuvio.app.features.settings.ContinueWatchingSettingsScreen
+import com.nuvio.app.features.settings.DownloadLocationPicker
 import com.nuvio.app.features.settings.DownloadsSettingsScreen
+import com.nuvio.app.features.downloads.DownloadsSettingsRepository
 import com.nuvio.app.features.settings.HomescreenSettingsScreen
 import com.nuvio.app.features.settings.LicensesAttributionsSettingsScreen
 import com.nuvio.app.features.settings.MetaScreenSettingsScreen
@@ -383,6 +389,9 @@ internal fun MainAppContent(
     val playbackAvailability = rememberPlaybackAvailability()
     val playbackUnavailableMessage = stringResource(Res.string.playback_unavailable_message)
     val downloadedProviderLabel = stringResource(Res.string.provider_downloaded)
+    val localCopyUnavailableMessage = stringResource(Res.string.downloads_local_copy_unavailable)
+    var folderAccessPromptVisible by remember { mutableStateOf(false) }
+    var folderPickerVisible by remember { mutableStateOf(false) }
     val externalPlayerNotConfiguredText = stringResource(Res.string.external_player_not_configured)
     val externalPlayerUnavailableText = stringResource(Res.string.external_player_unavailable)
     val externalPlayerFailedText = stringResource(Res.string.external_player_failed)
@@ -996,7 +1005,11 @@ internal fun MainAppContent(
         }
 
         fun openDownloadedItem(item: DownloadItem) {
-            val sourceUrl = DownloadsRepository.playableLocalFileUri(item) ?: return
+            val sourceUrl = DownloadsRepository.playableLocalFileUri(item)
+            if (sourceUrl == null) {
+                if (DownloadsRepository.isFolderAccessLost(item)) folderAccessPromptVisible = true
+                return
+            }
             val resumeEntry = item.videoId
                 .takeIf { it.isNotBlank() }
                 ?.let(WatchProgressRepository::progressForVideo)
@@ -1158,6 +1171,9 @@ internal fun MainAppContent(
                     val launchId = PlayerLaunchStore.put(playerLaunch)
                     navController.navigate(PlayerRoute(launchId = launchId, title = playerLaunch.title))
                     return
+                }
+                if (DownloadsRepository.findFolderAccessLostDownload(parentMetaId, seasonNumber, episodeNumber, videoId) != null) {
+                    NuvioToastController.show(localCopyUnavailableMessage)
                 }
             }
 
@@ -2504,6 +2520,35 @@ internal fun MainAppContent(
                     .align(Alignment.BottomCenter)
                     .zIndex(15f),
             )
+
+            if (folderAccessPromptVisible) {
+                DialogSurface(
+                    onDismissRequest = { folderAccessPromptVisible = false },
+                    title = stringResource(Res.string.downloads_folder_access_lost_title),
+                    message = stringResource(Res.string.downloads_folder_access_lost_message),
+                ) {
+                    DialogButtons {
+                        DialogButton(
+                            text = stringResource(Res.string.action_cancel),
+                            onClick = { folderAccessPromptVisible = false },
+                        )
+                        DialogButton(
+                            text = stringResource(Res.string.downloads_folder_access_lost_action),
+                            onClick = {
+                                folderAccessPromptVisible = false
+                                folderPickerVisible = true
+                            },
+                            style = DialogButtonStyle.Primary,
+                        )
+                    }
+                }
+            }
+            if (folderPickerVisible) {
+                DownloadLocationPicker(
+                    onLocationSelected = DownloadsSettingsRepository::setDownloadLocationUri,
+                    onDismiss = { folderPickerVisible = false },
+                )
+            }
 
             NuvioToastHost(
                 modifier = Modifier

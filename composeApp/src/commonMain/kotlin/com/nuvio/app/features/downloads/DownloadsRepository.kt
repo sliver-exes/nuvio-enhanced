@@ -144,6 +144,32 @@ object DownloadsRepository {
         }
     }
 
+    /** A finished download in a picked folder whose access grant is gone. */
+    fun isFolderAccessLost(item: DownloadItem): Boolean =
+        item.status == DownloadStatus.Completed &&
+            item.localFileUri?.startsWith("content:", ignoreCase = true) == true &&
+            playableLocalFileUri(item) == null
+
+    fun findFolderAccessLostDownload(
+        parentMetaId: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        videoId: String?,
+    ): DownloadItem? {
+        ensureLoaded()
+        val normalizedVideoId = videoId?.trim().orEmpty()
+        return _uiState.value.items.firstOrNull { item ->
+            val matches = if (normalizedVideoId.isNotBlank() && item.videoId == normalizedVideoId) {
+                true
+            } else {
+                item.parentMetaId == parentMetaId.trim() &&
+                    item.seasonNumber == seasonNumber &&
+                    item.episodeNumber == episodeNumber
+            }
+            matches && isFolderAccessLost(item)
+        }
+    }
+
     fun playableLocalFileUri(item: DownloadItem): String? {
         ensureLoaded()
         if (item.status != DownloadStatus.Completed) return null

@@ -60,7 +60,10 @@ internal fun PlayerScreenRuntime.persistAudioPreference(track: AudioTrack?) {
             audioTrackId = track?.id,
         )
     }
-    // A hand-picked audio language becomes the preferred one for the next title.
+}
+
+/** A hand-picked audio language becomes the preferred one for the next title. */
+internal fun rememberPreferredAudioLanguage(track: AudioTrack?) {
     normalizeLanguageCode(track?.language)?.let(PlayerSettingsRepository::setPreferredAudioLanguage)
 }
 

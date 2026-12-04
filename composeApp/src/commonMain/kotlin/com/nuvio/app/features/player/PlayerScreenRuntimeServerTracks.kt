@@ -72,7 +72,9 @@ internal fun preferredServerAudioIndex(
         ?: targets.firstNotNullOfOrNull { target -> tracks.firstOrNull { audioTrackMatchesLanguage(it, target) }?.index }
 
 internal fun PlayerScreenRuntime.selectServerAudioTrack(index: Int) {
-    persistAudioPreference(serverAudioTracks.firstOrNull { it.index == index })
+    val pickedTrack = serverAudioTracks.firstOrNull { it.index == index }
+    persistAudioPreference(pickedTrack)
+    rememberPreferredAudioLanguage(pickedTrack)
     switchServerAudioTrack(index)
 }
 

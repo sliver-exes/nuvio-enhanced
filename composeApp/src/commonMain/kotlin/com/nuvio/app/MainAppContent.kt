@@ -118,6 +118,8 @@ import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.offlineProviderName
+import com.nuvio.app.features.downloads.offlineStreamTitle
 import com.nuvio.app.features.home.HomeCatalogSection
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.HomeRepository
@@ -1034,9 +1036,9 @@ internal fun MainAppContent(
                 episodeNumber = item.episodeNumber,
                 episodeTitle = item.episodeTitle,
                 episodeThumbnail = item.episodeThumbnail,
-                streamTitle = item.streamTitle,
+                streamTitle = item.offlineStreamTitle(),
                 streamSubtitle = item.streamSubtitle,
-                providerName = item.providerName,
+                providerName = item.offlineProviderName(downloadedProviderLabel),
                 providerAddonId = item.providerAddonId,
                 contentType = item.contentType,
                 videoId = item.videoId,

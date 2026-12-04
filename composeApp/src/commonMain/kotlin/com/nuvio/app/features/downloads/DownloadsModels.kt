@@ -233,5 +233,11 @@ internal fun DownloadItem.displayTitle(): String =
         title
     }
 
+/** Source labels the player shows for a played download; records saved before they existed are blank. */
+internal fun DownloadItem.offlineStreamTitle(): String = streamTitle.ifBlank { displayTitle() }
+
+internal fun DownloadItem.offlineProviderName(downloadedLabel: String): String =
+    providerName.ifBlank { downloadedLabel }
+
 internal fun isDownloadableDirectUrl(url: String?): Boolean =
     url?.trim()?.takeIf { it.isNotBlank() }?.isSupportedDownloadUrl() == true

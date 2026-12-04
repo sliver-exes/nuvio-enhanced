@@ -44,6 +44,7 @@ import nuvio.composeapp.generated.resources.compose_player_audio_amplification_k
 import nuvio.composeapp.generated.resources.compose_player_audio_delay
 import nuvio.composeapp.generated.resources.compose_player_audio_tracks
 import nuvio.composeapp.generated.resources.compose_player_center_mix
+import nuvio.composeapp.generated.resources.compose_player_audio
 import nuvio.composeapp.generated.resources.compose_player_night_mode
 import nuvio.composeapp.generated.resources.compose_player_no_audio_tracks_available
 import nuvio.composeapp.generated.resources.compose_player_reset

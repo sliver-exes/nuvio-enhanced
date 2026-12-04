@@ -56,6 +56,19 @@ private const val ADDON_PUSH_DEBOUNCE_MS = 500L
 internal fun shouldPushAddonsToServer(authState: AuthState): Boolean =
     authState is AuthState.Authenticated && !authState.isAnonymous
 
+/**
+ * Three-way merge of the addon list: the server list wins on removals and ordering,
+ * addons added only on this device ([local] minus [baseline], the last synced list) are kept.
+ */
+internal fun mergeAddonUrls(
+    remote: List<String>,
+    local: List<String>,
+    baseline: List<String>,
+): List<String> {
+    val known = remote.toSet() + baseline.toSet()
+    return remote + local.filter { it !in known }.distinct()
+}
+
 object AddonRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val log = Logger.withTag("AddonRepository")
@@ -179,67 +192,57 @@ object AddonRepository {
                         putSyncOriginClientId()
                     }
                     SupabaseProvider.client.postgrest.rpc("sync_push_addons", params)
+                    AddonStorage.saveSyncedAddonUrls(currentProfileId, addons.map { it.url })
                     log.i { "pullFromServer() — migration push done (${addons.size} addons)" }
                     InAppLogger.info("Addons/Repository", "migrated local addons to server count=${addons.size}")
                     return
                 }
             }
 
-            if (urls.isEmpty()) {
-                val localUrls = dedupeManifestUrls(AddonStorage.loadInstalledAddonUrls(currentProfileId))
-                if (localUrls.isNotEmpty()) {
-                    log.w { "pullFromServer() — remote empty while local has ${localUrls.size} addons; preserving local addons" }
-                    val enabledByUrl = loadLocalEnabledStates()
-                    val existingByUrl = _uiState.value.addons.associateBy(ManagedAddon::manifestUrl)
-                    _uiState.value = AddonsUiState(
-                        addons = localUrls.map { url ->
-                            existingByUrl[url].toPendingAddon(
-                                manifestUrl = url,
-                                enabled = enabledByUrl[url],
-                            )
-                        },
-                    )
-                    persist()
-                    localUrls.forEach { url ->
-                        val existing = existingByUrl[url]
-                        val addon = _uiState.value.addons.firstOrNull { it.manifestUrl == url }
-                        if (addon?.enabled == true && (existing == null || (addon.manifest == null && !addon.isRefreshing))) {
-                            refreshAddon(url)
-                        }
-                    }
-                    pulledFromServer = true
-                    initialized = true
-                    return
-                }
-            }
-
+            val localUrls = dedupeManifestUrls(AddonStorage.loadInstalledAddonUrls(currentProfileId))
+            val baseline = AddonStorage.loadSyncedAddonUrls(currentProfileId)
+            val mergedUrls = mergeAddonUrls(urls, localUrls, baseline)
+            val localEnabled = loadLocalEnabledStates()
             val existingByUrl = _uiState.value.addons.associateBy(ManagedAddon::manifestUrl)
             _uiState.value = AddonsUiState(
-                addons = urls.map { url ->
+                addons = mergedUrls.map { url ->
                     val row = rowsByUrl[url]
                     existingByUrl[url].toPendingAddon(
                         manifestUrl = url,
                         userSetName = row?.name?.takeIf { it.isNotBlank() },
-                        enabled = row?.enabled,
+                        enabled = if (row != null) row.enabled else localEnabled[url],
                     )
                 },
             )
             persist()
-            urls.forEach { url ->
+            mergedUrls.forEach { url ->
                 val existing = existingByUrl[url]
                 val addon = _uiState.value.addons.firstOrNull { it.manifestUrl == url }
                 if (addon?.enabled == true && (existing == null || (addon.manifest == null && !addon.isRefreshing))) {
                     refreshAddon(url)
                 }
             }
+            if (mergedUrls != urls) {
+                log.i { "pullFromServer() — ${mergedUrls.size - urls.size} local-only addons kept, pushing" }
+                AddonStorage.saveSyncedAddonUrls(currentProfileId, urls)
+                pushToServer()
+            } else {
+                AddonStorage.saveSyncedAddonUrls(currentProfileId, urls)
+            }
             pulledFromServer = true
             initialized = true
-            log.i { "pullFromServer() — applied ${urls.size} addons to state" }
-            InAppLogger.info("Addons/Repository", "pullFromServer applied=${urls.size}")
+            log.i { "pullFromServer() — applied ${mergedUrls.size} addons to state" }
+            InAppLogger.info("Addons/Repository", "pullFromServer applied=${mergedUrls.size}")
         }.onFailure { e ->
             log.e(e) { "pullFromServer() — FAILED" }
             InAppLogger.error("Addons/Repository", "pullFromServer failed: ${InAppLogger.throwableSummary(e)}")
         }
+    }
+
+    /** Foreground pull: skipped while a local change is still waiting to be pushed. */
+    suspend fun refreshFromServer(profileId: Int) {
+        if (pushJobsByProfile[resolveEffectiveProfileId(profileId)]?.isActive == true) return
+        pullFromServer(profileId)
     }
 
     suspend fun awaitManifestsLoaded() {
@@ -530,6 +533,7 @@ object AddonRepository {
                     putSyncOriginClientId()
                 }
                 SupabaseProvider.client.postgrest.rpc("sync_push_addons", params)
+                AddonStorage.saveSyncedAddonUrls(profileId, addons.map { it.url })
                 log.d { "pushToServer() — success" }
                 InAppLogger.info("Addons/Repository", "pushToServer success count=${addons.size}")
             } catch (error: CancellationException) {

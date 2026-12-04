@@ -27,6 +27,7 @@ internal actual object DownloadsLiveStatusPlatform {
     private const val trackedDownloadIdsKey = "tracked_download_ids"
     private const val permissionRequestCode = 4608
     private const val groupKey = "nuvio_downloads_group"
+    private const val finishedGroupKey = "nuvio_downloads_finished_group"
     private const val summaryNotificationId = 4609
 
     private var appContext: Context? = null
@@ -121,8 +122,10 @@ internal actual object DownloadsLiveStatusPlatform {
         lastPostById[item.id] = item.status to now
         if (item.status == DownloadStatus.Downloading) recordSpeed(item) else forgetSpeed(item.id)
         if (item.status == DownloadStatus.Completed) {
+            // build first: removeNotification drops the cached icon this notification reuses
+            val done = buildNotification(context, item)
             removeNotification(item.id)
-            manager.notify(notificationId("done:${item.id}"), buildNotification(context, item))
+            manager.notify(notificationId("done:${item.id}"), done)
         } else {
             val active = item.status == DownloadStatus.Downloading
             manager.cancel(notificationId(if (active) "inactive:${item.id}" else item.id))
@@ -135,7 +138,8 @@ internal actual object DownloadsLiveStatusPlatform {
         val count = DownloadsPlatformDownloader.managedTransfers().count { it.item.status == DownloadStatus.Downloading }
         if (count == lastSummaryCount) return
         lastSummaryCount = count
-        if (count < 2) {
+        // keep the summary while any download is active so children are never ungrouped mid-run
+        if (count < 1) {
             manager.cancel(summaryNotificationId)
             return
         }
@@ -233,6 +237,8 @@ internal actual object DownloadsLiveStatusPlatform {
                     .setAutoCancel(true)
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    // own group so the system doesn't fold it into the active group's aggregate
+                    .setGroup(finishedGroupKey)
                     .setProgress(0, 0, false)
             }
 

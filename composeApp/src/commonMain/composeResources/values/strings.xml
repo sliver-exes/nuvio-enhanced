@@ -1334,6 +1334,7 @@
     <string name="settings_playback_still_watching">Are You Still Watching?</string>
     <string name="settings_playback_still_watching_description">Prompt after consecutive auto-played episodes.</string>
     <string name="settings_playback_still_watching_threshold">Episode Threshold</string>
+    <string name="settings_playback_next_episode_countdown">Next Episode Countdown</string>
     <string name="settings_playback_decoder_device_only">Device decoders only</string>
     <string name="settings_playback_decoder_prefer_app">Prefer app decoders (FFmpeg)</string>
     <string name="settings_playback_decoder_prefer_device">Prefer device decoders</string>
@@ -1805,6 +1806,7 @@
     <string name="player_skip_intro">Skip Intro</string>
     <string name="player_skip_outro">Skip Outro</string>
     <string name="player_skip_recap">Skip Recap</string>
+    <string name="player_watch_credits">Watch Credits</string>
     <string name="player_auto_skip_intro_notification">Intro skipped to %1$s</string>
     <string name="player_auto_skip_recap_notification">Recap skipped to %1$s</string>
     <string name="player_auto_skip_outro_notification">Outro skipped to %1$s</string>

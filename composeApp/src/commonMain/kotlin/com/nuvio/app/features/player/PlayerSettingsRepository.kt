@@ -126,15 +126,16 @@ data class PlayerSettingsUiState(
     val streamAutoPlayNextEpisodeFallbackEnabled: Boolean = true,
     val streamAutoPlayPreferBingeGroup: Boolean = true,
     val streamAutoPlayReuseBingeGroup: Boolean = false,
-    val nextEpisodeThresholdMode: NextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE,
+    val nextEpisodeThresholdMode: NextEpisodeThresholdMode = NextEpisodeThresholdMode.MINUTES_BEFORE_END,
     val nextEpisodeThresholdPercent: Float = 99f,
-    val nextEpisodeThresholdMinutesBeforeEnd: Float = 2f,
+    val nextEpisodeThresholdMinutesBeforeEnd: Float = DEFAULT_NEXT_EPISODE_TAIL_MINUTES,
     val preloadNextEpisodeSources: Boolean = false,
     val miniPlayerEnabled: Boolean = true,
     val privateViewingEnabled: Boolean = false,
     val useLibmpvAss: Boolean = false,
     val stillWatchingEnabled: Boolean = false,
     val stillWatchingEpisodeThreshold: Int = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD,
+    val nextEpisodeCountdownSeconds: Int = DEFAULT_NEXT_EPISODE_COUNTDOWN_SECONDS,
     val useLibass: Boolean = true,
     val libassRenderType: String = "CUES",
     val libassRenderScale: String = "FULL",
@@ -270,15 +271,16 @@ object PlayerSettingsRepository {
     private var streamAutoPlayNextEpisodeFallbackEnabled = true
     private var streamAutoPlayPreferBingeGroup = true
     private var streamAutoPlayReuseBingeGroup = false
-    private var nextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE
+    private var nextEpisodeThresholdMode = NextEpisodeThresholdMode.MINUTES_BEFORE_END
     private var nextEpisodeThresholdPercent = 99f
-    private var nextEpisodeThresholdMinutesBeforeEnd = 2f
+    private var nextEpisodeThresholdMinutesBeforeEnd = DEFAULT_NEXT_EPISODE_TAIL_MINUTES
     private var preloadNextEpisodeSources = false
     private var miniPlayerEnabled = true
     private var privateViewingEnabled = false
     private var useLibmpvAss = false
     private var stillWatchingEnabled = false
     private var stillWatchingEpisodeThreshold = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
+    private var nextEpisodeCountdownSeconds = DEFAULT_NEXT_EPISODE_COUNTDOWN_SECONDS
     private var useLibass = true
     private var libassRenderType = "OVERLAY_OPEN_GL"
     private var libassRenderScale = "FULL"
@@ -400,15 +402,16 @@ object PlayerSettingsRepository {
         streamAutoPlayNextEpisodeFallbackEnabled = true
         streamAutoPlayPreferBingeGroup = true
         streamAutoPlayReuseBingeGroup = false
-        nextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE
+        nextEpisodeThresholdMode = NextEpisodeThresholdMode.MINUTES_BEFORE_END
         nextEpisodeThresholdPercent = 99f
-        nextEpisodeThresholdMinutesBeforeEnd = 2f
+        nextEpisodeThresholdMinutesBeforeEnd = DEFAULT_NEXT_EPISODE_TAIL_MINUTES
         preloadNextEpisodeSources = false
         miniPlayerEnabled = true
         privateViewingEnabled = false
         useLibmpvAss = false
         stillWatchingEnabled = false
         stillWatchingEpisodeThreshold = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
+        nextEpisodeCountdownSeconds = DEFAULT_NEXT_EPISODE_COUNTDOWN_SECONDS
         useLibass = true
         libassRenderType = "OVERLAY_OPEN_GL"
         libassRenderScale = "FULL"
@@ -598,9 +601,9 @@ object PlayerSettingsRepository {
         streamAutoPlayReuseBingeGroup = PlayerSettingsStorage.loadStreamAutoPlayReuseBingeGroup() ?: false
         nextEpisodeThresholdMode = PlayerSettingsStorage.loadNextEpisodeThresholdMode()
             ?.let { runCatching { NextEpisodeThresholdMode.valueOf(it) }.getOrNull() }
-            ?: NextEpisodeThresholdMode.PERCENTAGE
+            ?: NextEpisodeThresholdMode.MINUTES_BEFORE_END
         nextEpisodeThresholdPercent = PlayerSettingsStorage.loadNextEpisodeThresholdPercent() ?: 99f
-        nextEpisodeThresholdMinutesBeforeEnd = PlayerSettingsStorage.loadNextEpisodeThresholdMinutesBeforeEnd() ?: 2f
+        nextEpisodeThresholdMinutesBeforeEnd = PlayerSettingsStorage.loadNextEpisodeThresholdMinutesBeforeEnd() ?: DEFAULT_NEXT_EPISODE_TAIL_MINUTES
         preloadNextEpisodeSources = PlayerSettingsStorage.loadPreloadNextEpisodeSources() ?: false
         miniPlayerEnabled = PlayerSettingsStorage.loadMiniPlayerEnabled() ?: true
         privateViewingEnabled = PlayerSettingsStorage.loadPrivateViewingEnabled() ?: false
@@ -609,6 +612,9 @@ object PlayerSettingsRepository {
         stillWatchingEpisodeThreshold = (
             PlayerSettingsStorage.loadStillWatchingEpisodeThreshold() ?: DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
         ).coerceIn(MIN_STILL_WATCHING_EPISODE_THRESHOLD, MAX_STILL_WATCHING_EPISODE_THRESHOLD)
+        nextEpisodeCountdownSeconds = (
+            PlayerSettingsStorage.loadNextEpisodeCountdownSeconds() ?: DEFAULT_NEXT_EPISODE_COUNTDOWN_SECONDS
+        ).coerceIn(MIN_NEXT_EPISODE_COUNTDOWN_SECONDS, MAX_NEXT_EPISODE_COUNTDOWN_SECONDS)
         useLibass = PlayerSettingsStorage.loadUseLibass() ?: true
         libassRenderType = PlayerSettingsStorage.loadLibassRenderType() ?: "CUES"
         libassRenderScale = PlayerSettingsStorage.loadLibassRenderScale() ?: "FULL"
@@ -1469,6 +1475,15 @@ object PlayerSettingsRepository {
         PlayerSettingsStorage.saveStillWatchingEnabled(enabled)
     }
 
+    fun setNextEpisodeCountdownSeconds(seconds: Int) {
+        ensureLoaded()
+        val clamped = seconds.coerceIn(MIN_NEXT_EPISODE_COUNTDOWN_SECONDS, MAX_NEXT_EPISODE_COUNTDOWN_SECONDS)
+        if (nextEpisodeCountdownSeconds == clamped) return
+        nextEpisodeCountdownSeconds = clamped
+        publish()
+        PlayerSettingsStorage.saveNextEpisodeCountdownSeconds(clamped)
+    }
+
     fun setStillWatchingEpisodeThreshold(threshold: Int) {
         ensureLoaded()
         val clamped = threshold.coerceIn(MIN_STILL_WATCHING_EPISODE_THRESHOLD, MAX_STILL_WATCHING_EPISODE_THRESHOLD)
@@ -1787,6 +1802,7 @@ object PlayerSettingsRepository {
             privateViewingEnabled = privateViewingEnabled,
             stillWatchingEnabled = stillWatchingEnabled,
             stillWatchingEpisodeThreshold = stillWatchingEpisodeThreshold,
+            nextEpisodeCountdownSeconds = nextEpisodeCountdownSeconds,
             useLibass = useLibass,
             libassRenderType = libassRenderType,
             useLibmpvAss = useLibmpvAss,

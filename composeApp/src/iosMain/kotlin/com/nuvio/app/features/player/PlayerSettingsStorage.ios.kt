@@ -125,6 +125,7 @@ actual object PlayerSettingsStorage {
     private const val skipIntroEnabledKey = "skip_intro_enabled"
     private const val stillWatchingEnabledKey = "still_watching_enabled"
     private const val stillWatchingEpisodeThresholdKey = "still_watching_episode_threshold"
+    private const val nextEpisodeCountdownSecondsKey = "next_episode_countdown_seconds"
     private const val streamAutoPlayModeKey = "stream_auto_play_mode"
     private const val streamAutoPlayNextEpisodeEnabledKey = "stream_auto_play_next_episode_enabled"
     private const val streamAutoPlayNextEpisodeFallbackEnabledKey = "stream_auto_play_next_episode_fallback_enabled"
@@ -212,6 +213,7 @@ actual object PlayerSettingsStorage {
         miniPlayerEnabledKey,
         stillWatchingEnabledKey,
         stillWatchingEpisodeThresholdKey,
+        nextEpisodeCountdownSecondsKey,
         useLibassKey,
         libassRenderTypeKey,
         useLibmpvAssKey,
@@ -1332,6 +1334,20 @@ actual object PlayerSettingsStorage {
         saveBoolean(stillWatchingEnabledKey, enabled)
     }
 
+    actual fun loadNextEpisodeCountdownSeconds(): Int? {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val key = ProfileScopedKey.of(nextEpisodeCountdownSecondsKey)
+        return if (defaults.objectForKey(key) != null) {
+            defaults.integerForKey(key).toInt()
+        } else {
+            null
+        }
+    }
+
+    actual fun saveNextEpisodeCountdownSeconds(seconds: Int) {
+        NSUserDefaults.standardUserDefaults.setInteger(seconds.toLong(), forKey = ProfileScopedKey.of(nextEpisodeCountdownSecondsKey))
+    }
+
     actual fun loadStillWatchingEpisodeThreshold(): Int? {
         val defaults = NSUserDefaults.standardUserDefaults
         val key = ProfileScopedKey.of(stillWatchingEpisodeThresholdKey)
@@ -1623,6 +1639,7 @@ actual object PlayerSettingsStorage {
         loadMiniPlayerEnabled()?.let { put(miniPlayerEnabledKey, encodeSyncBoolean(it)) }
         loadStillWatchingEnabled()?.let { put(stillWatchingEnabledKey, encodeSyncBoolean(it)) }
         loadStillWatchingEpisodeThreshold()?.let { put(stillWatchingEpisodeThresholdKey, encodeSyncInt(it)) }
+        loadNextEpisodeCountdownSeconds()?.let { put(nextEpisodeCountdownSecondsKey, encodeSyncInt(it)) }
         loadUseLibass()?.let { put(useLibassKey, encodeSyncBoolean(it)) }
         loadLibassRenderType()?.let { put(libassRenderTypeKey, encodeSyncString(it)) }
         loadUseLibmpvAss()?.let { put(useLibmpvAssKey, encodeSyncBoolean(it)) }
@@ -1717,6 +1734,7 @@ actual object PlayerSettingsStorage {
         payload.decodeSyncBoolean(miniPlayerEnabledKey)?.let(::saveMiniPlayerEnabled)
         payload.decodeSyncBoolean(stillWatchingEnabledKey)?.let(::saveStillWatchingEnabled)
         payload.decodeSyncInt(stillWatchingEpisodeThresholdKey)?.let(::saveStillWatchingEpisodeThreshold)
+        payload.decodeSyncInt(nextEpisodeCountdownSecondsKey)?.let(::saveNextEpisodeCountdownSeconds)
         payload.decodeSyncBoolean(useLibassKey)?.let(::saveUseLibass)
         payload.decodeSyncString(libassRenderTypeKey)?.let(::saveLibassRenderType)
         payload.decodeSyncBoolean(useLibmpvAssKey)?.let(::saveUseLibmpvAss)

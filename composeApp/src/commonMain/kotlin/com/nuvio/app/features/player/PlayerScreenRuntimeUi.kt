@@ -5,6 +5,7 @@ import com.nuvio.app.features.home.MetaPreview
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,6 +23,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.key
@@ -164,6 +167,19 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     val isInPip = rememberIsInPictureInPicture()
     val fold = LocalFold.current?.takeIf { !isInPip }
     val videoModifier = if (fold != null) Modifier.fillMaxWidth().height(fold.top) else Modifier.fillMaxSize()
+    val shrinkVideo = shouldShrinkVideoForNextEpisode(
+        cardVisible = showNextEpisodeCard,
+        hasNextEpisode = isSeries && nextEpisodeInfo != null,
+        isEnded = playbackSnapshot.isEnded,
+        stillWatchingPrompt = stillWatchingCountdown != null,
+        controlsLocked = playerControlsLocked,
+        folded = fold != null,
+    )
+    val videoScale by animateFloatAsState(
+        targetValue = if (shrinkVideo) NEXT_EPISODE_SHRUNK_VIDEO_SCALE else 1f,
+        animationSpec = tween(durationMillis = 350),
+        label = "nextEpisodeVideoScale",
+    )
     val panelModifier = if (fold != null) Modifier.fillMaxSize().padding(top = fold.bottom) else Modifier.fillMaxSize()
     val playbackGesturesEnabled = initialLoadCompleted && errorMessage == null
 
@@ -345,7 +361,11 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                     clearKeys = activeStream?.behaviorHints?.clearKeys,
                     externalSubtitles = externalSubtitles,
                     streamType = activeStreamType,
-                    modifier = videoModifier,
+                    modifier = videoModifier.graphicsLayer {
+                        scaleX = videoScale
+                        scaleY = videoScale
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    },
                     playWhenReady = shouldPlay,
                     initialPositionMs = activeInitialPositionMs.takeIf { it > 0L },
                     initialPositionRequestKey = initialPositionRequestKey,

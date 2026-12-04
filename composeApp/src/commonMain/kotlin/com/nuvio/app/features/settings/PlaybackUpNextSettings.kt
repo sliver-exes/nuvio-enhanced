@@ -27,6 +27,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.features.player.MAX_STILL_WATCHING_EPISODE_THRESHOLD
+import com.nuvio.app.features.player.MAX_NEXT_EPISODE_COUNTDOWN_SECONDS
+import com.nuvio.app.features.player.MIN_NEXT_EPISODE_COUNTDOWN_SECONDS
 import com.nuvio.app.features.player.MIN_STILL_WATCHING_EPISODE_THRESHOLD
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.streams.StreamAutoPlayMode
@@ -69,6 +71,16 @@ internal fun PlaybackUpNextSettings(
                     )
                 }
                 if (settings.streamAutoPlayNextEpisodeEnabled) {
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsSliderRow(
+                        title = stringResource(Res.string.settings_playback_next_episode_countdown),
+                        value = settings.nextEpisodeCountdownSeconds,
+                        valueText = { stringResource(Res.string.settings_playback_timeout_seconds, it) },
+                        valueRange = MIN_NEXT_EPISODE_COUNTDOWN_SECONDS..MAX_NEXT_EPISODE_COUNTDOWN_SECONDS,
+                        step = 5,
+                        isTablet = isTablet,
+                        onValueChange = PlayerSettingsRepository::setNextEpisodeCountdownSeconds,
+                    )
                     SettingsGroupDivider(isTablet = isTablet)
                     SettingsSwitchRow(
                         title = stringResource(Res.string.settings_playback_still_watching),

@@ -29,6 +29,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.TimeSource
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.downloads_section_downloaded
+import org.jetbrains.compose.resources.getString
 
 internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
     if (playbackSnapshotKey != activePlaybackKey || playbackSnapshot.isLoading ||
@@ -91,7 +95,18 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
     onSourceNameChanged: (String?) -> Unit,
     onCountdownChanged: (Int?) -> Unit,
     onNextEpisodeCardVisibleChanged: (Boolean) -> Unit,
+    /** Auto-play waits out the card countdown; a tap on Play keeps the short one. */
+    automatic: Boolean = false,
 ): Job? {
+    val countdownStart = TimeSource.Monotonic.markNow()
+    val countdownSeconds = if (automatic) settings.nextEpisodeCountdownSeconds else MANUAL_NEXT_EPISODE_COUNTDOWN_SECONDS
+    suspend fun runCountdown() {
+        val elapsedMs = if (automatic) countdownStart.elapsedNow().inWholeMilliseconds else 0L
+        for (i in nextEpisodeCountdownStartSeconds(countdownSeconds, elapsedMs) downTo 1) {
+            onCountdownChanged(i)
+            delay(1000)
+        }
+    }
     val nextVideoId = nextEpisodeInfo?.videoId ?: return null
     val nextVideo = allEpisodes.firstOrNull { video -> video.id == nextVideoId } ?: return null
     if (nextEpisodeInfo.hasAired != true) return null
@@ -103,8 +118,19 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         videoId = nextVideo.id,
     )
     if (downloadedNextEpisode != null) {
-        onDownloadedEpisodeSelected(downloadedNextEpisode, nextVideo)
-        return null
+        if (!automatic) {
+            onDownloadedEpisodeSelected(downloadedNextEpisode, nextVideo)
+            return null
+        }
+        previousJob?.cancel()
+        return launch {
+            onSourceNameChanged(getString(Res.string.downloads_section_downloaded))
+            runCountdown()
+            onDownloadedEpisodeSelected(downloadedNextEpisode, nextVideo)
+            onNextEpisodeCardVisibleChanged(false)
+            onCountdownChanged(null)
+            onSourceNameChanged(null)
+        }
     }
 
     // Offline: the auto-play fan-out is a network search, so skip it entirely.
@@ -386,10 +412,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         onSearchingChanged(false)
         if (selected != null) {
             onSourceNameChanged((selected.name?.takeIf { it.isNotBlank() } ?: selected.addonName).trim())
-            for (i in 3 downTo 1) {
-                onCountdownChanged(i)
-                delay(1000)
-            }
+            runCountdown()
             onEpisodeStreamSelected(selected, nextVideo, resolveRun.tried)
             onNextEpisodeCardVisibleChanged(false)
             onCountdownChanged(null)

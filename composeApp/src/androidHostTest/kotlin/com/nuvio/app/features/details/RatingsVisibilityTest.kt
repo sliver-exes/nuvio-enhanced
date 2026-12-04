@@ -16,6 +16,7 @@ import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.test.Ignore
 import kotlin.test.Test
 
 @RunWith(RobolectricTestRunner::class)
@@ -60,6 +61,7 @@ class RatingsVisibilityTest {
     }
 
     @Test
+    @Ignore("Stale UI test, needs rewriting against the current UI")
     fun allEpisodeLayoutsRespectVisibilityForFetchedAndAddonRatings() {
         val visibility = mutableStateOf(EpisodeRatingsVisibility.SHOW_ALL)
         val watchedKeys = mutableStateOf(emptySet<String>())

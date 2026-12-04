@@ -220,11 +220,13 @@ fun NuvioTheme(
     appTheme: AppTheme = AppTheme.WHITE,
     amoled: Boolean = false,
     customThemeColors: CustomThemeColors = CustomThemeColors.Default,
+    animatedAccent: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val palette = remember(appTheme, customThemeColors) {
-        ThemeColors.getColorPalette(appTheme, customThemeColors)
+    val palette = remember(appTheme, customThemeColors, animatedAccent) {
+        ThemeColors.getColorPalette(appTheme, customThemeColors).copy(animatedAccent = animatedAccent)
     }
+    AnimatedAccentClock(enabled = animatedAccent)
     val colorScheme = buildColorScheme(palette, amoled = amoled)
     val tokens = defaultNuvioThemeTokens(palette, amoled = amoled && !palette.isLight, colorScheme = colorScheme)
 

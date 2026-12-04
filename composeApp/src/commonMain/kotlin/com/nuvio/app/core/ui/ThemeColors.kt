@@ -16,6 +16,8 @@ data class ThemeColorPalette(
     val backgroundCard: Color = Color(0xFF242424),
     /** Light palettes switch the Material scheme and text tokens to dark-on-light. */
     val isLight: Boolean = false,
+    /** Set by [NuvioTheme] when the animated accent switch is on; see [AnimatedAccent]. */
+    val animatedAccent: Boolean = false,
 )
 
 object ThemeColors {

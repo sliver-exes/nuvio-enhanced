@@ -10,11 +10,14 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.Modifier
 
 fun ThemeColorPalette.accentBrush(): Brush =
-    if (accentGradient.size >= 2) Brush.linearGradient(accentGradient)
+    if (animatedAccent) AnimatedAccentBrush(accentGradient.ifEmpty { listOf(secondary) })
+    else if (accentGradient.size >= 2) Brush.linearGradient(accentGradient)
     else SolidColor(accentGradient.firstOrNull() ?: secondary)
 
 fun ThemeColorPalette.accentBrush(alpha: Float): Brush =
-    if (accentGradient.size >= 2) {
+    if (animatedAccent) {
+        AnimatedAccentBrush(accentGradient.ifEmpty { listOf(secondary) }.map { color -> color.copy(alpha = alpha) })
+    } else if (accentGradient.size >= 2) {
         Brush.linearGradient(accentGradient.map { color -> color.copy(alpha = alpha) })
     } else {
         SolidColor((accentGradient.firstOrNull() ?: secondary).copy(alpha = alpha))

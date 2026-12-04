@@ -1059,7 +1059,6 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
                 selectedAudioIndex = index
                 val pickedTrack = audioTracks.firstOrNull { it.index == index }
                 persistAudioPreference(pickedTrack)
-                rememberPreferredAudioLanguage(pickedTrack)
                 playerController?.selectAudioTrack(index)
             }
             scope.launch {

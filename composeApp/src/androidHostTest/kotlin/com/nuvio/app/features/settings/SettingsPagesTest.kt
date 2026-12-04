@@ -12,6 +12,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,7 +30,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -97,7 +98,6 @@ class SettingsPagesTest {
     }
 
     @Test
-    @Ignore("Stale UI test, needs rewriting against the current UI")
     fun layoutKeepsItsChildPagesAndMobileNavigationControls() {
         var opened = ""
         compose.setContent {
@@ -127,7 +127,9 @@ class SettingsPagesTest {
             compose.onNode(hasText(label) and hasClickAction()).performScrollTo().performClick()
             assertEquals(destination, opened)
         }
-        compose.onNode(hasText("Navigation Bar") and hasClickAction()).performScrollTo().performClick()
+        val navBarRow = hasText("Navigation Bar") and hasClickAction()
+        compose.onNode(hasScrollAction()).performScrollToNode(navBarRow)
+        compose.onNode(navBarRow).performClick()
         compose.onNodeWithText("Classic").performScrollTo().performClick()
         assertEquals(NavBarStyle.CLASSIC, ThemeSettingsRepository.navBarStyle.value)
         compose.runOnIdle { ThemeSettingsRepository.onProfileChanged() }
@@ -135,7 +137,6 @@ class SettingsPagesTest {
     }
 
     @Test
-    @Ignore("Stale UI test, needs rewriting against the current UI")
     fun playbackNavigationKeepsMobileControlsAndSavesTheirChanges() {
         val page = mutableStateOf(SettingsPage.Playback)
         compose.setContent {
@@ -154,7 +155,7 @@ class SettingsPagesTest {
         compose.onNodeWithText("Touch Gestures").performScrollTo().performClick()
         assertFalse(PlayerSettingsRepository.uiState.value.touchGesturesEnabled)
         assertEquals(false, PlayerSettingsStorage.loadTouchGesturesEnabled())
-        compose.onNodeWithText("Back").performScrollTo().performClick()
+        goBack()
         compose.onNodeWithText("Audio").performScrollTo().performClick()
         compose.onNodeWithText("Preferred Audio Language").performClick()
         compose.onNodeWithText("Original language").performClick()
@@ -162,7 +163,7 @@ class SettingsPagesTest {
         compose.runOnIdle { PlayerSettingsRepository.onProfileChanged() }
         assertFalse(PlayerSettingsRepository.uiState.value.touchGesturesEnabled)
         assertEquals("original", PlayerSettingsRepository.uiState.value.preferredAudioLanguage)
-        compose.onNodeWithText("Back").performScrollTo().performClick()
+        goBack()
         compose.onNodeWithText("Player").performScrollTo().performClick()
         compose.onNodeWithText("Auto-switch engine on playback error").performScrollTo().performClick()
         assertFalse(PlayerSettingsRepository.uiState.value.autoSwitchPlaybackEngineOnError)
@@ -172,8 +173,15 @@ class SettingsPagesTest {
         compose.onNodeWithText("Playback Engine").performClick()
         compose.onNodeWithText("libmpv").performClick()
         assertEquals(AndroidPlaybackEngine.Libmpv, PlayerSettingsRepository.uiState.value.androidPlaybackEngine)
-        compose.onNodeWithText("Back").performScrollTo().performClick()
+        goBack()
         compose.onNodeWithText("Buffer and cache").assertDoesNotExist()
+    }
+
+    /** The Back button is its own lazy item, so it is only composed once the list is scrolled to it. */
+    private fun goBack() {
+        val back = hasText("Back")
+        compose.onNode(hasScrollAction()).performScrollToNode(back)
+        compose.onNode(back).performClick()
     }
 
     @Test

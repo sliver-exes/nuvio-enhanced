@@ -281,6 +281,7 @@ object AddonRepository {
             InAppLogger.warn("Addons/Repository", "addAddon blocked because active profile uses primary addons")
             return AddAddonResult.Error(getString(Res.string.profile_primary_addons_required))
         }
+        initialize()
         log.i { "addAddon() — rawUrl=$rawUrl" }
         InAppLogger.info("Addons/Repository", "addAddon rawUrl=${InAppLogger.redactUrl(rawUrl)}")
         val manifestUrl = try {
@@ -342,6 +343,7 @@ object AddonRepository {
             InAppLogger.warn("Addons/Repository", "removeAddon blocked because active profile uses primary addons")
             return
         }
+        initialize()
         log.i { "removeAddon() — $manifestUrl" }
         var changed = false
         _uiState.update { current ->

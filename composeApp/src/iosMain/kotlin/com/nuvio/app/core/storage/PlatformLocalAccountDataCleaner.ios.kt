@@ -17,7 +17,7 @@ internal actual object PlatformLocalAccountDataCleaner {
     )
     private val profilePinCachePrefixes = listOf("profile_pin_cache_")
     private val profileIndexedPrefixes = listOf(
-        "installed_manifest_urls_",
+        "synced_manifest_urls_",
         "plugins_state_",
         "library_payload_",
         "watched_payload_",

@@ -80,6 +80,21 @@ class LocalAccountDataCleanerTest {
         assertFalse(save("cleanup resolver", cleanupGeneration))
     }
 
+    @Test
+    fun wipeKeepsInstalledAddonsAndDropsTheSyncedBaseline() {
+        val addons = RuntimeEnvironment.getApplication().getSharedPreferences("nuvio_addons", Context.MODE_PRIVATE)
+        addons.edit()
+            .putString("installed_manifest_urls_1", "https://a.test/manifest.json")
+            .putString("synced_manifest_urls_1", "https://a.test/manifest.json")
+            .commit()
+
+        PlatformLocalAccountDataCleaner.wipe()
+
+        assertEquals("https://a.test/manifest.json", addons.getString("installed_manifest_urls_1", null))
+        assertFalse(addons.contains("synced_manifest_urls_1"))
+        addons.edit().clear().commit()
+    }
+
     private fun snapshots(): List<CachedNextUpItem> =
         ContinueWatchingEnrichmentCache.getNextUpSnapshot(1, WatchProgressSource.SIMKL)
 

@@ -5,7 +5,6 @@ import android.content.Context
 internal actual object PlatformLocalAccountDataCleaner {
     private val preferenceNames = listOf(
         "episode_shuffle",
-        "nuvio_addons",
         "nuvio_library",
         "nuvio_library_display_settings",
         "nuvio_library_release_schedule",
@@ -61,6 +60,12 @@ internal actual object PlatformLocalAccountDataCleaner {
                 .edit()
                 .clear()
                 .apply()
+        }
+        // Installed addons stay on the device; only the synced baseline is account state.
+        context.getSharedPreferences("nuvio_addons", Context.MODE_PRIVATE).let { prefs ->
+            val editor = prefs.edit()
+            prefs.all.keys.filter { it.startsWith("synced_manifest_urls") }.forEach(editor::remove)
+            editor.apply()
         }
         com.nuvio.app.features.downloads.DownloadsStorage.clearUnfinishedDownloads()
         com.nuvio.app.features.downloads.DownloadsPlatformDownloader.clearUnfinishedTransfers()

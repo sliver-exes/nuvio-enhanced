@@ -57,7 +57,8 @@ internal object OmdbEpisodeRatingsService {
     val hasApiKey: Boolean
         get() = OmdbSettingsRepository.effectiveApiKey().isNotBlank()
 
-    // IMDb ratings now come from this fork's daily IMDb data files, so no OMDb key is needed.
+    // IMDb ratings come from daily IMDb data files (ImdbDatasetEpisodeRatings), so no OMDb key is
+    // needed; a key only enables the OMDb fallback when those files can't be downloaded.
     fun shouldApply(meta: MetaDetails, settings: TmdbSettings): Boolean =
         (!settings.enabled || settings.useEpisodeRatings) &&
             meta.type != "movie" &&
@@ -102,6 +103,7 @@ internal object OmdbEpisodeRatingsService {
                 }
                 return@forEach
             }
+            if (!hasApiKey) return@forEach
             val seasonRatings = fetchRatings(
                 imdbId = imdbId,
                 seasonNumbers = imdbTargets.map { it.season }.distinct(),

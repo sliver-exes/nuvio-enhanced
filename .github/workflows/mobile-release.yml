@@ -230,23 +230,6 @@ jobs:
           if-no-files-found: error
 
   box-start:
-    name: Start build box
-    if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'android-only')
-    needs: prepare
-    runs-on: ubuntu-latest
-    env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.NUVIO_CI_AWS_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.NUVIO_CI_AWS_SECRET_ACCESS_KEY }}
-      AWS_DEFAULT_REGION: us-east-1
-      BOX_INSTANCE_ID: i-00e9f38fd37e2f832
-
-    steps:
-      - name: Start the build box
-        run: |
-          aws ec2 start-instances --instance-ids "${BOX_INSTANCE_ID}" >/dev/null
-          aws ec2 wait instance-running --instance-ids "${BOX_INSTANCE_ID}"
-
-  box-start:
     name: Launch build box
     if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'android-only')
     needs: prepare

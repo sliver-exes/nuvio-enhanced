@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.core.app.ActivityCompat
@@ -18,6 +19,7 @@ import com.nuvio.app.features.settings.AppIconPlatform
 import kotlinx.coroutines.runBlocking
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
+import java.util.concurrent.ConcurrentHashMap
 
 internal actual object DownloadsLiveStatusPlatform {
     private const val channelId = "downloads_live_status"
@@ -30,6 +32,10 @@ internal actual object DownloadsLiveStatusPlatform {
     private var appContext: Context? = null
     private val lastRenderStateById = mutableMapOf<String, RenderState>()
     private val speedTracker = DownloadSpeedTracker()
+    private val startedAtById = ConcurrentHashMap<String, Long>()
+    private val lastPostById = ConcurrentHashMap<String, Pair<DownloadStatus, Long>>()
+    private val iconById = ConcurrentHashMap<String, Bitmap>()
+    private var lastSummaryCount = 0
     private var currentActivity: ComponentActivity? = null
     private var permissionRequested = false
 
@@ -109,6 +115,10 @@ internal actual object DownloadsLiveStatusPlatform {
         val context = appContext ?: return
         if (!canPostNotifications(context)) return
         val manager = NotificationManagerCompat.from(context)
+        val now = System.currentTimeMillis()
+        val last = lastPostById[item.id]
+        if (item.status == DownloadStatus.Downloading && last != null && last.first == item.status && now - last.second < 1_000L) return
+        lastPostById[item.id] = item.status to now
         if (item.status == DownloadStatus.Downloading) recordSpeed(item) else forgetSpeed(item.id)
         if (item.status == DownloadStatus.Completed) {
             removeNotification(item.id)
@@ -123,6 +133,8 @@ internal actual object DownloadsLiveStatusPlatform {
 
     private fun updateGroupSummary(context: Context, manager: NotificationManagerCompat) {
         val count = DownloadsPlatformDownloader.managedTransfers().count { it.item.status == DownloadStatus.Downloading }
+        if (count == lastSummaryCount) return
+        lastSummaryCount = count
         if (count < 2) {
             manager.cancel(summaryNotificationId)
             return
@@ -132,6 +144,8 @@ internal actual object DownloadsLiveStatusPlatform {
             .setContentTitle(runBlocking { getString(Res.string.downloads_live_group_summary, count) })
             .setGroup(groupKey)
             .setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+            .setSilent(true)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -141,6 +155,9 @@ internal actual object DownloadsLiveStatusPlatform {
 
     internal fun removeNotification(downloadId: String) {
         forgetSpeed(downloadId)
+        startedAtById.remove(downloadId)
+        lastPostById.remove(downloadId)
+        iconById.remove(downloadId)
         val context = appContext ?: return
         NotificationManagerCompat.from(context).apply {
             cancel(notificationId(downloadId))
@@ -175,12 +192,19 @@ internal actual object DownloadsLiveStatusPlatform {
             .setContentIntent(launchPendingIntent)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
 
-        DownloadNotificationArtwork.bitmap(item)?.let(notificationBuilder::setLargeIcon)
+        DownloadNotificationArtwork.bitmap(item)?.let { iconById[item.id] = it }
+        iconById[item.id]?.let(notificationBuilder::setLargeIcon)
 
         when (item.status) {
             DownloadStatus.Downloading -> {
+                // fixed when/sort key keep the row's position in the group stable across updates
+                val startedAt = startedAtById.getOrPut(item.id) { System.currentTimeMillis() }
                 notificationBuilder
                     .setGroup(groupKey)
+                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+                    .setWhen(startedAt)
+                    .setShowWhen(false)
+                    .setSortKey(startedAt.toString().padStart(16, '0'))
                     .setOngoing(true)
                     .setPriority(NotificationCompat.PRIORITY_LOW)
                     .addAction(

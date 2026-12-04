@@ -269,6 +269,7 @@ jobs:
           key: android-release-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
             android-release-${{ github.ref_name }}-
+            android-check-main-
 
       - name: Configure release properties
         run: |

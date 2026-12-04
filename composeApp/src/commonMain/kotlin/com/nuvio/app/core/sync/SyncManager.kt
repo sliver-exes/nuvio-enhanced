@@ -63,6 +63,7 @@ internal data class ProfileSyncOperations(
 internal data class ProfileActivitySyncOperations(
     val pullLibrary: suspend (Int) -> Unit,
     val pullWatchActivity: suspend (Int) -> Unit,
+    val pullAddons: suspend (Int) -> Unit = {},
 )
 
 internal data class ProfileSyncResult(
@@ -173,6 +174,8 @@ internal suspend fun runActivityProfileSync(
             onFailure(step, error)
         }
     }
+
+    runStep(ProfileSyncStep.Addons, operations.pullAddons)
 
     coroutineScope {
         if (pullLibrary) {
@@ -299,6 +302,7 @@ object SyncManager {
         syncMediaServers = { profileId -> MediaServerSync.syncFromRemote(profileId) },
     )
     private val profileActivitySyncOperations = ProfileActivitySyncOperations(
+        pullAddons = { profileId -> AddonRepository.refreshFromServer(profileId) },
         pullLibrary = { profileId -> LibraryRepository.pullFromServer(profileId) },
         pullWatchActivity = { profileId ->
             val result = WatchProgressSourceCoordinator.refreshActiveSource(profileId = profileId, force = false)

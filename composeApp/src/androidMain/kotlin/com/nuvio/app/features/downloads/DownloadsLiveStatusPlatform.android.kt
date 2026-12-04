@@ -24,6 +24,8 @@ internal actual object DownloadsLiveStatusPlatform {
     private const val notificationsPrefName = "nuvio_download_live_notifications"
     private const val trackedDownloadIdsKey = "tracked_download_ids"
     private const val permissionRequestCode = 4608
+    private const val groupKey = "nuvio_downloads_group"
+    private const val summaryNotificationId = 4609
 
     private var appContext: Context? = null
     private val lastRenderStateById = mutableMapOf<String, RenderState>()
@@ -116,6 +118,25 @@ internal actual object DownloadsLiveStatusPlatform {
             manager.cancel(notificationId(if (active) "inactive:${item.id}" else item.id))
             manager.notify(notificationId(if (active) item.id else "inactive:${item.id}"), buildNotification(context, item))
         }
+        updateGroupSummary(context, manager)
+    }
+
+    private fun updateGroupSummary(context: Context, manager: NotificationManagerCompat) {
+        val count = DownloadsPlatformDownloader.managedTransfers().count { it.item.status == DownloadStatus.Downloading }
+        if (count < 2) {
+            manager.cancel(summaryNotificationId)
+            return
+        }
+        val summary = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(com.nuvio.app.R.drawable.ic_notification_small)
+            .setContentTitle(runBlocking { getString(Res.string.downloads_live_group_summary, count) })
+            .setGroup(groupKey)
+            .setGroupSummary(true)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        manager.notify(summaryNotificationId, summary)
     }
 
     internal fun removeNotification(downloadId: String) {
@@ -159,6 +180,7 @@ internal actual object DownloadsLiveStatusPlatform {
         when (item.status) {
             DownloadStatus.Downloading -> {
                 notificationBuilder
+                    .setGroup(groupKey)
                     .setOngoing(true)
                     .setPriority(NotificationCompat.PRIORITY_LOW)
                     .addAction(

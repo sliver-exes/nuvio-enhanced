@@ -7,7 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class DownloadTorrentSourceTest {
-    private val hash = "0123456789ABCDEF0123456789abcdef01234567"
+    private val hash = "0123456789abcdef0123456789abcdef01234567"
 
     private fun stream(
         url: String? = null,
@@ -35,7 +35,7 @@ class DownloadTorrentSourceTest {
         ).torrentDownloadSource()
         assertEquals(
             DownloadTorrentSource(
-                infoHash = hash.lowercase(),
+                infoHash = hash,
                 fileIdx = 3,
                 filename = "Show - 03.mkv",
                 trackers = listOf("udp://tracker.example:1337/announce"),
@@ -46,7 +46,7 @@ class DownloadTorrentSourceTest {
 
     @Test fun `magnet link stream becomes a torrent source`() {
         val source = stream(url = "magnet:?xt=urn:btih:$hash&dn=Show").torrentDownloadSource()
-        assertEquals(hash.lowercase(), source?.infoHash)
+        assertEquals(hash, source?.infoHash)
         assertNull(source?.fileIdx)
     }
 

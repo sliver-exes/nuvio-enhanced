@@ -147,8 +147,17 @@ internal fun PlayerScreenModalHosts(
         )
     }
 
+    val animeAudioVariants = remember(sourceStreamsState.groups, currentStream) {
+        buildAnimeAudioVariants(sourceStreamsState.groups.flatMap { it.streams }, currentStream)
+    }
+
     AudioTrackModal(
         visible = showAudioModal,
+        animeAudioVariants = animeAudioVariants,
+        onAnimeAudioVariantSelected = { variant ->
+            onAudioModalDismissed()
+            if (!variant.isCurrent) onSourceStreamSelected(variant.stream)
+        },
         audioTracks = audioTracks,
         selectedIndex = selectedAudioIndex,
         onTrackSelected = onAudioTrackSelected,

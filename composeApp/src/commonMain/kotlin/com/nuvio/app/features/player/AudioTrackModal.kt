@@ -81,6 +81,8 @@ fun AudioTrackModal(
     showNightMode: Boolean = false,
     nightMode: NightMode = NightMode.OFF,
     onNightModeChanged: (NightMode) -> Unit = {},
+    animeAudioVariants: List<AnimeAudioVariant> = emptyList(),
+    onAnimeAudioVariantSelected: (AnimeAudioVariant) -> Unit = {},
 ) {
     PlayerOverlayScaffold(
         visible = visible,
@@ -92,8 +94,17 @@ fun AudioTrackModal(
             val railWidth = minOf(maxWidth, 444.dp)
             val railMaxHeight = (maxHeight - 64.dp).coerceAtLeast(120.dp).coerceAtMost(620.dp)
             val panelMaxHeight = maxHeight
-            val hasAdjustments = showAudioDelay || showAudioAmplification || showCenterMix || showNightMode
+            val hasAdjustments = showAudioDelay || showAudioAmplification || showCenterMix || showNightMode ||
+                animeAudioVariants.isNotEmpty()
             val adjustments: @Composable () -> Unit = {
+                if (animeAudioVariants.isNotEmpty()) {
+                    AnimeAudioSection(
+                        variants = animeAudioVariants,
+                        onSelected = onAnimeAudioVariantSelected,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+
                 if (showAudioDelay) {
                     AudioDelaySection(
                         delayMs = audioDelayMs,
@@ -275,6 +286,42 @@ private fun CenterMixSection(
                 enabled = currentDb != 0,
                 onClick = { onLevelChanged(0) },
             )
+        }
+    }
+}
+
+/** Japanese (Sub) / English (Dub) / ...: each choice is backed by a different source. */
+@Composable
+private fun AnimeAudioSection(
+    variants: List<AnimeAudioVariant>,
+    onSelected: (AnimeAudioVariant) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = stringResource(Res.string.compose_player_audio),
+            color = Color.White,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        FlowRow(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            variants.forEach { variant ->
+                AudioChip(
+                    label = variant.label,
+                    checked = variant.isCurrent,
+                    interaction = Modifier.selectable(
+                        selected = variant.isCurrent,
+                        role = Role.RadioButton,
+                        onClick = { onSelected(variant) },
+                    ),
+                )
+            }
         }
     }
 }

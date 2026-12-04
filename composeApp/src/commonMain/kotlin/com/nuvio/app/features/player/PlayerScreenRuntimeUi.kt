@@ -342,6 +342,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                     sourceAudioUrl = activeSourceAudioUrl,
                     sourceHeaders = activeSourceHeaders,
                     sourceResponseHeaders = activeSourceResponseHeaders,
+                    clearKeys = activeStream?.behaviorHints?.clearKeys,
                     externalSubtitles = externalSubtitles,
                     streamType = activeStreamType,
                     modifier = videoModifier,
@@ -716,7 +717,8 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                 openQualityPanel()
             },
             onOpenInExternalPlayer = args.onOpenInExternalPlayer
-                ?.takeUnless { ServerStreams.isServerSourceId(activeProviderAddonId) }
+                // External players cannot be handed ClearKey keys.
+                ?.takeUnless { ServerStreams.isServerSourceId(activeProviderAddonId) || activeStream?.behaviorHints?.clearKeys != null }
                 ?.let { openExternal ->
                 {
                     val loadedSubtitles = addonSubtitles
@@ -956,6 +958,9 @@ private fun BoxScope.RenderPlaybackOverlays(
             )
             showMovieRecommendationCard = false
         },
+        stillWatchingCountdown = stillWatchingCountdown,
+        onContinueStillWatching = { if (!partyBlocksControl()) onStillWatchingContinue() },
+        onExitStillWatching = { exitFromStillWatching() },
         errorMessage = errorMessage,
             onDismissError = {
                 exitPlayer()
@@ -1121,7 +1126,6 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
             attachSelectedAddonSubtitleWithAutoSync(addon.url) // AutoSync hook
             if (hasBurnedInServerSubtitle) clearServerSubtitleTrack()
         },
-        onFetchAddonSubtitles = { fetchAddonSubtitlesForActiveItem() },
         onSubtitleStyleChanged = { style ->
             if (isAssSubtitleStyleActive) {
                 PlayerSettingsRepository.setAssSubtitleStyle(style)

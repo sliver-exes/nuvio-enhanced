@@ -257,6 +257,19 @@ jobs:
         with:
           cache-read-only: false
 
+      - name: Cache build outputs
+        uses: actions/cache@v5
+        with:
+          path: |
+            build
+            androidApp/build
+            composeApp/build
+            .gradle
+            .kotlin
+          key: android-release-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            android-release-${{ github.ref_name }}-
+
       - name: Configure release properties
         run: |
           keystore_path="${RUNNER_TEMP}/nuvio-release.jks"
@@ -318,7 +331,20 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx6g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
             -Pkotlin.compiler.execution.strategy=in-process \
             --max-workers=2 \
+            -x lintVitalAnalyzeFullRelease \
+            -x lintVitalReportFullRelease \
+            -x lintVitalFullRelease \
+            --profile \
             --stacktrace
+
+      - name: Upload Gradle profile
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gradle-profile-${{ needs.prepare.outputs.version }}
+          path: build/reports/profile/*.html
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v7

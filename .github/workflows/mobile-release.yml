@@ -229,11 +229,31 @@ jobs:
           path: release-notes.md
           if-no-files-found: error
 
-  android:
-    name: Build Android APKs
+  box-start:
+    name: Start build box
     if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'android-only')
     needs: prepare
     runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.NUVIO_CI_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.NUVIO_CI_AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: us-east-1
+      BOX_INSTANCE_ID: i-00e9f38fd37e2f832
+
+    steps:
+      - name: Start the build box
+        run: |
+          aws ec2 start-instances --instance-ids "${BOX_INSTANCE_ID}" >/dev/null
+          aws ec2 wait instance-running --instance-ids "${BOX_INSTANCE_ID}"
+
+  android:
+    name: Build Android APKs
+    if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'android-only')
+    needs:
+      - prepare
+      - box-start
+    runs-on: [self-hosted, nuvio-box]
+    timeout-minutes: 90
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
@@ -246,31 +266,6 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v6
 
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: false
-
-      - name: Cache build outputs
-        uses: actions/cache@v5
-        with:
-          path: |
-            build
-            androidApp/build
-            composeApp/build
-            .gradle
-            .kotlin
-          key: android-release-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            android-release-${{ github.ref_name }}-
-            android-check-main-
-
       - name: Configure release properties
         run: |
           keystore_path="${RUNNER_TEMP}/nuvio-release.jks"
@@ -278,7 +273,8 @@ jobs:
           printf '%s' "${RELEASE_PROPERTIES_BASE64}" | base64 --decode > local.properties
 
           sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
-          printf '\nNUVIO_RELEASE_STORE_FILE=%s\n' "${keystore_path}" >> local.properties
+          printf '\nsdk.dir=/opt/android-sdk\n' >> local.properties
+          printf 'NUVIO_RELEASE_STORE_FILE=%s\n' "${keystore_path}" >> local.properties
           if [[ -n "${CONTRIBUTIONS_URL}" ]]; then
             printf 'CONTRIBUTIONS_URL=%s\n' "${CONTRIBUTIONS_URL}" >> local.properties
           fi
@@ -302,50 +298,15 @@ jobs:
             fi
           done
 
-      - name: Set up Rust
-        run: rustup target add aarch64-linux-android
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-
-      - name: Install cargo-ndk
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-
-      - name: Add swap
-        run: |
-          sudo swapoff -a
-          sudo fallocate -l 8G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
-          free -h
-
       - name: Build full release APKs
         run: |
           ./gradlew :androidApp:assembleFullRelease \
             -Pnuvio.app.versionName="${RELEASE_VERSION}" \
             -Pnuvio.abis=arm64-v8a \
-            -Dorg.gradle.jvmargs="-Xmx6g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
-            -Pkotlin.compiler.execution.strategy=in-process \
-            --max-workers=2 \
             -x lintVitalAnalyzeFullRelease \
             -x lintVitalReportFullRelease \
             -x lintVitalFullRelease \
-            --profile \
             --stacktrace
-
-      - name: Upload Gradle profile
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: gradle-profile-${{ needs.prepare.outputs.version }}
-          path: build/reports/profile/*.html
-          if-no-files-found: ignore
-          retention-days: 14
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v7
@@ -353,6 +314,27 @@ jobs:
           name: nuvio-${{ needs.prepare.outputs.version }}-android-full-release
           path: androidApp/build/outputs/apk/full/release/*.apk
           if-no-files-found: error
+
+      - name: Remove secrets from the box
+        if: always()
+        run: rm -f local.properties "${RUNNER_TEMP}/nuvio-release.jks"
+
+  box-stop:
+    name: Stop build box
+    if: always() && needs.box-start.result != 'skipped'
+    needs:
+      - box-start
+      - android
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.NUVIO_CI_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.NUVIO_CI_AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: us-east-1
+      BOX_INSTANCE_ID: i-00e9f38fd37e2f832
+
+    steps:
+      - name: Stop the build box
+        run: aws ec2 stop-instances --instance-ids "${BOX_INSTANCE_ID}" >/dev/null
 
   ios:
     name: Build iOS IPA

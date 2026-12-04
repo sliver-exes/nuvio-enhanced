@@ -78,7 +78,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       RELEASE_KEYSTORE_BASE64: ${{ secrets.NUVIO_RELEASE_KEYSTORE_BASE64 }}
-      CONTRIBUTIONS_URL: https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100
 
     steps:
       - name: Check out full history
@@ -187,49 +186,29 @@ jobs:
 
       - name: Generate release notes
         env:
-          PREVIOUS_BUMP: ${{ steps.release.outputs.previous_bump }}
           EXCLUDE_COMMITS: ${{ inputs.exclude_commits }}
           NOTES_FROM: ${{ inputs.notes_from }}
-          UPSTREAM_URL: https://github.com/NuvioMedia/NuvioMobile.git
-          UPSTREAM_BRANCH: cmp-rewrite
-          UPSTREAM_REPOSITORY: NuvioMedia/NuvioMobile
         run: |
-          notes_to="${GITHUB_SHA}"
           notes_from="$(printf '%s' "${NOTES_FROM}" | tr -d '[:space:]')"
+          if [[ -z "${notes_from}" ]]; then
+            notes_from="$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_SHA}^" 2>/dev/null || true)"
+          fi
           if [[ -n "${notes_from}" ]]; then
-            if ! git cat-file -e "${notes_from}^{commit}" 2>/dev/null; then
-              echo "notes_from commit not found: ${notes_from}" >&2
-              exit 1
-            fi
-            if ! git merge-base --is-ancestor "${notes_from}" "${notes_to}"; then
-              echo "notes_from ${notes_from} is not an ancestor of ${GITHUB_REF_NAME}." >&2
-              exit 1
-            fi
-            echo "Release notes start after the given commit ${notes_from}."
+            range="${notes_from}..${GITHUB_SHA}"
+            echo "Release notes start after ${notes_from}."
           else
-            notes_from="$(git log "${notes_to}" -n 1 --format=%H --grep='^chore(store): publish ')"
-            if [[ -n "${notes_from}" ]]; then
-              echo "Release notes start after the last store publish commit ${notes_from}."
-            else
-              notes_from="${PREVIOUS_BUMP}"
-              echo "No store publish commit on this branch; starting after the previous version bump ${notes_from}."
-            fi
+            range="${GITHUB_SHA}"
+            echo "No earlier v* tag found; listing the whole history."
           fi
 
-          upstream_args=()
-          if git fetch --no-tags --quiet "${UPSTREAM_URL}" "${UPSTREAM_BRANCH}:refs/remotes/upstream/${UPSTREAM_BRANCH}"; then
-            upstream_args=(--upstream-ref "refs/remotes/upstream/${UPSTREAM_BRANCH}" --upstream-repository "${UPSTREAM_REPOSITORY}")
-          else
-            echo "::warning::Could not fetch upstream; upstream commits will be listed with the fork changes."
-          fi
-
-          ./scripts/generate-release-notes.sh \
-            --from "${notes_from}" \
-            --to "${notes_to}" \
-            --repository "${GITHUB_REPOSITORY}" \
-            --exclude "${EXCLUDE_COMMITS}" \
-            "${upstream_args[@]}" \
-            > release-notes.md
+          exclude="$(printf '%s' "${EXCLUDE_COMMITS}" | tr ',' ' ')"
+          git log "${range}" --no-merges --format='%h %s' | while read -r hash subject; do
+            skip=0
+            for ex in ${exclude}; do
+              [[ "${hash}" == "${ex:0:7}"* || "${ex}" == "${hash}"* ]] && skip=1
+            done
+            (( skip )) || printf -- '- %s\n' "${subject}"
+          done > release-notes.md
 
           if [[ ! -s release-notes.md ]]; then
             echo "No release-note commits were found." >&2

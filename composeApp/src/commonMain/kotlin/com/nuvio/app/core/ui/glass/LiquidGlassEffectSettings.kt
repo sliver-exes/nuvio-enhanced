@@ -102,6 +102,8 @@ internal object LiquidGlassEffectDefaults {
 
 private val liquidGlassSettingsJson = Json {
     ignoreUnknownKeys = true
+    // Without this a false affectTabIcons is omitted and decodes back to the lens default (true).
+    encodeDefaults = true
 }
 
 internal fun encodeLiquidGlassEffectSettings(

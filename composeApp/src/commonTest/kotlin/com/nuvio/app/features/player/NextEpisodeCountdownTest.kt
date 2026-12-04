@@ -51,7 +51,7 @@ class NextEpisodeCountdownTest {
 
     @Test
     fun withOutroDataCardShowsWhenCreditsStart() {
-        val outro = SkipInterval(startTime = 2_580.0, endTime = 2_690.0, type = "outro", provider = "introdb")
+        val outro = SkipInterval(startTime = 2_580.0, endTime = 2_699.0, type = "outro", provider = "introdb")
         assertFalse(showCard(2_570_000L, listOf(outro)))
         assertTrue(showCard(2_580_000L, listOf(outro)))
     }

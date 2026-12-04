@@ -6,6 +6,7 @@ import com.nuvio.app.core.sync.AppVisibility
 import com.nuvio.app.features.player.SubtitleRequestExtras
 import com.nuvio.app.features.player.addonSubtitleRequests
 import com.nuvio.app.features.player.skip.SkipIntroRepository
+import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.streams.StreamItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -215,13 +216,21 @@ object DownloadsRepository {
     ): DownloadEnqueueResult {
         ensureLoaded()
 
-        val sourceUrl = stream.playableDirectUrl
+        val directUrl = stream.playableDirectUrl
             ?.trim()
             ?.takeIf { it.isNotBlank() }
-            ?: return DownloadEnqueueResult.MissingUrl
+        // A torrent has no link of its own; the P2P engine serves its file while the download runs.
+        val torrent = if (directUrl == null) stream.torrentDownloadSource() else null
+        if (directUrl == null && torrent == null) return DownloadEnqueueResult.MissingUrl
+        if (torrent != null) {
+            if (!torrentDownloadsSupported()) return DownloadEnqueueResult.UnsupportedFormat
+            P2pSettingsRepository.ensureLoaded()
+            if (!P2pSettingsRepository.uiState.value.p2pEnabled) return DownloadEnqueueResult.TorrentsDisabled
+        }
+        val sourceUrl = directUrl ?: checkNotNull(torrent).placeholderUrl()
 
         // A ClearKey file would be stored encrypted, with no keys to play it back.
-        if (!sourceUrl.isSupportedDownloadUrl() || stream.behaviorHints.clearKeys != null) {
+        if ((torrent == null && !sourceUrl.isSupportedDownloadUrl()) || stream.behaviorHints.clearKeys != null) {
             return DownloadEnqueueResult.UnsupportedFormat
         }
 
@@ -262,7 +271,7 @@ object DownloadsRepository {
             episodeNumber = episodeNumber,
             episodeTitle = episodeTitle,
             fallbackTitle = stream.streamLabel,
-            sourceUrl = sourceUrl,
+            sourceUrl = torrent?.let { it.filename ?: "video.mkv" } ?: sourceUrl,
             downloadId = downloadId,
         )
 
@@ -286,12 +295,13 @@ object DownloadsRepository {
             providerAddonId = stream.addonId,
             bingeGroup = stream.behaviorHints.bingeGroup?.trim()?.takeIf { it.isNotEmpty() },
             sourceUrl = sourceUrl,
+            torrent = torrent,
             sourceHeaders = sanitizeRequestHeaders(stream.behaviorHints.proxyHeaders?.request),
             sourceResponseHeaders = sanitizeResponseHeaders(stream.behaviorHints.proxyHeaders?.response),
             subtitleRequests = addonSubtitleRequests(
                 type = contentType,
                 videoId = videoId,
-                extras = SubtitleRequestExtras.from(stream.behaviorHints, sourceUrl),
+                extras = SubtitleRequestExtras.from(stream.behaviorHints, torrent?.filename ?: directUrl),
             ),
             sourceSubtitles = stream.externalSubtitles,
             localFileUri = null,

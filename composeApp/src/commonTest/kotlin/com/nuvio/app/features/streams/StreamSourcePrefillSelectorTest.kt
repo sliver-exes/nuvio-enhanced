@@ -45,4 +45,40 @@ class StreamSourcePrefillSelectorTest {
         val streams = listOf(torrent, stream("1080p direct", 40_000_000))
         assertEquals("1080p direct", StreamSourcePrefillSelector.selectForBatch(streams, DownloadPreferredResolution.P1080)?.stream?.name)
     }
+
+    private fun torrent(name: String, hash: String, size: Long? = null) = StreamItem(
+        name = name,
+        infoHash = hash,
+        addonName = "Test",
+        addonId = "addon:test",
+        behaviorHints = StreamBehaviorHints(videoSize = size),
+    )
+
+    private val hashA = "0123456789abcdef0123456789abcdef01234567"
+    private val hashB = "89abcdef0123456789abcdef0123456789abcdef"
+
+    @Test fun `torrent is chosen when it is the only source and torrents are supported`() {
+        val streams = listOf(torrent("1080p torrent", hashA, 20_000_000))
+        assertEquals(null, StreamSourcePrefillSelector.selectForBatch(streams, DownloadPreferredResolution.P1080))
+        assertEquals(
+            "1080p torrent",
+            StreamSourcePrefillSelector.selectForBatch(streams, DownloadPreferredResolution.P1080, torrentsSupported = true)?.stream?.name,
+        )
+    }
+
+    @Test fun `direct stream beats a torrent even when the torrent is better`() {
+        val streams = listOf(torrent("2160p torrent", hashA, 20_000_000), stream("720p direct", 60_000_000))
+        assertEquals(
+            "720p direct",
+            StreamSourcePrefillSelector.selectForBatch(streams, DownloadPreferredResolution.P2160, torrentsSupported = true)?.stream?.name,
+        )
+    }
+
+    @Test fun `torrents follow the preferred resolution among themselves`() {
+        val streams = listOf(torrent("720p torrent", hashA, 15_000_000), torrent("1080p torrent", hashB, 40_000_000))
+        assertEquals(
+            "1080p torrent",
+            StreamSourcePrefillSelector.selectForBatch(streams, DownloadPreferredResolution.P1080, torrentsSupported = true)?.stream?.name,
+        )
+    }
 }

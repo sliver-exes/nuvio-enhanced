@@ -7,6 +7,7 @@ import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
 import com.nuvio.app.features.downloads.DownloadPreferredResolution
 import com.nuvio.app.features.downloads.isSupportedDownloadUrl
 import com.nuvio.app.features.downloads.isDownloadableDirectUrl
+import com.nuvio.app.features.downloads.isTorrentDownloadCandidate
 
 internal data class StreamSelectionResult(
     val stream: StreamItem,
@@ -22,6 +23,9 @@ internal data class StreamSelectionResult(
  * 2. otherwise the highest lower resolution, smallest first;
  * 3. otherwise, when no resolution is known, the smallest stream.
  * A known size beats an unknown one, and ties keep the input order.
+ *
+ * Torrent streams (when [torrentsSupported]) are a last resort: they are only chosen when no
+ * direct or debrid stream exists, since a direct link is faster and needs no peers.
  */
 internal object StreamSourcePrefillSelector {
 
@@ -36,9 +40,20 @@ internal object StreamSourcePrefillSelector {
     fun selectForBatch(
         streams: List<StreamItem>,
         preferredResolution: DownloadPreferredResolution = DownloadPreferredResolution.DEFAULT,
+        torrentsSupported: Boolean = false,
+    ): StreamSelectionResult? =
+        select(streams.filter(::isDownloadCapable), preferredResolution)
+            ?: if (torrentsSupported) {
+                select(streams.filter { it.isTorrentDownloadCandidate(supported = true) }, preferredResolution)
+            } else {
+                null
+            }
+
+    private fun select(
+        eligible: List<StreamItem>,
+        preferredResolution: DownloadPreferredResolution,
     ): StreamSelectionResult? {
-        val candidates = streams
-            .filter(::isDownloadCapable)
+        val candidates = eligible
             .mapIndexed { index, stream ->
                 Candidate(
                     index = index,

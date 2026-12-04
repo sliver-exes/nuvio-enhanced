@@ -135,6 +135,8 @@ internal object BatchDownloadQueuer {
             }
         }
 
+        // No debrid account to resolve it: the P2P engine downloads the torrent itself.
+        if (candidate.isTorrentDownloadCandidate()) return StreamCandidateResolution.Success(candidate)
         val debridSettings = DebridSettingsRepository.snapshot()
         val providerId = DebridProviders.byId(candidate.clientResolve?.service)?.id
             ?: debridSettings.activeResolverProviderId

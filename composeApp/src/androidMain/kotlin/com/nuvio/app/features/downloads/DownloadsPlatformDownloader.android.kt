@@ -18,6 +18,8 @@ internal actual object DownloadsPlatformDownloader {
     // Transfers stream into a .part file and resume with a Range request.
     actual val restartKeepsProgress: Boolean = true
 
+    actual val supportsTorrentSource: Boolean = true
+
     private var appContext: Context? = null
     private var downloadScheduler: AndroidDownloadScheduler? = null
     private val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)

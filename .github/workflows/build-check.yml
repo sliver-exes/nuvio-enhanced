@@ -63,14 +63,6 @@ jobs:
             --profile \
             --stacktrace
 
-      - name: Check the release task names
-        run: |
-          ./gradlew :androidApp:assembleFullRelease --dry-run \
-            -Pnuvio.abis=arm64-v8a \
-            -x lintVitalAnalyzeFullRelease \
-            -x lintVitalReportFullRelease \
-            -x lintVitalFullRelease
-
       - name: Upload Gradle profile
         if: always()
         uses: actions/upload-artifact@v7

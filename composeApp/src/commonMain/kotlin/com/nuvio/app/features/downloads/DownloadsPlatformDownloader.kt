@@ -16,6 +16,9 @@ internal expect object DownloadsPlatformDownloader {
     /** Whether cancelling and restarting a running transfer keeps its downloaded bytes. */
     val restartKeepsProgress: Boolean
 
+    /** Whether this platform can fetch a download's file through the P2P engine. */
+    val supportsTorrentSource: Boolean
+
     fun start(
         request: DownloadPlatformRequest,
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,

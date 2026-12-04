@@ -266,6 +266,15 @@ actual object P2pStreamingEngine {
                     "torrent=${diagnosticId(torrentId)} cached=$reusedTorrent",
             )
 
+            val fileIndex = if (request.fileIdx == null && request.episode != null) {
+                val files = resolvedEngine.files(torrentId).map { P2pTorrentFile(it.index, it.path, it.size) }
+                pickP2pTorrentFile(files, null, request.filename, request.season, request.episode)
+                    ?: throw P2pStreamingException("No file in this torrent matches episode ${request.episode}")
+            } else {
+                request.fileIdx
+            }
+            ensureCurrentGeneration(generation)
+
             phase.set("prepare_stream")
             Log.i(
                 DIAGNOSTIC_TAG,
@@ -274,7 +283,7 @@ actual object P2pStreamingEngine {
             )
             val stream = resolvedEngine.prepareStream(
                 torrentId = torrentId,
-                fileIndex = request.fileIdx,
+                fileIndex = fileIndex,
                 filenameHint = request.filename,
             )
             preparedStream = stream

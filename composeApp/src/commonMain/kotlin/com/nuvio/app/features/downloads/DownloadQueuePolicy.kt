@@ -20,10 +20,12 @@ internal data class DownloadQueuePolicy(
     /** The oldest queued download that may start now, or null when none can. */
     fun nextToStart(items: List<DownloadItem>): DownloadItem? {
         val downloading = items.filter { it.status == DownloadStatus.Downloading }
+        // The P2P engine serves one torrent at a time, so a second one waits in the queue.
+        val torrentRunning = downloading.any { it.isTorrentDownload() }
         return items
             .filter { it.status == DownloadStatus.Queued }
             .sortedWith(queueOrder)
-            .firstOrNull { canStart(it.showKey, downloading) }
+            .firstOrNull { canStart(it.showKey, downloading) && !(torrentRunning && it.isTorrentDownload()) }
     }
 
     companion object {

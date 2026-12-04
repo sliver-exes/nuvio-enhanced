@@ -2293,6 +2293,7 @@
     <string name="details_videos">Videos</string>
     <string name="details_episode_badge_file">FILE</string>
     <string name="downloads_enqueue_missing_url">No direct stream link available</string>
+    <string name="downloads_enqueue_torrents_disabled">Turn on P2P streaming in Settings to download torrents</string>
     <string name="downloads_enqueue_replaced">Replaced previous download</string>
     <string name="downloads_enqueue_started">Download started</string>
     <string name="downloads_enqueue_queued">Download has been queued</string>

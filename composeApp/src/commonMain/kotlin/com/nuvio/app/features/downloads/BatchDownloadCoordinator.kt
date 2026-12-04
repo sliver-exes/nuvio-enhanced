@@ -362,7 +362,7 @@ object BatchDownloadCoordinator {
                                     timeoutMs = SOURCE_LOAD_TIMEOUT_MS,
                                 )
                             }.getOrElse { emptyList() }
-                            val selection = StreamSourcePrefillSelector.selectForBatch(streams, preferredResolution)
+                            val selection = StreamSourcePrefillSelector.selectForBatch(streams, preferredResolution, torrentDownloadsSupported())
 
                             updateEpisode(plan.meta.id, season, episode) { item ->
                                 if (item.status == EpisodePlanStatus.AlreadyDownloaded) item

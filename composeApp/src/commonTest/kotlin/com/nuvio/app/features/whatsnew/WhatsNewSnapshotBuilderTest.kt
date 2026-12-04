@@ -1,6 +1,5 @@
 package com.nuvio.app.features.whatsnew
 
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -448,7 +447,6 @@ class WhatsNewSnapshotBuilderTest {
     }
 
     @Test
-    @Ignore("App bug: periodUntil from Jan 31 to Feb 28 now yields 28 days, so it shows 4 weeks instead of 1 month")
     fun lastCheckedTreatsEndOfMonthAsARealCalendarMonth() {
         val start = Instant.parse("2026-01-31T12:00:00Z")
         val end = Instant.parse("2026-02-28T12:00:00Z")

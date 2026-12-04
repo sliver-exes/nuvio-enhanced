@@ -1,6 +1,8 @@
 package com.nuvio.app.features.whatsnew
 
+import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.plus
 import kotlinx.datetime.periodUntil
 import kotlin.time.Instant
 
@@ -53,6 +55,11 @@ internal fun calculateLastCheckedAge(
         )
         calendarPeriod.months >= 1 -> LastCheckedAge(
             amount = calendarPeriod.months.toLong(),
+            unit = LastCheckedUnit.MONTH,
+        )
+        // periodUntil counts Jan 31 to Feb 28 as 28 days; plus() clamps to the month end, so it is one month.
+        start.plus(1, DateTimeUnit.MONTH, timeZone) <= end -> LastCheckedAge(
+            amount = 1L,
             unit = LastCheckedUnit.MONTH,
         )
         calendarPeriod.days >= 7 -> LastCheckedAge(

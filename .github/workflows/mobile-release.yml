@@ -319,6 +319,10 @@ jobs:
         if: always()
         run: rm -f local.properties "${RUNNER_TEMP}/nuvio-release.jks"
 
+      - name: Stop the box
+        if: always()
+        run: sudo shutdown -h +2
+
   box-stop:
     name: Stop build box
     if: always() && needs.box-start.result != 'skipped'

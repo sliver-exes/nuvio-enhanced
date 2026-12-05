@@ -30,7 +30,15 @@ internal object AndroidTorrentDownload {
             episode = item.episodeNumber,
         )
         return TorrentDownloadEngine.withStream(request) { localUrl ->
-            transfer(item.copy(sourceUrl = localUrl))
+            LiveDownloadSources.put(item.id, localUrl)
+            try {
+                transfer(item.copy(sourceUrl = localUrl)).also {
+                    // A player reading this stream would fail if it closed now.
+                    StreamingPriority.awaitUnwatched(item.id)
+                }
+            } finally {
+                LiveDownloadSources.remove(item.id)
+            }
         }
     }
 }

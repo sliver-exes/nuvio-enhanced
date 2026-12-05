@@ -81,7 +81,7 @@ internal suspend fun transferAndroidDownload(
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
                                 ensureActive()
-                                if (StreamingPriority.yielding.value) {
+                                if (StreamingPriority.shouldYield(item.id)) {
                                     yielded = true
                                     break
                                 }
@@ -97,7 +97,7 @@ internal suspend fun transferAndroidDownload(
                     if (yielded) {
                         // Drop the connection while the player needs the bandwidth, then resume by Range.
                         onProgress(downloaded, totalBytes)
-                        StreamingPriority.awaitClear()
+                        StreamingPriority.awaitClear(item.id)
                         offset = sink.length()
                         return@use
                     }

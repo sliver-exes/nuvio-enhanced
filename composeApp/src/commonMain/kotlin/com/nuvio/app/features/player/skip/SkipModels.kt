@@ -34,6 +34,7 @@ data class ArmEntry(
     @SerialName("anilist") val anilist: Int? = null,
     @SerialName("kitsu") val kitsu: Int? = null,
     @SerialName("imdb") val imdb: String? = null,
+    @SerialName("thetvdb-season") val thetvdbSeason: Int? = null,
 )
 
 // --- IntroDb API response models ---

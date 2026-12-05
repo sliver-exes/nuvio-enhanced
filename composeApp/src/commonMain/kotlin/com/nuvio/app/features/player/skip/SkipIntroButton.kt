@@ -167,14 +167,14 @@ fun SkipIntroButton(
 
 @Composable
 private fun skipLabel(type: String?, skipsToPostCredits: Boolean): String =
-    when (type?.lowercase()) {
-        "intro", "op", "mixed-op" -> stringResource(Res.string.player_skip_intro)
-        "outro", "ed", "mixed-ed", "credits" -> stringResource(
+    when (skipLabelKind(type)) {
+        SkipLabelKind.INTRO -> stringResource(Res.string.player_skip_intro)
+        SkipLabelKind.CREDITS -> stringResource(
             if (skipsToPostCredits) Res.string.player_skip_to_post_credits else Res.string.player_skip_outro,
         )
-        "recap" -> stringResource(Res.string.player_skip_recap)
-        "movie-credits" -> stringResource(
+        SkipLabelKind.RECAP -> stringResource(Res.string.player_skip_recap)
+        SkipLabelKind.MOVIE_CREDITS -> stringResource(
             if (skipsToPostCredits) Res.string.player_skip_to_post_credits else Res.string.player_skip_movie_credits,
         )
-        else -> stringResource(Res.string.player_skip)
+        SkipLabelKind.GENERIC -> stringResource(Res.string.player_skip)
     }

@@ -19,7 +19,7 @@ class StreamSeasonTest {
         addonId = "aniscraper",
         behaviorHints = StreamBehaviorHints(filename = filename),
         clientResolve = parsedSeasons.takeIf { it.isNotEmpty() }?.let {
-            StreamClientResolve(parsed = StreamClientResolveParsed(seasons = it))
+            StreamClientResolve(raw = StreamClientResolveRaw(parsed = StreamClientResolveParsed(seasons = it)))
         },
     )
 

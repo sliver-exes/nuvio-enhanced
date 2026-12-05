@@ -237,4 +237,13 @@ class P2pStreamingEngineAndroidTest {
     private companion object {
         const val TORRENT_ID = "0123456789abcdef0123456789abcdef01234567"
     }
+
+    @Test
+    fun downloadEngineAlwaysRunsAtFullSpeedWithoutUpload() {
+        val config = downloadEngineConfig(File("state"), File("cache"), MinP2pMemoryStorageBytes)
+
+        assertEquals(NuvioTorrentProfile.Fast, config.torrentProfile)
+        assertEquals(NuvioUploadMode.Disabled, config.uploadMode)
+        assertEquals(NuvioStorageMode.Memory, config.storageMode)
+    }
 }

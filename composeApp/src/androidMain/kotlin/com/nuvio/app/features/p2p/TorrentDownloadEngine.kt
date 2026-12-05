@@ -1,6 +1,7 @@
 package com.nuvio.app.features.p2p
 
 import com.nuvio.engine.NuvioEngine
+import com.nuvio.engine.NuvioEngineConfig
 import java.io.File
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -74,23 +75,35 @@ internal object TorrentDownloadEngine {
     }
 
     private suspend fun create(): NuvioEngine {
-        P2pSettingsRepository.ensureLoaded()
-        val settings = P2pSettingsRepository.uiState.value
         val context = P2pStreamingEngine.requireContext()
         val state = File(context.noBackupFilesDir, "nuvio-engine-downloads/state")
         val cache = File(context.cacheDir, "nuvio-engine-downloads")
         check(state.mkdirs() || state.isDirectory) { "Could not create the download engine state directory" }
         check(cache.mkdirs() || cache.isDirectory) { "Could not create the download engine cache directory" }
         return NuvioEngine.create(
-            buildNuvioEngineConfig(
-                stateDirectory = state,
-                cacheDirectory = cache,
-                uploadEnabled = false,
-                torrentProfile = settings.torrentProfile,
-                // The file is written by the transfer; the engine only needs a small window.
-                cacheSize = P2pCacheSize.MEMORY_ONLY,
+            downloadEngineConfig(
+                state = state,
+                cache = cache,
                 memoryStorageCapacityBytes = P2pStreamingEngine.memoryStorageCapacityBytes(context),
             ),
         )
     }
 }
+
+/**
+ * Downloads always use the Fast profile, whatever the playback profile is: the playback setting
+ * (Soft or Balanced) holds peers and connections back, which made later parallel downloads crawl.
+ * The file is written by the transfer, so the engine only needs a small memory window.
+ */
+internal fun downloadEngineConfig(
+    state: File,
+    cache: File,
+    memoryStorageCapacityBytes: Long,
+): NuvioEngineConfig = buildNuvioEngineConfig(
+    stateDirectory = state,
+    cacheDirectory = cache,
+    uploadEnabled = false,
+    torrentProfile = P2pTorrentProfile.FAST,
+    cacheSize = P2pCacheSize.MEMORY_ONLY,
+    memoryStorageCapacityBytes = memoryStorageCapacityBytes,
+)

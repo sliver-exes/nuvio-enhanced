@@ -24,6 +24,7 @@ import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.OfflineMetadataRepository
 import com.nuvio.app.features.downloads.SmartDownloadsManager
+import com.nuvio.app.features.downloads.StreamingPriority
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.P2pStreamRequest
 import com.nuvio.app.features.p2p.P2pStreamingEngine
@@ -497,6 +498,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     DisposableEffect(activeSourceUrl) {
         val effectSourceUrl = activeSourceUrl
         onDispose {
+            StreamingPriority.onPlaybackStopped()
             ServerPlayback.stop(effectSourceUrl)
             // Only the session that still plays this URL is closed; a newer one keeps playing.
             UsenetPlayback.release(effectSourceUrl)
@@ -630,6 +632,15 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
         snapshotSignals.isEnded,
         snapshotSignals.durationMs,
     ) {
+        if (playbackSnapshot.isEnded) {
+            StreamingPriority.onPlaybackStopped()
+        } else {
+            StreamingPriority.onPlayback(
+                isLoading = playbackSnapshot.isLoading,
+                positionMs = playbackSnapshot.positionMs,
+                bufferedPositionMs = playbackSnapshot.bufferedPositionMs,
+            )
+        }
         ServerPlayback.onPlaybackSnapshot(
             url = activeSourceUrl,
             positionMs = playbackSnapshot.positionMs,
@@ -1123,7 +1134,7 @@ internal fun PlayerScreenRuntime.tryRefreshExpiredLinkAfterError(message: String
             while (pollCount < CREDENTIAL_REFRESH_POLL_COUNT && refreshedStream == null) {
                 val state = PlayerStreamsRepository.sourceState.value
                 refreshedStream = findCredentialRefreshCandidate(
-                    streams = state.groups.flatMap { it.streams },
+                    streams = state.inSeasonStreams,
                     failedUrl = failedUrl,
                     expectedProviderAddonId = expectedProviderAddonId,
                     expectedProviderName = expectedProviderName,

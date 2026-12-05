@@ -48,7 +48,9 @@ object SkipIntroRepository {
             imdbEpisode = episode,
         )
         else -> getSkipIntervals(
-            imdbId = videoId.substringBefore(':').takeIf { it.startsWith("tt") },
+            // Other id schemes (tmdb:, an addon's own) fall back to the title's IMDb id.
+            imdbId = videoId.substringBefore(':').takeIf { it.startsWith("tt") }
+                ?: imdbFromContent?.substringBefore(':')?.takeIf { it.startsWith("tt") },
             season = season,
             episode = episode,
             requireSkipIntroEnabled = requireSkipIntroEnabled,
@@ -121,7 +123,14 @@ object SkipIntroRepository {
         }
 
         val simklIds = simklIdsDeferred.await()
-        val malId = simklIds?.mal
+        // Simkl sometimes has no MAL id (or files the title as a show); ARM maps IMDb to MAL by season.
+        val armMalId = if (simklIds?.mal == null) {
+            val entries = resolveImdbEntries(imdbId)
+            (entries.getOrNull(season - 1) ?: entries.singleOrNull())?.myanimelist?.toString()
+        } else {
+            null
+        }
+        val malId = simklIds?.mal ?: armMalId
         val anilistId = simklIds?.anilist
 
         // Remap the TVDB episode number to the anime-entry-local episode number.

@@ -119,5 +119,7 @@ internal fun List<ManagedAddon>.firstEnabledManifestError(): String? =
 sealed interface AddAddonResult {
     data class Success(val manifest: AddonManifest) : AddAddonResult
     data class TrackingConsentRequired(val manifest: AddonManifest) : AddAddonResult
+    /** An addon with the same manifest id is installed; the UI asks before replacing it. */
+    data class UpdateExisting(val manifest: AddonManifest, val existingUrl: String) : AddAddonResult
     data class Error(val message: String) : AddAddonResult
 }

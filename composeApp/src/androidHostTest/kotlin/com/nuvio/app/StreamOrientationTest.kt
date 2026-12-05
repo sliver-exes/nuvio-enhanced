@@ -21,7 +21,9 @@ import com.nuvio.app.features.updater.AndroidAppUpdaterPlatform
 import com.nuvio.app.navigation.StreamRoute
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Rule
 import org.junit.runner.RunWith
@@ -34,7 +36,6 @@ import org.robolectric.shadows.ShadowActivity
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -108,13 +109,11 @@ class StreamOrientationTest {
     }
 
     @Test
-    @Ignore("Stale UI test, needs rewriting against the current UI")
     fun openingAndRefreshingEpisodeWithUnmatchedSavedBingeGroupDoesNotRequestLandscape() {
         verifySavedBingeGroupOrientation(reuseBingeGroup = true)
     }
 
     @Test
-    @Ignore("Stale UI test, needs rewriting against the current UI")
     fun disablingBingeGroupReuseKeepsEpisodeSourcesInPortrait() {
         verifySavedBingeGroupOrientation(reuseBingeGroup = false)
     }
@@ -137,19 +136,27 @@ class StreamOrientationTest {
             episodeNumber = 1,
         )
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""
-                {"id":"orientation","name":"Test sources","description":"","version":"1",
-                 "resources":["meta","stream"],"types":["series"],"catalogs":[]}
-            """.trimIndent()))
-            server.enqueue(MockResponse().setBody("""
-                {"meta":{"id":"orientation-series","type":"series","name":"Example series",
-                 "videos":[{"id":"orientation-series:1:1","title":"Episode 1","season":1,"episode":1}]}}
-            """.trimIndent()))
-            repeat(3) {
-                server.enqueue(MockResponse().setBody("""
-                    {"streams":[{"name":"Available source","url":"https://example.com/episode.mp4",
-                     "behaviorHints":{"bingeGroup":"different-group"}}]}
-                """.trimIndent()).setBodyDelay(500, TimeUnit.MILLISECONDS))
+            val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    paths += path
+                    return when {
+                        path.startsWith("/manifest.json") -> MockResponse().setBody("""
+                            {"id":"orientation","name":"Test sources","description":"","version":"1",
+                             "resources":["meta","stream"],"types":["series"],"catalogs":[]}
+                        """.trimIndent())
+                        path.startsWith("/meta/") -> MockResponse().setBody("""
+                            {"meta":{"id":"orientation-series","type":"series","name":"Example series",
+                             "videos":[{"id":"orientation-series:1:1","title":"Episode 1","season":1,"episode":1}]}}
+                        """.trimIndent())
+                        path.startsWith("/stream/") -> MockResponse().setBody("""
+                            {"streams":[{"name":"Available source","url":"https://example.com/episode.mp4",
+                             "behaviorHints":{"bingeGroup":"different-group"}}]}
+                        """.trimIndent()).setBodyDelay(500, TimeUnit.MILLISECONDS)
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
             }
             AddonStorage.saveInstalledAddonUrls(
                 ProfileRepository.activeProfileId,
@@ -173,14 +180,18 @@ class StreamOrientationTest {
                         )
                     }
                 }
-                compose.waitUntil(timeoutMillis = 5_000) {
-                    val state = StreamsRepository.uiState.value
-                    state.groups.flatMap { it.streams }.isNotEmpty() &&
-                        !state.isAnyLoading && !state.showDirectAutoPlayOverlay
+                try {
+                    compose.waitUntil(timeoutMillis = 5_000) {
+                        val state = StreamsRepository.uiState.value
+                        state.groups.flatMap { it.streams }.isNotEmpty() &&
+                            !state.isAnyLoading && !state.showDirectAutoPlayOverlay
+                    }
+                } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+                    throw AssertionError("No streams on attempt $attempt; requests: $paths; state: ${StreamsRepository.uiState.value}", e)
                 }
                 compose.waitForIdle()
             }
-            assertEquals(5, server.requestCount)
+            assertEquals(3, paths.count { it.startsWith("/stream/") }, "requests: $paths")
             assertNoLandscapeRequest()
         }
     }

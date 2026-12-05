@@ -20,7 +20,6 @@ import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import kotlin.test.Ignore
 import kotlin.test.Test
 
 @RunWith(RobolectricTestRunner::class)
@@ -34,7 +33,6 @@ class HomeHeroPagerTest {
     }
 
     @Test
-    @Ignore("Stale UI test, needs rewriting against the current UI")
     fun swipingAcrossEitherEndOnlyShowsTheFirstAndLastTitles() {
         showHero()
 
@@ -48,7 +46,6 @@ class HomeHeroPagerTest {
     }
 
     @Test
-    @Ignore("Stale UI test, needs rewriting against the current UI")
     fun automaticCyclingFromLastToFirstDoesNotShowOtherTitles() {
         showHero()
         swipeRight()
@@ -78,7 +75,7 @@ class HomeHeroPagerTest {
     }
 
     private fun assertWrapFrames(expectedIndex: Int) {
-        val intermediateTitle = (1..6)
+        val intermediateTitle = (2..5)
             .map { hasText("Hero $it") }
             .reduce { matcher, next -> matcher or next }
         repeat(100) {

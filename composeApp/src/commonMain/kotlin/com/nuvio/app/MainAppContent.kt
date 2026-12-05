@@ -52,6 +52,7 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
+import com.nuvio.app.core.ui.AccentMotion
 import com.nuvio.app.core.ui.LocalPosterClickAnchor
 import com.nuvio.app.core.ui.LocalVerticalBarPadding
 import com.nuvio.app.core.ui.collectMappedAsState
@@ -117,6 +118,8 @@ import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.offlineProviderName
+import com.nuvio.app.features.downloads.offlineStreamTitle
 import com.nuvio.app.features.home.HomeCatalogSection
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.HomeRepository
@@ -369,7 +372,9 @@ internal fun MainAppContent(
     val topPlayerRoute = currentRoute as? PlayerRoute
     val hostedPlayerRoute = MiniPlayerController.hostedRoute(topPlayerRoute, miniPlayerHostEnabled)
     var streamLandscapeLoadingVisible by remember(currentRoute) { mutableStateOf(false) }
-    if (currentRoute is PlayerRoute || visiblePlayerEntries > 0 || streamLandscapeLoadingVisible) {
+    val playerOpen = currentRoute is PlayerRoute || visiblePlayerEntries > 0 || streamLandscapeLoadingVisible
+    LaunchedEffect(playerOpen) { AccentMotion.playerOpen = playerOpen }
+    if (playerOpen) {
         LockPlayerToLandscape()
         HidePlayerSystemBars()
     }
@@ -916,6 +921,10 @@ internal fun MainAppContent(
                                 AddonRepository.requestTrackingConsent(result.manifest)
                             }
 
+                            is AddAddonResult.UpdateExisting -> {
+                                AddonRepository.requestReplacement(result.manifest)
+                            }
+
                             is AddAddonResult.Error -> {
                                 InAppLogger.warn("App/DeepLink", "addon install failed message=${result.message}")
                                 NuvioToastController.show(result.message)
@@ -1031,9 +1040,9 @@ internal fun MainAppContent(
                 episodeNumber = item.episodeNumber,
                 episodeTitle = item.episodeTitle,
                 episodeThumbnail = item.episodeThumbnail,
-                streamTitle = item.streamTitle,
+                streamTitle = item.offlineStreamTitle(),
                 streamSubtitle = item.streamSubtitle,
-                providerName = item.providerName,
+                providerName = item.offlineProviderName(downloadedProviderLabel),
                 providerAddonId = item.providerAddonId,
                 contentType = item.contentType,
                 videoId = item.videoId,

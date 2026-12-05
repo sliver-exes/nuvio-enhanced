@@ -65,6 +65,7 @@ import nuvio.composeapp.generated.resources.player_next_episode_playing_via_coun
 import nuvio.composeapp.generated.resources.player_next_episode_thumbnail
 import nuvio.composeapp.generated.resources.player_next_episode_unaired
 import nuvio.composeapp.generated.resources.player_still_watching_countdown
+import nuvio.composeapp.generated.resources.player_watch_credits
 import nuvio.composeapp.generated.resources.player_still_watching_exit
 import nuvio.composeapp.generated.resources.player_still_watching_title
 import org.jetbrains.compose.resources.stringResource
@@ -115,7 +116,7 @@ fun NextEpisodeCard(
         val shape = RoundedCornerShape(16.dp)
         Row(
             modifier = Modifier
-                .widthIn(max = if (stillWatchingCountdownSec != null) 360.dp else 292.dp)
+                .widthIn(max = 360.dp)
                 .graphicsLayer { translationX = animatedOffsetX }
                 .clip(shape)
                 .ambientLiquidGlass(
@@ -270,8 +271,8 @@ fun NextEpisodeCard(
                 )
             }
 
-            // Exit badge
-            if (stillWatchingCountdownSec != null) {
+            // Exit badge, or Watch Credits to stay on the video and cancel the countdown
+            run {
                 Row(
                     modifier = Modifier
                         .padding(start = 6.dp)
@@ -288,7 +289,9 @@ fun NextEpisodeCard(
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
-                        text = stringResource(Res.string.player_still_watching_exit),
+                        text = stringResource(
+                            if (stillWatchingCountdownSec != null) Res.string.player_still_watching_exit else Res.string.player_watch_credits,
+                        ),
                         color = Color.White.copy(alpha = 0.72f),
                         fontSize = 11.sp,
                         modifier = Modifier.padding(start = 3.dp),

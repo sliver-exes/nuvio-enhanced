@@ -51,11 +51,9 @@ object PlayerNextEpisodeRules {
                     durationMs, thresholdMode, thresholdPercent, thresholdMinutesBeforeEnd
                 )
                 val isHeuristic = postCreditsScene.provider == "heuristic"
-                val sceneDurationMs = sceneEndMs - (postCreditsScene.startTime * 1_000.0).toLong()
-                val userThresholdFromEndMs = durationMs - userTriggerMs
-                return if (isHeuristic && sceneDurationMs < userThresholdFromEndMs) {
-                    false
-                } else if (isHeuristic) {
+                // A heuristic tail (a short preview after the ending) must not hold the card back
+                // until the file ends: show it at the user's trigger point.
+                return if (isHeuristic) {
                     positionMs >= userTriggerMs
                 } else {
                     positionMs >= maxOf(sceneEndMs, userTriggerMs)

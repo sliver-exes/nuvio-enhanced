@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -379,6 +381,42 @@ internal fun StreamAutoPlayRegexDialog(
                 },
                 style = DialogButtonStyle.Primary,
             )
+        }
+    }
+}
+
+@Composable
+internal fun AnimePreferredAddonDialog(
+    stored: String?,
+    addons: List<Pair<String, String>>,
+    onSelected: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val value = stored?.trim().orEmpty()
+    DialogSurface(
+        onDismissRequest = onDismiss,
+        title = stringResource(Res.string.settings_anime_preferred_addon),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DialogOption(
+                text = stringResource(Res.string.settings_anime_preferred_addon_default),
+                selected = value.isEmpty(),
+                onClick = { onSelected("") },
+            )
+            addons.forEach { (manifestId, name) ->
+                DialogOption(text = name, selected = value == manifestId, onClick = { onSelected(manifestId) })
+            }
+            DialogOption(
+                text = stringResource(Res.string.settings_anime_preferred_addon_none),
+                selected = value == "none",
+                onClick = { onSelected("none") },
+            )
+        }
+        DialogButtons {
+            DialogButton(text = stringResource(Res.string.action_done), onClick = onDismiss)
         }
     }
 }

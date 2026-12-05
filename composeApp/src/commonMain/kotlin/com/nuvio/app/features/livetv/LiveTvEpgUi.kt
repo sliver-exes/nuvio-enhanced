@@ -52,6 +52,7 @@ import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvio
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.nuvio.app.core.format.formatLocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import nuvio.composeapp.generated.resources.Res
@@ -80,8 +81,7 @@ fun rememberLiveTvEpgNowMillis(): Long {
 }
 
 fun formatLiveTvEpgTime(epochMillis: Long): String {
-    val dateTime = Instant.fromEpochMilliseconds(epochMillis).toLocalDateTime(TimeZone.currentSystemDefault())
-    return "${dateTime.hour.toString().padStart(2, '0')}:${dateTime.minute.toString().padStart(2, '0')}"
+    return formatLocalTime(epochMillis)
 }
 
 @Composable

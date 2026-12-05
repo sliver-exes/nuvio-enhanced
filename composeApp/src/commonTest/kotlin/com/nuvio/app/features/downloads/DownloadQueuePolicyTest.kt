@@ -67,4 +67,29 @@ class DownloadQueuePolicyTest {
         val policy = DownloadQueuePolicy(3, 2, 1, true)
         assertEquals("older", policy.nextToStart(items)?.id)
     }
+
+    private fun torrent(id: String, status: DownloadStatus = DownloadStatus.Queued, createdAt: Long = 0, show: String = id) =
+        item(id, status, createdAt, show).copy(torrent = DownloadTorrentSource(infoHash = "0123456789abcdef0123456789abcdef01234567"))
+
+    @Test fun `up to three torrents run at once and the fourth waits`() {
+        val running = (1..3).map { torrent("running$it", DownloadStatus.Downloading, createdAt = it.toLong()) }
+        val items = running + listOf(torrent("fourth", createdAt = 4), item("direct", createdAt = 5, show = "other"))
+        assertEquals("direct", DownloadQueuePolicy(9, 9, 9, true).nextToStart(items)?.id)
+        val two = running.take(2) + torrent("third", createdAt = 4)
+        assertEquals("third", DownloadQueuePolicy(9, 9, 9, true).nextToStart(two)?.id)
+    }
+
+    @Test fun `a torrent counts toward the total limit`() {
+        val items = listOf(
+            torrent("running", DownloadStatus.Downloading, createdAt = 1),
+            item("a", DownloadStatus.Downloading, show = "a"),
+            item("queued", createdAt = 3, show = "b"),
+        )
+        assertEquals(null, DownloadQueuePolicy(2, 3, 3, true).nextToStart(items))
+    }
+
+    @Test fun `a queued torrent starts next to a direct download`() {
+        val items = listOf(item("a", DownloadStatus.Downloading, show = "a"), torrent("next", createdAt = 2))
+        assertEquals("next", DownloadQueuePolicy(3, 3, 3, true).nextToStart(items)?.id)
+    }
 }

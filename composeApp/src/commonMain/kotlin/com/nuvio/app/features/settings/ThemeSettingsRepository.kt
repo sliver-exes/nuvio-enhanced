@@ -55,6 +55,9 @@ object ThemeSettingsRepository {
     private val _showCatalogAccentEnabled = MutableStateFlow(false)
     val showCatalogAccentEnabled: StateFlow<Boolean> = _showCatalogAccentEnabled.asStateFlow()
 
+    private val _animatedAccentEnabled = MutableStateFlow(false)
+    val animatedAccentEnabled: StateFlow<Boolean> = _animatedAccentEnabled.asStateFlow()
+
     private val _selectedAppLanguage = MutableStateFlow(AppLanguage.DEVICE)
     val selectedAppLanguage: StateFlow<AppLanguage> = _selectedAppLanguage.asStateFlow()
 
@@ -117,6 +120,7 @@ object ThemeSettingsRepository {
         _liquidGlassNativeTabBarEnabled.value = NuvioTabBarBehavior.Default.isEnabled
         _dynamicArtworkBackgroundEnabled.value = false
         _showCatalogAccentEnabled.value = false
+        _animatedAccentEnabled.value = false
         NativeTabBridge.publishAccentColor(
             hexColor = AppTheme.WHITE.nativeTabAccentHex(),
             gradientHexColors = ThemeColors.getColorPalette(AppTheme.WHITE).nativeAccentGradientHex(),
@@ -157,6 +161,8 @@ object ThemeSettingsRepository {
             ThemeSettingsStorage.loadDynamicArtworkBackgroundEnabled() ?: false
         _showCatalogAccentEnabled.value =
             ThemeSettingsStorage.loadShowCatalogAccentEnabled() ?: false
+        _animatedAccentEnabled.value =
+            ThemeSettingsStorage.loadAnimatedAccentEnabled() ?: false
         val appLanguage = AppLanguage.fromCode(ThemeSettingsStorage.loadSelectedAppLanguage())
         ThemeSettingsStorage.applySelectedAppLanguage(appLanguage.code)
         _selectedAppLanguage.value = appLanguage
@@ -241,6 +247,13 @@ object ThemeSettingsRepository {
         if (_showCatalogAccentEnabled.value == enabled) return
         _showCatalogAccentEnabled.value = enabled
         ThemeSettingsStorage.saveShowCatalogAccentEnabled(enabled)
+    }
+
+    fun setAnimatedAccent(enabled: Boolean) {
+        ensureLoaded()
+        if (_animatedAccentEnabled.value == enabled) return
+        _animatedAccentEnabled.value = enabled
+        ThemeSettingsStorage.saveAnimatedAccentEnabled(enabled)
     }
 
     fun setAppLanguage(language: AppLanguage) {

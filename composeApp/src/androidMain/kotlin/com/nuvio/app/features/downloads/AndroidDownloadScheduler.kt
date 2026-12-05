@@ -34,6 +34,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
 
 internal class AndroidDownloadScheduler(val context: Context) {
     val store = AndroidDownloadStore(File(context.filesDir, "download-transfers"))
@@ -191,7 +192,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
         val fileName = transfer.item.fileName
         if (!isActive(transfer)) return@withLock false
         val destination = File(directory, fileName)
-        val client = if (network != null) {
+        // A torrent is read from the engine on localhost, which a network-bound socket can't reach.
+        val client = if (network != null && transfer.item.torrent == null) {
             downloadHttpClient.newBuilder()
                 .socketFactory(network.socketFactory)
                 .dns { network.getAllByName(it).toList() }
@@ -236,10 +238,9 @@ internal class AndroidDownloadScheduler(val context: Context) {
             if (!isActive(transfer)) return@withLock false
 
             if (partialDocument != null) {
-                transferAndroidDownload(
-                    item = transfer.item,
+                transferSource(
+                    transfer = transfer,
                     sink = AndroidDownloadExport.sink(partialDocument),
-                    validator = transfer.validator,
                     client = client,
                     onHeaders = onHeaders,
                     onProgress = reportProgress,
@@ -267,10 +268,9 @@ internal class AndroidDownloadScheduler(val context: Context) {
 
             val partialFile = File(directory, "$fileName.part")
             if (!destination.isFile) {
-                transferAndroidDownload(
-                    item = transfer.item,
+                transferSource(
+                    transfer = transfer,
                     sink = FileDownloadSink(partialFile),
-                    validator = transfer.validator,
                     client = client,
                     onHeaders = onHeaders,
                     onProgress = reportProgress,
@@ -312,7 +312,32 @@ internal class AndroidDownloadScheduler(val context: Context) {
             retry
         } finally {
             subtitles.cancel()
-            if (network != null) withContext(NonCancellable + Dispatchers.IO) { client.connectionPool.evictAll() }
+            if (client !== downloadHttpClient) withContext(NonCancellable + Dispatchers.IO) { client.connectionPool.evictAll() }
+        }
+    }
+
+    /** Runs the HTTP transfer; a torrent's file is first started in the P2P engine and read from it. */
+    private suspend fun transferSource(
+        transfer: AndroidDownloadTransfer,
+        sink: DownloadSink,
+        client: OkHttpClient,
+        onHeaders: (Long?, String?) -> Unit,
+        onProgress: (Long, Long?) -> Unit,
+    ) {
+        val run: suspend (DownloadItem) -> Unit = { item ->
+            transferAndroidDownload(
+                item = item,
+                sink = sink,
+                validator = transfer.validator,
+                client = client,
+                onHeaders = onHeaders,
+                onProgress = onProgress,
+            )
+        }
+        if (transfer.item.torrent != null) {
+            AndroidTorrentDownload.withLocalSource(transfer.item, run)
+        } else {
+            run(transfer.item)
         }
     }
 

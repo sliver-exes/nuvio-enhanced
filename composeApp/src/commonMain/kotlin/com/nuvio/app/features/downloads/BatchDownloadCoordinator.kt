@@ -9,7 +9,11 @@ import com.nuvio.app.features.details.findEmbeddedStreams
 import com.nuvio.app.features.details.normalizeSeasonNumber
 import com.nuvio.app.features.details.seasonSortKey
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.streams.magnetUri
 import com.nuvio.app.features.streams.StreamSourceLoader
+import com.nuvio.app.features.debrid.DirectDebridPlayableResult
+import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
+import com.nuvio.app.features.streams.AnimePreferredAddonRepository
 import com.nuvio.app.features.streams.StreamSourcePrefillSelector
 import com.nuvio.app.features.streams.runCatchingUnlessCancelled
 import com.nuvio.app.features.watched.releasedEpisodesForSeason
@@ -84,6 +88,32 @@ data class BatchDownloadPlan(
 enum class BatchQueueResult {
     Queued,
     NothingToQueue,
+}
+
+/** Re-picks every episode other than [anchor] that has sources, as the closest match to [reference]. */
+internal fun matchSeasonEpisodes(
+    items: List<PlannedEpisodeItem>,
+    anchor: MetaVideo,
+    reference: StreamItem,
+    torrentsSupported: Boolean,
+): List<PlannedEpisodeItem> = items.map { item ->
+    if (item.episode == anchor || item.allAvailableStreams.isEmpty() ||
+        item.status == EpisodePlanStatus.AlreadyDownloaded || item.status == EpisodePlanStatus.AlreadyInProgress
+    ) {
+        item
+    } else {
+        val match = StreamSourcePrefillSelector.selectMatching(reference, item.allAvailableStreams, torrentsSupported)
+        if (match == null) {
+            item
+        } else {
+            item.copy(
+                streamCandidate = match.stream,
+                resolutionLabel = match.facts.qualityBadge(),
+                sizeBytes = match.sizeBytes,
+                status = EpisodePlanStatus.Ready,
+            )
+        }
+    }
 }
 
 fun batchEpisodeKey(season: Int, episode: Int?): String = "${season}_${episode ?: 0}"
@@ -196,6 +226,7 @@ object BatchDownloadCoordinator {
                     episode = null,
                 )
             val targetSeason = singleVideo.season ?: season
+            matchReferences.clear()
             _activePlan.value = BatchDownloadPlan(
                 meta = meta,
                 availableSeasons = listOf(targetSeason),
@@ -224,6 +255,7 @@ object BatchDownloadCoordinator {
                 .sortedBy { it.episode }
         }
 
+        matchReferences.clear()
         _activePlan.value = BatchDownloadPlan(
             meta = meta,
             availableSeasons = allSeasonNumbers,
@@ -362,7 +394,12 @@ object BatchDownloadCoordinator {
                                     timeoutMs = SOURCE_LOAD_TIMEOUT_MS,
                                 )
                             }.getOrElse { emptyList() }
-                            val selection = StreamSourcePrefillSelector.selectForBatch(streams, preferredResolution)
+                            val selection = matchReferences[season]?.let { reference ->
+                                StreamSourcePrefillSelector.selectMatching(reference, streams, torrentDownloadsSupported())
+                            } ?: StreamSourcePrefillSelector.selectForBatch(
+                                streams, preferredResolution, torrentDownloadsSupported(),
+                                preferAddon = AnimePreferredAddonRepository.matcherFor(plan.meta, target.streamVideoId),
+                            )
 
                             updateEpisode(plan.meta.id, season, episode) { item ->
                                 if (item.status == EpisodePlanStatus.AlreadyDownloaded) item
@@ -387,13 +424,27 @@ object BatchDownloadCoordinator {
         }
     }
 
-    fun overrideEpisodeStream(season: Int, episode: MetaVideo, stream: StreamItem) {
+    /**
+     * Sets one episode's source. With [matchRest] the pick becomes the season's reference: every
+     * other episode switches to its closest match, including episodes whose sources are still loading.
+     */
+    fun overrideEpisodeStream(season: Int, episode: MetaVideo, stream: StreamItem, matchRest: Boolean = false) {
         val plan = _activePlan.value ?: return
         val facts = DebridStreamMetadata.facts(stream, DebridStreamPreferences())
         updateEpisode(plan.meta.id, season, episode) {
             it.withSelectedStream(stream, facts, StreamSourcePrefillSelector.sizeBytes(stream))
         }
+        if (!matchRest) return
+        matchReferences[season] = stream
+        updateSeasonPlan(plan.meta.id, season) { seasonPlan ->
+            seasonPlan?.copy(
+                episodes = matchSeasonEpisodes(seasonPlan.episodes, episode, stream, torrentDownloadsSupported()),
+            )
+        }
     }
+
+    /** The sources the user picked as the season's reference, keyed by season. */
+    private val matchReferences = mutableMapOf<Int, StreamItem>()
 
     private fun PlannedEpisodeItem.withSelectedStream(stream: StreamItem, facts: DebridStreamFacts, sizeBytes: Long? = null) = copy(
         streamCandidate = stream,
@@ -429,6 +480,37 @@ object BatchDownloadCoordinator {
                 episodes = seasonPlan.episodes.map { if (it.episode == episode) transform(it) else it },
             )
         }
+    }
+
+    /**
+     * The direct links of the season's current picks, resolved like a single "copy link". Episodes
+     * without a pick or without a direct link are skipped and counted.
+     */
+    internal suspend fun seasonLinks(season: Int): SeasonLinks? {
+        val plan = _activePlan.value ?: return null
+        val episodes = plan.seasonPlans[season]?.episodes
+            ?.filter { it.status != EpisodePlanStatus.AlreadyDownloaded }
+            ?.sortedBy { it.episode.episode ?: Int.MAX_VALUE }
+            ?: return null
+        val entries = episodes.map { item ->
+            val code = "S${item.episode.season ?: season}E${item.episode.episode ?: 0}"
+            val stream = item.streamCandidate
+            val link = stream?.let {
+                val target = plan.meta.batchTargetFor(item.episode, season)
+                directLinkOf(it, target.season, target.episode)
+            }
+            code to link
+        }
+        return buildSeasonLinks(entries)
+    }
+
+    private suspend fun directLinkOf(stream: StreamItem, season: Int?, episode: Int?): String? {
+        stream.playableDirectUrl?.takeIf { it.isNotBlank() }?.let { return it }
+        stream.externalOpenUrl?.takeIf { it.isNotBlank() }?.let { return it }
+        if (!DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream)) return stream.magnetUri()
+        val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(stream = stream, season = season, episode = episode)
+        return (resolved as? DirectDebridPlayableResult.Success)?.stream?.playableDirectUrl?.takeIf { it.isNotBlank() }
+            ?: stream.magnetUri()
     }
 
     fun goToSeasonIndex(index: Int) {
@@ -467,6 +549,7 @@ object BatchDownloadCoordinator {
         planJob?.cancel()
         planJob = null
         _activePlan.value = null
+        matchReferences.clear()
     }
 
     fun clearLocalState() {

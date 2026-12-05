@@ -706,6 +706,8 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(
 }
 
 internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
+    // A tap on Play cuts the auto-play countdown short.
+    if (!automatic && nextEpisodeAutoPlayAutomatic && nextEpisodeAutoPlayCountdown != null) cancelNextEpisodeAutoPlay()
     if (nextEpisodeAutoPlaySearching || nextEpisodeAutoPlayCountdown != null) return
     nextEpisodePreloadTriggered = false
     val playbackKey = activePlaybackKey
@@ -757,6 +759,7 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
         onNextEpisodeCardVisibleChanged = {
             if (playbackKey == activePlaybackKey) showNextEpisodeCard = it
         },
+        automatic = automatic,
     )?.let { job ->
         nextEpisodeAutoPlayJob = job
     }

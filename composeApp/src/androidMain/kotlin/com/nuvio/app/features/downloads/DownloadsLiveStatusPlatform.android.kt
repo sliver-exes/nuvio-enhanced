@@ -37,6 +37,8 @@ internal actual object DownloadsLiveStatusPlatform {
     private val lastPostById = ConcurrentHashMap<String, Pair<DownloadStatus, Long>>()
     private val iconById = ConcurrentHashMap<String, Bitmap>()
     private var lastSummaryCount = 0
+    private var lastFinishedLabel: String? = null
+    private var lastShownFinished: String? = null
     private var currentActivity: ComponentActivity? = null
     private var permissionRequested = false
 
@@ -118,12 +120,14 @@ internal actual object DownloadsLiveStatusPlatform {
         val manager = NotificationManagerCompat.from(context)
         val now = System.currentTimeMillis()
         val last = lastPostById[item.id]
-        if (item.status == DownloadStatus.Downloading && last != null && last.first == item.status && now - last.second < 1_000L) return
+        if (item.status == DownloadStatus.Downloading && last != null && last.first == item.status && now - last.second < 1_000L &&
+            !StreamingPriority.yielding.value) return
         lastPostById[item.id] = item.status to now
         if (item.status == DownloadStatus.Downloading) recordSpeed(item) else forgetSpeed(item.id)
         if (item.status == DownloadStatus.Completed) {
             // build first: removeNotification drops the cached icon this notification reuses
             val done = buildNotification(context, item)
+            lastFinishedLabel = item.notificationTitle()
             removeNotification(item.id)
             manager.notify(notificationId("done:${item.id}"), done)
         } else {
@@ -136,8 +140,10 @@ internal actual object DownloadsLiveStatusPlatform {
 
     private fun updateGroupSummary(context: Context, manager: NotificationManagerCompat) {
         val count = DownloadsPlatformDownloader.managedTransfers().count { it.item.status == DownloadStatus.Downloading }
-        if (count == lastSummaryCount) return
+        val finished = lastFinishedLabel
+        if (count == lastSummaryCount && finished == lastShownFinished) return
         lastSummaryCount = count
+        lastShownFinished = finished
         // keep the summary while any download is active so children are never ungrouped mid-run
         if (count < 1) {
             manager.cancel(summaryNotificationId)
@@ -146,6 +152,7 @@ internal actual object DownloadsLiveStatusPlatform {
         val summary = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(com.nuvio.app.R.drawable.ic_notification_small)
             .setContentTitle(runBlocking { getString(Res.string.downloads_live_group_summary, count) })
+            .setContentText(finished?.let { runBlocking { getString(Res.string.downloads_live_finished, it) } })
             .setGroup(groupKey)
             .setGroupSummary(true)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
@@ -189,7 +196,7 @@ internal actual object DownloadsLiveStatusPlatform {
 
         val notificationBuilder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(com.nuvio.app.R.drawable.ic_notification_small)
-            .setContentTitle(item.title)
+            .setContentTitle(item.notificationTitle())
             .setContentText(subtitle)
             .setStyle(NotificationCompat.BigTextStyle().bigText(subtitle))
             .setOnlyAlertOnce(true)
@@ -288,9 +295,13 @@ internal actual object DownloadsLiveStatusPlatform {
     )
 
     private fun buildSubtitle(item: DownloadItem): String {
-        val detail = item.displaySubtitle
+        val detail = item.episodeCode() ?: item.displaySubtitle
         return when (item.status) {
-            DownloadStatus.Downloading -> {
+            DownloadStatus.Downloading -> if (StreamingPriority.yielding.value) {
+                runBlocking { getString(Res.string.downloads_live_paused_streaming, detail) }
+            } else if (item.torrent != null && item.downloadedBytes <= 0L) {
+                runBlocking { getString(Res.string.downloads_live_torrent_waiting) }
+            } else {
                 val downloaded = formatBytes(item.downloadedBytes)
                 val total = item.totalBytes?.let(::formatBytes)
                 val progress = if (total != null) {
@@ -303,7 +314,9 @@ internal actual object DownloadsLiveStatusPlatform {
 
             DownloadStatus.Paused -> runBlocking { getString(Res.string.downloads_live_paused, detail) }
             DownloadStatus.Failed -> item.errorMessage?.takeIf { it.isNotBlank() } ?: runBlocking { getString(Res.string.downloads_live_failed) }
-            DownloadStatus.Completed -> runBlocking { getString(Res.string.downloads_live_completed) }
+            DownloadStatus.Completed -> item.episodeCode()?.let {
+                runBlocking { getString(Res.string.downloads_live_completed_episode, item.seasonNumber ?: 0, item.episodeNumber ?: 0) }
+            } ?: runBlocking { getString(Res.string.downloads_live_completed) }
             DownloadStatus.Queued -> runBlocking { getString(Res.string.downloads_status_queued) }
         }
     }

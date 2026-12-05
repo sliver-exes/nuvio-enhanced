@@ -254,6 +254,12 @@ object StreamsRepository {
                 )
             }
 
+        val animeMatcher = AnimePreferredAddonRepository.matcherFor(type, videoId, parentMetaId)
+        if (animeMatcher != null) {
+            val stored = AnimePreferredAddonRepository.stored.value
+            streamAddons.filter { animeAddonMatches(stored, it.addonId, it.addonName) }
+                .forEach { preferredGroupIds += it.addonId }
+        }
         log.d { "Found ${streamAddons.size} addons for stream type=$type id=$videoId" }
         InAppLogger.info(
             "Streams/StreamsRepository",
@@ -330,7 +336,7 @@ object StreamsRepository {
             var timeoutElapsed = false
             fun smartRanking(): SmartAutoPlayRanking? = smartDevice?.let { device ->
                 SmartStreamRanking.rankForAutoPlay(
-                    streams = _uiState.value.groups.flatMap { it.streams },
+                    streams = _uiState.value.inSeasonStreams,
                     settings = smartSettings,
                     device = device,
                     debridEnabled = debridSettings.canResolvePlayableLinks,
@@ -348,7 +354,7 @@ object StreamsRepository {
                 if (smartAutoPlay && !bingeGroupOnly) {
                     smartRanking()?.let(::smartEvaluation) ?: StreamAutoPlayEvaluation()
                 } else StreamAutoPlaySelector.evaluateAutoPlayStream(
-                    streams = _uiState.value.groups.flatMap { it.streams },
+                    streams = _uiState.value.inSeasonStreams.preferringAddon(animeMatcher),
                     mode = autoPlayMode,
                     regexPattern = playerSettings.streamAutoPlayRegex,
                     source = playerSettings.streamAutoPlaySource,
@@ -387,7 +393,7 @@ object StreamsRepository {
 
                 // Try binge group + filename first (most precise), then infoHash
                 if (persistedBingeGroup != null && !timeoutElapsed) {
-                    val allStreams = _uiState.value.groups.flatMap { it.streams }
+                    val allStreams = _uiState.value.inSeasonStreams
                     // Filename match
                     if (persistedFilename != null) {
                         val nextFilename = run {
@@ -467,10 +473,11 @@ object StreamsRepository {
                     groups = listOf(arrangedGroup),
                     rules = streamBadgeRules,
                 ).firstOrNull() ?: arrangedGroup
-                return DebridStreamPresentation.apply(
+                val presented = DebridStreamPresentation.apply(
                     groups = listOf(badgeGroup),
                     settings = debridSettings,
                 ).firstOrNull() ?: badgeGroup
+                return StreamSeason.mark(presented, season)
             }
 
             fun publishAddonGroup(group: AddonStreamGroup) {
@@ -491,6 +498,13 @@ object StreamsRepository {
                 }
                 updateAutoPlayAfterStreamsChanged()
             }
+
+            retryContext = StreamRetryContext(
+                token = requestToken,
+                targets = searchTargets,
+                present = ::presentStreamGroup,
+                publish = ::publishAddonGroup,
+            )
 
             updateAutoPlayAfterStreamsChanged()
 
@@ -533,7 +547,7 @@ object StreamsRepository {
                         delay(timeoutSeconds * 1_000L)
                         timeoutElapsed = true
                         if (!autoSelectTriggered) {
-                            val allStreams = _uiState.value.groups.flatMap { it.streams }
+                            val allStreams = _uiState.value.inSeasonStreams
                             if (allStreams.isNotEmpty()) {
                                 val evaluation = evaluateAutoPlay()
                                 if (evaluation.stream != null || !evaluation.hasPendingDebridCandidate) {
@@ -574,7 +588,7 @@ object StreamsRepository {
                                         val mergedStreams = if (completion.streams.isEmpty()) {
                                             group.streams
                                         } else {
-                                            (group.streams + StreamBadgePresentation.applyToStreams(completion.streams, streamBadgeRules))
+                                            (group.streams + StreamBadgePresentation.applyToStreams(completion.streams, streamBadgeRules).map { StreamSeason.mark(it, season) })
                                                 .sortedForGroupedDisplay()
                                         }
                                         val stillLoading = remaining > 0
@@ -642,6 +656,40 @@ object StreamsRepository {
             )
             timeoutJob?.cancel()
         }
+    }
+
+    private class StreamRetryContext(
+        val token: String,
+        val targets: StreamSearchTargets,
+        val present: (AddonStreamGroup) -> AddonStreamGroup,
+        val publish: (AddonStreamGroup) -> Unit,
+    )
+
+    private var retryContext: StreamRetryContext? = null
+
+    /** True when [group] came from an installed stream addon that can be asked again on its own. */
+    fun canRetryAddon(group: AddonStreamGroup): Boolean {
+        val context = retryContext ?: return false
+        return group.needsRetry && context.token == _uiState.value.requestToken &&
+            context.targets.streamAddons.any { it.addonId == group.addonId }
+    }
+
+    /** Re-queries only [addonId]; every other addon's streams stay as they are. */
+    fun retryAddon(addonId: String) {
+        val context = retryContext ?: return
+        val addon = context.targets.streamAddons.firstOrNull { it.addonId == addonId } ?: return
+        if (context.token != _uiState.value.requestToken) return
+        val current = _uiState.value.groups.firstOrNull { it.addonId == addonId } ?: return
+        if (current.isLoading) return
+        context.publish(current.copy(isLoading = true, error = null))
+        scope.launch {
+            val group = fetchStreamAddonGroup(context.targets, addon, forceRefresh = true)
+            if (context.token == _uiState.value.requestToken) context.publish(context.present(group))
+        }
+    }
+
+    fun toggleOtherSeasons() {
+        _uiState.update { it.copy(showOtherSeasons = !it.showOtherSeasons) }
     }
 
     fun selectFilter(addonId: String?) {

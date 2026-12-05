@@ -234,15 +234,16 @@ internal fun PlayerProviderFilterRow(
                 iconModifier = Modifier.graphicsLayer { rotationZ = rotation.value },
             )
         },
-    ) { group, isSelected, onClick ->
-        AddonFilterChip(
-            label = group?.displayName() ?: stringResource(Res.string.collections_tab_all),
-            isSelected = isSelected,
-            isLoading = group?.isLoading == true,
-            hasError = group?.error != null,
-            onClick = onClick,
-        )
-    }
+        filterChip = { group, isSelected, onClick ->
+            AddonFilterChip(
+                label = group?.displayName() ?: stringResource(Res.string.collections_tab_all),
+                isSelected = isSelected,
+                isLoading = group?.isLoading == true,
+                hasError = group?.error != null,
+                onClick = onClick,
+            )
+        },
+    )
 }
 
 @Composable

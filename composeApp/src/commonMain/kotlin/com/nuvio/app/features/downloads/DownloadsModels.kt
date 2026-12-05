@@ -10,6 +10,7 @@ import nuvio.composeapp.generated.resources.downloads_enqueue_missing_url
 import nuvio.composeapp.generated.resources.downloads_enqueue_replaced
 import nuvio.composeapp.generated.resources.downloads_enqueue_queued
 import nuvio.composeapp.generated.resources.downloads_enqueue_started
+import nuvio.composeapp.generated.resources.downloads_enqueue_torrents_disabled
 import nuvio.composeapp.generated.resources.downloads_enqueue_unsupported_format
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.StringResource
@@ -116,6 +117,8 @@ data class DownloadItem(
     val providerAddonId: String? = null,
     val bingeGroup: String? = null,
     val sourceUrl: String,
+    /** Set when the file comes from a torrent, which the P2P engine serves while the download runs. */
+    val torrent: DownloadTorrentSource? = null,
     val sourceHeaders: Map<String, String> = emptyMap(),
     val sourceResponseHeaders: Map<String, String> = emptyMap(),
     val subtitleRequests: List<SubtitleAddonRequest> = emptyList(),
@@ -180,7 +183,8 @@ enum class DownloadEnqueueResult {
     Replaced,
     Queued,
     MissingUrl,
-    UnsupportedFormat;
+    UnsupportedFormat,
+    TorrentsDisabled;
 
     val isSuccess: Boolean
         get() = this == Started || this == Replaced || this == Queued
@@ -192,6 +196,7 @@ enum class DownloadEnqueueResult {
             Queued -> getString(Res.string.downloads_enqueue_queued)
             MissingUrl -> getString(Res.string.downloads_enqueue_missing_url)
             UnsupportedFormat -> getString(Res.string.downloads_enqueue_unsupported_format)
+            TorrentsDisabled -> getString(Res.string.downloads_enqueue_torrents_disabled)
         }
     }
 }
@@ -232,6 +237,22 @@ internal fun DownloadItem.displayTitle(): String =
     } else {
         title
     }
+
+/** Notification title: "Show · S1E1 · Episode title" for episodes, the plain title for movies. */
+internal fun DownloadItem.notificationTitle(): String {
+    val code = episodeCode() ?: return title
+    return listOfNotNull(
+        title.trim().takeIf { it.isNotBlank() },
+        code,
+        episodeTitle?.trim()?.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+}
+
+/** Source labels the player shows for a played download; records saved before they existed are blank. */
+internal fun DownloadItem.offlineStreamTitle(): String = streamTitle.ifBlank { displayTitle() }
+
+internal fun DownloadItem.offlineProviderName(downloadedLabel: String): String =
+    providerName.ifBlank { downloadedLabel }
 
 internal fun isDownloadableDirectUrl(url: String?): Boolean =
     url?.trim()?.takeIf { it.isNotBlank() }?.isSupportedDownloadUrl() == true

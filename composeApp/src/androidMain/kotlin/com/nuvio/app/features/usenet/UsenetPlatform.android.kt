@@ -256,10 +256,10 @@ internal actual object UsenetPlatform {
     }
 
     actual fun dateTime(epochMs: Long): String =
-        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM).format(java.util.Date(epochMs))
+        com.nuvio.app.core.format.formatLocalDateTime(epochMs)
 
     actual fun clockTime(epochMs: Long): String =
-        java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(epochMs))
+        com.nuvio.app.core.format.formatLocalTime(epochMs)
 
     private suspend fun localizedLabels(): UsenetLabels = runCatching {
         UsenetLabels(

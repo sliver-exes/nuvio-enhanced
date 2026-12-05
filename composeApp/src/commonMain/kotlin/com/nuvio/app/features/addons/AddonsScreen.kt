@@ -112,6 +112,7 @@ private fun AddonsPageHeader(
     var addonUrl by rememberSaveable { mutableStateOf("") }
     var formMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var installModalState by remember { mutableStateOf<AddonInstallModalState?>(null) }
+    val pendingReplacement by AddonRepository.pendingReplacement.collectAsStateWithLifecycle()
     val enterAddonUrlMessage = stringResource(Res.string.addons_error_enter_url)
     val usePersonalMediaCopy = AppFeaturePolicy.personalMediaAddonCopyEnabled
 
@@ -155,6 +156,11 @@ private fun AddonsPageHeader(
                             null
                         }
 
+                        is AddAddonResult.UpdateExisting -> {
+                            AddonRepository.requestReplacement(result.manifest)
+                            null
+                        }
+
                         is AddAddonResult.Error -> {
                             AddonInstallModalState.Error(result.message)
                         }
@@ -182,13 +188,33 @@ private fun AddonsPageHeader(
                             AddonInstallModalState.Success(result.manifest.name)
                         }
 
-                        is AddAddonResult.TrackingConsentRequired -> null
+                        is AddAddonResult.TrackingConsentRequired,
+                        is AddAddonResult.UpdateExisting -> null
 
                         is AddAddonResult.Error -> AddonInstallModalState.Error(result.message)
                     }
                 }
             },
             onDismiss = AddonRepository::dismissTrackingConsent,
+        )
+    }
+
+    pendingReplacement?.let { manifest ->
+        UpdateExistingAddonDialog(
+            manifest = manifest,
+            onUpdate = {
+                coroutineScope.launch {
+                    installModalState = when (val result = AddonRepository.replaceAddon(manifest)) {
+                        is AddAddonResult.Success -> {
+                            addonUrl = ""
+                            AddonInstallModalState.Success(result.manifest.name)
+                        }
+                        is AddAddonResult.Error -> AddonInstallModalState.Error(result.message)
+                        else -> null
+                    }
+                }
+            },
+            onDismiss = AddonRepository::dismissReplacement,
         )
     }
 

@@ -69,4 +69,32 @@ class DownloadsLiveStatusPlatformTest {
         val item = downloadItem().copy(episodeThumbnail = "file:///thumb.jpg", poster = "")
         assertNull(DownloadNotificationArtwork.url(item))
     }
+
+    @Test
+    fun episodeNotificationNamesShowSeasonEpisodeAndTitle() {
+        val ep = downloadItem().copy(title = "Show", seasonNumber = 1, episodeNumber = 1, episodeTitle = "Pilot")
+        assertEquals("Show · S1 E1 · Pilot", ep.notificationTitle())
+        assertEquals("Show · S2 E3", ep.copy(seasonNumber = 2, episodeNumber = 3, episodeTitle = " ").notificationTitle())
+        val done = DownloadsLiveStatusPlatform.buildNotification(context, ep.copy(status = DownloadStatus.Completed))
+        assertEquals("Show · S1 E1 · Pilot", done.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        assertTrue(done.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Season 1 Episode 1"))
+    }
+
+    @Test
+    fun movieKeepsItsTitle() {
+        val movie = downloadItem().copy(seasonNumber = null, episodeNumber = null, episodeTitle = null)
+        assertEquals(movie.title, movie.notificationTitle())
+    }
+
+    @Test
+    fun torrentWithoutBytesSaysItIsWaiting() {
+        val item = downloadItem().copy(
+            status = DownloadStatus.Downloading,
+            downloadedBytes = 0L,
+            torrent = DownloadTorrentSource(infoHash = "abc", fileIdx = 0, filename = "a.mkv", trackers = emptyList()),
+        )
+        val text = DownloadsLiveStatusPlatform.buildNotification(context, item)
+            .extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        assertTrue(text.contains("Waiting for torrent"))
+    }
 }

@@ -80,9 +80,10 @@ internal fun ProviderFilterRow(
     refreshChip: @Composable (Boolean, () -> Unit) -> Unit = { isLoading, onClick ->
         RefreshChip(isLoading = isLoading, onClick = onClick)
     },
+    keepEmptyTabs: Boolean = false,
     filterChip: (@Composable (AddonStreamGroup?, Boolean, () -> Unit) -> Unit)? = null,
 ) {
-    val addonGroups = groups.filter { it.streams.isNotEmpty() || it.isLoading }
+    val addonGroups = groups.providerTabs(keepEmptyTabs)
     val pinnedSourceIds by rememberPinnedStreamSourceIds()
     var pinSheetTarget by remember { mutableStateOf<PinTarget?>(null) }
     val chip: @Composable (AddonStreamGroup?, Boolean, () -> Unit) -> Unit =
@@ -123,6 +124,10 @@ internal fun ProviderFilterRow(
         onDismiss = { pinSheetTarget = null },
     )
 }
+
+/** Addons with a tab. With [keepEmpty], one that found nothing or failed keeps its tab, which then offers a retry. */
+internal fun List<AddonStreamGroup>.providerTabs(keepEmpty: Boolean): List<AddonStreamGroup> =
+    filter { it.streams.isNotEmpty() || it.isLoading || (keepEmpty && !it.isLocalDownload) }
 
 @Composable
 internal fun rememberPinnedStreamSourceIds(): State<List<String>> {

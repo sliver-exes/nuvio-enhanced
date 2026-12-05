@@ -266,6 +266,15 @@ actual object P2pStreamingEngine {
                     "torrent=${diagnosticId(torrentId)} cached=$reusedTorrent",
             )
 
+            val fileIndex = if (request.fileIdx == null && request.episode != null) {
+                val files = resolvedEngine.files(torrentId).map { P2pTorrentFile(it.index, it.path, it.size) }
+                pickP2pTorrentFile(files, null, request.filename, request.season, request.episode)
+                    ?: throw P2pStreamingException("No file in this torrent matches episode ${request.episode}")
+            } else {
+                request.fileIdx
+            }
+            ensureCurrentGeneration(generation)
+
             phase.set("prepare_stream")
             Log.i(
                 DIAGNOSTIC_TAG,
@@ -274,7 +283,7 @@ actual object P2pStreamingEngine {
             )
             val stream = resolvedEngine.prepareStream(
                 torrentId = torrentId,
-                fileIndex = request.fileIdx,
+                fileIndex = fileIndex,
                 filenameHint = request.filename,
             )
             preparedStream = stream
@@ -843,7 +852,7 @@ actual object P2pStreamingEngine {
         }
     }
 
-    private fun memoryStorageCapacityBytes(context: Context): Long {
+    internal fun memoryStorageCapacityBytes(context: Context): Long {
         val activityManager = context.getSystemService(ActivityManager::class.java)
         val memoryInfo = ActivityManager.MemoryInfo()
         activityManager?.getMemoryInfo(memoryInfo)
@@ -862,7 +871,7 @@ actual object P2pStreamingEngine {
         }
     }
 
-    private fun requireContext(): Context =
+    internal fun requireContext(): Context =
         appContext ?: throw P2pStreamingException("P2P streaming engine is not initialized")
 
     private fun logPhase(requestSequence: Long, startedAtMs: Long, phase: String) {
@@ -886,7 +895,7 @@ actual object P2pStreamingEngine {
     private fun diagnosticMessage(value: String?): String =
         value?.replace('\n', ' ')?.replace('\r', ' ')?.take(160) ?: "none"
 
-    private val DEFAULT_TRACKERS = listOf(
+    internal val DEFAULT_TRACKERS = listOf(
         "udp://zer0day.ch:1337/announce",
         "udp://tracker.publictracker.xyz:6969/announce",
         "udp://tracker.opentrackr.org:1337/announce",

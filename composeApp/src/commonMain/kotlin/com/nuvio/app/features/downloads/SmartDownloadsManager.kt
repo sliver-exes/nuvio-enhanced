@@ -18,6 +18,7 @@ import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.BingeGroupCacheRepository
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.streams.AnimePreferredAddonRepository
 import com.nuvio.app.features.streams.StreamSourcePrefillSelector
 import com.nuvio.app.features.streams.runCatchingUnlessCancelled
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -589,6 +590,7 @@ object SmartDownloadsManager {
                     streams = streams,
                     preferredResolution = preferredResolution,
                     preferredBingeGroup = preferredBingeGroup,
+                    preferAddon = AnimePreferredAddonRepository.matcherFor(lookupMeta, target.streamVideoId),
                 )
                 if (candidates.isEmpty()) return
 
@@ -815,6 +817,7 @@ internal fun rankSmartDownloadCandidates(
     preferredResolution: DownloadPreferredResolution,
     preferredBingeGroup: String?,
     maxCandidates: Int = MAX_SMART_DOWNLOAD_CANDIDATES,
+    preferAddon: ((StreamItem) -> Boolean)? = null,
 ): List<StreamItem> {
     if (streams.isEmpty() || maxCandidates <= 0) return emptyList()
     val result = mutableListOf<StreamItem>()
@@ -825,7 +828,7 @@ internal fun rankSmartDownloadCandidates(
             it.behaviorHints.bingeGroup?.trim()?.equals(bingeKey, ignoreCase = true) == true
         }.toMutableList()
         while (result.size < maxCandidates && bingeRemaining.isNotEmpty()) {
-            val pick = StreamSourcePrefillSelector.selectForBatch(bingeRemaining, preferredResolution)?.stream ?: break
+            val pick = StreamSourcePrefillSelector.selectForBatch(bingeRemaining, preferredResolution, preferAddon = preferAddon)?.stream ?: break
             val bingeIdx = bingeRemaining.indexOfFirst { it === pick }
             if (bingeIdx < 0) break
             bingeRemaining.removeAt(bingeIdx)
@@ -835,7 +838,7 @@ internal fun rankSmartDownloadCandidates(
         }
     }
     while (result.size < maxCandidates && remaining.isNotEmpty()) {
-        val pick = StreamSourcePrefillSelector.selectForBatch(remaining, preferredResolution)?.stream ?: break
+        val pick = StreamSourcePrefillSelector.selectForBatch(remaining, preferredResolution, preferAddon = preferAddon)?.stream ?: break
         val remIdx = remaining.indexOfFirst { it === pick }
         if (remIdx < 0) break
         remaining.removeAt(remIdx)

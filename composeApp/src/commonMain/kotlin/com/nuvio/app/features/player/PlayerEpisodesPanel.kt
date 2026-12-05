@@ -509,6 +509,7 @@ private fun EpisodeStreamsPanelContent(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
             sharedStream = sharedStream,
+            onToggleOtherSeasons = PlayerStreamsRepository::toggleEpisodeOtherSeasons,
         )
     }
 }

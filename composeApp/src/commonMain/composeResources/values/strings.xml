@@ -738,6 +738,8 @@
     <string name="settings_account_status_signed_in">Signed in</string>
     <string name="settings_appearance_amoled_black">AMOLED Black</string>
     <string name="settings_appearance_amoled_description">Use pure black backgrounds for OLED screens.</string>
+    <string name="settings_appearance_animated_accent">Animated accent</string>
+    <string name="settings_appearance_animated_accent_description">Slowly move the accent gradient on buttons, tabs and progress bars. Pauses in the background and during playback.</string>
     <string name="settings_appearance_dynamic_artwork_background">Dynamic background color</string>
     <string name="settings_appearance_catalog_accent">Catalog accent underline</string>
     <string name="settings_appearance_catalog_accent_description">Show a small accent-colored bar under each catalog title on the home screen, matching your theme.</string>
@@ -1332,6 +1334,7 @@
     <string name="settings_playback_still_watching">Are You Still Watching?</string>
     <string name="settings_playback_still_watching_description">Prompt after consecutive auto-played episodes.</string>
     <string name="settings_playback_still_watching_threshold">Episode Threshold</string>
+    <string name="settings_playback_next_episode_countdown">Next Episode Countdown</string>
     <string name="settings_playback_decoder_device_only">Device decoders only</string>
     <string name="settings_playback_decoder_prefer_app">Prefer app decoders (FFmpeg)</string>
     <string name="settings_playback_decoder_prefer_device">Prefer device decoders</string>
@@ -1803,6 +1806,7 @@
     <string name="player_skip_intro">Skip Intro</string>
     <string name="player_skip_outro">Skip Outro</string>
     <string name="player_skip_recap">Skip Recap</string>
+    <string name="player_watch_credits">Watch Credits</string>
     <string name="player_auto_skip_intro_notification">Intro skipped to %1$s</string>
     <string name="player_auto_skip_recap_notification">Recap skipped to %1$s</string>
     <string name="player_auto_skip_outro_notification">Outro skipped to %1$s</string>
@@ -2041,8 +2045,11 @@
     <string name="streams_empty_no_stream_addon_title">No stream addon available</string>
     <string name="streams_empty_no_streams_message">None of your installed addons returned streams for this title.</string>
     <string name="streams_episode_badge">S%1$d E%2$d</string>
+    <string name="streams_show_other_seasons">Show %1$d from other seasons</string>
+    <string name="streams_hide_other_seasons">Hide %1$d from other seasons</string>
     <string name="streams_episode_fallback_title">Episode</string>
     <string name="streams_episode_title_with_name">S%1$d E%2$d - %3$s</string>
+    <string name="streams_addon_no_streams">No streams</string>
     <string name="streams_fetching">Fetching…</string>
     <string name="streams_finding_source">Finding stream source</string>
     <string name="playback_show_loading_status">Show loading status</string>
@@ -2109,6 +2116,23 @@
     <string name="updates_title_allow_installs">Allow installs to continue</string>
     <string name="updates_title_available">Update available</string>
     <string name="updates_title_status">Update status</string>
+    <string name="addons_update_existing_title">Update existing addon?</string>
+    <string name="addons_update_existing_body">%1$s is already installed with a different link. Replace it with this one? Its position and enabled state stay the same.</string>
+    <string name="addons_update_existing_button">Update</string>
+    <string name="settings_anime_preferred_addon">Preferred addon for anime</string>
+    <string name="settings_anime_preferred_addon_default">Default (AnyScraper if installed)</string>
+    <string name="settings_anime_preferred_addon_none">None</string>
+    <string name="downloads_match_rest_toggle">Match every other episode to this pick</string>
+    <string name="downloads_copy_season_links">Copy URLs for season</string>
+    <string name="downloads_season_links_copied">Copied %1$d links</string>
+    <string name="downloads_season_links_copied_skipped">Copied %1$d links, skipped %2$d without a direct link</string>
+    <string name="downloads_season_links_none">No direct links to copy</string>
+    <string name="settings_tracking_mirror_library">Mirror library to Trakt/Simkl</string>
+    <string name="settings_tracking_mirror_library_description">With the library kept on this device, also add and remove titles on your Trakt watchlist and Simkl plan to watch.</string>
+    <string name="settings_tracking_copy_library_now">Copy library to Trakt/Simkl now</string>
+    <string name="settings_tracking_copy_library_now_description">Adds every title already in your library. Nothing is imported back.</string>
+    <string name="settings_tracking_copy_library_result">Added %1$d, already there or skipped %2$d, failed %3$d</string>
+    <string name="library_mirror_auto_copy_result">Library copied to Trakt/Simkl: %1$d added, %2$d skipped, %3$d failed</string>
     <string name="addon_already_installed">That addon is already installed.</string>
     <string name="addon_invalid_url">Enter a valid addon URL</string>
     <string name="addon_load_manifest_failed">Unable to load manifest</string>
@@ -2130,6 +2154,9 @@
     <string name="downloads_channel_description">Shows live download progress and controls.</string>
     <string name="downloads_channel_name">Downloads</string>
     <string name="downloads_live_completed">Download completed</string>
+    <string name="downloads_live_completed_episode">Season %1$d Episode %2$d finished</string>
+    <string name="downloads_live_torrent_waiting">Waiting for torrent…</string>
+    <string name="downloads_live_finished">Finished: %1$s</string>
     <string name="downloads_live_downloading">Downloading %1$s • %2$s</string>
     <string name="downloads_live_downloading_with_total">Downloading %1$s • %2$s / %3$s</string>
     <string name="downloads_folder_access_lost_title">Download folder access lost</string>
@@ -2138,6 +2165,7 @@
     <string name="downloads_local_copy_unavailable">Local copy unavailable, streaming instead</string>
     <string name="downloads_live_failed">Download failed</string>
     <string name="downloads_live_group_summary">%1$d downloading</string>
+    <string name="downloads_live_paused_streaming">Paused for streaming · %1$s</string>
     <string name="downloads_live_paused">Paused %1$s</string>
     <string name="library_remove_confirm">Remove</string>
     <string name="library_remove_from_list_message">Remove %1$s from %2$s?</string>
@@ -2291,6 +2319,7 @@
     <string name="details_videos">Videos</string>
     <string name="details_episode_badge_file">FILE</string>
     <string name="downloads_enqueue_missing_url">No direct stream link available</string>
+    <string name="downloads_enqueue_torrents_disabled">Turn on P2P streaming in Settings to download torrents</string>
     <string name="downloads_enqueue_replaced">Replaced previous download</string>
     <string name="downloads_enqueue_started">Download started</string>
     <string name="downloads_enqueue_queued">Download has been queued</string>

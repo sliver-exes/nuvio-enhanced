@@ -1,6 +1,7 @@
 package com.nuvio.app.features.player
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import com.nuvio.app.isIos
 import com.nuvio.app.features.details.MetaDetailsUiState
 import com.nuvio.app.features.details.MetaVideo
@@ -147,8 +148,17 @@ internal fun PlayerScreenModalHosts(
         )
     }
 
+    val animeAudioVariants = remember(sourceStreamsState.groups, currentStream) {
+        buildAnimeAudioVariants(sourceStreamsState.groups.flatMap { it.streams }, currentStream)
+    }
+
     AudioTrackModal(
         visible = showAudioModal,
+        animeAudioVariants = animeAudioVariants,
+        onAnimeAudioVariantSelected = { variant ->
+            onAudioModalDismissed()
+            if (!variant.isCurrent) onSourceStreamSelected(variant.stream)
+        },
         audioTracks = audioTracks,
         selectedIndex = selectedAudioIndex,
         onTrackSelected = onAudioTrackSelected,

@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -83,6 +84,7 @@ import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.isTorrentDownloadCandidate
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -399,6 +401,14 @@ fun StreamsScreen(
             onDismiss = { streamActionsTarget = null },
             onCopyLink = { stream ->
                 val directUrl = stream.playableDirectUrl ?: stream.externalOpenUrl
+                val copyMagnet = {
+                    val magnet = stream.magnetUri()
+                    if (magnet != null) {
+                        clipboardManager.setText(AnnotatedString(magnet))
+                        NuvioToastController.show(streamLinkCopiedText)
+                    }
+                    magnet != null
+                }
                 if (!directUrl.isNullOrBlank()) {
                     clipboardManager.setText(AnnotatedString(directUrl))
                     NuvioToastController.show(streamLinkCopiedText)
@@ -415,19 +425,21 @@ fun StreamsScreen(
                                 if (!resolvedUrl.isNullOrBlank()) {
                                     clipboardManager.setText(AnnotatedString(resolvedUrl))
                                     NuvioToastController.show(streamLinkCopiedText)
-                                } else {
+                                } else if (!copyMagnet()) {
                                     NuvioToastController.show(noDirectStreamLinkText)
                                 }
                             }
                             else -> {
-                                val message = resolved.toastMessage()
-                                if (message != null) {
-                                    NuvioToastController.show(message)
+                                if (!copyMagnet()) {
+                                    val message = resolved.toastMessage()
+                                    if (message != null) {
+                                        NuvioToastController.show(message)
+                                    }
                                 }
                             }
                         }
                     }
-                } else {
+                } else if (!copyMagnet()) {
                     NuvioToastController.show(noDirectStreamLinkText)
                 }
             },
@@ -521,6 +533,7 @@ private fun MobileStreamsLayout(
                         selectedFilter = uiState.selectedFilter,
                         onFilterSelected = { addonId -> StreamsRepository.selectFilter(addonId) },
                         onRefresh = onRefresh,
+                        keepEmptyTabs = true,
                     )
                     val smartSettings by SmartStreamSettingsRepository.state.collectAsStateWithLifecycle()
                     val smartStreams = if (smartSettings.smartSorting) {
@@ -810,6 +823,9 @@ internal fun StreamList(
     val hasGroups = filteredGroups.isNotEmpty()
     val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() }
     val anyLoading = filteredGroups.any { it.isLoading }
+    val selectedEmptyGroup = uiState.selectedFilter?.let { id ->
+        uiState.groups.firstOrNull { it.addonId == id && it.streams.isEmpty() && !it.isLoading }
+    }
     val torrentNotSupportedText = stringResource(Res.string.streams_torrent_not_supported)
     val fetchingText = stringResource(Res.string.streams_fetching)
     val findingStreamsText = stringResource(Res.string.streams_finding_streams)
@@ -920,12 +936,24 @@ internal fun StreamList(
                 }
             }
 
+            selectedEmptyGroup != null -> {
+                item(key = "empty_tab_${selectedEmptyGroup.addonId}", contentType = "empty_tab") {
+                    EmptyAddonTab(selectedEmptyGroup)
+                }
+            }
+
             !hasAnyStreams && !uiState.isAnyLoading -> {
                 if (sharedStream == null) {
                     item {
                         EmptyStateBlock(reason = uiState.emptyStateReason)
                     }
                 }
+                if (uiState.otherSeasonCount > 0) {
+                    item(key = "other_seasons", contentType = "other_seasons") {
+                        OtherSeasonsRow(uiState.otherSeasonCount, uiState.showOtherSeasons, StreamsRepository::toggleOtherSeasons)
+                    }
+                }
+                retryAddonRows(uiState.groups)
             }
 
             else -> {
@@ -981,6 +1009,13 @@ internal fun StreamList(
                         resumeProgressFraction = resumeProgressFraction,
                     )
                 }
+                if (uiState.otherSeasonCount > 0) {
+                    item(key = "other_seasons", contentType = "other_seasons") {
+                        OtherSeasonsRow(uiState.otherSeasonCount, uiState.showOtherSeasons, StreamsRepository::toggleOtherSeasons)
+                    }
+                }
+                // Inside an addon's tab, an addon that failed after returning some streams can be asked again.
+                uiState.selectedFilter?.let { id -> retryAddonRows(uiState.groups.filter { it.addonId == id }) }
                 if (anyLoading) {
                     item {
                         FooterLoadingBlock(checkingMoreAddonsText = checkingMoreAddonsText)
@@ -992,6 +1027,78 @@ internal fun StreamList(
             }
         }
     }
+    }
+}
+
+/** Streams that name another season stay out of the list; this row, always shown, brings them in or hides them again. */
+@Composable
+internal fun OtherSeasonsRow(
+    count: Int,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onBackground,
+) {
+    Box(
+        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        TextButton(onClick = onClick) {
+            Text(
+                text = stringResource(
+                    if (expanded) Res.string.streams_hide_other_seasons else Res.string.streams_show_other_seasons,
+                    count,
+                ),
+                color = color.copy(alpha = 0.75f),
+            )
+        }
+    }
+}
+
+/** Shown inside the tab of an addon that returned nothing or failed: why, and a retry of only that addon. */
+@Composable
+private fun EmptyAddonTab(group: AddonStreamGroup) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = group.error?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.streams_addon_no_streams),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+            maxLines = 3,
+        )
+        if (StreamsRepository.canRetryAddon(group)) {
+            TextButton(onClick = { StreamsRepository.retryAddon(group.addonId) }) {
+                Text(stringResource(Res.string.action_retry))
+            }
+        }
+    }
+}
+
+/** One row per addon that failed, timed out or found nothing, with a button that asks only that addon again. */
+private fun LazyListScope.retryAddonRows(groups: List<AddonStreamGroup>) {
+    groups.filter { StreamsRepository.canRetryAddon(it) }.forEach { group ->
+        item(key = "retry_${group.addonId}", contentType = "retry_addon") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = group.displayName(),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                    maxLines = 1,
+                )
+                TextButton(onClick = { StreamsRepository.retryAddon(group.addonId) }) {
+                    Text(stringResource(Res.string.action_retry))
+                }
+            }
+        }
     }
 }
 
@@ -1084,7 +1191,8 @@ private fun LazyListScope.streamSection(
                     }
                 },
                 onLongClick = {
-                    if (stream.playableDirectUrl != null || stream.shouldOpenExternally || stream.isAddonDebridCandidate) {
+                    if (stream.playableDirectUrl != null || stream.shouldOpenExternally || stream.isAddonDebridCandidate ||
+                        stream.isTorrentDownloadCandidate()) {
                         onStreamLongPress(stream)
                     }
                 },

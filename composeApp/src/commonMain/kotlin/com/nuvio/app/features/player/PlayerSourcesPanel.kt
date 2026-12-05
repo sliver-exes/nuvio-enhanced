@@ -94,6 +94,7 @@ fun PlayerSourcesPanel(
                 modifier = Modifier.weight(1f),
                 currentStream = currentStream,
                 currentLabel = stringResource(Res.string.compose_player_playing),
+                onToggleOtherSeasons = PlayerStreamsRepository::toggleSourceOtherSeasons,
             )
         }
     }

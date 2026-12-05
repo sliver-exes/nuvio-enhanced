@@ -23,6 +23,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -64,8 +66,17 @@ import com.nuvio.app.features.downloads.isBatchEpisodeUnavailable
 import com.nuvio.app.features.downloads.isBatchEpisodeDownloaded
 import com.nuvio.app.features.streams.StreamSourcePrefillSelector
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.streams.hasDownloadSource
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
+import com.nuvio.app.core.ui.NuvioToastController
+import org.jetbrains.compose.resources.getString
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -102,13 +113,17 @@ fun BatchDownloadDialog(
             is BatchDialogStep.SourceSelection -> plan.seasonsToSource[step.seasonIndex]
             else -> plan.visibleSeason
         }
+        val seasonEpisodes = plan.seasonPlans[currentSeason]?.episodes.orEmpty()
         StreamOverrideDialog(
             target = overrideItem,
-            onSelect = { stream ->
+            offerMatchRest = seasonEpisodes.size > 1,
+            matchRestByDefault = seasonEpisodes.firstOrNull()?.episode == overrideItem.episode,
+            onSelect = { stream, matchRest ->
                 BatchDownloadCoordinator.overrideEpisodeStream(
                     season = currentSeason,
                     episode = overrideItem.episode,
                     stream = stream,
+                    matchRest = matchRest,
                 )
                 overrideTargetItem = null
             },
@@ -380,6 +395,33 @@ private fun SourceSelectionDialog(
 
         val isLastSeason = seasonIndex >= totalSeasons - 1
 
+        if (!plan.isSingleTitle) {
+            val clipboard = LocalClipboardManager.current
+            val scope = rememberCoroutineScope()
+            TextButton(
+                onClick = {
+                    scope.launch {
+                        val links = BatchDownloadCoordinator.seasonLinks(currentSeason)
+                        if (links == null || links.copied == 0) {
+                            NuvioToastController.show(getString(Res.string.downloads_season_links_none))
+                        } else {
+                            clipboard.setText(AnnotatedString(links.text))
+                            NuvioToastController.show(
+                                if (links.skipped == 0) {
+                                    getString(Res.string.downloads_season_links_copied, links.copied)
+                                } else {
+                                    getString(Res.string.downloads_season_links_copied_skipped, links.copied, links.skipped)
+                                },
+                            )
+                        }
+                    }
+                },
+                enabled = !isPlanning,
+            ) {
+                Text(stringResource(Res.string.downloads_copy_season_links))
+            }
+        }
+
         DialogButtons {
             DialogButton(
                 text = if (plan.isSingleTitle) {
@@ -519,9 +561,12 @@ private fun EpisodeSourcePlanRow(
 @Composable
 private fun StreamOverrideDialog(
     target: PlannedEpisodeItem,
-    onSelect: (StreamItem) -> Unit,
+    offerMatchRest: Boolean,
+    matchRestByDefault: Boolean,
+    onSelect: (StreamItem, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var matchRest by remember { mutableStateOf(matchRestByDefault) }
     val episodeNumber = target.episode.episode
     val dialogTitle = if (episodeNumber != null) {
         stringResource(Res.string.downloads_select_source_dialog_title, episodeNumber)
@@ -532,14 +577,54 @@ private fun StreamOverrideDialog(
         onDismissRequest = onDismiss,
         title = dialogTitle,
     ) {
-        val streams = target.allAvailableStreams
-        if (streams.isEmpty()) {
+        val sourceStreams = remember(target) { target.allAvailableStreams.filter { it.hasDownloadSource() } }
+        var addonFilter by remember(target) { mutableStateOf<String?>(null) }
+        val addonNames = remember(sourceStreams) { sourceStreams.map { it.addonName }.distinct() }
+        val streams = if (addonFilter == null) sourceStreams else sourceStreams.filter { it.addonName == addonFilter }
+        if (sourceStreams.isEmpty()) {
             Text(
                 text = stringResource(Res.string.season_download_no_source_found),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
+            if (offerMatchRest) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(value = matchRest, role = Role.Checkbox, onValueChange = { matchRest = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = matchRest, onCheckedChange = null)
+                    Text(
+                        text = stringResource(Res.string.downloads_match_rest_toggle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
+            if (addonNames.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChip(
+                        selected = addonFilter == null,
+                        onClick = { addonFilter = null },
+                        label = { Text(stringResource(Res.string.collections_tab_all)) },
+                    )
+                    addonNames.forEach { name ->
+                        FilterChip(
+                            selected = addonFilter == name,
+                            onClick = { addonFilter = name },
+                            label = { Text(name, maxLines = 1) },
+                        )
+                    }
+                }
+            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -562,7 +647,7 @@ private fun StreamOverrideDialog(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelect(stream) },
+                            .clickable { onSelect(stream, offerMatchRest && matchRest) },
                         shape = RoundedCornerShape(8.dp),
                         color = if (isCurrentSelection) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
@@ -585,9 +670,18 @@ private fun StreamOverrideDialog(
                                     text = titleText,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                stream.streamSubtitle?.takeIf { it.isNotBlank() }?.let { details ->
+                                    Text(
+                                        text = details,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                        maxLines = 5,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 if (subtitleText.isNotBlank()) {
                                     Text(
                                         text = subtitleText,

@@ -34,6 +34,7 @@ data class ArmEntry(
     @SerialName("anilist") val anilist: Int? = null,
     @SerialName("kitsu") val kitsu: Int? = null,
     @SerialName("imdb") val imdb: String? = null,
+    @SerialName("thetvdb-season") val thetvdbSeason: Int? = null,
 )
 
 // --- IntroDb API response models ---
@@ -105,6 +106,7 @@ data class AniSkipResult(
     @SerialName("interval") val interval: AniSkipInterval,
     @SerialName("skipType") val skipType: String,
     @SerialName("skipId") val skipId: String? = null,
+    @SerialName("episodeLength") val episodeLength: Double = 0.0,
 )
 
 @Serializable

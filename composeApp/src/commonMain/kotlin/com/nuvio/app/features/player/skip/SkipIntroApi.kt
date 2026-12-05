@@ -111,9 +111,10 @@ internal object SkipIntroApi {
     suspend fun getAniSkipTimes(
         malId: String,
         episode: Int,
+        episodeLengthSec: Int,
     ): AniSkipResponse? {
         val types = "types=op&types=ed&types=recap&types=mixed-op&types=mixed-ed"
-        val url = "${ANISKIP_BASE}skip-times/$malId/$episode?$types&episodeLength=0"
+        val url = "${ANISKIP_BASE}skip-times/$malId/$episode?$types&episodeLength=$episodeLengthSec"
         return try {
             val text = httpGetText(url)
             json.decodeFromString<AniSkipResponse>(text)
@@ -127,7 +128,7 @@ internal object SkipIntroApi {
     // --- ARM API (ID resolution) ---
 
     suspend fun resolveImdbToAll(imdbId: String): List<ArmEntry> {
-        val url = "${ARM_BASE}imdb?id=$imdbId&include=myanimelist,anilist,kitsu"
+        val url = "${ARM_BASE}imdb?id=$imdbId&include=myanimelist,anilist,kitsu,thetvdb-season"
         return try {
             val text = httpGetText(url)
             json.decodeFromString<List<ArmEntry>>(text)

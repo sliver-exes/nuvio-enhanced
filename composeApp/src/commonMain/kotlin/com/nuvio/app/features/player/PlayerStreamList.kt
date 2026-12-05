@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.streams.LocalStreamSizeLabelFormat
+import com.nuvio.app.features.streams.OtherSeasonsRow
 import com.nuvio.app.features.streams.SharedStream
 import com.nuvio.app.features.streams.StreamBadgeSettingsRepository
 import com.nuvio.app.features.streams.StreamCard
@@ -52,6 +53,7 @@ internal fun PlayerStreamList(
     currentStream: PlayerCurrentStream? = null,
     currentLabel: String? = null,
     sharedStream: SharedStream? = null,
+    onToggleOtherSeasons: (() -> Unit)? = null,
 ) {
     val debridSettings by remember {
         DebridSettingsRepository.ensureLoaded()
@@ -92,7 +94,7 @@ internal fun PlayerStreamList(
             }
         }
 
-        streams.isEmpty() && sharedStream == null -> {
+        streams.isEmpty() && sharedStream == null && streamsUiState.otherSeasonCount == 0 -> {
             val error = visibleGroups.firstOrNull { it.error != null }?.error
             Box(
                 modifier = Modifier
@@ -159,6 +161,16 @@ internal fun PlayerStreamList(
                         currentLabel = currentLabel,
                         onClick = { onStreamSelected(stream) },
                     )
+                }
+                if (onToggleOtherSeasons != null && streamsUiState.otherSeasonCount > 0) {
+                    item(key = "other_seasons") {
+                        OtherSeasonsRow(
+                            count = streamsUiState.otherSeasonCount,
+                            expanded = streamsUiState.showOtherSeasons,
+                            onClick = onToggleOtherSeasons,
+                            color = Color.White,
+                        )
+                    }
                 }
                 if (streamsUiState.isAnyLoading) {
                     item {

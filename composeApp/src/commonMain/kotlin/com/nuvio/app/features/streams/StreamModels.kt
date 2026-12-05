@@ -4,6 +4,7 @@ import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.features.servers.ServerPlaybackTarget
 import com.nuvio.app.features.usenet.UsenetRepository
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 const val DOWNLOADED_ADDON_ID = "downloaded"
 
@@ -52,6 +53,8 @@ data class StreamItem(
      */
     val usenetSeason: Int? = null,
     val usenetEpisode: Int? = null,
+    /** Set when its own text names another season than the one asked for; kept out of the list until asked for. */
+    @Transient val otherSeason: Boolean = false,
 ) {
     val streamLabel: String
         get() = name?.takeIf { it.isNotBlank() } ?: "Stream"
@@ -366,10 +369,27 @@ data class StreamsUiState(
     val showDirectAutoPlayOverlay: Boolean = false,
     val overlayMessage: String? = null,
     val smartAutoPlaySearch: SmartAutoPlaySearch? = null,
+    val showOtherSeasons: Boolean = false,
 ) {
+    private val seasonScopedGroups: List<AddonStreamGroup>
+        get() = if (showOtherSeasons) groups else groups.map { group ->
+            if (group.streams.any { it.otherSeason }) group.copy(streams = group.streams.filterNot { it.otherSeason }) else group
+        }
+
     val filteredGroups: List<AddonStreamGroup>
-        get() = if (selectedFilter == null) groups
-                else groups.filter { it.addonId == selectedFilter }
+        get() = seasonScopedGroups.let { scoped ->
+            if (selectedFilter == null) scoped else scoped.filter { it.addonId == selectedFilter }
+        }
+
+    /** Streams of the shown addon filter that name another season, whether or not they are shown. */
+    val otherSeasonCount: Int
+        get() = groups
+            .filter { selectedFilter == null || it.addonId == selectedFilter }
+            .sumOf { group -> group.streams.count { it.otherSeason } }
+
+    /** Every stream that is not of another season: what auto-play and fallbacks may pick from. */
+    val inSeasonStreams: List<StreamItem>
+        get() = groups.flatMap { it.streams }.filterNot { it.otherSeason }
 
     val allStreams: List<StreamItem>
         get() = filteredGroups.flatMap { it.streams }

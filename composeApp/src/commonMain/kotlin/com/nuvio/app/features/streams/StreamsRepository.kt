@@ -336,7 +336,7 @@ object StreamsRepository {
             var timeoutElapsed = false
             fun smartRanking(): SmartAutoPlayRanking? = smartDevice?.let { device ->
                 SmartStreamRanking.rankForAutoPlay(
-                    streams = _uiState.value.groups.flatMap { it.streams },
+                    streams = _uiState.value.inSeasonStreams,
                     settings = smartSettings,
                     device = device,
                     debridEnabled = debridSettings.canResolvePlayableLinks,
@@ -354,7 +354,7 @@ object StreamsRepository {
                 if (smartAutoPlay && !bingeGroupOnly) {
                     smartRanking()?.let(::smartEvaluation) ?: StreamAutoPlayEvaluation()
                 } else StreamAutoPlaySelector.evaluateAutoPlayStream(
-                    streams = _uiState.value.groups.flatMap { it.streams }.preferringAddon(animeMatcher),
+                    streams = _uiState.value.inSeasonStreams.preferringAddon(animeMatcher),
                     mode = autoPlayMode,
                     regexPattern = playerSettings.streamAutoPlayRegex,
                     source = playerSettings.streamAutoPlaySource,
@@ -393,7 +393,7 @@ object StreamsRepository {
 
                 // Try binge group + filename first (most precise), then infoHash
                 if (persistedBingeGroup != null && !timeoutElapsed) {
-                    val allStreams = _uiState.value.groups.flatMap { it.streams }
+                    val allStreams = _uiState.value.inSeasonStreams
                     // Filename match
                     if (persistedFilename != null) {
                         val nextFilename = run {
@@ -473,10 +473,11 @@ object StreamsRepository {
                     groups = listOf(arrangedGroup),
                     rules = streamBadgeRules,
                 ).firstOrNull() ?: arrangedGroup
-                return DebridStreamPresentation.apply(
+                val presented = DebridStreamPresentation.apply(
                     groups = listOf(badgeGroup),
                     settings = debridSettings,
                 ).firstOrNull() ?: badgeGroup
+                return StreamSeason.mark(presented, season)
             }
 
             fun publishAddonGroup(group: AddonStreamGroup) {
@@ -546,7 +547,7 @@ object StreamsRepository {
                         delay(timeoutSeconds * 1_000L)
                         timeoutElapsed = true
                         if (!autoSelectTriggered) {
-                            val allStreams = _uiState.value.groups.flatMap { it.streams }
+                            val allStreams = _uiState.value.inSeasonStreams
                             if (allStreams.isNotEmpty()) {
                                 val evaluation = evaluateAutoPlay()
                                 if (evaluation.stream != null || !evaluation.hasPendingDebridCandidate) {
@@ -587,7 +588,7 @@ object StreamsRepository {
                                         val mergedStreams = if (completion.streams.isEmpty()) {
                                             group.streams
                                         } else {
-                                            (group.streams + StreamBadgePresentation.applyToStreams(completion.streams, streamBadgeRules))
+                                            (group.streams + StreamBadgePresentation.applyToStreams(completion.streams, streamBadgeRules).map { StreamSeason.mark(it, season) })
                                                 .sortedForGroupedDisplay()
                                         }
                                         val stillLoading = remaining > 0
@@ -685,6 +686,10 @@ object StreamsRepository {
             val group = fetchStreamAddonGroup(context.targets, addon, forceRefresh = true)
             if (context.token == _uiState.value.requestToken) context.publish(context.present(group))
         }
+    }
+
+    fun toggleOtherSeasons() {
+        _uiState.update { it.copy(showOtherSeasons = !it.showOtherSeasons) }
     }
 
     fun selectFilter(addonId: String?) {

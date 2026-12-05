@@ -928,6 +928,11 @@ internal fun StreamList(
                         EmptyStateBlock(reason = uiState.emptyStateReason)
                     }
                 }
+                if (uiState.otherSeasonCount > 0) {
+                    item(key = "other_seasons", contentType = "other_seasons") {
+                        OtherSeasonsRow(uiState.otherSeasonCount, uiState.showOtherSeasons, StreamsRepository::toggleOtherSeasons)
+                    }
+                }
                 retryAddonRows(uiState.groups)
             }
 
@@ -984,6 +989,11 @@ internal fun StreamList(
                         resumeProgressFraction = resumeProgressFraction,
                     )
                 }
+                if (uiState.otherSeasonCount > 0) {
+                    item(key = "other_seasons", contentType = "other_seasons") {
+                        OtherSeasonsRow(uiState.otherSeasonCount, uiState.showOtherSeasons, StreamsRepository::toggleOtherSeasons)
+                    }
+                }
                 retryAddonRows(uiState.groups)
                 if (anyLoading) {
                     item {
@@ -996,6 +1006,31 @@ internal fun StreamList(
             }
         }
     }
+    }
+}
+
+/** Streams that name another season stay out of the list; this row, always shown, brings them in or hides them again. */
+@Composable
+internal fun OtherSeasonsRow(
+    count: Int,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onBackground,
+) {
+    Box(
+        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        TextButton(onClick = onClick) {
+            Text(
+                text = stringResource(
+                    if (expanded) Res.string.streams_hide_other_seasons else Res.string.streams_show_other_seasons,
+                    count,
+                ),
+                color = color.copy(alpha = 0.75f),
+            )
+        }
     }
 }
 

@@ -215,15 +215,17 @@ internal object StreamSourceLoader {
         group: AddonStreamGroup,
         streamBadgeRules: StreamBadgeRules,
         debridSettings: DebridSettings,
+        season: Int? = null,
     ): AddonStreamGroup {
         val badgeGroup = StreamBadgePresentation.apply(
             groups = listOf(group),
             rules = streamBadgeRules,
         ).firstOrNull() ?: group
-        return DebridStreamPresentation.apply(
+        val presented = DebridStreamPresentation.apply(
             groups = listOf(badgeGroup),
             settings = debridSettings,
         ).firstOrNull() ?: badgeGroup
+        return StreamSeason.mark(presented, season)
     }
 
     suspend fun checkDebridCache(
@@ -261,11 +263,11 @@ internal object StreamSourceLoader {
     ): List<StreamItem> {
         val streamBadgeRules = StreamBadgeSettingsRepository.snapshot()
         val debridSettings = DebridSettingsRepository.snapshot()
-        fun present(group: AddonStreamGroup) = presentStreamGroup(group, streamBadgeRules, debridSettings)
+        fun present(group: AddonStreamGroup) = presentStreamGroup(group, streamBadgeRules, debridSettings, season)
 
         if (embeddedStreams.isNotEmpty()) {
             val group = embeddedStreamGroup(embeddedStreams)
-            return present(group).streams
+            return present(group).streams.filterNot { it.otherSeason }
         }
 
         val targets = resolveTargets(type = type, videoId = videoId, season = season, episode = episode)
@@ -337,6 +339,6 @@ internal object StreamSourceLoader {
             groups = arrivedGroups,
             installedOrder = targets.installedAddonOrder,
             preferredGroupIds = targets.preferredGroupIds,
-        ).flatMap { it.streams }
+        ).flatMap { it.streams }.filterNot { it.otherSeason }
     }
 }

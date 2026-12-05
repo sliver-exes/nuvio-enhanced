@@ -26,6 +26,7 @@ import com.nuvio.app.features.streams.StreamLoadCompletion
 import com.nuvio.app.features.streams.StreamSearchSessions
 import com.nuvio.app.features.streams.StreamSearchTargets
 import com.nuvio.app.features.streams.withoutPendingGroups
+import com.nuvio.app.features.streams.StreamSeason
 import com.nuvio.app.features.streams.StreamsUiState
 import com.nuvio.app.features.streams.sortedForGroupedDisplay
 import com.nuvio.app.features.streams.streamAddonInstanceId
@@ -154,7 +155,7 @@ object PlayerStreamsRepository {
             }
         }
         if (episodeStreamsRequestKey != requestKey) return emptyList()
-        return _episodeStreamsState.value.groups.flatMap { it.streams }
+        return _episodeStreamsState.value.inSeasonStreams
     }
 
     fun stopSourcesLoading() {
@@ -202,6 +203,14 @@ object PlayerStreamsRepository {
                 )
             }
         }
+    }
+
+    fun toggleSourceOtherSeasons() {
+        _sourceState.update { it.copy(showOtherSeasons = !it.showOtherSeasons) }
+    }
+
+    fun toggleEpisodeOtherSeasons() {
+        _episodeStreamsState.update { it.copy(showOtherSeasons = !it.showOtherSeasons) }
     }
 
     fun selectSourceFilter(addonId: String?) {
@@ -399,10 +408,11 @@ object PlayerStreamsRepository {
                     groups = listOf(arrangedGroup),
                     rules = streamBadgeRules,
                 ).firstOrNull() ?: arrangedGroup
-                return DebridStreamPresentation.apply(
+                val presented = DebridStreamPresentation.apply(
                     groups = listOf(badgeGroup),
                     settings = debridSettings,
                 ).firstOrNull() ?: badgeGroup
+                return StreamSeason.mark(presented, season)
             }
 
             fun publishStreamGroup(group: AddonStreamGroup) {
@@ -449,7 +459,7 @@ object PlayerStreamsRepository {
                                         val mergedStreams = if (completion.streams.isEmpty()) {
                                             group.streams
                                         } else {
-                                            (group.streams + StreamBadgePresentation.applyToStreams(completion.streams, streamBadgeRules))
+                                            (group.streams + StreamBadgePresentation.applyToStreams(completion.streams, streamBadgeRules).map { StreamSeason.mark(it, season) })
                                                 .sortedForGroupedDisplay()
                                         }
                                         val stillLoading = remaining > 0

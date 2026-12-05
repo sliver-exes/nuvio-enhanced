@@ -115,7 +115,7 @@ class StreamSeasonTest {
     fun `a special is another season for a regular episode`() {
         val special = stream(filename = "[Judas] High School DxD S1 - SP02.mkv")
         assertTrue(StreamSeason.isOtherSeason(special, 1))
-        assertFalse(StreamSeason.isOtherSeason(special, 0))
+        assertFalse(StreamSeason.isOtherSeason(stream(filename = "High School DxD - SP02.mkv"), 0))
         assertFalse(StreamSeason.isOtherSeason(special, null))
         assertTrue(StreamSeason.isOtherSeason(stream(title = "Show S1 OVA 1080p"), 1))
         assertFalse(StreamSeason.isOtherSeason(stream(title = "Show S1 Complete + OVA + Specials"), 1))

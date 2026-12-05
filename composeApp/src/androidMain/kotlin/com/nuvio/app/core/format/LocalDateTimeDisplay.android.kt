@@ -1,14 +1,29 @@
 package com.nuvio.app.core.format
 
+import android.content.Context
+import android.text.format.DateFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-actual fun formatLocalDateTime(epochMs: Long): String =
-    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
-        .format(Instant.ofEpochMilli(epochMs))
+object DeviceClockSettings {
+    private var appContext: Context? = null
 
-actual fun formatLocalTime(epochMs: Long): String =
-    DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
+    fun initialize(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    internal fun uses24Hour(): Boolean {
+        val context = appContext
+        if (context != null) return DateFormat.is24HourFormat(context)
+        return !(java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT) as? java.text.SimpleDateFormat)
+            ?.toPattern().orEmpty().contains('a')
+    }
+}
+
+internal actual fun deviceUses24HourClock(): Boolean = DeviceClockSettings.uses24Hour()
+
+internal actual fun formatLocalShortDate(epochMs: Long): String =
+    DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochMilli(epochMs))

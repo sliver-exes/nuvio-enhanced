@@ -313,7 +313,7 @@ internal class BuiltInUsenetService(
                         val cooldown = result.exceptionOrNull() as? IndexerCooldownException
                         emit(UsenetSearchUpdate(failure = if (cooldown != null) {
                             text.indexerPaused.format(indexer.name,
-                                DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(cooldown.until)))
+                                com.nuvio.app.core.format.formatLocalTime(cooldown.until))
                         } else {
                             text.indexerFailed.format(indexer.name)
                         }))

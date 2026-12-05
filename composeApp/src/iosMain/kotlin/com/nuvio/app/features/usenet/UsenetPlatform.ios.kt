@@ -97,9 +97,9 @@ internal actual object UsenetPlatform {
 
     actual fun onAppBackgrounded() = Unit
 
-    actual fun dateTime(epochMs: Long): String = clockTime(epochMs)
+    actual fun dateTime(epochMs: Long): String = com.nuvio.app.core.format.formatLocalDateTime(epochMs)
 
-    actual fun clockTime(epochMs: Long): String = ""
+    actual fun clockTime(epochMs: Long): String = com.nuvio.app.core.format.formatLocalTime(epochMs)
 }
 
 internal actual fun isValidRankingPattern(value: String): Boolean =

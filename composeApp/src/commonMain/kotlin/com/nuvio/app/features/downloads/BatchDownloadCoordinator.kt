@@ -9,6 +9,7 @@ import com.nuvio.app.features.details.findEmbeddedStreams
 import com.nuvio.app.features.details.normalizeSeasonNumber
 import com.nuvio.app.features.details.seasonSortKey
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.streams.magnetUri
 import com.nuvio.app.features.streams.StreamSourceLoader
 import com.nuvio.app.features.debrid.DirectDebridPlayableResult
 import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver

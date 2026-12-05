@@ -20,6 +20,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.3.1",
+          "buildVersion": "174",
+          "date": "2026-12-05T12:17:07Z",
+          "localizedDescription": "- bump version\n- chore(store): publish 1.3.0\n- ci(release): attach an IPA to an existing release with an ipa/ tag\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v1.3.1/nuvio-1.3.1-enhanced-release.ipa",
+          "size": 92605757,
+          "sha256": "aeb389daa13df7811029cbcdb182a80f6a0297c160697dfc1aa6cf19a21eb85e",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.3.0",
           "buildVersion": "173",
           "date": "2026-12-05T10:05:50Z",

@@ -33,7 +33,7 @@ internal object StreamSeason {
         listOf(stream.title, stream.name, stream.description, stream.behaviorHints.filename).forEach { text ->
             if (text != null) found += seasonsIn(text)
         }
-        stream.clientResolve?.raw?.parsed?.seasons?.let { found += it }
+        stream.clientResolve?.stream?.raw?.parsed?.seasons?.let { found += it }
         return found
     }
 

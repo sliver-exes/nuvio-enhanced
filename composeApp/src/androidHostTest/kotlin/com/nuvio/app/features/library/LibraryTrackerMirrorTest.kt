@@ -41,7 +41,7 @@ class LibraryTrackerMirrorTest {
         }
     }
 
-    private val item = LibraryItem(id = "tt1", type = "movie", name = "Movie", imdbId = "tt1")
+    private val item = LibraryItem(id = "tt1", type = "movie", name = "Movie", imdbId = "tt1", savedAtEpochMs = 0L)
 
     private fun mirror(vararg trackers: TrackingLibraryProvider, enabled: Boolean = true) =
         LibraryTrackerMirror(providers = { trackers.toList() }, enabled = { enabled })
@@ -76,7 +76,7 @@ class LibraryTrackerMirrorTest {
     fun disabledItemsWithoutIdAndOtherProvidersAreSkipped() = runTest {
         val trakt = FakeTracker(TrackingProviderId.TRAKT)
         assertEquals(LibraryMirrorResult(), mirror(trakt, enabled = false).mirror(item, true, 1))
-        val noId = LibraryItem(id = "custom:1", type = "movie", name = "X")
+        val noId = LibraryItem(id = "custom:1", type = "movie", name = "X", savedAtEpochMs = 0L)
         assertEquals(LibraryMirrorResult(skipped = 1), mirror(trakt).mirror(noId, true, 1))
         val anilist = FakeTracker(TrackingProviderId.ANILIST)
         assertEquals(LibraryMirrorResult(), mirror(anilist).mirror(item, true, 1))

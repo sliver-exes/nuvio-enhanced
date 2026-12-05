@@ -27,6 +27,12 @@ class AnimePreferredAddonTest {
     }
 
     @Test
+    fun defaultAlsoMatchesAniScraperWithASuffix() {
+        assertTrue(animeAddonMatches(null, "addon:org.ani:u", "AniScraper [Nyaa]"))
+        assertFalse(animeAddonMatches("none", "addon:org.ani:u", "AniScraper [Nyaa]"))
+    }
+
+    @Test
     fun explicitChoiceMatchesByManifestId() {
         assertTrue(animeAddonMatches("other", other.addonId, other.addonName))
         assertFalse(animeAddonMatches("other", any.addonId, any.addonName))

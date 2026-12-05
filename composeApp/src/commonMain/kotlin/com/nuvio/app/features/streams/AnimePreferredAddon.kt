@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Stored value that turns the anime preference off. */
 internal const val ANIME_ADDON_NONE = "none"
 
-private const val ANIME_ADDON_DEFAULT_NAME = "anyscraper"
+// AnyScraper, and AniScraper (which can carry a suffix such as "[Nyaa]").
+private val ANIME_ADDON_DEFAULT_NAMES = listOf("anyscraper", "aniscraper")
 
 /**
  * The addon whose streams lead for anime titles. [stored] is its manifest id; blank means the
@@ -21,8 +22,7 @@ internal fun animeAddonMatches(stored: String?, addonId: String, addonName: Stri
     return when {
         value == ANIME_ADDON_NONE -> false
         value.isEmpty() ->
-            addonName.equals(ANIME_ADDON_DEFAULT_NAME, ignoreCase = true) ||
-                addonId.contains(ANIME_ADDON_DEFAULT_NAME, ignoreCase = true)
+            ANIME_ADDON_DEFAULT_NAMES.any { addonName.contains(it, ignoreCase = true) || addonId.contains(it, ignoreCase = true) }
         else -> addonId.startsWith("addon:$value:")
     }
 }

@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -927,6 +928,7 @@ internal fun StreamList(
                         EmptyStateBlock(reason = uiState.emptyStateReason)
                     }
                 }
+                retryAddonRows(uiState.groups)
             }
 
             else -> {
@@ -982,6 +984,7 @@ internal fun StreamList(
                         resumeProgressFraction = resumeProgressFraction,
                     )
                 }
+                retryAddonRows(uiState.groups)
                 if (anyLoading) {
                     item {
                         FooterLoadingBlock(checkingMoreAddonsText = checkingMoreAddonsText)
@@ -993,6 +996,30 @@ internal fun StreamList(
             }
         }
     }
+    }
+}
+
+/** One row per addon that failed, timed out or found nothing, with a button that asks only that addon again. */
+private fun LazyListScope.retryAddonRows(groups: List<AddonStreamGroup>) {
+    groups.filter { StreamsRepository.canRetryAddon(it) }.forEach { group ->
+        item(key = "retry_${group.addonId}", contentType = "retry_addon") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = group.displayName(),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                    maxLines = 1,
+                )
+                TextButton(onClick = { StreamsRepository.retryAddon(group.addonId) }) {
+                    Text(stringResource(Res.string.action_retry))
+                }
+            }
+        }
     }
 }
 

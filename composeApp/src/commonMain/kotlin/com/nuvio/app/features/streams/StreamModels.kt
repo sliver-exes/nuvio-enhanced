@@ -335,6 +335,10 @@ data class AddonStreamGroup(
     val error: String? = null,
 )
 
+/** Failed, timed out or answered with nothing: worth asking the addon again. */
+val AddonStreamGroup.needsRetry: Boolean
+    get() = !isLoading && (error != null || streams.isEmpty())
+
 val StreamItem.isLocalDownload: Boolean
     get() = addonId == DOWNLOADED_ADDON_ID
 

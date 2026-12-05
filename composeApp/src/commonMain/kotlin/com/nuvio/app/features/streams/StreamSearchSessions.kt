@@ -232,6 +232,47 @@ internal object StreamSearchSessions {
 }
 
 /** Queries every addon, server and plugin scraper of [targets] in parallel and reports each result. */
+/** Queries one stream addon; a failure comes back as a group carrying the error. */
+internal suspend fun fetchStreamAddonGroup(
+    targets: StreamSearchTargets,
+    addon: InstalledStreamAddonTarget,
+    forceRefresh: Boolean,
+): AddonStreamGroup {
+    val log = Logger.withTag("StreamSearch")
+    val url = buildAddonResourceUrl(
+        manifestUrl = addon.manifest.transportUrl,
+        resource = "stream",
+        type = targets.type,
+        id = targets.videoId,
+    )
+    log.d { "Fetching streams from: $url" }
+    InAppLogger.info(
+        "Streams/AddonFetch",
+        "Fetching streams addon=${addon.addonName} addonId=${addon.addonId} url=${InAppLogger.redactUrl(url)}",
+    )
+    val group = runCatchingUnlessCancelled {
+        val payload = fetchAddonResponseText(url = url, forceRefresh = forceRefresh)
+        StreamParser.parse(
+            payload = payload,
+            addonName = addon.addonName,
+            addonId = addon.addonId,
+            addonLogo = addon.manifest.logoUrl,
+        )
+    }.fold(
+        onSuccess = { streams ->
+            log.d { "Got ${streams.size} streams from ${addon.addonName}" }
+            InAppLogger.info("Streams/AddonFetch", "Loaded streams addon=${addon.addonName} count=${streams.size}")
+            AddonStreamGroup(addon.addonName, addon.addonId, streams, isLoading = false)
+        },
+        onFailure = { error ->
+            log.w(error) { "Failed to fetch streams from ${addon.addonName}" }
+            InAppLogger.warn("Streams/AddonFetch", "Failed addon=${addon.addonName} error=${InAppLogger.throwableSummary(error)}")
+            AddonStreamGroup(addon.addonName, addon.addonId, emptyList(), isLoading = false, error = error.message)
+        },
+    )
+    return group.withDebridAvailability()
+}
+
 private fun CoroutineScope.launchStreamSearchTasks(
     targets: StreamSearchTargets,
     forceRefresh: Boolean,
@@ -240,38 +281,7 @@ private fun CoroutineScope.launchStreamSearchTasks(
     val log = Logger.withTag("StreamSearch")
     targets.streamAddons.forEach { addon ->
         launch {
-            val url = buildAddonResourceUrl(
-                manifestUrl = addon.manifest.transportUrl,
-                resource = "stream",
-                type = targets.type,
-                id = targets.videoId,
-            )
-            log.d { "Fetching streams from: $url" }
-            InAppLogger.info(
-                "Streams/AddonFetch",
-                "Fetching streams addon=${addon.addonName} addonId=${addon.addonId} url=${InAppLogger.redactUrl(url)}",
-            )
-            val group = runCatchingUnlessCancelled {
-                val payload = fetchAddonResponseText(url = url, forceRefresh = forceRefresh)
-                StreamParser.parse(
-                    payload = payload,
-                    addonName = addon.addonName,
-                    addonId = addon.addonId,
-                    addonLogo = addon.manifest.logoUrl,
-                )
-            }.fold(
-                onSuccess = { streams ->
-                    log.d { "Got ${streams.size} streams from ${addon.addonName}" }
-                    InAppLogger.info("Streams/AddonFetch", "Loaded streams addon=${addon.addonName} count=${streams.size}")
-                    AddonStreamGroup(addon.addonName, addon.addonId, streams, isLoading = false)
-                },
-                onFailure = { error ->
-                    log.w(error) { "Failed to fetch streams from ${addon.addonName}" }
-                    InAppLogger.warn("Streams/AddonFetch", "Failed addon=${addon.addonName} error=${InAppLogger.throwableSummary(error)}")
-                    AddonStreamGroup(addon.addonName, addon.addonId, emptyList(), isLoading = false, error = error.message)
-                },
-            )
-            onCompletion(StreamLoadCompletion.Addon(group.withDebridAvailability()))
+            onCompletion(StreamLoadCompletion.Addon(fetchStreamAddonGroup(targets, addon, forceRefresh)))
         }
     }
 

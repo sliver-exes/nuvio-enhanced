@@ -492,6 +492,13 @@ object StreamsRepository {
                 updateAutoPlayAfterStreamsChanged()
             }
 
+            retryContext = StreamRetryContext(
+                token = requestToken,
+                targets = searchTargets,
+                present = ::presentStreamGroup,
+                publish = ::publishAddonGroup,
+            )
+
             updateAutoPlayAfterStreamsChanged()
 
             val timeoutJob = if (smartAutoPlay) {
@@ -641,6 +648,36 @@ object StreamsRepository {
                 "Finished loading streams type=$type id=$videoId groups=${_uiState.value.groups.size} streams=${_uiState.value.groups.sumOf { it.streams.size }}",
             )
             timeoutJob?.cancel()
+        }
+    }
+
+    private class StreamRetryContext(
+        val token: String,
+        val targets: StreamSearchTargets,
+        val present: (AddonStreamGroup) -> AddonStreamGroup,
+        val publish: (AddonStreamGroup) -> Unit,
+    )
+
+    private var retryContext: StreamRetryContext? = null
+
+    /** True when [group] came from an installed stream addon that can be asked again on its own. */
+    fun canRetryAddon(group: AddonStreamGroup): Boolean {
+        val context = retryContext ?: return false
+        return group.needsRetry && context.token == _uiState.value.requestToken &&
+            context.targets.streamAddons.any { it.addonId == group.addonId }
+    }
+
+    /** Re-queries only [addonId]; every other addon's streams stay as they are. */
+    fun retryAddon(addonId: String) {
+        val context = retryContext ?: return
+        val addon = context.targets.streamAddons.firstOrNull { it.addonId == addonId } ?: return
+        if (context.token != _uiState.value.requestToken) return
+        val current = _uiState.value.groups.firstOrNull { it.addonId == addonId } ?: return
+        if (current.isLoading) return
+        context.publish(current.copy(isLoading = true, error = null))
+        scope.launch {
+            val group = fetchStreamAddonGroup(context.targets, addon, forceRefresh = true)
+            if (context.token == _uiState.value.requestToken) context.publish(context.present(group))
         }
     }
 

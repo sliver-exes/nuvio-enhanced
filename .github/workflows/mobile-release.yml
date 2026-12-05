@@ -361,6 +361,10 @@ jobs:
             echo 'kotlin.daemon.jvmargs=-Xmx4g'
             echo 'org.gradle.parallel=true'
             echo 'org.gradle.caching=true'
+            echo 'systemProp.org.gradle.internal.repository.max.retries=6'
+            echo 'systemProp.org.gradle.internal.repository.initial.backoff=1000'
+            echo 'systemProp.org.gradle.internal.http.connectionTimeout=60000'
+            echo 'systemProp.org.gradle.internal.http.socketTimeout=120000'
           } > ~/.gradle/gradle.properties
 
       - name: Set up Gradle
@@ -418,7 +422,7 @@ jobs:
 
       - name: Build full release APKs
         run: |
-          ./gradlew :androidApp:assembleFullRelease \
+          scripts/ci/retry-on-network.sh ./gradlew :androidApp:assembleFullRelease \
             -Pnuvio.app.versionName="${RELEASE_VERSION}" \
             -Pnuvio.abis=arm64-v8a \
             -x lintVitalAnalyzeFullRelease \

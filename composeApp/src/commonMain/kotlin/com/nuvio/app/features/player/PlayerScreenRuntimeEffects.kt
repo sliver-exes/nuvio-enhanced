@@ -734,7 +734,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
 
     LaunchedEffect(
         activeVideoId, parentMetaId, parentMetaType, contentType, activeSeasonNumber, activeEpisodeNumber,
-        playerSettingsUiState.skipIntroEnabled, networkCondition, skipLookupDurationSec,
+        playerSettingsUiState.skipIntroEnabled, networkCondition,
     ) {
         skipIntervals = emptyList()
         apiSkipIntervals = emptyList()
@@ -747,8 +747,6 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         nextEpisodeCardDismissed = false
         cancelNextEpisodeAutoPlay()
 
-        val season = activeSeasonNumber
-        val episode = activeEpisodeNumber
         val vid = activeVideoId
         if (!playerSettingsUiState.skipIntroEnabled) return@LaunchedEffect
         if ((contentType ?: parentMetaType).equals("movie", ignoreCase = true)) {
@@ -757,8 +755,20 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             recomputeMergedSkipIntervals()
             return@LaunchedEffect
         }
+    }
+
+    // Separate from the reset above so a late duration doesn't cancel the next-episode autoplay.
+    // AniSkip times are per release cut, so wait for the file's length to pick the right one.
+    LaunchedEffect(
+        activeVideoId, parentMetaId, parentMetaType, contentType, activeSeasonNumber, activeEpisodeNumber,
+        playerSettingsUiState.skipIntroEnabled, networkCondition, skipLookupDurationSec,
+    ) {
+        val season = activeSeasonNumber
+        val episode = activeEpisodeNumber
+        val vid = activeVideoId
+        if (!playerSettingsUiState.skipIntroEnabled) return@LaunchedEffect
+        if ((contentType ?: parentMetaType).equals("movie", ignoreCase = true)) return@LaunchedEffect
         if (season == null || episode == null || vid == null) return@LaunchedEffect
-        // AniSkip times are per release cut: wait for the file's length so the right cut is picked.
         if (skipLookupDurationSec == null) return@LaunchedEffect
         // Skip intervals come from remote providers: offline, use the ones saved with the download.
         if (isNetworkOffline()) {

@@ -80,8 +80,8 @@ internal fun ProviderFilterRow(
     refreshChip: @Composable (Boolean, () -> Unit) -> Unit = { isLoading, onClick ->
         RefreshChip(isLoading = isLoading, onClick = onClick)
     },
-    filterChip: (@Composable (AddonStreamGroup?, Boolean, () -> Unit) -> Unit)? = null,
     keepEmptyTabs: Boolean = false,
+    filterChip: (@Composable (AddonStreamGroup?, Boolean, () -> Unit) -> Unit)? = null,
 ) {
     val addonGroups = groups.providerTabs(keepEmptyTabs)
     val pinnedSourceIds by rememberPinnedStreamSourceIds()

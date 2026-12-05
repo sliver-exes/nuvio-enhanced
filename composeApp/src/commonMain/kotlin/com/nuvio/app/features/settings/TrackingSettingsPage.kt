@@ -1,6 +1,11 @@
 package com.nuvio.app.features.settings
 
 import nuvio.composeapp.generated.resources.settings_tracking_privacy_section
+import nuvio.composeapp.generated.resources.settings_tracking_mirror_library
+import nuvio.composeapp.generated.resources.settings_tracking_mirror_library_description
+import nuvio.composeapp.generated.resources.settings_tracking_copy_library_now
+import nuvio.composeapp.generated.resources.settings_tracking_copy_library_now_description
+import nuvio.composeapp.generated.resources.settings_tracking_copy_library_result
 import nuvio.composeapp.generated.resources.settings_playback_private_viewing_description
 import nuvio.composeapp.generated.resources.settings_playback_private_viewing
 import com.nuvio.app.features.player.PlayerSettingsRepository

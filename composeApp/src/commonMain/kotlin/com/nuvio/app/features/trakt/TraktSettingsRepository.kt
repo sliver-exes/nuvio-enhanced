@@ -61,6 +61,8 @@ data class TraktSettingsUiState(
     val simklAnimeIdPreference: SimklAnimeIdPreference = DEFAULT_SIMKL_ANIME_ID_PREFERENCE,
     /** With a LOCAL library source, also push library adds and removes to connected trackers. */
     val mirrorLibraryToTrackers: Boolean = true,
+    /** The one-time copy of the existing library to the trackers has run. */
+    val libraryMirrorInitialCopyDone: Boolean = false,
 )
 
 @Serializable
@@ -71,6 +73,7 @@ private data class StoredTraktSettings(
     val moreLikeThisSource: String? = null,
     val simklAnimeIdPreference: String? = null,
     val mirrorLibraryToTrackers: Boolean = true,
+    val libraryMirrorInitialCopyDone: Boolean = false,
 )
 
 object TraktSettingsRepository {
@@ -132,6 +135,13 @@ object TraktSettingsRepository {
         persist()
     }
 
+    fun markLibraryMirrorCopied() {
+        ensureLoaded()
+        if (_uiState.value.libraryMirrorInitialCopyDone) return
+        _uiState.value = _uiState.value.copy(libraryMirrorInitialCopyDone = true)
+        persist()
+    }
+
     fun setMirrorLibraryToTrackers(enabled: Boolean) {
         ensureLoaded()
         if (_uiState.value.mirrorLibraryToTrackers == enabled) return
@@ -175,6 +185,7 @@ object TraktSettingsRepository {
                 moreLikeThisSource = MoreLikeThisSourcePreference.fromStorage(stored.moreLikeThisSource),
                 simklAnimeIdPreference = SimklAnimeIdPreference.fromStorage(stored.simklAnimeIdPreference),
                 mirrorLibraryToTrackers = stored.mirrorLibraryToTrackers,
+                libraryMirrorInitialCopyDone = stored.libraryMirrorInitialCopyDone,
             )
         } else {
             TraktSettingsUiState()
@@ -191,6 +202,7 @@ object TraktSettingsRepository {
                     moreLikeThisSource = state.moreLikeThisSource.name,
                     simklAnimeIdPreference = state.simklAnimeIdPreference.name,
                     mirrorLibraryToTrackers = state.mirrorLibraryToTrackers,
+                    libraryMirrorInitialCopyDone = state.libraryMirrorInitialCopyDone,
                 ),
             ),
         )

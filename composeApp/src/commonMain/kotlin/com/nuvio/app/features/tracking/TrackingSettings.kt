@@ -38,6 +38,8 @@ object TrackingSettingsRepository {
     fun setMoreLikeThisSource(source: MoreLikeThisSourcePreference) =
         TraktSettingsRepository.setMoreLikeThisSource(source)
 
+    fun markLibraryMirrorCopied() = TraktSettingsRepository.markLibraryMirrorCopied()
+
     fun setMirrorLibraryToTrackers(enabled: Boolean) =
         TraktSettingsRepository.setMirrorLibraryToTrackers(enabled)
 

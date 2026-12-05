@@ -2129,6 +2129,7 @@
     <string name="settings_tracking_copy_library_now">Copy library to Trakt/Simkl now</string>
     <string name="settings_tracking_copy_library_now_description">Adds every title already in your library. Nothing is imported back.</string>
     <string name="settings_tracking_copy_library_result">Added %1$d, already there or skipped %2$d, failed %3$d</string>
+    <string name="library_mirror_auto_copy_result">Library copied to Trakt/Simkl: %1$d added, %2$d skipped, %3$d failed</string>
     <string name="addon_already_installed">That addon is already installed.</string>
     <string name="addon_invalid_url">Enter a valid addon URL</string>
     <string name="addon_load_manifest_failed">Unable to load manifest</string>

@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import com.nuvio.app.core.ui.NuvioToastController
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,6 +51,7 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.library_local_tab_title
 import nuvio.composeapp.generated.resources.library_server_title_unsupported
 import nuvio.composeapp.generated.resources.library_other
+import nuvio.composeapp.generated.resources.library_mirror_auto_copy_result
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 
@@ -129,6 +131,42 @@ object LibraryRepository {
         }
         TrackingProviderRegistry.connectedLibraryProviders().forEach(TrackingLibraryProvider::prepare)
         activeLibraryProvider()?.let(::refreshLibraryProviderAsync)
+        scheduleAutoCopyToTrackers()
+    }
+
+    private var autoCopyScheduled = false
+
+    /** Copies the existing library to the trackers once, the first time the mirror is active. */
+    private fun scheduleAutoCopyToTrackers() {
+        if (autoCopyScheduled) return
+        autoCopyScheduled = true
+        syncScope.launch {
+            delay(20_000L) // let the tracker connections settle
+            try {
+                autoCopyToTrackersOnce()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                log.w(error) { "Initial library copy to trackers failed" }
+            }
+        }
+    }
+
+    private suspend fun autoCopyToTrackersOnce() {
+        TrackingSettingsRepository.ensureLoaded()
+        val state = TrackingSettingsRepository.uiState.value
+        if (!state.mirrorLibraryToTrackers || state.libraryMirrorInitialCopyDone) return
+        if (activeLibraryProvider() != null) return
+        val connected = TrackingProviderRegistry.connectedLibraryProviders()
+            .any { it.providerId == TrackingProviderId.TRAKT || it.providerId == TrackingProviderId.SIMKL }
+        if (!connected) return
+        TrackingSettingsRepository.markLibraryMirrorCopied()
+        val result = copyLibraryToTrackers()
+        if (result.pushed + result.skipped + result.failed > 0) {
+            NuvioToastController.show(
+                getString(Res.string.library_mirror_auto_copy_result, result.pushed, result.skipped, result.failed),
+            )
+        }
     }
 
     fun onProfileChanged(profileId: Int) {
@@ -369,6 +407,9 @@ object LibraryRepository {
     suspend fun copyLibraryToTrackers(): LibraryMirrorResult {
         ensureLoaded()
         TrackingSettingsRepository.ensureLoaded()
+        TrackingProviderRegistry.connectedLibraryProviders().forEach { provider ->
+            runCatching { provider.refresh(TrackingRefreshIntent.AUTOMATIC) }
+        }
         val snapshot = localState.snapshot()
         return LibraryTrackerMirror(enabled = { true }).copyAll(snapshot.items, snapshot.token.profileId)
     }
@@ -775,7 +816,7 @@ object LibraryRepository {
 
 internal const val LOCAL_LIBRARY_LIST_KEY = "local"
 
-private val LibraryItem.isServerItem: Boolean
+internal val LibraryItem.isServerItem: Boolean
     get() = ServerItemRef.isServerId(id)
 private const val DEFAULT_LOCAL_LIBRARY_TAB_TITLE = "Nuvio Library"
 private const val DEFAULT_LIBRARY_OTHER_TITLE = "Other"

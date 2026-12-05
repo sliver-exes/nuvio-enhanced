@@ -2162,6 +2162,7 @@
     <string name="downloads_local_copy_unavailable">Local copy unavailable, streaming instead</string>
     <string name="downloads_live_failed">Download failed</string>
     <string name="downloads_live_group_summary">%1$d downloading</string>
+    <string name="downloads_live_paused_streaming">Paused for streaming · %1$s</string>
     <string name="downloads_live_paused">Paused %1$s</string>
     <string name="library_remove_confirm">Remove</string>
     <string name="library_remove_from_list_message">Remove %1$s from %2$s?</string>

@@ -75,11 +75,16 @@ internal suspend fun transferAndroidDownload(
                     onHeaders(totalBytes, responseValidator)
                     var downloaded = startingBytes
                     onProgress(downloaded, totalBytes)
+                    var yielded = false
                     body.byteStream().use { input ->
                         sink.open(append = resumed && offset > 0L).use { output ->
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
                                 ensureActive()
+                                if (StreamingPriority.yielding.value) {
+                                    yielded = true
+                                    break
+                                }
                                 val size = input.read(buffer)
                                 if (size == -1) break
                                 output.write(buffer, 0, size)
@@ -88,6 +93,13 @@ internal suspend fun transferAndroidDownload(
                             }
                             output.fd.sync()
                         }
+                    }
+                    if (yielded) {
+                        // Drop the connection while the player needs the bandwidth, then resume by Range.
+                        onProgress(downloaded, totalBytes)
+                        StreamingPriority.awaitClear()
+                        offset = sink.length()
+                        return@use
                     }
                     ensureActive()
                     if (totalBytes != null && downloaded != totalBytes) {

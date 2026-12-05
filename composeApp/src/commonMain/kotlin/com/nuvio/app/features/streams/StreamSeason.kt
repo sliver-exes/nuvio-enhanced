@@ -54,7 +54,7 @@ internal object StreamSeason {
     /** True when the release names seasons and the requested one is not among them. */
     fun isOtherSeason(stream: StreamItem, requestedSeason: Int?): Boolean {
         if (requestedSeason == null) return false
-        if (requestedSeason != 0 && isSpecial(stream)) return true
+        if (isSpecial(stream)) return requestedSeason != 0
         val seasons = seasonsOf(stream)
         return seasons.isNotEmpty() && requestedSeason !in seasons
     }

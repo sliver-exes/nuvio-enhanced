@@ -86,4 +86,14 @@ class NextEpisodeCountdownTest {
         assertFalse(shrink(locked = true))
         assertFalse(shrink(folded = true))
     }
+
+    @Test
+    fun animeEndingFollowedByShortPreviewStillShowsTheCard() {
+        // ED ends 20 s before the file does, the rest is the next-episode preview.
+        val ending = SkipInterval(startTime = 42 * 60.0 + 30.0, endTime = 44 * 60.0 + 40.0, type = "ed", provider = "aniskip")
+        val triggerMs = duration - 30_000L
+        assertEquals(false, showCard(triggerMs - 1_000L, listOf(ending)))
+        assertEquals(true, showCard(triggerMs, listOf(ending)))
+        assertEquals(true, showCard(duration - 1_000L, listOf(ending)))
+    }
 }

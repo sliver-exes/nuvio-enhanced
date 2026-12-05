@@ -225,6 +225,10 @@ private fun String?.extractBtihInfoHash(): String? {
         .takeIf { it.isNotEmpty() }
 }
 
+/** Something to fetch: a URL, torrent, NZB or resolver. Notice rows ("Donation needed.", "Join the Discord") have none. */
+fun StreamItem.hasDownloadSource(): Boolean =
+    !url.isNullOrBlank() || !infoHash.isNullOrBlank() || isUsenet || clientResolve != null || serverTarget != null
+
 fun StreamItem.isSelectableForPlayback(debridEnabled: Boolean): Boolean =
     playableDirectUrl != null ||
         (isUsenet && UsenetRepository.isSupported) ||

@@ -33,4 +33,12 @@ class StreamMagnetTest {
         assertNull(StreamItem(url = "https://x/v.mp4", addonName = "A", addonId = "a").magnetUri())
         assertEquals("magnet:?xt=urn:btih:$hash", StreamItem(infoHash = hash, addonName = "A", addonId = "a").magnetUri())
     }
+
+    @Test
+    fun noticeRowsHaveNothingToDownload() {
+        val notice = StreamItem(name = "Donation needed.", addonName = "A", addonId = "a", externalUrl = "https://discord.gg/x")
+        assertEquals(false, notice.hasDownloadSource())
+        assertEquals(true, StreamItem(infoHash = hash, addonName = "A", addonId = "a").hasDownloadSource())
+        assertEquals(true, StreamItem(url = "https://x/v.mp4", addonName = "A", addonId = "a").hasDownloadSource())
+    }
 }

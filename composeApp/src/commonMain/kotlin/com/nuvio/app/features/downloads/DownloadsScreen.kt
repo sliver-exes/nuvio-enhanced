@@ -274,6 +274,7 @@ private fun LazyListScope.downloadsRootContent(
                 inShowPage = false,
                 onToggle = item::toggleTransfer,
                 onOpenActions = { onOpenActions(item) },
+                onPlay = { onPlay(item) },
             )
         }
     }
@@ -367,6 +368,7 @@ private fun LazyListScope.downloadsShowContent(
                         inShowPage = true,
                         onToggle = item::toggleTransfer,
                         onOpenActions = { onOpenActions(item) },
+                        onPlay = { onPlay(item) },
                     )
                 }
             }

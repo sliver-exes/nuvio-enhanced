@@ -107,6 +107,7 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Pause
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.glass.ambientLiquidGlass
@@ -114,6 +115,7 @@ import com.nuvio.app.core.i18n.localizedEpisodeTitle
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.EpisodeDownloadIndex
 import com.nuvio.app.features.downloads.DownloadStatus
+import com.nuvio.app.features.downloads.canPlayPartially
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.DownloadProgressSpinner
 import com.nuvio.app.features.downloads.animatedDownloadProgress
@@ -1349,7 +1351,10 @@ internal fun EpisodeDownloadBadge(
     val hasKnownSize = downloadItem.knownProgress != null
     val animatedProgress = animatedDownloadProgress(downloadItem.progressFraction)
     val contentColor = MaterialTheme.colorScheme.onPrimary
-    val label = when (downloadItem.status) {
+    val canPlay = downloadItem.status != DownloadStatus.Completed && downloadItem.canPlayPartially()
+    val label = if (canPlay) {
+        "${stringResource(Res.string.action_play)} · ${formatDownloadBadgeProgress(downloadItem.downloadedBytes, downloadItem.totalBytes)}"
+    } else when (downloadItem.status) {
         DownloadStatus.Completed -> stringResource(Res.string.provider_downloaded)
         DownloadStatus.Paused -> stringResource(Res.string.downloads_badge_paused)
         DownloadStatus.Queued -> if (hasKnownSize) {
@@ -1368,7 +1373,14 @@ internal fun EpisodeDownloadBadge(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        when (downloadItem.status) {
+        if (canPlay) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(11.dp),
+            )
+        } else when (downloadItem.status) {
             DownloadStatus.Completed -> Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = null,

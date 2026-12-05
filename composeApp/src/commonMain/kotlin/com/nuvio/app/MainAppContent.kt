@@ -116,8 +116,12 @@ import com.nuvio.app.features.collection.CollectionSyncService
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.downloads.DownloadItem
+import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.StreamingPriority
+import com.nuvio.app.features.downloads.findPartialPlayableDownload
+import com.nuvio.app.features.downloads.partialPlaySource
 import com.nuvio.app.features.downloads.offlineProviderName
 import com.nuvio.app.features.downloads.offlineStreamTitle
 import com.nuvio.app.features.home.HomeCatalogSection
@@ -1015,11 +1019,14 @@ internal fun MainAppContent(
         }
 
         fun openDownloadedItem(item: DownloadItem) {
-            val sourceUrl = DownloadsRepository.playableLocalFileUri(item)
+            val partial = item.takeIf { it.status != DownloadStatus.Completed }?.partialPlaySource()
+            val sourceUrl = partial?.url ?: DownloadsRepository.playableLocalFileUri(item)
             if (sourceUrl == null) {
                 if (DownloadsRepository.isFolderAccessLost(item)) folderAccessPromptVisible = true
                 return
             }
+            // The running download keeps its bandwidth while its own source plays.
+            if (partial != null) StreamingPriority.watch(item.id)
             val resumeEntry = item.videoId
                 .takeIf { it.isNotBlank() }
                 ?.let(WatchProgressRepository::progressForVideo)
@@ -1029,9 +1036,9 @@ internal fun MainAppContent(
                 profileId = activePlaybackProfileId,
                 title = item.title,
                 sourceUrl = sourceUrl,
-                sourceHeaders = emptyMap(),
+                sourceHeaders = partial?.headers.orEmpty(),
                 sourceResponseHeaders = emptyMap(),
-                externalSubtitles = DownloadSubtitles.localSubtitles(sourceUrl),
+                externalSubtitles = if (partial == null) DownloadSubtitles.localSubtitles(sourceUrl) else emptyList(),
                 streamType = null,
                 logo = item.logo,
                 poster = item.poster,
@@ -1184,6 +1191,13 @@ internal fun MainAppContent(
                 }
                 if (DownloadsRepository.findFolderAccessLostDownload(parentMetaId, seasonNumber, episodeNumber, videoId) != null) {
                     NuvioToastController.show(localCopyUnavailableMessage)
+                }
+                if (downloadedItem == null) {
+                    DownloadsRepository.findPartialPlayableDownload(parentMetaId, seasonNumber, episodeNumber, videoId)
+                        ?.let { partialItem ->
+                            openDownloadedItem(partialItem)
+                            return
+                        }
                 }
             }
 

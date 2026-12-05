@@ -130,6 +130,15 @@ internal fun DownloadItemActions(
             )
             DownloadStatus.Completed -> Triple(Icons.Rounded.PlayArrow, Res.string.action_play, onPlay)
         }
+        if (item.status != DownloadStatus.Completed && item.canPlayPartially()) {
+            IconButton(onClick = onPlay, modifier = Modifier.size(buttonSize)) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(Res.string.action_play),
+                    modifier = Modifier.size(iconSize),
+                )
+            }
+        }
         IconButton(onClick = onClick, modifier = Modifier.size(buttonSize)) {
             Icon(
                 imageVector = icon,

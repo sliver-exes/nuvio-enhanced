@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
@@ -60,6 +61,7 @@ internal fun ActiveDownloadRow(
     inShowPage: Boolean,
     onToggle: () -> Unit,
     onOpenActions: () -> Unit,
+    onPlay: () -> Unit = {},
 ) {
     val tokens = MaterialTheme.nuvio
     val progress by animateFloatAsState(targetValue = item.progressFraction, label = "downloadProgress")
@@ -82,7 +84,17 @@ internal fun ActiveDownloadRow(
             }
         },
         trailing = {
-            TransferButton(item = item, progress = progress, onClick = onToggle)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (item.canPlayPartially()) {
+                    IconButton(onClick = onPlay) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(Res.string.action_play),
+                        )
+                    }
+                }
+                TransferButton(item = item, progress = progress, onClick = onToggle)
+            }
         },
     )
 }

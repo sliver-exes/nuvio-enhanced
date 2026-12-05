@@ -77,6 +77,13 @@ internal fun DownloadActionSheet(
         ) {
             DownloadSheetHeader(item = item, watchStatus = watchStatus)
             NuvioBottomSheetDivider()
+            if (item.status != DownloadStatus.Completed && item.canPlayPartially()) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.PlayArrow,
+                    title = stringResource(Res.string.action_play),
+                    onClick = { dismissAfter(onPlay) },
+                )
+            }
             when (item.status) {
                 DownloadStatus.Completed -> NuvioBottomSheetActionRow(
                     icon = Icons.Rounded.PlayArrow,

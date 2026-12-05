@@ -852,7 +852,7 @@ actual object P2pStreamingEngine {
         }
     }
 
-    private fun memoryStorageCapacityBytes(context: Context): Long {
+    internal fun memoryStorageCapacityBytes(context: Context): Long {
         val activityManager = context.getSystemService(ActivityManager::class.java)
         val memoryInfo = ActivityManager.MemoryInfo()
         activityManager?.getMemoryInfo(memoryInfo)
@@ -871,7 +871,7 @@ actual object P2pStreamingEngine {
         }
     }
 
-    private fun requireContext(): Context =
+    internal fun requireContext(): Context =
         appContext ?: throw P2pStreamingException("P2P streaming engine is not initialized")
 
     private fun logPhase(requestSequence: Long, startedAtMs: Long, phase: String) {
@@ -895,7 +895,7 @@ actual object P2pStreamingEngine {
     private fun diagnosticMessage(value: String?): String =
         value?.replace('\n', ' ')?.replace('\r', ' ')?.take(160) ?: "none"
 
-    private val DEFAULT_TRACKERS = listOf(
+    internal val DEFAULT_TRACKERS = listOf(
         "udp://zer0day.ch:1337/announce",
         "udp://tracker.publictracker.xyz:6969/announce",
         "udp://tracker.opentrackr.org:1337/announce",

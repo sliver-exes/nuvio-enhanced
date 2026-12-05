@@ -20,15 +20,17 @@ internal data class DownloadQueuePolicy(
     /** The oldest queued download that may start now, or null when none can. */
     fun nextToStart(items: List<DownloadItem>): DownloadItem? {
         val downloading = items.filter { it.status == DownloadStatus.Downloading }
-        // The P2P engine serves one torrent at a time, so a second one waits in the queue.
-        val torrentRunning = downloading.any { it.isTorrentDownload() }
+        // Torrents share the download engine, which runs a few at a time; the rest wait in the queue.
+        val torrentSlotFree = downloading.count { it.isTorrentDownload() } < MAX_PARALLEL_TORRENT_DOWNLOADS
         return items
             .filter { it.status == DownloadStatus.Queued }
             .sortedWith(queueOrder)
-            .firstOrNull { canStart(it.showKey, downloading) && !(torrentRunning && it.isTorrentDownload()) }
+            .firstOrNull { canStart(it.showKey, downloading) && (torrentSlotFree || !it.isTorrentDownload()) }
     }
 
     companion object {
+        const val MAX_PARALLEL_TORRENT_DOWNLOADS = 3
+
         private val queueOrder = compareBy<DownloadItem> { it.createdAtEpochMs }
             .thenBy { it.seasonNumber ?: 0 }
             .thenBy { it.episodeNumber ?: 0 }

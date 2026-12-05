@@ -120,8 +120,7 @@ internal actual object DownloadsLiveStatusPlatform {
         val manager = NotificationManagerCompat.from(context)
         val now = System.currentTimeMillis()
         val last = lastPostById[item.id]
-        if (item.status == DownloadStatus.Downloading && last != null && last.first == item.status && now - last.second < 1_000L &&
-            !StreamingPriority.yielding.value) return
+        if (item.status == DownloadStatus.Downloading && last != null && last.first == item.status && now - last.second < 1_000L) return
         lastPostById[item.id] = item.status to now
         if (item.status == DownloadStatus.Downloading) recordSpeed(item) else forgetSpeed(item.id)
         if (item.status == DownloadStatus.Completed) {
@@ -297,9 +296,7 @@ internal actual object DownloadsLiveStatusPlatform {
     private fun buildSubtitle(item: DownloadItem): String {
         val detail = item.episodeCode() ?: item.displaySubtitle
         return when (item.status) {
-            DownloadStatus.Downloading -> if (StreamingPriority.yielding.value) {
-                runBlocking { getString(Res.string.downloads_live_paused_streaming, detail) }
-            } else if (item.torrent != null && item.downloadedBytes <= 0L) {
+            DownloadStatus.Downloading -> if (item.torrent != null && item.downloadedBytes <= 0L) {
                 runBlocking { getString(Res.string.downloads_live_torrent_waiting) }
             } else {
                 val downloaded = formatBytes(item.downloadedBytes)

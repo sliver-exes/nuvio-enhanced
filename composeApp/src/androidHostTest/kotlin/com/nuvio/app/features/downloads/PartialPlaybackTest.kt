@@ -71,13 +71,13 @@ class PartialPlaybackTest {
     }
 
     @Test
-    fun watchedDownloadNeverYields() {
+    fun watchedDownloadIsNeverThrottled() {
         StreamingPriority.onPlayback(isLoading = true, positionMs = 0L, bufferedPositionMs = 0L)
-        assertTrue(StreamingPriority.shouldYield("d1"))
+        assertTrue(StreamingPriority.shouldThrottle("d1"))
         StreamingPriority.watch("d1")
-        assertFalse(StreamingPriority.shouldYield("d1"))
-        assertTrue(StreamingPriority.shouldYield("other"))
+        assertFalse(StreamingPriority.shouldThrottle("d1"))
+        assertTrue(StreamingPriority.shouldThrottle("other"))
         StreamingPriority.onPlaybackStopped()
-        assertFalse(StreamingPriority.shouldYield("other"))
+        assertFalse(StreamingPriority.shouldThrottle("other"))
     }
 }

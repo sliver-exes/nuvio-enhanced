@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -75,31 +76,31 @@ internal suspend fun transferAndroidDownload(
                     onHeaders(totalBytes, responseValidator)
                     var downloaded = startingBytes
                     onProgress(downloaded, totalBytes)
-                    var yielded = false
+                    var throttleStart = 0L
+                    var throttleBytes = 0L
                     body.byteStream().use { input ->
                         sink.open(append = resumed && offset > 0L).use { output ->
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
                                 ensureActive()
-                                if (StreamingPriority.shouldYield(item.id)) {
-                                    yielded = true
-                                    break
-                                }
                                 val size = input.read(buffer)
                                 if (size == -1) break
                                 output.write(buffer, 0, size)
                                 downloaded += size
+                                if (StreamingPriority.shouldThrottle(item.id)) {
+                                    // Capped, not paused: the player gets the rest of the bandwidth.
+                                    val now = System.nanoTime() / 1_000_000L
+                                    if (throttleBytes == 0L) throttleStart = now
+                                    throttleBytes += size
+                                    val wait = StreamingPriority.throttleDelayMs(throttleBytes, now - throttleStart)
+                                    if (wait > 0L) delay(wait.coerceAtMost(250L))
+                                } else {
+                                    throttleBytes = 0L
+                                }
                                 onProgress(downloaded, totalBytes)
                             }
                             output.fd.sync()
                         }
-                    }
-                    if (yielded) {
-                        // Drop the connection while the player needs the bandwidth, then resume by Range.
-                        onProgress(downloaded, totalBytes)
-                        StreamingPriority.awaitClear(item.id)
-                        offset = sink.length()
-                        return@use
                     }
                     ensureActive()
                     if (totalBytes != null && downloaded != totalBytes) {

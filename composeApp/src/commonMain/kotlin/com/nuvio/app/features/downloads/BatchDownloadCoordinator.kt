@@ -10,6 +10,7 @@ import com.nuvio.app.features.details.normalizeSeasonNumber
 import com.nuvio.app.features.details.seasonSortKey
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamSourceLoader
+import com.nuvio.app.features.streams.AnimePreferredAddonRepository
 import com.nuvio.app.features.streams.StreamSourcePrefillSelector
 import com.nuvio.app.features.streams.runCatchingUnlessCancelled
 import com.nuvio.app.features.watched.releasedEpisodesForSeason
@@ -362,7 +363,10 @@ object BatchDownloadCoordinator {
                                     timeoutMs = SOURCE_LOAD_TIMEOUT_MS,
                                 )
                             }.getOrElse { emptyList() }
-                            val selection = StreamSourcePrefillSelector.selectForBatch(streams, preferredResolution, torrentDownloadsSupported())
+                            val selection = StreamSourcePrefillSelector.selectForBatch(
+                                streams, preferredResolution, torrentDownloadsSupported(),
+                                preferAddon = AnimePreferredAddonRepository.matcherFor(plan.meta, target.streamVideoId),
+                            )
 
                             updateEpisode(plan.meta.id, season, episode) { item ->
                                 if (item.status == EpisodePlanStatus.AlreadyDownloaded) item

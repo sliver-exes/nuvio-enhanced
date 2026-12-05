@@ -2116,6 +2116,9 @@
     <string name="addons_update_existing_title">Update existing addon?</string>
     <string name="addons_update_existing_body">%1$s is already installed with a different link. Replace it with this one? Its position and enabled state stay the same.</string>
     <string name="addons_update_existing_button">Update</string>
+    <string name="settings_anime_preferred_addon">Preferred addon for anime</string>
+    <string name="settings_anime_preferred_addon_default">Default (AnyScraper if installed)</string>
+    <string name="settings_anime_preferred_addon_none">None</string>
     <string name="addon_already_installed">That addon is already installed.</string>
     <string name="addon_invalid_url">Enter a valid addon URL</string>
     <string name="addon_load_manifest_failed">Unable to load manifest</string>

@@ -20,6 +20,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.features.addons.AddonRepository
+import com.nuvio.app.features.addons.ManagedAddon
+import com.nuvio.app.features.streams.AnimePreferredAddonRepository
 import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.usenet.BUILT_IN_USENET_GROUP_NAME
 import com.nuvio.app.features.usenet.UsenetRepository
@@ -57,6 +60,9 @@ internal fun PlaybackStreamSettings(
 ) {
     var showReuseCacheDurationDialog by remember { mutableStateOf(false) }
     var showAutoPlayModeDialog by remember { mutableStateOf(false) }
+    var showAnimeAddonDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { AnimePreferredAddonRepository.ensureLoaded() }
+    val animeStored by AnimePreferredAddonRepository.stored.collectAsStateWithLifecycle()
     var showSmartStreamPreferences by remember { mutableStateOf(false) }
     val smartStreamSettings by SmartStreamSettingsRepository.state.collectAsStateWithLifecycle()
     val smartAutoPlay = smartStreamSettings.autoPlay
@@ -108,6 +114,20 @@ internal fun PlaybackStreamSettings(
                     description = stringResource(Res.string.smart_streams_settings_row_description),
                     isTablet = isTablet,
                     onClick = { showSmartStreamPreferences = true },
+                )
+            }
+        }
+
+        SettingsSection(
+            title = stringResource(Res.string.settings_anime_preferred_addon),
+            isTablet = isTablet,
+        ) {
+            SettingsGroup(isTablet = isTablet) {
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.settings_anime_preferred_addon),
+                    description = animePreferredAddonLabel(animeStored, addonUiState.addons),
+                    isTablet = isTablet,
+                    onClick = { showAnimeAddonDialog = true },
                 )
             }
         }
@@ -282,6 +302,18 @@ internal fun PlaybackStreamSettings(
         }
     }
 
+    if (showAnimeAddonDialog) {
+        AnimePreferredAddonDialog(
+            stored = animeStored,
+            addons = addonUiState.addons.mapNotNull { addon ->
+                addon.manifest?.takeIf { manifest -> manifest.resources.any { it.name == "stream" } }
+                    ?.let { manifest -> manifest.id to addon.displayTitle }
+            },
+            onSelected = AnimePreferredAddonRepository::set,
+            onDismiss = { showAnimeAddonDialog = false },
+        )
+    }
+
     if (showReuseCacheDurationDialog) {
         ReuseCacheDurationDialog(
             selectedHours = settings.streamReuseLastLinkCacheHours,
@@ -451,3 +483,13 @@ internal val StreamAutoPlayMode.labelRes: StringResource
         StreamAutoPlayMode.FIRST_STREAM -> Res.string.settings_playback_stream_selection_mode_first_stream
         StreamAutoPlayMode.REGEX_MATCH -> Res.string.settings_playback_stream_selection_mode_regex
     }
+
+@Composable
+private fun animePreferredAddonLabel(stored: String?, addons: List<ManagedAddon>): String {
+    val value = stored?.trim().orEmpty()
+    return when {
+        value == "none" -> stringResource(Res.string.settings_anime_preferred_addon_none)
+        value.isEmpty() -> stringResource(Res.string.settings_anime_preferred_addon_default)
+        else -> addons.firstOrNull { it.manifest?.id == value }?.displayTitle ?: value
+    }
+}

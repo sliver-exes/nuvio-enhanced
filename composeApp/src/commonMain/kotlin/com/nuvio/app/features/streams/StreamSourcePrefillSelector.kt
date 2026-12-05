@@ -41,8 +41,11 @@ internal object StreamSourcePrefillSelector {
         streams: List<StreamItem>,
         preferredResolution: DownloadPreferredResolution = DownloadPreferredResolution.DEFAULT,
         torrentsSupported: Boolean = false,
+        preferAddon: ((StreamItem) -> Boolean)? = null,
     ): StreamSelectionResult? =
-        select(streams.filter(::isDownloadCapable), preferredResolution)
+        // The preferred addon (anime) is tried alone first; any other source is the fallback.
+        preferAddon?.let { matches -> selectForBatch(streams.filter(matches), preferredResolution, torrentsSupported) }
+            ?: select(streams.filter(::isDownloadCapable), preferredResolution)
             ?: if (torrentsSupported) {
                 select(streams.filter { it.isTorrentDownloadCandidate(supported = true) }, preferredResolution)
             } else {

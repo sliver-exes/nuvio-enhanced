@@ -254,6 +254,12 @@ object StreamsRepository {
                 )
             }
 
+        val animeMatcher = AnimePreferredAddonRepository.matcherFor(type, videoId, parentMetaId)
+        if (animeMatcher != null) {
+            val stored = AnimePreferredAddonRepository.stored.value
+            streamAddons.filter { animeAddonMatches(stored, it.addonId, it.addonName) }
+                .forEach { preferredGroupIds += it.addonId }
+        }
         log.d { "Found ${streamAddons.size} addons for stream type=$type id=$videoId" }
         InAppLogger.info(
             "Streams/StreamsRepository",
@@ -348,7 +354,7 @@ object StreamsRepository {
                 if (smartAutoPlay && !bingeGroupOnly) {
                     smartRanking()?.let(::smartEvaluation) ?: StreamAutoPlayEvaluation()
                 } else StreamAutoPlaySelector.evaluateAutoPlayStream(
-                    streams = _uiState.value.groups.flatMap { it.streams },
+                    streams = _uiState.value.groups.flatMap { it.streams }.preferringAddon(animeMatcher),
                     mode = autoPlayMode,
                     regexPattern = playerSettings.streamAutoPlayRegex,
                     source = playerSettings.streamAutoPlaySource,

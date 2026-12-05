@@ -20,6 +20,7 @@ actual object StreamBadgeSettingsStorage {
     private const val streamBackgroundModeKey = "stream_background_mode"
     private const val streamBadgePlacementKey = "stream_badge_placement"
     private const val pinnedStreamSourcesKey = "pinned_stream_sources"
+    private const val animePreferredAddonKey = "anime_preferred_addon"
     private const val legacyDebridStreamBadgeRulesKey = "debrid_stream_badge_rules"
     private val syncKeys = listOf(streamBadgeRulesKey, showFileSizeBadgesKey, showInPlayerKey, playerBadgeSourceKey, streamBadgePlacementKey, streamBackgroundModeKey)
 
@@ -75,6 +76,12 @@ actual object StreamBadgeSettingsStorage {
 
     actual fun savePinnedStreamSources(sources: String) {
         saveString(pinnedStreamSourcesKey, sources)
+    }
+
+    actual fun loadAnimePreferredAddon(): String? = loadString(animePreferredAddonKey)
+
+    actual fun saveAnimePreferredAddon(addon: String) {
+        saveString(animePreferredAddonKey, addon)
     }
 
     actual fun loadLegacyDebridStreamBadgeRules(): String? =

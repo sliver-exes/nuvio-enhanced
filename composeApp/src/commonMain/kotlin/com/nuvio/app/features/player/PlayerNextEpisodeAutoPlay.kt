@@ -17,7 +17,9 @@ import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.player.skip.NextEpisodeInfo
 import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
 import com.nuvio.app.features.streams.StreamAutoPlayMode
+import com.nuvio.app.features.streams.AnimePreferredAddonRepository
 import com.nuvio.app.features.streams.StreamAutoPlaySelector
+import com.nuvio.app.features.streams.preferringAddon
 import com.nuvio.app.features.streams.StreamAutoPlaySource
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.usenet.UsenetPlayback
@@ -218,6 +220,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             .map { it.displayTitle }
             .toSet() + UsenetPlayback.autoPlayAddonNames()
         val debridSettings = DebridSettingsRepository.snapshot()
+        val animeMatcher = AnimePreferredAddonRepository.matcherFor(type, nextVideo.id, parentMetaId)
 
         val timeoutSeconds = settings.streamAutoPlayTimeoutSeconds
         var autoSelectTriggered = false
@@ -253,7 +256,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
                     preferredBingeGroup = currentStreamBingeGroup,
                 ).ranked.firstOrNull()?.stream
             } else StreamAutoPlaySelector.selectAutoPlayStream(
-                streams = streams,
+                streams = streams.preferringAddon(animeMatcher),
                 mode = effectiveMode,
                 regexPattern = effectiveRegex,
                 source = effectiveSource,

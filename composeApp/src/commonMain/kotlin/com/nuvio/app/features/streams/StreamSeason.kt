@@ -37,9 +37,24 @@ internal object StreamSeason {
         return found
     }
 
+    private val specialNumber = Regex("""(?i)\bSP\d{1,3}\b""")
+    private val specialWord = Regex("""(?i)\bOVAs?\b|\bOADs?\b|[\[(]\s*Specials?\s*[\])]|\bSpecials\b""")
+    private val packWord = Regex("""(?i)\b(batch|complete|pack|collection)\b|\+""")
+
+    /**
+     * True when the release is a special (SPxx, OVA, a Specials tag) and not a pack that merely
+     * includes them. Asked for a regular episode, these are not the episode.
+     */
+    fun isSpecial(stream: StreamItem): Boolean {
+        val texts = listOfNotNull(stream.title, stream.name, stream.description, stream.behaviorHints.filename)
+        if (texts.any { specialNumber.containsMatchIn(it) }) return true
+        return texts.any { specialWord.containsMatchIn(it) } && texts.none { packWord.containsMatchIn(it) }
+    }
+
     /** True when the release names seasons and the requested one is not among them. */
     fun isOtherSeason(stream: StreamItem, requestedSeason: Int?): Boolean {
         if (requestedSeason == null) return false
+        if (requestedSeason != 0 && isSpecial(stream)) return true
         val seasons = seasonsOf(stream)
         return seasons.isNotEmpty() && requestedSeason !in seasons
     }

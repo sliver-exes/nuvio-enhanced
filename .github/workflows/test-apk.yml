@@ -2,7 +2,9 @@ name: Test APK
 
 on:
   push:
-    branches: [next]
+    tags:
+      - 'test/*'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,9 +14,80 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  box-start:
+    name: Launch build box
+    runs-on: ubuntu-latest
+    outputs:
+      instance_id: ${{ steps.launch.outputs.instance_id }}
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.NUVIO_CI_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.NUVIO_CI_AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: us-east-1
+      GH_TOKEN: ${{ secrets.NUVIO_CI_RUNNER_PAT }}
+      BOX_SUBNET: subnet-09b237ea1af7cd114
+      BOX_SG: sg-0da8310e6ffe339c7
+      BOX_TYPE: c7i.4xlarge
+
+    steps:
+      - name: Launch an ephemeral runner box
+        id: launch
+        run: |
+          reg_token="$(gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/runners/registration-token" --jq .token)"
+          echo "::add-mask::${reg_token}"
+          runner_version="$(gh api repos/actions/runner/releases/latest --jq '.tag_name | ltrimstr("v")')"
+          ami="$(aws ssm get-parameter --query Parameter.Value --output text \
+            --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id)"
+
+          cat > user-data.sh <<'EOF'
+          #!/bin/bash
+          set -eux
+          shutdown -h +60
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -y
+          apt-get install -y curl git jq unzip zip build-essential pkg-config libssl-dev
+          useradd -m -s /bin/bash runner
+          echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner
+          mkdir -p /home/runner/actions-runner
+          cd /home/runner/actions-runner
+          curl -fsSL -o runner.tgz "https://github.com/actions/runner/releases/download/v@VERSION@/actions-runner-linux-x64-@VERSION@.tar.gz"
+          tar xzf runner.tgz
+          rm runner.tgz
+          ./bin/installdependencies.sh
+          chown -R runner:runner /home/runner
+          runuser -u runner -- ./config.sh --unattended --ephemeral --url "https://github.com/@REPO@" --token "@TOKEN@" --name "nuvio-ci-$(hostname)" --labels nuvio-ci --work _work
+          # An ephemeral runner exits after one job; the box then terminates itself.
+          (runuser -u runner -- ./run.sh; shutdown -h now) > /var/log/runner.log 2>&1 &
+          EOF
+          sed -i -e "s|@VERSION@|${runner_version}|g" -e "s|@REPO@|${GITHUB_REPOSITORY}|g" -e "s|@TOKEN@|${reg_token}|g" user-data.sh
+
+          common=(
+            --image-id "${ami}" --instance-type "${BOX_TYPE}"
+            --subnet-id "${BOX_SUBNET}" --security-group-ids "${BOX_SG}" --associate-public-ip-address
+            --instance-initiated-shutdown-behavior terminate
+            --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":100,"VolumeType":"gp3","DeleteOnTermination":true}}]'
+            --metadata-options HttpTokens=required
+            --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=nuvio-ci}]' 'ResourceType=volume,Tags=[{Key=Name,Value=nuvio-ci}]'
+            --user-data file://user-data.sh
+            --query 'Instances[0].InstanceId' --output text
+          )
+          if id="$(aws ec2 run-instances "${common[@]}" \
+            --instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time","InstanceInterruptionBehavior":"terminate"}}')"; then
+            market=spot
+          else
+            echo "::warning::Spot launch failed, falling back to on-demand."
+            id="$(aws ec2 run-instances "${common[@]}")"
+            market=on-demand
+          fi
+          rm -f user-data.sh
+          echo "instance_id=${id}" >> "${GITHUB_OUTPUT}"
+          echo "Launched ${id} (${market})" >> "${GITHUB_STEP_SUMMARY}"
+          aws ec2 wait instance-running --instance-ids "${id}"
+
   android:
     name: Build signed arm64 test APK
-    runs-on: ubuntu-latest
+    needs: box-start
+    if: ${{ !cancelled() && needs.box-start.result == 'success' }}
+    runs-on: [self-hosted, nuvio-ci]
     timeout-minutes: 55
     env:
       # Version shown in the app; the commit is appended so each build can be told apart.
@@ -54,8 +127,8 @@ jobs:
         run: |
           mkdir -p ~/.gradle
           {
-            echo 'org.gradle.jvmargs=-Xmx10g -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g'
-            echo 'kotlin.compiler.execution.strategy=in-process'
+            echo 'org.gradle.jvmargs=-Xmx8g -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g'
+            echo 'kotlin.daemon.jvmargs=-Xmx4g'
             echo 'org.gradle.parallel=true'
             echo 'org.gradle.caching=true'
           } > ~/.gradle/gradle.properties
@@ -134,3 +207,20 @@ jobs:
       - name: Remove secrets
         if: always()
         run: rm -f local.properties "${RUNNER_TEMP}/nuvio-release.jks"
+
+  box-stop:
+    name: Terminate build box
+    if: always() && needs.box-start.outputs.instance_id != ''
+    needs:
+      - box-start
+      - android
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.NUVIO_CI_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.NUVIO_CI_AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: us-east-1
+      BOX_INSTANCE_ID: ${{ needs.box-start.outputs.instance_id }}
+
+    steps:
+      - name: Terminate the build box
+        run: aws ec2 terminate-instances --instance-ids "${BOX_INSTANCE_ID}" >/dev/null

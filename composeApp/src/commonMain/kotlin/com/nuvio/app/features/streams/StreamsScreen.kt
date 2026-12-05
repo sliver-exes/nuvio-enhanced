@@ -523,6 +523,7 @@ private fun MobileStreamsLayout(
                         selectedFilter = uiState.selectedFilter,
                         onFilterSelected = { addonId -> StreamsRepository.selectFilter(addonId) },
                         onRefresh = onRefresh,
+                        keepEmptyTabs = true,
                     )
                     val smartSettings by SmartStreamSettingsRepository.state.collectAsStateWithLifecycle()
                     val smartStreams = if (smartSettings.smartSorting) {
@@ -812,6 +813,9 @@ internal fun StreamList(
     val hasGroups = filteredGroups.isNotEmpty()
     val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() }
     val anyLoading = filteredGroups.any { it.isLoading }
+    val selectedEmptyGroup = uiState.selectedFilter?.let { id ->
+        uiState.groups.firstOrNull { it.addonId == id && it.streams.isEmpty() && !it.isLoading }
+    }
     val torrentNotSupportedText = stringResource(Res.string.streams_torrent_not_supported)
     val fetchingText = stringResource(Res.string.streams_fetching)
     val findingStreamsText = stringResource(Res.string.streams_finding_streams)
@@ -922,6 +926,12 @@ internal fun StreamList(
                 }
             }
 
+            selectedEmptyGroup != null -> {
+                item(key = "empty_tab_${selectedEmptyGroup.addonId}", contentType = "empty_tab") {
+                    EmptyAddonTab(selectedEmptyGroup)
+                }
+            }
+
             !hasAnyStreams && !uiState.isAnyLoading -> {
                 if (sharedStream == null) {
                     item {
@@ -994,7 +1004,8 @@ internal fun StreamList(
                         OtherSeasonsRow(uiState.otherSeasonCount, uiState.showOtherSeasons, StreamsRepository::toggleOtherSeasons)
                     }
                 }
-                retryAddonRows(uiState.groups)
+                // Inside an addon's tab, an addon that failed after returning some streams can be asked again.
+                uiState.selectedFilter?.let { id -> retryAddonRows(uiState.groups.filter { it.addonId == id }) }
                 if (anyLoading) {
                     item {
                         FooterLoadingBlock(checkingMoreAddonsText = checkingMoreAddonsText)
@@ -1030,6 +1041,29 @@ internal fun OtherSeasonsRow(
                 ),
                 color = color.copy(alpha = 0.75f),
             )
+        }
+    }
+}
+
+/** Shown inside the tab of an addon that returned nothing or failed: why, and a retry of only that addon. */
+@Composable
+private fun EmptyAddonTab(group: AddonStreamGroup) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = group.error?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.streams_addon_no_streams),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+            maxLines = 3,
+        )
+        if (StreamsRepository.canRetryAddon(group)) {
+            TextButton(onClick = { StreamsRepository.retryAddon(group.addonId) }) {
+                Text(stringResource(Res.string.action_retry))
+            }
         }
     }
 }

@@ -239,6 +239,7 @@ internal fun TabletStreamsLayout(
                                         selectedFilter = uiState.selectedFilter,
                                         onFilterSelected = { addonId -> StreamsRepository.selectFilter(addonId) },
                                         onRefresh = onRefresh,
+                                        keepEmptyTabs = true,
                                     )
 
                                     ActiveScrapersStatusBlock(

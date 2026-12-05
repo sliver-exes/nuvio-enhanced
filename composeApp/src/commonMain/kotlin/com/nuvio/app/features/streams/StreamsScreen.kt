@@ -401,6 +401,14 @@ fun StreamsScreen(
             onDismiss = { streamActionsTarget = null },
             onCopyLink = { stream ->
                 val directUrl = stream.playableDirectUrl ?: stream.externalOpenUrl
+                val copyMagnet = {
+                    val magnet = stream.magnetUri()
+                    if (magnet != null) {
+                        clipboardManager.setText(AnnotatedString(magnet))
+                        NuvioToastController.show(streamLinkCopiedText)
+                    }
+                    magnet != null
+                }
                 if (!directUrl.isNullOrBlank()) {
                     clipboardManager.setText(AnnotatedString(directUrl))
                     NuvioToastController.show(streamLinkCopiedText)
@@ -417,19 +425,21 @@ fun StreamsScreen(
                                 if (!resolvedUrl.isNullOrBlank()) {
                                     clipboardManager.setText(AnnotatedString(resolvedUrl))
                                     NuvioToastController.show(streamLinkCopiedText)
-                                } else {
+                                } else if (!copyMagnet()) {
                                     NuvioToastController.show(noDirectStreamLinkText)
                                 }
                             }
                             else -> {
-                                val message = resolved.toastMessage()
-                                if (message != null) {
-                                    NuvioToastController.show(message)
+                                if (!copyMagnet()) {
+                                    val message = resolved.toastMessage()
+                                    if (message != null) {
+                                        NuvioToastController.show(message)
+                                    }
                                 }
                             }
                         }
                     }
-                } else {
+                } else if (!copyMagnet()) {
                     NuvioToastController.show(noDirectStreamLinkText)
                 }
             },

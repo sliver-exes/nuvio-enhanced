@@ -506,9 +506,10 @@ object BatchDownloadCoordinator {
     private suspend fun directLinkOf(stream: StreamItem, season: Int?, episode: Int?): String? {
         stream.playableDirectUrl?.takeIf { it.isNotBlank() }?.let { return it }
         stream.externalOpenUrl?.takeIf { it.isNotBlank() }?.let { return it }
-        if (!DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream)) return null
+        if (!DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream)) return stream.magnetUri()
         val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(stream = stream, season = season, episode = episode)
         return (resolved as? DirectDebridPlayableResult.Success)?.stream?.playableDirectUrl?.takeIf { it.isNotBlank() }
+            ?: stream.magnetUri()
     }
 
     fun goToSeasonIndex(index: Int) {

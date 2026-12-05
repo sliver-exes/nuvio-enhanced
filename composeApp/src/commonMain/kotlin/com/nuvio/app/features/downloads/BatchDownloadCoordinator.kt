@@ -485,7 +485,7 @@ object BatchDownloadCoordinator {
      * The direct links of the season's current picks, resolved like a single "copy link". Episodes
      * without a pick or without a direct link are skipped and counted.
      */
-    suspend fun seasonLinks(season: Int): SeasonLinks? {
+    internal suspend fun seasonLinks(season: Int): SeasonLinks? {
         val plan = _activePlan.value ?: return null
         val episodes = plan.seasonPlans[season]?.episodes
             ?.filter { it.status != EpisodePlanStatus.AlreadyDownloaded }

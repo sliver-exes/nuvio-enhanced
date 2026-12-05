@@ -112,7 +112,7 @@ private fun AddonsPageHeader(
     var addonUrl by rememberSaveable { mutableStateOf("") }
     var formMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var installModalState by remember { mutableStateOf<AddonInstallModalState?>(null) }
-    var pendingReplacement by remember { mutableStateOf<AddonManifest?>(null) }
+    val pendingReplacement by AddonRepository.pendingReplacement.collectAsStateWithLifecycle()
     val enterAddonUrlMessage = stringResource(Res.string.addons_error_enter_url)
     val usePersonalMediaCopy = AppFeaturePolicy.personalMediaAddonCopyEnabled
 
@@ -157,7 +157,7 @@ private fun AddonsPageHeader(
                         }
 
                         is AddAddonResult.UpdateExisting -> {
-                            pendingReplacement = result.manifest
+                            AddonRepository.requestReplacement(result.manifest)
                             null
                         }
 
@@ -203,7 +203,6 @@ private fun AddonsPageHeader(
         UpdateExistingAddonDialog(
             manifest = manifest,
             onUpdate = {
-                pendingReplacement = null
                 coroutineScope.launch {
                     installModalState = when (val result = AddonRepository.replaceAddon(manifest)) {
                         is AddAddonResult.Success -> {
@@ -215,7 +214,7 @@ private fun AddonsPageHeader(
                     }
                 }
             },
-            onDismiss = { pendingReplacement = null },
+            onDismiss = AddonRepository::dismissReplacement,
         )
     }
 

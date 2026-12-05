@@ -2145,7 +2145,7 @@
     <string name="downloads_channel_description">Shows live download progress and controls.</string>
     <string name="downloads_channel_name">Downloads</string>
     <string name="downloads_live_completed">Download completed</string>
-    <string name="downloads_live_completed_episode">Season %1$d Episode %2$d finished (%3$s)</string>
+    <string name="downloads_live_completed_episode">Season %1$d Episode %2$d finished</string>
     <string name="downloads_live_torrent_waiting">Waiting for torrent…</string>
     <string name="downloads_live_finished">Finished: %1$s</string>
     <string name="downloads_live_downloading">Downloading %1$s • %2$s</string>

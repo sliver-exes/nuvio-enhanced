@@ -311,8 +311,8 @@ internal actual object DownloadsLiveStatusPlatform {
 
             DownloadStatus.Paused -> runBlocking { getString(Res.string.downloads_live_paused, detail) }
             DownloadStatus.Failed -> item.errorMessage?.takeIf { it.isNotBlank() } ?: runBlocking { getString(Res.string.downloads_live_failed) }
-            DownloadStatus.Completed -> item.episodeCode()?.let { code ->
-                runBlocking { getString(Res.string.downloads_live_completed_episode, item.seasonNumber ?: 0, item.episodeNumber ?: 0, code) }
+            DownloadStatus.Completed -> item.episodeCode()?.let {
+                runBlocking { getString(Res.string.downloads_live_completed_episode, item.seasonNumber ?: 0, item.episodeNumber ?: 0) }
             } ?: runBlocking { getString(Res.string.downloads_live_completed) }
             DownloadStatus.Queued -> runBlocking { getString(Res.string.downloads_status_queued) }
         }

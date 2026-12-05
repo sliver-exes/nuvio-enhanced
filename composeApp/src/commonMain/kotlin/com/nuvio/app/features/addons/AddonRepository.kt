@@ -299,6 +299,18 @@ object AddonRepository {
         }
     }
 
+    private val _pendingReplacement = MutableStateFlow<AddonManifest?>(null)
+    /** A manifest whose id is already installed, waiting for the user to confirm replacing it. */
+    val pendingReplacement: StateFlow<AddonManifest?> = _pendingReplacement.asStateFlow()
+
+    fun requestReplacement(manifest: AddonManifest) {
+        _pendingReplacement.value = manifest
+    }
+
+    fun dismissReplacement() {
+        _pendingReplacement.value = null
+    }
+
     private val _pendingTrackingConsent = MutableStateFlow<AddonManifest?>(null)
     val pendingTrackingConsent: StateFlow<AddonManifest?> = _pendingTrackingConsent.asStateFlow()
 
@@ -378,6 +390,7 @@ object AddonRepository {
      * enabled state and custom name, new URL. Never adds a second entry.
      */
     suspend fun replaceAddon(manifest: AddonManifest): AddAddonResult {
+        _pendingReplacement.value = null
         if (isUsingPrimaryAddonsFromSecondaryProfile()) {
             return AddAddonResult.Error(getString(Res.string.profile_primary_addons_required))
         }

@@ -73,10 +73,10 @@ class DownloadsLiveStatusPlatformTest {
     @Test
     fun episodeNotificationNamesShowSeasonEpisodeAndTitle() {
         val ep = downloadItem().copy(title = "Show", seasonNumber = 1, episodeNumber = 1, episodeTitle = "Pilot")
-        assertEquals("Show · S1E1 · Pilot", ep.notificationTitle())
-        assertEquals("Show · S2E3", ep.copy(seasonNumber = 2, episodeNumber = 3, episodeTitle = " ").notificationTitle())
+        assertEquals("Show · S1 E1 · Pilot", ep.notificationTitle())
+        assertEquals("Show · S2 E3", ep.copy(seasonNumber = 2, episodeNumber = 3, episodeTitle = " ").notificationTitle())
         val done = DownloadsLiveStatusPlatform.buildNotification(context, ep.copy(status = DownloadStatus.Completed))
-        assertEquals("Show · S1E1 · Pilot", done.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        assertEquals("Show · S1 E1 · Pilot", done.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
         assertTrue(done.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("Season 1 Episode 1"))
     }
 

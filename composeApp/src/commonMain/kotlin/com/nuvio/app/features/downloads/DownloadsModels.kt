@@ -238,13 +238,6 @@ internal fun DownloadItem.displayTitle(): String =
         title
     }
 
-/** "S1E2" for an episode, null for a movie. */
-internal fun DownloadItem.episodeCode(): String? {
-    val season = seasonNumber ?: return null
-    val episode = episodeNumber ?: return null
-    return "S${season}E${episode}"
-}
-
 /** Notification title: "Show · S1E1 · Episode title" for episodes, the plain title for movies. */
 internal fun DownloadItem.notificationTitle(): String {
     val code = episodeCode() ?: return title

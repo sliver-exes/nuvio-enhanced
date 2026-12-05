@@ -118,6 +118,14 @@ jobs:
           fi
           echo "APP_VERSION=${base}-${GITHUB_SHA::7}" >> "${GITHUB_ENV}"
 
+      - name: Cache JDK
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.tool_cache }}/Java_Temurin-Jdk
+          key: jdk-temurin-17-${{ runner.os }}-${{ runner.arch }}
+          restore-keys: |
+            jdk-temurin-17-
+
       - name: Set up Java
         uses: actions/setup-java@v5
         with:
@@ -143,6 +151,8 @@ jobs:
             echo 'kotlin.daemon.jvmargs=-Xmx4g'
             echo 'org.gradle.parallel=true'
             echo 'org.gradle.caching=true'
+            echo 'org.gradle.configuration-cache=true'
+            echo 'org.gradle.configuration-cache.problems=warn'
             echo 'systemProp.org.gradle.internal.repository.max.retries=6'
             echo 'systemProp.org.gradle.internal.repository.initial.backoff=1000'
             echo 'systemProp.org.gradle.internal.http.connectionTimeout=60000'
@@ -152,7 +162,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: false
+          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
 
       - name: Configure release properties
         run: |
@@ -204,7 +214,7 @@ jobs:
 
       - name: Build full release APK
         run: |
-          scripts/ci/retry-on-network.sh ./gradlew :androidApp:assembleFullRelease \
+          .github/scripts/retry-on-network.sh ./gradlew :androidApp:assembleFullRelease \
             -Pnuvio.app.versionName="${APP_VERSION}" \
             -Pnuvio.abis=arm64-v8a \
             -x lintVitalAnalyzeFullRelease \
@@ -267,6 +277,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
 
       - name: Cache Kotlin Native
         uses: actions/cache@v5

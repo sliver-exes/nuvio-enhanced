@@ -48,7 +48,9 @@ object SkipIntroRepository {
             imdbEpisode = episode,
         )
         else -> getSkipIntervals(
-            imdbId = videoId.substringBefore(':').takeIf { it.startsWith("tt") },
+            // Other id schemes (tmdb:, an addon's own) fall back to the title's IMDb id.
+            imdbId = videoId.substringBefore(':').takeIf { it.startsWith("tt") }
+                ?: imdbFromContent?.substringBefore(':')?.takeIf { it.startsWith("tt") },
             season = season,
             episode = episode,
             requireSkipIntroEnabled = requireSkipIntroEnabled,

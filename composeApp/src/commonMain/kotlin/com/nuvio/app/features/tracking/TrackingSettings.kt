@@ -38,6 +38,9 @@ object TrackingSettingsRepository {
     fun setMoreLikeThisSource(source: MoreLikeThisSourcePreference) =
         TraktSettingsRepository.setMoreLikeThisSource(source)
 
+    fun setMirrorLibraryToTrackers(enabled: Boolean) =
+        TraktSettingsRepository.setMirrorLibraryToTrackers(enabled)
+
     fun setSimklAnimeIdPreference(preference: SimklAnimeIdPreference) =
         TraktSettingsRepository.setSimklAnimeIdPreference(preference)
 }

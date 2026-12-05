@@ -32,6 +32,9 @@ import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.anilist.AniListTracker
 import com.nuvio.app.features.library.LibrarySourceMode
+import org.jetbrains.compose.resources.getString
+import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.mdblist.MdbListTracker
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.simkl.SimklAnimeIdPreference
@@ -348,6 +351,39 @@ private fun TrackingDataSources(
             isTablet = isTablet,
             onClick = { activePickerName = TrackingDataPicker.WATCH_PROGRESS.name },
         )
+        if (traktConnected || simklConnected) {
+            SettingsGroupDivider(isTablet = isTablet)
+            SettingsSwitchRow(
+                title = stringResource(Res.string.settings_tracking_mirror_library),
+                description = stringResource(Res.string.settings_tracking_mirror_library_description),
+                checked = settingsUiState.mirrorLibraryToTrackers,
+                isTablet = isTablet,
+                onCheckedChange = TrackingSettingsRepository::setMirrorLibraryToTrackers,
+            )
+            SettingsGroupDivider(isTablet = isTablet)
+            var copying by remember { mutableStateOf(false) }
+            TrackingPreferenceActionRow(
+                title = stringResource(Res.string.settings_tracking_copy_library_now),
+                description = stringResource(Res.string.settings_tracking_copy_library_now_description),
+                value = "",
+                isLoading = copying,
+                enabled = !copying,
+                isTablet = isTablet,
+                onClick = {
+                    copying = true
+                    scope.launch {
+                        val result = try {
+                            LibraryRepository.copyLibraryToTrackers()
+                        } finally {
+                            copying = false
+                        }
+                        NuvioToastController.show(
+                            getString(Res.string.settings_tracking_copy_library_result, result.pushed, result.skipped, result.failed),
+                        )
+                    }
+                },
+            )
+        }
         if (transitionState.lastRefreshSucceeded == false && !transitionState.isRefreshing) {
             SettingsGroupDivider(isTablet = isTablet)
             TrackingInlineErrorRow(

@@ -3,7 +3,7 @@ package com.nuvio.app.features.addons
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class AddonMergeTest {
+class AddonDuplicateMergeTest {
     private fun manifest(id: String, url: String) = AddonManifest(
         id = id, name = id, description = "", version = "1",
         resources = emptyList(), types = emptyList(), transportUrl = url,

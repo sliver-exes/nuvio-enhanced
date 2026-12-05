@@ -2124,6 +2124,11 @@
     <string name="downloads_season_links_copied">Copied %1$d links</string>
     <string name="downloads_season_links_copied_skipped">Copied %1$d links, skipped %2$d without a direct link</string>
     <string name="downloads_season_links_none">No direct links to copy</string>
+    <string name="settings_tracking_mirror_library">Mirror library to Trakt/Simkl</string>
+    <string name="settings_tracking_mirror_library_description">With the library kept on this device, also add and remove titles on your Trakt watchlist and Simkl plan to watch.</string>
+    <string name="settings_tracking_copy_library_now">Copy library to Trakt/Simkl now</string>
+    <string name="settings_tracking_copy_library_now_description">Adds every title already in your library. Nothing is imported back.</string>
+    <string name="settings_tracking_copy_library_result">Added %1$d, already there or skipped %2$d, failed %3$d</string>
     <string name="addon_already_installed">That addon is already installed.</string>
     <string name="addon_invalid_url">Enter a valid addon URL</string>
     <string name="addon_load_manifest_failed">Unable to load manifest</string>

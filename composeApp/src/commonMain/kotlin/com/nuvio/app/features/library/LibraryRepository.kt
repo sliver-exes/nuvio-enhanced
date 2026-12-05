@@ -354,7 +354,23 @@ object LibraryRepository {
         persist(result.snapshot)
         publish()
         pushToServer(result.snapshot)
+        val mirrored = item
+        val saved = result.isSaved
+        val profileId = result.snapshot.token.profileId
+        syncScope.launch { trackerMirror.mirror(mirrored, saved, profileId) }
         return TrackingMembershipApplyResult()
+    }
+
+    private val trackerMirror = LibraryTrackerMirror(
+        enabled = { TrackingSettingsRepository.uiState.value.mirrorLibraryToTrackers },
+    )
+
+    /** One-time copy of the whole local library to the connected trackers. */
+    suspend fun copyLibraryToTrackers(): LibraryMirrorResult {
+        ensureLoaded()
+        TrackingSettingsRepository.ensureLoaded()
+        val snapshot = localState.snapshot()
+        return LibraryTrackerMirror(enabled = { true }).copyAll(snapshot.items, snapshot.token.profileId)
     }
 
     fun save(item: LibraryItem) {

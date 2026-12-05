@@ -5,6 +5,8 @@ on:
   push:
     tags:
       - 'v*'
+      # ipa/vX.Y.Z (or ipa/vX.Y.Z/2 for a retry) builds only the IPA and attaches it to the existing vX.Y.Z release.
+      - 'ipa/**'
   workflow_dispatch:
     inputs:
       mode:
@@ -92,10 +94,14 @@ jobs:
           INPUT_CHANNEL: ${{ inputs.channel }}
           INPUT_TARGET: ${{ inputs.target }}
         run: |
+          default_target=android-only
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == ipa/* ]]; then
+            default_target=ios-only
+          fi
           {
             echo "mode=${INPUT_MODE:-publish}"
             echo "channel=${INPUT_CHANNEL:-stable}"
-            echo "target=${INPUT_TARGET:-android-only}"
+            echo "target=${INPUT_TARGET:-${default_target}}"
           } >> "${GITHUB_OUTPUT}"
 
       - name: Read release metadata
@@ -108,13 +114,22 @@ jobs:
         id: pushed
         if: github.ref_type == 'tag'
         run: |
-          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "Tag ${GITHUB_REF_NAME} is not a version tag like v1.1.0." >&2
+          release_tag="${GITHUB_REF_NAME}"
+          if [[ "${release_tag}" == ipa/* ]]; then
+            release_tag="${release_tag#ipa/}"
+            release_tag="${release_tag%%/*}"
+          fi
+          if [[ ! "${release_tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "Tag ${GITHUB_REF_NAME} is not a version tag like v1.1.0 or ipa/v1.1.0." >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF_NAME}" == ipa/* && "${release_tag#v}" != "$(grep -E '^version=' <<< "$(./scripts/release-metadata.sh "${GITHUB_SHA}")" | cut -d= -f2)" ]]; then
+            echo "Version.xcconfig at this commit does not match ${release_tag}." >&2
             exit 1
           fi
           {
-            echo "tag=${GITHUB_REF_NAME}"
-            echo "version=${GITHUB_REF_NAME#v}"
+            echo "tag=${release_tag}"
+            echo "version=${release_tag#v}"
           } >> "${GITHUB_OUTPUT}"
 
       - name: Validate release state
@@ -149,7 +164,7 @@ jobs:
               echo "Tag ${RELEASE_TAG} already exists." >&2
               exit 1
             fi
-            if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            if [[ "${GITHUB_REF_NAME}" != ipa/* ]] && gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
               echo "A GitHub release for ${RELEASE_TAG} already exists." >&2
               exit 1
             fi
@@ -644,7 +659,9 @@ jobs:
             exit 1
           fi
 
-          if [[ "${RELEASE_TARGET}" == "ios-only" ]]; then
+          if [[ "${RELEASE_TARGET}" == "ios-only" ]] && gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --clobber "${ipa_files[@]}"
+          elif [[ "${RELEASE_TARGET}" == "ios-only" ]]; then
             release_args=(
               "${RELEASE_TAG}"
               --repo "${GITHUB_REPOSITORY}"

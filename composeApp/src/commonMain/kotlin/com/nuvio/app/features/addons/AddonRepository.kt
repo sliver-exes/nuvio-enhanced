@@ -69,9 +69,48 @@ internal fun mergeAddonUrls(
     remote: List<String>,
     local: List<String>,
     baseline: List<String>,
+    manifestIdOf: (String) -> String? = { null },
 ): List<String> {
     val known = remote.toSet() + baseline.toSet()
-    return remote + local.filter { it !in known }.distinct()
+    val localOnly = local.filter { it !in known }.distinct()
+    val merged = remote + localOnly
+    // One addon per manifest id: it keeps the first position and takes the newest URL, which is
+    // the one added on this device, else the last listed.
+    val result = mutableListOf<String>()
+    val slotById = mutableMapOf<String, Int>()
+    for (url in merged) {
+        val id = manifestIdOf(url)
+        val slot = id?.let { slotById[it] }
+        if (id == null) {
+            result += url
+        } else if (slot == null) {
+            slotById[id] = result.size
+            result += url
+        } else if (url in localOnly || result[slot] !in localOnly) {
+            result[slot] = url
+        }
+    }
+    return result
+}
+
+/** Folds addons sharing a manifest id into the first one's slot, keeping its enabled state and name but the last URL and manifest. */
+internal fun mergeDuplicateAddons(addons: List<ManagedAddon>): List<ManagedAddon> {
+    val result = mutableListOf<ManagedAddon>()
+    val slotById = mutableMapOf<String, Int>()
+    for (addon in addons) {
+        val id = addon.manifest?.id
+        val slot = id?.let { slotById[it] }
+        if (id == null) {
+            result += addon
+        } else if (slot == null) {
+            slotById[id] = result.size
+            result += addon
+        } else {
+            val first = result[slot]
+            result[slot] = addon.copy(enabled = first.enabled, userSetName = first.userSetName ?: addon.userSetName)
+        }
+    }
+    return result
 }
 
 object AddonRepository {
@@ -207,9 +246,9 @@ object AddonRepository {
 
             val localUrls = dedupeManifestUrls(AddonStorage.loadInstalledAddonUrls(currentProfileId))
             val baseline = AddonStorage.loadSyncedAddonUrls(currentProfileId)
-            val mergedUrls = mergeAddonUrls(urls, localUrls, baseline)
             val localEnabled = loadLocalEnabledStates()
             val existingByUrl = _uiState.value.addons.associateBy(ManagedAddon::manifestUrl)
+            val mergedUrls = mergeAddonUrls(urls, localUrls, baseline) { existingByUrl[it]?.manifest?.id }
             _uiState.value = AddonsUiState(
                 addons = mergedUrls.map { url ->
                     val row = rowsByUrl[url]
@@ -279,6 +318,7 @@ object AddonRepository {
         if (_uiState.value.addons.any { it.manifestUrl == manifest.transportUrl }) {
             return AddAddonResult.Error(getString(Res.string.addon_already_installed))
         }
+        findInstalledByManifestId(manifest.id)?.let { return replaceAddon(manifest) }
         return installManifest(manifest.transportUrl, manifest)
     }
 
@@ -321,10 +361,49 @@ object AddonRepository {
             return AddAddonResult.Error(error.message ?: getString(Res.string.addon_load_manifest_failed))
         }
 
+        findInstalledByManifestId(manifest.id)?.let { existing ->
+            return AddAddonResult.UpdateExisting(manifest, existing.manifestUrl)
+        }
         if (manifest.isTrackingAddon) {
             return AddAddonResult.TrackingConsentRequired(manifest)
         }
         return installManifest(manifestUrl, manifest)
+    }
+
+    private fun findInstalledByManifestId(id: String): ManagedAddon? =
+        _uiState.value.addons.firstOrNull { it.manifest?.id == id }
+
+    /**
+     * Swaps the installed addon with [manifest]'s id for this manifest in place: same position,
+     * enabled state and custom name, new URL. Never adds a second entry.
+     */
+    suspend fun replaceAddon(manifest: AddonManifest): AddAddonResult {
+        if (isUsingPrimaryAddonsFromSecondaryProfile()) {
+            return AddAddonResult.Error(getString(Res.string.profile_primary_addons_required))
+        }
+        val existing = findInstalledByManifestId(manifest.id) ?: return installManifest(manifest.transportUrl, manifest)
+        _uiState.update { current ->
+            current.copy(
+                addons = mergeDuplicateAddons(
+                    current.addons.map { addon ->
+                        if (addon.manifestUrl == existing.manifestUrl) {
+                            addon.copy(
+                                manifestUrl = manifest.transportUrl,
+                                manifest = manifest,
+                                isRefreshing = false,
+                                errorMessage = null,
+                            )
+                        } else {
+                            addon
+                        }
+                    },
+                ),
+            )
+        }
+        persist()
+        pushToServer()
+        InAppLogger.info("Addons/Repository", "replaceAddon id=${manifest.id} url=${InAppLogger.redactUrl(manifest.transportUrl)}")
+        return AddAddonResult.Success(manifest)
     }
 
     private fun installManifest(manifestUrl: String, manifest: AddonManifest): AddAddonResult {
@@ -465,10 +544,11 @@ object AddonRepository {
             }
 
             context.ensureActive()
+            val countBefore = _uiState.value.addons.size
             _uiState.update { current ->
                 if (!activeRefreshJobs.isCurrent(manifestUrl, job)) return@update current
                 current.copy(
-                    addons = current.addons.map { addon ->
+                    addons = mergeDuplicateAddons(current.addons.map { addon ->
                         if (addon.manifestUrl != manifestUrl) {
                             addon
                         } else {
@@ -490,8 +570,13 @@ object AddonRepository {
                                 },
                             )
                         }
-                    },
+                    }),
                 )
+            }
+            val folded = _uiState.value.addons.size
+            if (folded < countBefore) {
+                persist()
+                pushToServer()
             }
         }
         activeRefreshJobs.start(manifestUrl, refreshJob)

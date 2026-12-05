@@ -238,6 +238,23 @@ internal fun DownloadItem.displayTitle(): String =
         title
     }
 
+/** "S1E2" for an episode, null for a movie. */
+internal fun DownloadItem.episodeCode(): String? {
+    val season = seasonNumber ?: return null
+    val episode = episodeNumber ?: return null
+    return "S${season}E${episode}"
+}
+
+/** Notification title: "Show · S1E1 · Episode title" for episodes, the plain title for movies. */
+internal fun DownloadItem.notificationTitle(): String {
+    val code = episodeCode() ?: return title
+    return listOfNotNull(
+        title.trim().takeIf { it.isNotBlank() },
+        code,
+        episodeTitle?.trim()?.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+}
+
 /** Source labels the player shows for a played download; records saved before they existed are blank. */
 internal fun DownloadItem.offlineStreamTitle(): String = streamTitle.ifBlank { displayTitle() }
 

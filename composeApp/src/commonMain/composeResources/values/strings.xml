@@ -2113,6 +2113,9 @@
     <string name="updates_title_allow_installs">Allow installs to continue</string>
     <string name="updates_title_available">Update available</string>
     <string name="updates_title_status">Update status</string>
+    <string name="addons_update_existing_title">Update existing addon?</string>
+    <string name="addons_update_existing_body">%1$s is already installed with a different link. Replace it with this one? Its position and enabled state stay the same.</string>
+    <string name="addons_update_existing_button">Update</string>
     <string name="addon_already_installed">That addon is already installed.</string>
     <string name="addon_invalid_url">Enter a valid addon URL</string>
     <string name="addon_load_manifest_failed">Unable to load manifest</string>
@@ -2134,6 +2137,9 @@
     <string name="downloads_channel_description">Shows live download progress and controls.</string>
     <string name="downloads_channel_name">Downloads</string>
     <string name="downloads_live_completed">Download completed</string>
+    <string name="downloads_live_completed_episode">Season %1$d Episode %2$d finished (%3$s)</string>
+    <string name="downloads_live_torrent_waiting">Waiting for torrent…</string>
+    <string name="downloads_live_finished">Finished: %1$s</string>
     <string name="downloads_live_downloading">Downloading %1$s • %2$s</string>
     <string name="downloads_live_downloading_with_total">Downloading %1$s • %2$s / %3$s</string>
     <string name="downloads_folder_access_lost_title">Download folder access lost</string>

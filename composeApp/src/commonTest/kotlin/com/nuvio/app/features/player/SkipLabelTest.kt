@@ -36,6 +36,14 @@ class SkipLabelTest {
     }
 
     @Test
+    fun aniSkipKeepsOnlyTheCutMatchingThePlayingFile() {
+        val response = json.decodeFromString<AniSkipResponse>(aniSkipDxd)
+        assertEquals(listOf("op", "ed"), response.toSkipIntervals(durationSec = 1425).map { it.type })
+        assertEquals(listOf("mixed-op"), response.toSkipIntervals(durationSec = 1453).map { it.type })
+        assertTrue(response.toSkipIntervals(durationSec = 1000).isEmpty())
+    }
+
+    @Test
     fun introDbSegmentsAreLabelledBySegmentType() {
         assertEquals(listOf(SkipLabelKind.INTRO, SkipLabelKind.CREDITS), introDb.map { skipLabelKind(it.type) })
         val normal = json.decodeFromString<IntroDbSegmentsResponse>(introDbBreakingBad).toSkipIntervals()

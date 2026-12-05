@@ -730,9 +730,11 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         }
     }
 
+    val skipLookupDurationSec = (playbackSnapshot.durationMs / 1000L).toInt().takeIf { it > 0 }
+
     LaunchedEffect(
         activeVideoId, parentMetaId, parentMetaType, contentType, activeSeasonNumber, activeEpisodeNumber,
-        playerSettingsUiState.skipIntroEnabled, networkCondition,
+        playerSettingsUiState.skipIntroEnabled, networkCondition, skipLookupDurationSec,
     ) {
         skipIntervals = emptyList()
         apiSkipIntervals = emptyList()
@@ -756,6 +758,8 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             return@LaunchedEffect
         }
         if (season == null || episode == null || vid == null) return@LaunchedEffect
+        // AniSkip times are per release cut: wait for the file's length so the right cut is picked.
+        if (skipLookupDurationSec == null) return@LaunchedEffect
         // Skip intervals come from remote providers: offline, use the ones saved with the download.
         if (isNetworkOffline()) {
             apiSkipIntervals = savedDownloadSkipIntervals(vid)
@@ -776,6 +780,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                     season = season,
                     episode = episode,
                     imdbFromContent = imdbFromContent,
+                    durationSec = skipLookupDurationSec,
                 )
             }
             apiSkipIntervals = intervals?.ifEmpty { savedDownloadSkipIntervals(vid) }

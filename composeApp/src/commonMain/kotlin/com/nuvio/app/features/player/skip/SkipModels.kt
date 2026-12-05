@@ -106,6 +106,7 @@ data class AniSkipResult(
     @SerialName("interval") val interval: AniSkipInterval,
     @SerialName("skipType") val skipType: String,
     @SerialName("skipId") val skipId: String? = null,
+    @SerialName("episodeLength") val episodeLength: Double = 0.0,
 )
 
 @Serializable

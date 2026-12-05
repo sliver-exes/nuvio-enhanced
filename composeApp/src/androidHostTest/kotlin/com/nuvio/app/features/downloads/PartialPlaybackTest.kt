@@ -69,15 +69,4 @@ class PartialPlaybackTest {
         LiveDownloadSources.remove("d1")
         assertFalse(running.canPlayPartially())
     }
-
-    @Test
-    fun watchedDownloadIsNeverThrottled() {
-        StreamingPriority.onPlayback(isLoading = true, positionMs = 0L, bufferedPositionMs = 0L)
-        assertTrue(StreamingPriority.shouldThrottle("d1"))
-        StreamingPriority.watch("d1")
-        assertFalse(StreamingPriority.shouldThrottle("d1"))
-        assertTrue(StreamingPriority.shouldThrottle("other"))
-        StreamingPriority.onPlaybackStopped()
-        assertFalse(StreamingPriority.shouldThrottle("other"))
-    }
 }

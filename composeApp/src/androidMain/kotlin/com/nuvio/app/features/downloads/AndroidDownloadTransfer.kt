@@ -1,13 +1,14 @@
 package com.nuvio.app.features.downloads
 
+import android.os.Process
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -22,6 +23,14 @@ internal val downloadHttpClient = OkHttpClient.Builder()
     .followSslRedirects(true)
     .build()
 
+/** Download threads run at background priority so the player's CPU and I/O come first. */
+private val downloadDispatcher = Executors.newCachedThreadPool { runnable ->
+    Thread {
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+        runnable.run()
+    }.apply { name = "download-io"; isDaemon = true }
+}.asCoroutineDispatcher()
+
 internal class DownloadHttpException(val statusCode: Int) : IOException("Download failed: HTTP $statusCode")
 
 internal suspend fun transferAndroidDownload(
@@ -33,7 +42,7 @@ internal suspend fun transferAndroidDownload(
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
 ): Unit = coroutineScope {
     val activeCall = AtomicReference<Call?>()
-    val transfer = async(Dispatchers.IO) {
+    val transfer = async(downloadDispatcher) {
         try {
             require(File(item.fileName).name == item.fileName && item.fileName.isNotBlank())
             var offset = sink.length()
@@ -76,8 +85,6 @@ internal suspend fun transferAndroidDownload(
                     onHeaders(totalBytes, responseValidator)
                     var downloaded = startingBytes
                     onProgress(downloaded, totalBytes)
-                    var throttleStart = 0L
-                    var throttleBytes = 0L
                     body.byteStream().use { input ->
                         sink.open(append = resumed && offset > 0L).use { output ->
                             val buffer = ByteArray(64 * 1024)
@@ -87,16 +94,6 @@ internal suspend fun transferAndroidDownload(
                                 if (size == -1) break
                                 output.write(buffer, 0, size)
                                 downloaded += size
-                                if (StreamingPriority.shouldThrottle(item.id)) {
-                                    // Capped, not paused: the player gets the rest of the bandwidth.
-                                    val now = System.nanoTime() / 1_000_000L
-                                    if (throttleBytes == 0L) throttleStart = now
-                                    throttleBytes += size
-                                    val wait = StreamingPriority.throttleDelayMs(throttleBytes, now - throttleStart)
-                                    if (wait > 0L) delay(wait.coerceAtMost(250L))
-                                } else {
-                                    throttleBytes = 0L
-                                }
                                 onProgress(downloaded, totalBytes)
                             }
                             output.fd.sync()

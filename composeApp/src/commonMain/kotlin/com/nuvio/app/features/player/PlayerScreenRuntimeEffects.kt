@@ -632,15 +632,7 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
         snapshotSignals.isEnded,
         snapshotSignals.durationMs,
     ) {
-        if (playbackSnapshot.isEnded) {
-            StreamingPriority.onPlaybackStopped()
-        } else {
-            StreamingPriority.onPlayback(
-                isLoading = playbackSnapshot.isLoading,
-                positionMs = playbackSnapshot.positionMs,
-                bufferedPositionMs = playbackSnapshot.bufferedPositionMs,
-            )
-        }
+        if (playbackSnapshot.isEnded) StreamingPriority.onPlaybackStopped()
         ServerPlayback.onPlaybackSnapshot(
             url = activeSourceUrl,
             positionMs = playbackSnapshot.positionMs,

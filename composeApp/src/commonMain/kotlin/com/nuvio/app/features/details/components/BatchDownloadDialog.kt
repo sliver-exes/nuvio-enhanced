@@ -66,6 +66,14 @@ import com.nuvio.app.features.streams.StreamSourcePrefillSelector
 import com.nuvio.app.features.streams.StreamItem
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
+import com.nuvio.app.core.ui.NuvioToastController
+import org.jetbrains.compose.resources.getString
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -102,13 +110,17 @@ fun BatchDownloadDialog(
             is BatchDialogStep.SourceSelection -> plan.seasonsToSource[step.seasonIndex]
             else -> plan.visibleSeason
         }
+        val seasonEpisodes = plan.seasonPlans[currentSeason]?.episodes.orEmpty()
         StreamOverrideDialog(
             target = overrideItem,
-            onSelect = { stream ->
+            offerMatchRest = seasonEpisodes.size > 1,
+            matchRestByDefault = seasonEpisodes.firstOrNull()?.episode == overrideItem.episode,
+            onSelect = { stream, matchRest ->
                 BatchDownloadCoordinator.overrideEpisodeStream(
                     season = currentSeason,
                     episode = overrideItem.episode,
                     stream = stream,
+                    matchRest = matchRest,
                 )
                 overrideTargetItem = null
             },
@@ -380,6 +392,33 @@ private fun SourceSelectionDialog(
 
         val isLastSeason = seasonIndex >= totalSeasons - 1
 
+        if (!plan.isSingleTitle) {
+            val clipboard = LocalClipboardManager.current
+            val scope = rememberCoroutineScope()
+            TextButton(
+                onClick = {
+                    scope.launch {
+                        val links = BatchDownloadCoordinator.seasonLinks(currentSeason)
+                        if (links == null || links.copied == 0) {
+                            NuvioToastController.show(getString(Res.string.downloads_season_links_none))
+                        } else {
+                            clipboard.setText(AnnotatedString(links.text))
+                            NuvioToastController.show(
+                                if (links.skipped == 0) {
+                                    getString(Res.string.downloads_season_links_copied, links.copied)
+                                } else {
+                                    getString(Res.string.downloads_season_links_copied_skipped, links.copied, links.skipped)
+                                },
+                            )
+                        }
+                    }
+                },
+                enabled = !isPlanning,
+            ) {
+                Text(stringResource(Res.string.downloads_copy_season_links))
+            }
+        }
+
         DialogButtons {
             DialogButton(
                 text = if (plan.isSingleTitle) {
@@ -519,9 +558,12 @@ private fun EpisodeSourcePlanRow(
 @Composable
 private fun StreamOverrideDialog(
     target: PlannedEpisodeItem,
-    onSelect: (StreamItem) -> Unit,
+    offerMatchRest: Boolean,
+    matchRestByDefault: Boolean,
+    onSelect: (StreamItem, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var matchRest by remember { mutableStateOf(matchRestByDefault) }
     val episodeNumber = target.episode.episode
     val dialogTitle = if (episodeNumber != null) {
         stringResource(Res.string.downloads_select_source_dialog_title, episodeNumber)
@@ -540,6 +582,21 @@ private fun StreamOverrideDialog(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
+            if (offerMatchRest) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(value = matchRest, role = Role.Checkbox, onValueChange = { matchRest = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = matchRest, onCheckedChange = null)
+                    Text(
+                        text = stringResource(Res.string.downloads_match_rest_toggle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -562,7 +619,7 @@ private fun StreamOverrideDialog(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelect(stream) },
+                            .clickable { onSelect(stream, offerMatchRest && matchRest) },
                         shape = RoundedCornerShape(8.dp),
                         color = if (isCurrentSelection) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)

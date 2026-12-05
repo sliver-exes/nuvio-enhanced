@@ -2119,6 +2119,11 @@
     <string name="settings_anime_preferred_addon">Preferred addon for anime</string>
     <string name="settings_anime_preferred_addon_default">Default (AnyScraper if installed)</string>
     <string name="settings_anime_preferred_addon_none">None</string>
+    <string name="downloads_match_rest_toggle">Match every other episode to this pick</string>
+    <string name="downloads_copy_season_links">Copy URLs for season</string>
+    <string name="downloads_season_links_copied">Copied %1$d links</string>
+    <string name="downloads_season_links_copied_skipped">Copied %1$d links, skipped %2$d without a direct link</string>
+    <string name="downloads_season_links_none">No direct links to copy</string>
     <string name="addon_already_installed">That addon is already installed.</string>
     <string name="addon_invalid_url">Enter a valid addon URL</string>
     <string name="addon_load_manifest_failed">Unable to load manifest</string>

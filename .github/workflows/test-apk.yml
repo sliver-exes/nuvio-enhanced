@@ -54,8 +54,8 @@ jobs:
         run: |
           mkdir -p ~/.gradle
           {
-            echo 'org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g'
-            echo 'kotlin.daemon.jvmargs=-Xmx3g'
+            echo 'org.gradle.jvmargs=-Xmx10g -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g'
+            echo 'kotlin.compiler.execution.strategy=in-process'
             echo 'org.gradle.parallel=true'
             echo 'org.gradle.caching=true'
           } > ~/.gradle/gradle.properties

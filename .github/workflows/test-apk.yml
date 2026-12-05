@@ -1,0 +1,136 @@
+name: Test APK
+
+on:
+  push:
+    branches: [next]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Build signed arm64 test APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      # Version shown in the app; the commit is appended so each build can be told apart.
+      BASE_VERSION: 1.3.0-rc6
+      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.NUVIO_RELEASE_KEYSTORE_BASE64 }}
+      CONTRIBUTIONS_URL: https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100
+      UPDATER_REPO: ${{ github.repository }}
+      UPDATER_TOKEN: ${{ secrets.NUVIO_UPDATER_TOKEN }}
+      ANDROID_HOME: /home/runner/android-sdk
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Name the version
+        run: echo "APP_VERSION=${BASE_VERSION}-${GITHUB_SHA::7}" >> "${GITHUB_ENV}"
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Cache Android SDK
+        uses: actions/cache@v5
+        with:
+          path: /home/runner/android-sdk
+          key: android-sdk-${{ hashFiles('gradle/libs.versions.toml', 'androidApp/build.gradle.kts') }}
+          restore-keys: |
+            android-sdk-
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+
+      - name: Tune Gradle
+        run: |
+          mkdir -p ~/.gradle
+          {
+            echo 'org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g'
+            echo 'kotlin.daemon.jvmargs=-Xmx3g'
+            echo 'org.gradle.parallel=true'
+            echo 'org.gradle.caching=true'
+          } > ~/.gradle/gradle.properties
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+
+      - name: Configure release properties
+        run: |
+          keystore_path="${RUNNER_TEMP}/nuvio-release.jks"
+          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${keystore_path}"
+          printf '%s' "${RELEASE_PROPERTIES_BASE64}" | base64 --decode > local.properties
+
+          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
+          printf '\nsdk.dir=%s\n' "${ANDROID_HOME}" >> local.properties
+          printf 'NUVIO_RELEASE_STORE_FILE=%s\n' "${keystore_path}" >> local.properties
+          if [[ -n "${CONTRIBUTIONS_URL}" ]]; then
+            printf 'CONTRIBUTIONS_URL=%s\n' "${CONTRIBUTIONS_URL}" >> local.properties
+          fi
+          sed -i -E '/^[[:space:]]*NUVIO_UPDATER_(REPO|TOKEN)[[:space:]]*=/d' local.properties
+          printf 'NUVIO_UPDATER_REPO=%s\n' "${UPDATER_REPO}" >> local.properties
+          if [[ -n "${UPDATER_TOKEN}" ]]; then
+            printf 'NUVIO_UPDATER_TOKEN=%s\n' "${UPDATER_TOKEN}" >> local.properties
+          fi
+
+          required_properties=(
+            NUVIO_RELEASE_STORE_PASSWORD
+            NUVIO_RELEASE_KEY_ALIAS
+            NUVIO_RELEASE_KEY_PASSWORD
+            TRAKT_CLIENT_ID
+            SIMKL_CLIENT_ID
+          )
+          for property_name in "${required_properties[@]}"; do
+            if ! grep -Eq "^${property_name}=.+" local.properties; then
+              echo "Missing required property: ${property_name}" >&2
+              exit 1
+            fi
+          done
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build full release APK
+        run: |
+          ./gradlew :androidApp:assembleFullRelease \
+            -Pnuvio.app.versionName="${APP_VERSION}" \
+            -Pnuvio.abis=arm64-v8a \
+            -x lintVitalAnalyzeFullRelease \
+            -x lintVitalReportFullRelease \
+            -x lintVitalFullRelease \
+            --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuvio-${{ env.APP_VERSION }}-arm64
+          path: androidApp/build/outputs/apk/full/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Remove secrets
+        if: always()
+        run: rm -f local.properties "${RUNNER_TEMP}/nuvio-release.jks"

@@ -52,10 +52,11 @@ internal fun SeekPreviewOverlay(
     gap: Dp = 8.dp,
 ) {
     if (controller == null || durationMs <= 0L) return
-    val visible = active && !controller.isUnavailable
+    val visible = active
+    val framesAvailable = !controller.isUnavailable
 
-    LaunchedEffect(controller, visible, positionMs, durationMs) {
-        if (visible) controller.request(positionMs, durationMs)
+    LaunchedEffect(controller, visible, framesAvailable, positionMs, durationMs) {
+        if (visible && framesAvailable) controller.request(positionMs, durationMs)
     }
     LaunchedEffect(controller, active) {
         if (!active) controller.endScrub()
@@ -80,7 +81,7 @@ internal fun SeekPreviewOverlay(
                     animationSpec = tween(160),
                 ),
             ) {
-                SeekPreviewBubble(controller = controller, positionMs = positionMs)
+                SeekPreviewBubble(controller = controller, positionMs = positionMs, showFrame = framesAvailable)
             }
         },
     ) { measurables, constraints ->
@@ -97,8 +98,8 @@ internal fun SeekPreviewOverlay(
 }
 
 @Composable
-private fun SeekPreviewBubble(controller: SeekPreviewController, positionMs: Long) {
-    val frame = controller.frame
+private fun SeekPreviewBubble(controller: SeekPreviewController, positionMs: Long, showFrame: Boolean) {
+    val frame = controller.frame.takeIf { showFrame }
     val aspectRatio = frame?.bitmap
         ?.takeIf { it.width > 0 && it.height > 0 }
         ?.let { it.width.toFloat() / it.height.toFloat() }
@@ -109,7 +110,7 @@ private fun SeekPreviewBubble(controller: SeekPreviewController, positionMs: Lon
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(
+        if (showFrame) Box(
             modifier = Modifier
                 .size(width = PreviewWidth, height = PreviewWidth / aspectRatio)
                 .clip(PreviewShape)
@@ -132,7 +133,7 @@ private fun SeekPreviewBubble(controller: SeekPreviewController, positionMs: Lon
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
+        if (showFrame) Spacer(Modifier.height(6.dp))
         Text(
             text = formatPlaybackTime(positionMs),
             style = MaterialTheme.nuvioTypeScale.labelSm.copy(

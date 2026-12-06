@@ -1,6 +1,7 @@
 package com.nuvio.app.features.player
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -1306,6 +1307,7 @@ internal fun PlayerSeekBar(
                     onValueChangeFinished = { onScrubFinished(displayedPositionMs.coerceIn(0L, seekDurationMs)) },
                     enabled = durationMs > 0L,
                     interactionSource = interactionSource,
+                    thumb = { PlayerSeekThumb(interactionSource, enabled = durationMs > 0L) },
                     track = { sliderState -> PlayerProgressTrack(sliderState, bufferedFraction, chapterMarks) },
                 )
             }
@@ -1340,9 +1342,27 @@ internal fun playerBufferedFraction(bufferedPositionMs: Long, durationMs: Long):
         0f
     }
 
-internal val PlayerBaseTrackColor = Color.White.copy(alpha = 0.20f)
+internal val PlayerBaseTrackColor = Color.White.copy(alpha = 0.15f)
 
-internal val PlayerBufferedTrackColor = Color.White.copy(alpha = 0.40f)
+internal val PlayerBufferedTrackColor = Color.White.copy(alpha = 0.35f)
+
+/** Seek bar thumb in the app accent, shared by every Slider-based player seek bar. */
+@Composable
+internal fun PlayerSeekThumb(interactionSource: MutableInteractionSource, enabled: Boolean = true) {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val dragged by interactionSource.collectIsDraggedAsState()
+    val size by animateDpAsState(
+        targetValue = if (enabled && (pressed || dragged)) 18.dp else 12.dp,
+        animationSpec = tween(durationMillis = 140),
+        label = "playerSeekThumb",
+    )
+    Box(
+        Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(MaterialTheme.themePalette.accentBrush()),
+    )
+}
 
 @Composable
 private fun PlayerBufferedTrack(bufferedFraction: Float, enabled: Boolean = true) {
@@ -1387,12 +1407,16 @@ private fun PlayerProgressTrack(
         SliderDefaults.Track(
             sliderState = sliderState,
             colors = inactiveTrackColors,
+            drawStopIndicator = null,
+            thumbTrackGapSize = 0.dp,
         )
         PlayerBufferedTrack(bufferedFraction = bufferedFraction)
         SliderDefaults.Track(
             sliderState = sliderState,
             modifier = Modifier.gradientMask(palette.accentBrush()),
             colors = activeTrackColors,
+            drawStopIndicator = null,
+            thumbTrackGapSize = 0.dp,
         )
         if (chapterMarks.isNotEmpty()) {
             Box(
@@ -1425,15 +1449,6 @@ internal fun LockedPlayerOverlay(
     modifier: Modifier = Modifier,
 ) {
     val durationMs = playbackSnapshot.durationMs.coerceAtLeast(1L)
-    val sliderColors = SliderDefaults.colors(
-        thumbColor = Color.White,
-        activeTrackColor = Color.White,
-        inactiveTrackColor = Color.White.copy(alpha = 0.28f),
-        disabledThumbColor = Color.White,
-        disabledActiveTrackColor = Color.White,
-        disabledInactiveTrackColor = Color.White.copy(alpha = 0.28f),
-    )
-
     Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -1495,6 +1510,7 @@ internal fun LockedPlayerOverlay(
                     SliderState(trackRange = 0f..lockedSeekDurationMs.toFloat())
                 }
                 lockedSliderState.value = displayedPositionMs.coerceIn(0L, lockedSeekDurationMs).toFloat()
+                val lockedInteractionSource = remember { MutableInteractionSource() }
                 Slider(
                     state = lockedSliderState,
                     modifier = Modifier
@@ -1504,33 +1520,15 @@ internal fun LockedPlayerOverlay(
                     onValueChange = {},
                     onValueChangeFinished = {},
                     enabled = false,
-                    colors = sliderColors,
+                    thumb = { PlayerSeekThumb(lockedInteractionSource, enabled = false) },
                     track = { sliderState ->
-                        Box {
-                            SliderDefaults.Track(
-                                sliderState = sliderState,
-                                enabled = false,
-                                colors = SliderDefaults.colors(
-                                    disabledActiveTrackColor = Color.Transparent,
-                                    disabledInactiveTrackColor = PlayerBaseTrackColor,
-                                ),
-                            )
-                            PlayerBufferedTrack(
-                                bufferedFraction = playerBufferedFraction(
-                                    playbackSnapshot.bufferedPositionMs,
-                                    playbackSnapshot.durationMs,
-                                ),
-                                enabled = false,
-                            )
-                            SliderDefaults.Track(
-                                sliderState = sliderState,
-                                enabled = false,
-                                colors = SliderDefaults.colors(
-                                    disabledActiveTrackColor = Color.White,
-                                    disabledInactiveTrackColor = Color.Transparent,
-                                ),
-                            )
-                        }
+                        PlayerProgressTrack(
+                            sliderState = sliderState,
+                            bufferedFraction = playerBufferedFraction(
+                                playbackSnapshot.bufferedPositionMs,
+                                playbackSnapshot.durationMs,
+                            ),
+                        )
                     },
                 )
                 Row(

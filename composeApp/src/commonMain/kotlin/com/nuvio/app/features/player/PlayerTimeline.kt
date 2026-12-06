@@ -203,6 +203,14 @@ internal fun PlayerTimeline(
                                     size = Size(size.width * (state.value / rangeEnd).coerceIn(0f, 1f), trackHeight),
                                     cornerRadius = radius,
                                 )
+                                drawCircle(
+                                    brush = accentBrush,
+                                    radius = trackHeight * 0.95f,
+                                    center = Offset(
+                                        size.width * (state.value / rangeEnd).coerceIn(0f, 1f),
+                                        trackOrigin.y + trackHeight / 2,
+                                    ),
+                                )
                                 val markWidth = PlayerChapterMarkWidth.toPx()
                                 chapterMarks.forEach { fraction ->
                                     drawRect(

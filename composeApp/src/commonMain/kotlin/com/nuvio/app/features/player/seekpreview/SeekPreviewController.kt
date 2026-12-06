@@ -69,7 +69,7 @@ internal class SeekPreviewController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val requests = MutableStateFlow<Long?>(null)
 
-    private val cache = LinkedHashMap<Long, ImageBitmap>()
+    private val cache = SeekPreviewCache<ImageBitmap>(MaxCachedFrames)
     private var worker: Job? = null
     private var warmJob: Job? = null
     private var releaseJob: Job? = null
@@ -93,7 +93,7 @@ internal class SeekPreviewController(
     private var feedFallbackJob: Job? = null
     private var feedWarming = false
     private var feedAnchorMs = 0L
-    private val feedCache = LinkedHashMap<Long, ImageBitmap>()
+    private val feedCache = SeekPreviewCache<ImageBitmap>(MaxCachedFrames)
     private var feedArrived: CompletableDeferred<Unit>? = null
     private var prefetchJob: Job? = null
     private var disposed = false
@@ -122,7 +122,7 @@ internal class SeekPreviewController(
         warmJob?.cancel()
         releaseJob?.cancel()
         val bucket = bucketFor(positionMs.coerceIn(0L, durationMs), durationMs)
-        val cached = cache.remove(bucket)?.also { cache[bucket] = it }
+        val cached = cache.get(bucket)
         if (cached != null) {
             frame = SeekPreviewFrame(bucket, cached)
         } else {
@@ -163,7 +163,7 @@ internal class SeekPreviewController(
             delay(WarmUpDelayMs)
             if (scrubbing || isUnavailable) return@launch
             val bucket = bucketFor(positionMs.coerceIn(0L, durationMs), durationMs)
-            cache[bucket]?.let { frame = SeekPreviewFrame(bucket, it) }
+            cache.peek(bucket)?.let { frame = SeekPreviewFrame(bucket, it) }
             requests.value = bucket
             if (worker == null) worker = scope.launch { decodeRequests() }
             scheduleRelease()
@@ -204,7 +204,7 @@ internal class SeekPreviewController(
             if (isCloser(near.positionMs, positionMs)) frame = near
         }
         if (feedAskJob?.isActive == true) return
-        val waitMs = feedAskedAt?.let { ThumbnailAskMs - it.elapsedNow().inWholeMilliseconds } ?: 0L
+        val waitMs = requestWaitMs(feedAskedAt?.elapsedNow()?.inWholeMilliseconds, ThumbnailAskMs)
         if (waitMs <= 0L) {
             askFeed()
         } else {
@@ -253,11 +253,7 @@ internal class SeekPreviewController(
         }
         hasSucceeded = true
         feedFallbackJob?.cancel()
-        feedCache.remove(positionMs)
-        feedCache[positionMs] = bitmap
-        while (feedCache.size > MaxCachedFrames) {
-            feedCache.remove(feedCache.keys.first())
-        }
+        feedCache.put(positionMs, bitmap)
         feedArrived?.complete(Unit)
         val wanted = feedWanted
         if (wanted != null) {
@@ -275,17 +271,7 @@ internal class SeekPreviewController(
     }
 
     private fun nearestFeed(positionMs: Long): SeekPreviewFrame? {
-        var bestKey: Long? = null
-        var bestDistance = Long.MAX_VALUE
-        for (key in feedCache.keys) {
-            val distance = abs(key - positionMs)
-            if (distance < bestDistance) {
-                bestDistance = distance
-                bestKey = key
-            }
-        }
-        val key = bestKey ?: return null
-        val bitmap = feedCache[key] ?: return null
+        val (key, bitmap) = feedCache.nearest(positionMs) ?: return null
         return SeekPreviewFrame(key, bitmap)
     }
 
@@ -358,7 +344,7 @@ internal class SeekPreviewController(
 
     private suspend fun decodeRequests() {
         requests.filterNotNull().collect { bucket ->
-            if (cache.containsKey(bucket) && source != null) return@collect
+            if (bucket in cache && source != null) return@collect
             val started = TimeSource.Monotonic.markNow()
             val generation = connectionGeneration
             val bitmap = try {
@@ -378,10 +364,7 @@ internal class SeekPreviewController(
             InAppLogger.debug(LogTag, "frame at ${bucket}ms ${bitmap.width}x${bitmap.height} in ${elapsedMs}ms")
             hasSucceeded = true
             consecutiveFailures = 0
-            cache[bucket] = bitmap
-            while (cache.size > MaxCachedFrames) {
-                cache.remove(cache.keys.first())
-            }
+            cache.put(bucket, bitmap)
             val latest = requests.value
             val shown = frame
             if (latest == bucket || shown == null || shown.positionMs != latest) {
@@ -426,17 +409,7 @@ internal class SeekPreviewController(
     }
 
     private fun nearestCached(bucket: Long): SeekPreviewFrame? {
-        var bestKey: Long? = null
-        var bestDistance = Long.MAX_VALUE
-        for (key in cache.keys) {
-            val distance = abs(key - bucket)
-            if (distance < bestDistance) {
-                bestDistance = distance
-                bestKey = key
-            }
-        }
-        val key = bestKey ?: return null
-        val bitmap = cache[key] ?: return null
+        val (key, bitmap) = cache.nearest(bucket) ?: return null
         return SeekPreviewFrame(key, bitmap)
     }
 

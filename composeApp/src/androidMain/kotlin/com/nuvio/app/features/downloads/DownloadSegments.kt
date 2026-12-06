@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -146,7 +147,7 @@ private suspend fun fetchSegment(
         var failures = 0
         val buffer = ByteArray(64 * 1024)
         while (done.get(index) < segment.length) {
-            ensureActive()
+            currentCoroutineContext().ensureActive()
             val position = segment.start + done.get(index)
             val request = Request.Builder().url(item.sourceUrl).apply {
                 item.sourceHeaders.forEach { (key, value) ->
@@ -169,7 +170,7 @@ private suspend fun fetchSegment(
                     if (range == null || range.first != position) throw IOException("Server returned an invalid download range")
                     val input = (response.body ?: throw IOException("Download response is empty")).byteStream()
                     while (done.get(index) < segment.length) {
-                        ensureActive()
+                        currentCoroutineContext().ensureActive()
                         val wanted = minOf(buffer.size.toLong(), segment.length - done.get(index)).toInt()
                         val size = input.read(buffer, 0, wanted)
                         if (size == -1) throw IOException("Segment ended before all bytes were received")
@@ -180,7 +181,7 @@ private suspend fun fetchSegment(
                 }
                 failures = 0
             } catch (error: IOException) {
-                ensureActive()
+                currentCoroutineContext().ensureActive()
                 if (error is DownloadHttpException || ++failures > SEGMENT_RETRIES) throw error
                 delay(1_000L * failures)
             } finally {

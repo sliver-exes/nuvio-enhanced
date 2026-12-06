@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Downloads / Releases
-    url: https://github.com/luqmanfadlli/NuvioMobile-Enhanced/releases
+    url: https://github.com/sliver-exes/nuvio-enhanced/releases
     about: Grab the latest release here.
   - name: Documentation
-    url: https://github.com/luqmanfadlli/NuvioMobile-Enhanced/blob/enhanced/README.md
+    url: https://github.com/sliver-exes/nuvio-enhanced/blob/main/README.md
     about: Read the README for setup and usage details.

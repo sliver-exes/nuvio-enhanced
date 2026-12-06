@@ -18,6 +18,16 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +73,7 @@ internal fun ActiveDownloadRow(
     onToggle: () -> Unit,
     onOpenActions: () -> Unit,
     onPlay: () -> Unit = {},
+    onLongClick: () -> Unit = onOpenActions,
 ) {
     val tokens = MaterialTheme.nuvio
     val progress by animateFloatAsState(targetValue = item.progressFraction, label = "downloadProgress")
@@ -71,17 +82,35 @@ internal fun ActiveDownloadRow(
             DownloadThumbnail(imageUrl = item.landscapeArtwork())
         },
         title = if (inShowPage) item.episodeDisplayTitle() else item.title,
-        subtitle = if (inShowPage) null else item.episodeLabel(),
+        subtitle = null,
+        badges = item.qualityBadges(),
         onClick = onOpenActions,
-        onLongClick = onOpenActions,
+        onLongClick = onLongClick,
         footer = {
-            if (item.status == DownloadStatus.Failed) {
-                StatusText(
-                    text = item.errorMessage ?: stringResource(Res.string.downloads_status_failed),
-                    color = tokens.colors.danger,
-                )
+            val failed = item.status == DownloadStatus.Failed
+            val status = if (failed) {
+                item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
             } else {
-                StatusText(text = activeStatusText(item, speedBytesPerSecond))
+                activeStatusText(item, speedBytesPerSecond)
+            }
+            MetaLine(
+                icon = item.statusIcon(),
+                text = listOfNotNull(if (inShowPage) null else item.episodeCode(), status)
+                    .joinToString(DownloadTextSeparator),
+                color = if (failed) tokens.colors.danger else tokens.colors.textMuted,
+            )
+            if (!failed && item.hasKnownSize) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(NuvioTokens.Space.s3)
+                        .clip(RoundedCornerShape(NuvioTokens.Space.s2)),
+                    color = tokens.colors.accent,
+                    trackColor = tokens.colors.borderStrong,
+                    gapSize = NuvioTokens.Space.none,
+                    drawStopIndicator = {},
+                )
             }
         },
         trailing = {
@@ -106,21 +135,21 @@ internal fun DownloadedMovieRow(
     watchStatus: DownloadWatchStatus,
     onPlay: () -> Unit,
     onOpenActions: () -> Unit,
+    onLongClick: () -> Unit = onOpenActions,
 ) {
     DownloadRow(
         artwork = {
             DownloadPoster(item = item)
         },
         title = item.title,
-        subtitle = listOf(
+        subtitle = listOfNotNull(
             stringResource(Res.string.media_movie),
             formatBytes(item.sizeOnDiskBytes),
+            watchStatusText(watchStatus),
         ).joinToString(DownloadTextSeparator),
+        badges = item.qualityBadges(),
         onClick = onPlay,
-        onLongClick = onOpenActions,
-        footer = {
-            watchStatusText(watchStatus)?.let { StatusText(text = it) }
-        },
+        onLongClick = onLongClick,
         trailing = {
             MoreActionsButton(onClick = onOpenActions)
         },
@@ -134,6 +163,7 @@ internal fun DownloadedShowRow(
     sizeBytes: Long,
     downloadingCount: Int,
     onOpen: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     DownloadRow(
@@ -141,18 +171,14 @@ internal fun DownloadedShowRow(
             DownloadPoster(item = cover)
         },
         title = cover.title,
-        subtitle = listOf(
+        subtitle = listOfNotNull(
             stringResource(Res.string.media_series),
             pluralStringResource(Res.plurals.downloads_episodes, episodeCount, episodeCount),
             formatBytes(sizeBytes),
+            stringResource(Res.string.downloads_downloading_count, downloadingCount).takeIf { downloadingCount > 0 },
         ).joinToString(DownloadTextSeparator),
         onClick = onOpen,
-        onLongClick = null,
-        footer = {
-            if (downloadingCount > 0) {
-                StatusText(text = stringResource(Res.string.downloads_downloading_count, downloadingCount))
-            }
-        },
+        onLongClick = onLongClick,
         trailing = {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -170,6 +196,7 @@ internal fun DownloadedEpisodeRow(
     watchStatus: DownloadWatchStatus,
     onPlay: () -> Unit,
     onOpenActions: () -> Unit,
+    onLongClick: () -> Unit = onOpenActions,
 ) {
     DownloadRow(
         artwork = {
@@ -183,8 +210,9 @@ internal fun DownloadedEpisodeRow(
             formatBytes(item.sizeOnDiskBytes),
             watchStatusText(watchStatus),
         ).joinToString(DownloadTextSeparator),
+        badges = item.qualityBadges(),
         onClick = onPlay,
-        onLongClick = onOpenActions,
+        onLongClick = onLongClick,
         trailing = {
             MoreActionsButton(onClick = onOpenActions)
         },
@@ -198,6 +226,7 @@ private fun DownloadRow(
     subtitle: String?,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
+    badges: List<String> = emptyList(),
     footer: @Composable ColumnScope.() -> Unit = {},
     trailing: @Composable () -> Unit = {},
 ) {
@@ -212,15 +241,22 @@ private fun DownloadRow(
         artwork()
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s2),
+            verticalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = tokens.colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s8),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = tokens.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                badges.forEach { QualityPill(it) }
+            }
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
@@ -234,6 +270,44 @@ private fun DownloadRow(
         }
         trailing()
     }
+}
+
+@Composable
+private fun QualityPill(text: String) {
+    val tokens = MaterialTheme.nuvio
+    Text(
+        text = text,
+        modifier = Modifier
+            .border(NuvioTokens.Space.hairline, tokens.colors.borderStrong, RoundedCornerShape(NuvioTokens.Space.s4))
+            .padding(horizontal = NuvioTokens.Space.s4, vertical = NuvioTokens.Space.s1),
+        style = MaterialTheme.nuvioTypeScale.labelXs,
+        color = tokens.colors.textSecondary,
+        maxLines = 1,
+    )
+}
+
+@Composable
+private fun MetaLine(icon: ImageVector, text: String, color: Color) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(NuvioTokens.Space.s14),
+        )
+        StatusText(text = text, color = color)
+    }
+}
+
+private fun DownloadItem.statusIcon(): ImageVector = when (status) {
+    DownloadStatus.Downloading -> Icons.Rounded.ArrowDownward
+    DownloadStatus.Paused -> Icons.Rounded.Pause
+    DownloadStatus.Failed -> Icons.Rounded.ErrorOutline
+    DownloadStatus.Queued -> Icons.Rounded.Schedule
+    DownloadStatus.Completed -> Icons.Rounded.CheckCircle
 }
 
 @Composable

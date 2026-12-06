@@ -49,14 +49,16 @@ class NuvioScreenHeaderTest {
         val backBounds = compose.onNode(hasClickAction()).fetchSemanticsNode().boundsInRoot
 
         assertTrue(
-            abs(titleBounds.left - actionBounds.right) <= 1f,
-            "RTL title should fill the slot up to the action",
+            abs(titleBounds.left - actionBounds.right - titleGapPx()) <= 1f,
+            "RTL title should fill the slot up to the action, leaving the title gap",
         )
         assertTrue(
             titleBounds.right <= backBounds.left + 1f,
             "RTL title should leave the back button's space clear",
         )
     }
+
+    private fun titleGapPx(): Float = with(compose.density) { NuvioTokens.Space.s12.toPx() }
 
     private fun assertTitleWidth(direction: LayoutDirection, title: String) {
         compose.setContent {
@@ -73,7 +75,7 @@ class NuvioScreenHeaderTest {
         val titleWidth = compose.onNodeWithText(title).fetchSemanticsNode().boundsInRoot.width
         val headerWidth = compose.onNodeWithTag("header").fetchSemanticsNode().boundsInRoot.width
         assertTrue(
-            abs(titleWidth - headerWidth) <= 1f,
+            abs(headerWidth - titleWidth - titleGapPx()) <= 1f,
             "Title should use the available header width in $direction layout",
         )
     }

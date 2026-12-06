@@ -1,5 +1,9 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.streams.SmartHdr
+import com.nuvio.app.features.streams.SmartResolution
+import com.nuvio.app.features.streams.SmartStreamQuality
+import com.nuvio.app.features.streams.StreamItem
 import androidx.compose.runtime.Composable
 import com.nuvio.app.core.i18n.localizedByteUnit
 import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
@@ -46,4 +50,20 @@ internal fun formatTimeLeft(remainingMs: Long): String {
     } else {
         stringResource(Res.string.home_continue_watching_minutes_left, totalMinutes)
     }
+}
+
+/** Resolution and HDR badges read from the stream text with the same parser the picker uses. */
+internal fun DownloadItem.qualityBadges(): List<String> {
+    val info = SmartStreamQuality.read(
+        StreamItem(
+            name = fileName,
+            title = streamTitle,
+            description = streamSubtitle,
+            addonName = "",
+            addonId = "",
+        ),
+    )
+    val resolution = info.resolution?.takeIf { it != SmartResolution.SD }?.label
+    val hdr = info.hdr?.let { if (it == SmartHdr.DOLBY_VISION) "DV" else "HDR" }
+    return listOfNotNull(resolution, hdr)
 }

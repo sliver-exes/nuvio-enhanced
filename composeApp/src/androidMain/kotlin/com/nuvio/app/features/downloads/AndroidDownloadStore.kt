@@ -20,6 +20,8 @@ internal data class AndroidDownloadTransfer(
     val exportTreeUri: String? = null,
     val partialDocumentUri: String? = null,
     val directWrite: Boolean = true,
+    /** While segments are written in parallel, the contiguous part of the file; null when its length is the resume point. */
+    val safeOffset: Long? = null,
 )
 
 internal class AndroidDownloadStore(private val directory: File) {
@@ -38,6 +40,7 @@ internal class AndroidDownloadStore(private val directory: File) {
             jobId = previous?.jobId ?: ((state.value.values.maxOfOrNull { it.jobId } ?: 0) + 1),
             generation = UUID.randomUUID().toString(),
             validator = previous?.validator,
+            safeOffset = previous?.safeOffset,
             exportTreeUri = exportTreeUri,
             partialDocumentUri = previous?.takeIf { it.exportTreeUri == exportTreeUri }?.partialDocumentUri,
             directWrite = previous?.takeIf { it.exportTreeUri == exportTreeUri }?.directWrite ?: true,

@@ -38,6 +38,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -240,7 +245,7 @@ fun NuvioScreenHeader(
             verticalAlignment = Alignment.Bottom,
         ) {
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(end = NuvioTokens.Space.s12),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(tokens.spacing.controlGap),
             ) {
@@ -275,7 +280,7 @@ fun NuvioScreenHeader(
                 }
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s2),
+                horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
                 verticalAlignment = Alignment.CenterVertically,
                 content = actions,
             )
@@ -314,7 +319,33 @@ fun NuvioActionLabel(
         ),
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.nuvio.colors.accent,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NuvioTooltipIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(contentDescription) } },
+        state = rememberTooltipState(),
+    ) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.nuvio.colors.textPrimary,
+            )
+        }
+    }
 }
 
 @Composable

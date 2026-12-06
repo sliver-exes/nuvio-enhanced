@@ -34,7 +34,7 @@ internal data class GitHubAssetDto(
 internal class NoChannelReleaseException : IllegalStateException()
 
 internal const val GITHUB_API_BASE = "https://api.github.com"
-private const val DEFAULT_RELEASE_REPO = "luqmanfadlli/NuvioMobile-Enhanced"
+private const val DEFAULT_RELEASE_REPO = "sliver-exes/nuvio-enhanced"
 
 internal fun parseReleaseRepo(value: String): Pair<String, String> {
     val parts = value.trim().split('/')
@@ -88,13 +88,18 @@ internal object AppUpdaterRepository {
         channel: UpdateChannel,
         supportedAbis: List<String>,
         useApiAssetUrl: Boolean = UpdaterConfig.TOKEN.isNotBlank(),
+        ipa: Boolean = AppUpdaterPlatform.installsViaSideloader,
     ): AppUpdate? {
         val releases = when (channel) {
             UpdateChannel.STABLE -> listOf(json.decodeFromString<GitHubReleaseDto>(responseBody))
             UpdateChannel.BETA -> json.decodeFromString<List<GitHubReleaseDto>>(responseBody)
         }
         return ReleaseSelector.eligibleReleases(releases, channel).firstNotNullOfOrNull { release ->
-            val asset = chooseBestApkAsset(release.assets, supportedAbis) ?: return@firstNotNullOfOrNull null
+            val asset = if (ipa) {
+                release.assets.firstOrNull { it.name.endsWith(".ipa", ignoreCase = true) }
+            } else {
+                chooseBestApkAsset(release.assets, supportedAbis)
+            } ?: return@firstNotNullOfOrNull null
             val tag = release.tagName?.takeIf { VersionUtils.parse(it) != null }
                 ?: release.name.orEmpty()
             AppUpdate(
@@ -103,7 +108,8 @@ internal object AppUpdaterRepository {
                 notes = release.body.orEmpty(),
                 releaseUrl = release.htmlUrl,
                 assetName = asset.name,
-                assetUrl = assetDownloadUrl(asset, useApiAssetUrl),
+                // A sideloader fetches the IPA itself, so it needs the public URL, never the API one.
+                assetUrl = assetDownloadUrl(asset, useApiAssetUrl && !ipa),
                 assetSizeBytes = asset.size,
             )
         }

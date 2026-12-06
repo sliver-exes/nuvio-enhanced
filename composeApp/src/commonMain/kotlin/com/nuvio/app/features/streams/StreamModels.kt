@@ -1,6 +1,7 @@
 package com.nuvio.app.features.streams
 
 import com.nuvio.app.core.build.AppFeaturePolicy
+import com.nuvio.app.features.p2p.mergeP2pTrackers
 import com.nuvio.app.features.servers.ServerPlaybackTarget
 import com.nuvio.app.features.usenet.UsenetRepository
 import kotlinx.serialization.Serializable
@@ -147,13 +148,11 @@ data class StreamItem(
         get() = fileIdx ?: torrentSchemeUri.extractTorrentSchemeFileIdx()
 
     val p2pTrackers: List<String>
-        get() = sources
-            .asSequence()
-            .filter { it.startsWith("tracker:") }
-            .map { it.removePrefix("tracker:").trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .toList()
+        get() = mergeP2pTrackers(
+            sources.filter { it.startsWith("tracker:") },
+            clientResolve?.sources.orEmpty(),
+            listOfNotNull(torrentMagnetUri, clientResolve?.magnetUri),
+        )
 
     val isAddonDebridCandidate: Boolean
         get() = isInstalledAddonStream && (needsLocalDebridResolve || isDirectDebridStream)

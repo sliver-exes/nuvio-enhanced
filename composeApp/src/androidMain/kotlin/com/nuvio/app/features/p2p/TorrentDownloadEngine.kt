@@ -21,7 +21,10 @@ internal object TorrentDownloadEngine {
     private val slots = Semaphore(MAX_PARALLEL)
     private val lock = Mutex()
     private var engine: NuvioEngine? = null
-    private var users = 0
+    @Volatile private var users = 0
+
+    /** Downloads currently holding the engine, a hint for how many segments each may open. */
+    val activeTorrents: Int get() = users
 
     /** Starts [request] on the download engine and runs [block] with its loopback URL, then releases it. */
     suspend fun <T> withStream(request: P2pStreamRequest, block: suspend (String) -> T): T =
@@ -30,11 +33,7 @@ internal object TorrentDownloadEngine {
             var torrentId: String? = null
             var streamId: String? = null
             try {
-                val magnet = buildP2pMagnetUri(
-                    request.infoHash,
-                    (P2pStreamingEngine.DEFAULT_TRACKERS + request.trackers).distinct(),
-                )
-                val id = active.addMagnet(magnet)
+                val id = active.addMagnetRacingCache(request.infoHash, magnetForRequest(request))
                 torrentId = id
                 val fileIndex = if (request.fileIdx == null && request.episode != null) {
                     val files = active.files(id).map { P2pTorrentFile(it.index, it.path, it.size) }
@@ -93,7 +92,9 @@ internal object TorrentDownloadEngine {
 /**
  * Downloads always use the Fast profile, whatever the playback profile is: the playback setting
  * (Soft or Balanced) holds peers and connections back, which made later parallel downloads crawl.
- * The file is written by the transfer, so the engine only needs a small memory window.
+ * Disk storage, not the bounded memory store: the transfer reads several far-apart ranges at once
+ * (one per segment), and each keeps its own piece window, which would overflow a memory budget.
+ * The engine bounds the cache to 2 GB and drops it with the torrent.
  */
 internal fun downloadEngineConfig(
     state: File,
@@ -104,6 +105,6 @@ internal fun downloadEngineConfig(
     cacheDirectory = cache,
     uploadEnabled = false,
     torrentProfile = P2pTorrentProfile.FAST,
-    cacheSize = P2pCacheSize.MEMORY_ONLY,
+    cacheSize = P2pCacheSize.GB_2,
     memoryStorageCapacityBytes = memoryStorageCapacityBytes,
 )

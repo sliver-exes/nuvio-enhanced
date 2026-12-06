@@ -74,9 +74,9 @@ class AppUpdaterRepositoryTest {
     }
 
     @Test
-    fun releaseRepoFallsBackToUpstreamWhenUnsetOrMalformed() {
+    fun releaseRepoFallsBackToDefaultWhenUnsetOrMalformed() {
         assertEquals("sliver-exes" to "nuvio-enhanced", parseReleaseRepo(" sliver-exes/nuvio-enhanced "))
-        val upstream = "luqmanfadlli" to "NuvioMobile-Enhanced"
+        val upstream = "sliver-exes" to "nuvio-enhanced"
         listOf("", "nuvio", "a/b/c", "/repo", "owner/").forEach { assertEquals(upstream, parseReleaseRepo(it)) }
     }
 

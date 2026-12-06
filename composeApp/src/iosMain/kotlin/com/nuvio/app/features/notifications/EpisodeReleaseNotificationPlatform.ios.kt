@@ -33,7 +33,6 @@ import platform.UserNotifications.UNAuthorizationStatusProvisional
 import platform.UserNotifications.UNCalendarNotificationTrigger
 import platform.UserNotifications.UNMutableNotificationContent
 import platform.UserNotifications.UNNotificationRequest
-import platform.UserNotifications.UNTimeIntervalNotificationTrigger
 import platform.UserNotifications.UNUserNotificationCenter
 import platform.posix.fclose
 import platform.posix.fopen
@@ -174,20 +173,6 @@ internal actual object EpisodeReleaseNotificationPlatform {
         withContext(Dispatchers.Main) {
             UIApplication.sharedApplication.endBackgroundTask(identifier)
         }
-    }
-
-    actual suspend fun showTestNotification(request: EpisodeReleaseNotificationRequest) {
-        val content = buildNotificationContent(request)
-        val trigger = UNTimeIntervalNotificationTrigger.triggerWithTimeInterval(
-            timeInterval = 1.0,
-            repeats = false,
-        )
-        val notificationRequest = UNNotificationRequest.requestWithIdentifier(
-            identifier = request.requestId,
-            content = content,
-            trigger = trigger,
-        )
-        UNUserNotificationCenter.currentNotificationCenter().addNotificationRequest(notificationRequest) { _ -> }
     }
 
     private fun trackedScheduledIds(): List<String> =

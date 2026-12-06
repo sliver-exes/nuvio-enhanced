@@ -226,10 +226,7 @@ actual object P2pStreamingEngine {
         var startupStatsJob: Job? = null
         return try {
             phase.set("build_magnet")
-            val magnetUri = buildP2pMagnetUri(
-                request.infoHash,
-                (DEFAULT_TRACKERS + request.trackers).distinct(),
-            )
+            val magnetUri = magnetForRequest(request)
             logPhase(requestSequence, startedAtMs, phase.get())
 
             phase.set("ensure_engine")
@@ -257,7 +254,7 @@ actual object P2pStreamingEngine {
             val torrentId = if (reusedTorrent) {
                 canonicalHash
             } else {
-                resolvedEngine.addMagnet(magnetUri).also { knownTorrentIds += it }
+                resolvedEngine.addMagnetRacingCache(request.infoHash, magnetUri).also { knownTorrentIds += it }
             }
             ensureCurrentGeneration(generation)
             Log.i(
@@ -895,26 +892,5 @@ actual object P2pStreamingEngine {
     private fun diagnosticMessage(value: String?): String =
         value?.replace('\n', ' ')?.replace('\r', ' ')?.take(160) ?: "none"
 
-    internal val DEFAULT_TRACKERS = listOf(
-        "udp://zer0day.ch:1337/announce",
-        "udp://tracker.publictracker.xyz:6969/announce",
-        "udp://tracker.opentrackr.org:1337/announce",
-        "udp://open.demonii.com:1337/announce",
-        "udp://open.stealth.si:80/announce",
-        "http://tracker.renfei.net:8080/announce",
-        "udp://udp.tracker.projectk.org:23333/announce",
-        "udp://tracker.tryhackx.org:6969/announce",
-        "udp://tracker.torrent.eu.org:451/announce",
-        "udp://tracker.theoks.net:6969/announce",
-        "udp://tracker.startwork.cv:1337/announce",
-        "udp://tracker.qu.ax:6969/announce",
-        "udp://tracker.plx.im:6969/announce",
-        "udp://tracker.nyaa.vc:6969/announce",
-        "udp://tracker.iperson.xyz:6969/announce",
-        "udp://tracker.gmi.gd:6969/announce",
-        "udp://tracker.fnix.net:6969/announce",
-        "udp://tracker.flatuslifir.is:6969/announce",
-        "udp://tracker.ducks.party:1984/announce",
-        "udp://tracker.bluefrog.pw:2710/announce",
-    )
+    internal val DEFAULT_TRACKERS = P2P_PUBLIC_TRACKERS
 }

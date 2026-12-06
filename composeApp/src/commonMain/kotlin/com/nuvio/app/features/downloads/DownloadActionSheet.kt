@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,6 +38,7 @@ import nuvio.composeapp.generated.resources.action_resume
 import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.compose_action_pause
 import nuvio.composeapp.generated.resources.cw_action_go_to_details
+import nuvio.composeapp.generated.resources.downloads_share
 import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,6 +50,7 @@ internal fun DownloadActionSheet(
     onPlay: () -> Unit,
     onToggleTransfer: () -> Unit,
     onOpenDetails: () -> Unit,
+    onShare: () -> Unit,
     onDelete: () -> Unit,
 ) {
     if (item == null) return
@@ -106,6 +109,13 @@ internal fun DownloadActionSheet(
                     icon = Icons.Rounded.Refresh,
                     title = stringResource(Res.string.action_retry),
                     onClick = { dismissAfter(onToggleTransfer) },
+                )
+            }
+            if (item.status == DownloadStatus.Completed) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.Share,
+                    title = stringResource(Res.string.downloads_share),
+                    onClick = { dismissAfter(onShare) },
                 )
             }
             NuvioBottomSheetActionRow(

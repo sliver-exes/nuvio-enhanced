@@ -1,0 +1,99 @@
+package com.nuvio.app.features.updater
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
+import com.nuvio.app.core.ui.DialogButton
+import com.nuvio.app.core.ui.DialogButtonStyle
+import com.nuvio.app.core.ui.DialogSurface
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.action_later
+import nuvio.composeapp.generated.resources.updates_download_ipa
+import nuvio.composeapp.generated.resources.updates_ios_message
+import nuvio.composeapp.generated.resources.updates_open_livecontainer
+import nuvio.composeapp.generated.resources.updates_open_sidestore
+import nuvio.composeapp.generated.resources.updates_title_available
+import org.jetbrains.compose.resources.stringResource
+
+internal fun storeSourceUrl(): String =
+    "https://raw.githubusercontent.com/$GITHUB_OWNER/$GITHUB_REPO/main/store.json"
+
+// Both handlers read the `url` query item on the `install` host: SideStore in
+// SideStore/DeepLinks/URLHandler.swift, LiveContainer in LCAppListView.swift.
+internal fun sideStoreInstallUrl(ipaUrl: String): String = "sidestore://install?url=${percentEncode(ipaUrl)}"
+
+internal fun liveContainerInstallUrl(ipaUrl: String): String =
+    "livecontainer://install?url=${percentEncode(ipaUrl)}"
+
+internal fun percentEncode(value: String): String = buildString {
+    for (byte in value.encodeToByteArray()) {
+        val code = byte.toInt() and 0xFF
+        val c = code.toChar()
+        if (c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c in "-._~") {
+            append(c)
+        } else {
+            append('%')
+            append("0123456789ABCDEF"[code shr 4])
+            append("0123456789ABCDEF"[code and 0xF])
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SideloaderUpdateDialog(
+    update: AppUpdate,
+    onDismiss: () -> Unit,
+) {
+    val uriHandler = LocalUriHandler.current
+    // A missing sideloader makes the scheme fail; the source feed or release page still works.
+    fun open(url: String) {
+        runCatching { uriHandler.openUri(url) }.onFailure {
+            runCatching { uriHandler.openUri(update.releaseUrl ?: storeSourceUrl()) }
+        }
+    }
+
+    DialogSurface(
+        onDismissRequest = onDismiss,
+        title = stringResource(Res.string.updates_title_available),
+    ) {
+        Text(
+            text = stringResource(Res.string.updates_ios_message, update.title),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DialogButton(
+                text = stringResource(Res.string.updates_open_sidestore),
+                onClick = { open(sideStoreInstallUrl(update.assetUrl)) },
+                modifier = Modifier.fillMaxWidth(),
+                style = DialogButtonStyle.Primary,
+            )
+            DialogButton(
+                text = stringResource(Res.string.updates_open_livecontainer),
+                onClick = { open(liveContainerInstallUrl(update.assetUrl)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            DialogButton(
+                text = stringResource(Res.string.updates_download_ipa),
+                onClick = { open(update.assetUrl) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            DialogButton(
+                text = stringResource(Res.string.action_later),
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}

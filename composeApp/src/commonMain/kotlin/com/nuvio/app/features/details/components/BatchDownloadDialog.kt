@@ -577,7 +577,9 @@ private fun StreamOverrideDialog(
         onDismissRequest = onDismiss,
         title = dialogTitle,
     ) {
-        val sourceStreams = remember(target) { target.allAvailableStreams.filter { it.hasDownloadSource() } }
+        val sourceStreams = remember(target) {
+            StreamSourcePrefillSelector.sortForPicker(target.allAvailableStreams.filter { it.hasDownloadSource() })
+        }
         var addonFilter by remember(target) { mutableStateOf<String?>(null) }
         val addonNames = remember(sourceStreams) { sourceStreams.map { it.addonName }.distinct() }
         val streams = if (addonFilter == null) sourceStreams else sourceStreams.filter { it.addonName == addonFilter }

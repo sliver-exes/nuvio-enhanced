@@ -244,6 +244,7 @@ class P2pStreamingEngineAndroidTest {
 
         assertEquals(NuvioTorrentProfile.Fast, config.torrentProfile)
         assertEquals(NuvioUploadMode.Disabled, config.uploadMode)
-        assertEquals(NuvioStorageMode.Memory, config.storageMode)
+        assertEquals(NuvioStorageMode.Disk, config.storageMode)
+        assertEquals(2L * 1024 * 1024 * 1024, config.diskCacheCapacityBytes)
     }
 }

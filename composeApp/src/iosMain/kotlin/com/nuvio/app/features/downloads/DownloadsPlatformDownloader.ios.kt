@@ -63,7 +63,11 @@ import platform.Foundation.setHTTPMethod
 import platform.Foundation.setValue
 import platform.Foundation.timeIntervalSince1970
 import platform.Foundation.valueForHTTPHeaderField
+import platform.CoreGraphics.CGRectMake
+import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
+import platform.UIKit.popoverPresentationController
+import kotlinx.cinterop.useContents
 import platform.posix.FILE
 import platform.posix.fclose
 import platform.posix.fflush
@@ -317,6 +321,36 @@ internal actual object DownloadsPlatformDownloader {
                 null
             }
         }
+
+    /** Shares the files in place (AirDrop and others); folder access stays open until the sheet closes. */
+    @OptIn(ExperimentalForeignApi::class)
+    actual fun shareFiles(localFileUris: List<String>): Boolean {
+        val base = resolveDownloadsBaseDirectory()
+        val started = base.scopedUrl?.startAccessingSecurityScopedResource() ?: false
+        fun release() {
+            if (started) base.scopedUrl?.stopAccessingSecurityScopedResource()
+        }
+        val urls = localFileUris.mapNotNull { it.toLocalPath() }
+            .filter { NSFileManager.defaultManager.fileExistsAtPath(it) }
+            .map { NSURL.fileURLWithPath(it) }
+        var presenter = UIApplication.sharedApplication.keyWindow?.rootViewController
+        while (presenter?.presentedViewController != null) presenter = presenter.presentedViewController
+        if (urls.isEmpty() || presenter == null) {
+            release()
+            return false
+        }
+        val sheet = UIActivityViewController(activityItems = urls, applicationActivities = null)
+        sheet.completionWithItemsHandler = { _, _, _, _ -> release() }
+        sheet.popoverPresentationController?.let { popover ->
+            popover.sourceView = presenter.view
+            popover.sourceRect = presenter.view.bounds.useContents {
+                CGRectMake(size.width / 2.0, size.height / 2.0, 1.0, 1.0)
+            }
+            popover.permittedArrowDirections = 0uL
+        }
+        presenter.presentViewController(sheet, animated = true, completion = null)
+        return true
+    }
 
     actual fun openDownloadsDirectory(): Boolean =
         resolveDownloadsBaseDirectory().withAccess { downloadsDirectory ->

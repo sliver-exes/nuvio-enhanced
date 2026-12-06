@@ -1,6 +1,7 @@
 package com.nuvio.app.features.downloads
 
 import android.os.Process
+import com.nuvio.app.features.p2p.TorrentDownloadEngine
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -12,6 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import okhttp3.Call
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 
 internal val downloadHttpClient = OkHttpClient.Builder()
@@ -21,6 +23,9 @@ internal val downloadHttpClient = OkHttpClient.Builder()
     .writeTimeout(60, TimeUnit.SECONDS)
     .followRedirects(true)
     .followSslRedirects(true)
+    // Over HTTP/2 every download from one host shares a single TCP connection, so a second download
+    // (or a segment) just splits the first one's speed. HTTP/1.1 gives each its own connection.
+    .protocols(listOf(Protocol.HTTP_1_1))
     .build()
 
 /** Download threads run at background priority so the player's CPU and I/O come first. */
@@ -38,6 +43,9 @@ internal suspend fun transferAndroidDownload(
     sink: DownloadSink,
     validator: String?,
     client: OkHttpClient = downloadHttpClient,
+    /** Highest byte of the file known to be contiguous; null when the file length can be trusted. */
+    safeOffset: Long? = null,
+    onSafeOffset: (Long?) -> Unit = {},
     onHeaders: (totalBytes: Long?, validator: String?) -> Unit,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
 ): Unit = coroutineScope {
@@ -46,7 +54,13 @@ internal suspend fun transferAndroidDownload(
         try {
             require(File(item.fileName).name == item.fileName && item.fileName.isNotBlank())
             var offset = sink.length()
+            if (safeOffset != null && safeOffset < offset) {
+                // A segmented run was cut off; only the contiguous part of the file is real.
+                offset = safeOffset
+                sink.truncate(offset)
+            }
             var restarted = false
+            var segmentsTried = false
 
             while (true) {
                 ensureActive()
@@ -64,6 +78,9 @@ internal suspend fun transferAndroidDownload(
                 val call = client.newCall(request)
                 activeCall.set(call)
                 ensureActive()
+                var segmentPlan: List<DownloadSegment>? = null
+                var segmentTotal = 0L
+                var segmentValidator: String? = validator
                 call.execute().use { response ->
                     if (response.code == 416 && offset > 0L && !restarted) {
                         offset = 0L
@@ -83,6 +100,26 @@ internal suspend fun transferAndroidDownload(
                     val responseValidator = response.header("ETag")?.takeUnless { it.startsWith("W/") }
                         ?: response.header("Last-Modified")
                     onHeaders(totalBytes, responseValidator)
+                    if (!segmentsTried && totalBytes != null && totalBytes >= SEGMENTED_MIN_TOTAL_BYTES &&
+                        (resumed || response.header("Accept-Ranges").equals("bytes", ignoreCase = true))) {
+                        segmentsTried = true
+                        val plan = planDownloadSegments(
+                            startingBytes,
+                            totalBytes,
+                            maxParts = if (item.torrent != null) {
+                                torrentSegmentCount(TorrentDownloadEngine.activeTorrents)
+                            } else {
+                                SEGMENT_COUNT
+                            },
+                        )
+                        if (plan.isNotEmpty()) {
+                            segmentPlan = plan
+                            segmentTotal = totalBytes
+                            segmentValidator = responseValidator ?: validator
+                            return@use
+                        }
+                    }
+                    onSafeOffset(null)
                     var downloaded = startingBytes
                     onProgress(downloaded, totalBytes)
                     body.byteStream().use { input ->
@@ -105,6 +142,17 @@ internal suspend fun transferAndroidDownload(
                     }
                     return@async
                 }
+                val plan = segmentPlan ?: continue
+                val start = plan.first().start
+                if (start == 0L) sink.truncate(0L)
+                val outcome = downloadSegments(
+                    item = item, sink = sink, client = client, validator = segmentValidator,
+                    segments = plan, from = start, total = segmentTotal,
+                    onProgress = onProgress, onSafeOffset = onSafeOffset,
+                )
+                if (outcome.error == null) return@async
+                // One connection takes over from the contiguous part that is on disk.
+                offset = outcome.prefix
             }
         } catch (error: Exception) {
             // Closing a cancelled HTTP call throws IOException from its blocking read.

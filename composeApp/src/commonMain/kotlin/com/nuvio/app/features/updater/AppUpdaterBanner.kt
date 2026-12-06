@@ -83,6 +83,17 @@ fun AppUpdaterHost(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    if (AppFeaturePolicy.inAppUpdaterEnabled && AppUpdaterPlatform.installsViaSideloader) {
+        val state by controller.uiState.collectAsStateWithLifecycle()
+        LaunchedEffect(controller) {
+            controller.ensureAutoCheckStarted()
+        }
+        Box(modifier = modifier) { content() }
+        state.update?.takeIf { state.showDialog }?.let { available ->
+            SideloaderUpdateDialog(update = available, onDismiss = controller::dismissDialog)
+        }
+        return
+    }
     if (!AppFeaturePolicy.inAppUpdaterEnabled || !AppUpdaterPlatform.isSupported) {
         content()
         return
@@ -235,7 +246,7 @@ private fun AppUpdateBanner(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = updateLabel,
@@ -317,16 +328,19 @@ private fun ReleaseNotesDialog(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = stringResource(Res.string.updates_release_notes),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = update.title,

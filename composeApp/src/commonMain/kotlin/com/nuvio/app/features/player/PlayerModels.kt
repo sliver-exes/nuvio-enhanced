@@ -202,6 +202,13 @@ enum class IosVideoOutputPreset(
     ),
 }
 
+enum class AnimeUpscalerPreset {
+    Off,
+    Fast,
+    SoftClear,
+    SharpDetailed,
+}
+
 enum class IosToneMappingMode(
     val mpvValue: String,
     val label: String,

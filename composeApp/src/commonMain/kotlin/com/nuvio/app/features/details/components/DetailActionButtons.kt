@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import com.nuvio.app.core.ui.AppIconResource
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.appIconPainter
@@ -59,6 +60,7 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_play
 import nuvio.composeapp.generated.resources.details_download_action
 import nuvio.composeapp.generated.resources.details_actions_menu_label
+import nuvio.composeapp.generated.resources.detail_tab_trailer
 import nuvio.composeapp.generated.resources.hero_add_to_library
 import nuvio.composeapp.generated.resources.hero_mark_unwatched
 import nuvio.composeapp.generated.resources.hero_mark_watched
@@ -101,6 +103,7 @@ fun DetailActionButtons(
     onPlayClick: () -> Unit = {},
     onPlayLongClick: (() -> Unit)? = null,
     onDownloadClick: (() -> Unit)? = null,
+    playProgress: Float? = null,
     iconActionRow: Boolean = false,
     iconActions: List<DetailSecondaryAction> = emptyList(),
     userRating: Int? = null,
@@ -135,6 +138,7 @@ fun DetailActionButtons(
                 isTablet = isTablet,
                 onPlayClick = onPlayClick,
                 onPlayLongClick = onPlayLongClick,
+                progress = playProgress,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (iconActions.isNotEmpty()) {
@@ -176,6 +180,7 @@ fun DetailActionButtons(
                 isTablet = isTablet,
                 onPlayClick = onPlayClick,
                 onPlayLongClick = onPlayLongClick,
+                progress = playProgress,
                 modifier = Modifier.weight(1f),
             )
 
@@ -367,6 +372,8 @@ fun DetailActions(
     onDownloadClick: (() -> Unit)? = null,
     onPlayFromStartClick: (() -> Unit)? = null,
     onPlayExternallyClick: (() -> Unit)? = null,
+    playProgress: Float? = null,
+    onTrailerActionClick: (() -> Unit)? = null,
     iconActionRow: Boolean = false,
     userRating: Int? = null,
     onRateClick: (() -> Unit)? = null,
@@ -382,6 +389,7 @@ fun DetailActions(
         onDownloadClick = onDownloadClick,
         onPlayFromStartClick = onPlayFromStartClick,
         onPlayExternallyClick = onPlayExternallyClick,
+        onTrailerClick = onTrailerActionClick,
     )
     val shuffleAction = actionSet.shuffle
     val watchedAction = actionSet.watched
@@ -401,6 +409,7 @@ fun DetailActions(
         isTablet = isTablet,
         onPlayClick = onPlayClick,
         onDownloadClick = onDownloadClick.takeIf { !iconActionRow },
+        playProgress = playProgress,
         onPlayLongClick = onPlayLongClick,
         userRating = userRating,
         onRateClick = onRateClick,
@@ -426,6 +435,7 @@ private fun detailActionSet(
     onDownloadClick: (() -> Unit)?,
     onPlayFromStartClick: (() -> Unit)?,
     onPlayExternallyClick: (() -> Unit)?,
+    onTrailerClick: (() -> Unit)? = null,
 ): DetailActionSet {
     val shuffleAction = onShuffleClick?.let { onClick ->
         DetailSecondaryAction(
@@ -450,9 +460,14 @@ private fun detailActionSet(
         onLongClick = onSaveLongClick,
     )
     val downloadLabel = stringResource(Res.string.details_download_action)
+    val trailerLabel = stringResource(Res.string.detail_tab_trailer)
     val playFromStartLabel = stringResource(Res.string.details_action_start_from_beginning)
     val externalLabel = stringResource(Res.string.streams_open_external_player)
     val iconActions = buildList {
+        add(saveAction)
+        onTrailerClick?.let { trailer ->
+            add(DetailSecondaryAction(label = trailerLabel, icon = Icons.Rounded.PlayCircleOutline, onClick = trailer))
+        }
         onDownloadClick?.let { download ->
             add(DetailSecondaryAction(label = downloadLabel, icon = Icons.Rounded.Download, onClick = download))
         }
@@ -470,7 +485,6 @@ private fun detailActionSet(
             )
         }
         add(watchedAction)
-        add(saveAction)
     }
     return DetailActionSet(shuffleAction, watchedAction, saveAction, iconActions)
 }
@@ -493,6 +507,8 @@ fun TabletDetailHeroActions(
     onDownloadClick: (() -> Unit)? = null,
     onPlayFromStartClick: (() -> Unit)? = null,
     onPlayExternallyClick: (() -> Unit)? = null,
+    playProgress: Float? = null,
+    onTrailerActionClick: (() -> Unit)? = null,
     userRating: Int? = null,
     onRateClick: (() -> Unit)? = null,
 ) {
@@ -507,6 +523,7 @@ fun TabletDetailHeroActions(
         onDownloadClick = onDownloadClick,
         onPlayFromStartClick = onPlayFromStartClick,
         onPlayExternallyClick = onPlayExternallyClick,
+        onTrailerClick = onTrailerActionClick,
     )
     val playPainter = appIconPainter(AppIconResource.PlayerPlay)
     val buttonHeight = 56.dp
@@ -528,6 +545,7 @@ fun TabletDetailHeroActions(
                 isTablet = true,
                 onPlayClick = onPlayClick,
                 onPlayLongClick = onPlayLongClick,
+                progress = playProgress,
                 modifier = Modifier.weight(1f),
             )
             if (onRateClick != null) {
@@ -568,6 +586,7 @@ fun TabletDetailHeroActions(
                 isTablet = true,
                 onPlayClick = onPlayClick,
                 onPlayLongClick = onPlayLongClick,
+                progress = playProgress,
                 modifier = Modifier
                     .widthIn(max = TabletPortraitActionsMaxWidth)
                     .fillMaxWidth(),
@@ -722,6 +741,7 @@ private fun PlayButton(
     onPlayClick: () -> Unit,
     onPlayLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    progress: Float? = null,
 ) {
         Surface(
             modifier = modifier
@@ -743,6 +763,7 @@ private fun PlayButton(
                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
             },
         ) {
+            Box {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -774,6 +795,24 @@ private fun PlayButton(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (playEnabled && progress != null) {
+                val barColor = MaterialTheme.nuvio.colors.textInverse
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(barColor.copy(alpha = 0.2f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.coerceIn(0f, 1f))
+                            .height(3.dp)
+                            .background(barColor),
+                    )
+                }
+            }
             }
         }
 }

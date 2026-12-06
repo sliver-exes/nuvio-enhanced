@@ -73,10 +73,12 @@ class AppUpdaterController internal constructor(
         }
     }
 
+    private val canCheckForUpdates: Boolean
+        get() = AppFeaturePolicy.inAppUpdaterEnabled &&
+            (AppUpdaterPlatform.isSupported || AppUpdaterPlatform.installsViaSideloader)
+
     fun ensureAutoCheckStarted() {
-        if (autoCheckStarted || !AppFeaturePolicy.inAppUpdaterEnabled ||
-            !AppUpdaterPlatform.isSupported || AppUpdaterPlatform.isDebugBuild
-        ) {
+        if (autoCheckStarted || !canCheckForUpdates || AppUpdaterPlatform.isDebugBuild) {
             return
         }
         autoCheckStarted = true
@@ -84,7 +86,7 @@ class AppUpdaterController internal constructor(
     }
 
     fun checkForUpdates(force: Boolean, showNoUpdateFeedback: Boolean) {
-        if (!AppFeaturePolicy.inAppUpdaterEnabled || !AppUpdaterPlatform.isSupported) {
+        if (!canCheckForUpdates) {
             if (showNoUpdateFeedback) {
                 scope.launch {
                     NuvioToastController.show(getString(Res.string.updates_not_available))

@@ -1,0 +1,28 @@
+name: Clean failed runs
+
+on:
+  push:
+    tags: ['ops/clean-runs-*']
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Delete failed and cancelled runs
+        run: |
+          set -eu
+          for status in failure cancelled timed_out startup_failure; do
+            gh run list --status "$status" --limit 500 --json databaseId --jq '.[].databaseId'
+          done | sort -u | while read -r id; do
+            if [ "$id" != "$GITHUB_RUN_ID" ]; then
+              gh run delete "$id" && echo "deleted $id"
+            fi
+          done

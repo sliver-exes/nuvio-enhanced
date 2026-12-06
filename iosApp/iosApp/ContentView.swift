@@ -1598,7 +1598,7 @@ private struct DetailDestinationView: View {
     }
 
     private var showsReadabilityFade: Bool {
-        !wrapper.route.hidesNavigationBar && !usesComposeNavigationHeader
+        !wrapper.route.hidesNavigationBar && !usesComposeNavigationHeader && !(wrapper.route is CalendarRoute)
     }
 
     private var content: some View {
@@ -1640,6 +1640,11 @@ private struct DetailDestinationView: View {
                     }
                 }
             }
+            if wrapper.route is CalendarRoute {
+                ToolbarItem(placement: .primaryAction) {
+                    CalendarViewModeButton()
+                }
+            }
         }
         .toolbar(
             usesNativeTabBar &&
@@ -1668,6 +1673,19 @@ private struct DetailDestinationView: View {
             content.navigationSubtitle(wrapper.route.subtitle ?? "")
         } else {
             content
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct CalendarViewModeButton: View {
+    @State private var showsAgenda = CalendarRepository.shared.viewMode() == CalendarViewMode.agenda
+
+    var body: some View {
+        Button {
+            showsAgenda = CalendarRepository.shared.toggleViewMode() == CalendarViewMode.agenda
+        } label: {
+            Image(systemName: showsAgenda ? "calendar" : "list.bullet")
         }
     }
 }

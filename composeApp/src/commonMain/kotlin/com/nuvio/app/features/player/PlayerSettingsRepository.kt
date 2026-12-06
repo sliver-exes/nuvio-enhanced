@@ -57,6 +57,7 @@ data class PlayerSettingsUiState(
     val showSkipButtons: Boolean = true,
     val showEndTime: Boolean = true,
     val seekPreviewEnabled: Boolean = true,
+    val titleAccentEnabled: Boolean = true,
     val movieRecommendationsEnabled: Boolean = true,
     val autoShowSubtitlesOnRewindEnabled: Boolean = true,
     val autoShowSubtitlesOnMuteEnabled: Boolean = true,
@@ -205,6 +206,7 @@ object PlayerSettingsRepository {
     private var showSkipButtons = true
     private var showEndTime = true
     private var seekPreviewEnabled = true
+    private var titleAccentEnabled = true
     private var movieRecommendationsEnabled = true
     private var autoShowSubtitlesOnRewindEnabled = true
     private var autoShowSubtitlesOnMuteEnabled = true
@@ -339,6 +341,7 @@ object PlayerSettingsRepository {
         showSkipButtons = true
         showEndTime = true
         seekPreviewEnabled = true
+        titleAccentEnabled = true
         movieRecommendationsEnabled = true
         autoShowSubtitlesOnRewindEnabled = true
         autoShowSubtitlesOnMuteEnabled = true
@@ -468,6 +471,7 @@ object PlayerSettingsRepository {
         showSkipButtons = PlayerSettingsStorage.loadShowSkipButtons() ?: true
         showEndTime = PlayerSettingsStorage.loadShowEndTime() ?: true
         seekPreviewEnabled = PlayerSettingsStorage.loadSeekPreviewEnabled() ?: true
+        titleAccentEnabled = PlayerSettingsStorage.loadTitleAccentEnabled() ?: true
         movieRecommendationsEnabled = PlayerSettingsStorage.loadMovieRecommendationsEnabled() ?: true
         autoShowSubtitlesOnRewindEnabled = PlayerSettingsStorage.loadAutoShowSubtitlesOnRewindEnabled() ?: true
         autoShowSubtitlesOnMuteEnabled = PlayerSettingsStorage.loadAutoShowSubtitlesOnMuteEnabled() ?: true
@@ -828,6 +832,14 @@ object PlayerSettingsRepository {
         seekPreviewEnabled = enabled
         publish()
         PlayerSettingsStorage.saveSeekPreviewEnabled(enabled)
+    }
+
+    fun setTitleAccentEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (titleAccentEnabled == enabled) return
+        titleAccentEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveTitleAccentEnabled(enabled)
     }
 
     fun setMovieRecommendationsEnabled(enabled: Boolean) {
@@ -1757,6 +1769,7 @@ object PlayerSettingsRepository {
             showSkipButtons = showSkipButtons,
             showEndTime = showEndTime,
             seekPreviewEnabled = seekPreviewEnabled,
+            titleAccentEnabled = titleAccentEnabled,
             movieRecommendationsEnabled = movieRecommendationsEnabled,
             autoShowSubtitlesOnRewindEnabled = autoShowSubtitlesOnRewindEnabled,
             autoShowSubtitlesOnMuteEnabled = autoShowSubtitlesOnMuteEnabled,

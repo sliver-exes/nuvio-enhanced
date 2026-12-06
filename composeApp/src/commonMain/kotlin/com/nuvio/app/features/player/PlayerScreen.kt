@@ -4,8 +4,13 @@ import com.nuvio.app.features.details.MetaLookupOutcome
 import com.nuvio.app.features.details.MetaDetailsRepository
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import com.nuvio.app.core.ui.TitleAccentTheme
+import com.nuvio.app.core.ui.collectMappedAsState
+import com.nuvio.app.core.ui.rememberArtworkAccentColor
 import com.nuvio.app.features.party.PartyMedia
 
 @Composable
@@ -68,8 +73,14 @@ fun PlayerScreen(
         }.getOrNull()
         value = (lookup as? MetaLookupOutcome.Loaded)?.meta?.logo?.takeIf { it.isNotBlank() }
     }
-    PlayerScreenContent(
-        PlayerScreenArgs(
+    val titleAccentEnabled by remember {
+        PlayerSettingsRepository.ensureLoaded()
+        PlayerSettingsRepository.uiState
+    }.collectMappedAsState { it.titleAccentEnabled }
+    val artworkAccent = rememberArtworkAccentColor(background ?: poster)
+    ThemedPlayerScreenContent(
+        accent = artworkAccent.takeIf { titleAccentEnabled },
+        args = PlayerScreenArgs(
             profileId = profileId,
             title = title,
             sourceUrl = sourceUrl,
@@ -116,6 +127,11 @@ fun PlayerScreen(
             sourceAutoSelected = sourceAutoSelected,
         )
     )
+}
+
+@Composable
+private fun ThemedPlayerScreenContent(accent: Color?, args: PlayerScreenArgs) {
+    TitleAccentTheme(accent) { PlayerScreenContent(args) }
 }
 
 private val PlayerLogoLookupSkippedTypes = setOf("tv", "channel")

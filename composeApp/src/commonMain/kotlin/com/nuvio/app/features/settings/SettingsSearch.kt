@@ -722,6 +722,11 @@ internal fun settingsSearchEntries(
                 stringResource(Res.string.settings_playback_seek_preview_description),
             ),
             PlaybackSearchRow(
+                "title-accent",
+                stringResource(Res.string.settings_playback_title_accent),
+                stringResource(Res.string.settings_playback_title_accent_description),
+            ),
+            PlaybackSearchRow(
                 "touch-gestures",
                 stringResource(Res.string.settings_playback_touch_gestures),
                 stringResource(Res.string.settings_playback_touch_gestures_description),

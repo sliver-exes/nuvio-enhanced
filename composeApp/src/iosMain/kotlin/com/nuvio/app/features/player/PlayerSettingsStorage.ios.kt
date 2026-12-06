@@ -42,6 +42,7 @@ actual object PlayerSettingsStorage {
     private const val showSkipButtonsKey = "player_show_skip_buttons"
     private const val showEndTimeKey = "player_show_end_time"
     private const val seekPreviewEnabledKey = "seek_preview_enabled"
+    private const val titleAccentEnabledKey = "title_accent_enabled"
     private const val movieRecommendationsEnabledKey = "movie_recommendations_enabled"
     private const val autoShowSubtitlesOnRewindEnabledKey = "auto_show_subtitles_on_rewind_enabled"
     private const val autoShowSubtitlesOnMuteEnabledKey = "auto_show_subtitles_on_mute_enabled"
@@ -460,6 +461,12 @@ actual object PlayerSettingsStorage {
 
     actual fun saveSeekPreviewEnabled(enabled: Boolean) {
         saveBoolean(seekPreviewEnabledKey, enabled)
+    }
+
+    actual fun loadTitleAccentEnabled(): Boolean? = loadBoolean(titleAccentEnabledKey)
+
+    actual fun saveTitleAccentEnabled(enabled: Boolean) {
+        saveBoolean(titleAccentEnabledKey, enabled)
     }
 
     actual fun loadMovieRecommendationsEnabled(): Boolean? = loadBoolean(movieRecommendationsEnabledKey)

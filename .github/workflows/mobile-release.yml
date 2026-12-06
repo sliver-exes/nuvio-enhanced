@@ -478,8 +478,8 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
       KOTLIN_DAEMON_JVMARGS: -Xmx768M
-      NUVIO_GRADLE_JVMARGS: -Xmx1536M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=512M -XX:+UseG1GC
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4608M -XX:+UseG1GC
+      NUVIO_GRADLE_JVMARGS: -Xmx1280M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=512M -XX:+UseG1GC
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx6144M -XX:+UseG1GC
       NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases }}
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL }}

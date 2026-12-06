@@ -49,6 +49,10 @@ fi
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \
     CODE_SIGN_IDENTITY= \
+    ARCHS=arm64 \
+    ONLY_ACTIVE_ARCH=YES \
+    DEBUG_INFORMATION_FORMAT=dwarf \
+    COMPILER_INDEX_STORE_ENABLE=NO \
     build
 
 products_directory="${derived_data}/Build/Products/${configuration}-iphoneos"

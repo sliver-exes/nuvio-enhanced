@@ -260,6 +260,7 @@ val releaseAppVersionName = providers.gradleProperty("nuvio.app.versionName").or
 val iosReleaseDisabledPhases = providers.gradleProperty("nuvio.ios.releaseDisablePhases").orNull
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
+val iosProfilePhases = providers.gradleProperty("nuvio.ios.profilePhases").orNull == "true"
 val releaseAppVersionCode = readXcconfigValue(appVersionConfigFile, "CURRENT_PROJECT_VERSION")
     ?.toIntOrNull()
     ?: error("CURRENT_PROJECT_VERSION is missing or invalid in ${appVersionConfigFile.path}")
@@ -480,6 +481,9 @@ kotlin {
             baseName = "ComposeApp"
             isStatic = true
             freeCompilerArgs += listOf("-Xbinary=bundleId=$iosFrameworkBundleId")
+            if (iosProfilePhases) {
+                freeCompilerArgs += listOf("-Xprofile-phases")
+            }
             iosReleaseDisabledPhases?.let { phases ->
                 if (buildType == org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType.RELEASE) {
                     freeCompilerArgs += listOf("-Xdisable-phases=$phases")

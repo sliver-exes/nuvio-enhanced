@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Settings
 import com.nuvio.app.core.ui.nuvio
@@ -66,6 +67,9 @@ import nuvio.composeapp.generated.resources.downloads_empty_title
 import nuvio.composeapp.generated.resources.downloads_action_select
 import nuvio.composeapp.generated.resources.downloads_deselect_all
 import nuvio.composeapp.generated.resources.downloads_select_all
+import nuvio.composeapp.generated.resources.downloads_share
+import nuvio.composeapp.generated.resources.downloads_share_failed
+import nuvio.composeapp.generated.resources.downloads_share_nothing
 import nuvio.composeapp.generated.resources.downloads_selected_count
 import nuvio.composeapp.generated.resources.downloads_episodes
 import nuvio.composeapp.generated.resources.downloads_open_directory
@@ -134,14 +138,10 @@ fun DownloadsScreen(
     }
     LaunchedEffect(selectableKeys) { selection = selection.retain(selectableKeys) }
     val selectedDownloadIds = remember(selection, showEpisodes, uiState.items) {
-        if (showEpisodes != null) {
-            selection.ids.toList()
-        } else {
-            uiState.items
-                .filter { if (it.isEpisode) showKey(it.parentMetaId) in selection.ids else it.id in selection.ids }
-                .map { it.id }
-        }
+        selectedDownloadItemIds(uiState.items, selection.ids, inShowPage = showEpisodes != null)
     }
+    val shareNothingText = stringResource(Res.string.downloads_share_nothing)
+    val shareFailedText = stringResource(Res.string.downloads_share_failed)
 
     val openFolderLabel = stringResource(Res.string.downloads_open_directory)
     val openFolderFailedText = stringResource(Res.string.downloads_open_directory_failed)
@@ -198,6 +198,14 @@ fun DownloadsScreen(
                                 if (allSelected) Res.string.downloads_deselect_all else Res.string.downloads_select_all,
                             ),
                             onClick = { selection = selection.toggleAll(selectableKeys) },
+                        )
+                        NuvioTooltipIconButton(
+                            icon = Icons.Rounded.Share,
+                            contentDescription = stringResource(Res.string.downloads_share),
+                            onClick = {
+                                shareDownloads(uiState.items, selectedDownloadIds, shareNothingText, shareFailedText)
+                            },
+                            enabled = selection.count > 0,
                         )
                         NuvioTooltipIconButton(
                             icon = Icons.Rounded.Delete,
@@ -272,6 +280,9 @@ fun DownloadsScreen(
         onPlay = { actionsItem?.let(onOpenDownload) },
         onToggleTransfer = { actionsItem?.toggleTransfer() },
         onOpenDetails = { actionsItem?.let(onOpenDetails) },
+        onShare = {
+            actionsItem?.let { shareDownloads(uiState.items, listOf(it.id), shareNothingText, shareFailedText) }
+        },
         onDelete = { deleteItemId = actionsItem?.id },
     )
 

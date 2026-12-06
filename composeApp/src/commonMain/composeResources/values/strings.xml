@@ -698,6 +698,9 @@
     <string name="downloads_empty_title">No downloads yet</string>
     <string name="downloads_open_directory">Open downloads folder</string>
     <string name="downloads_open_directory_failed">Couldn&apos;t open downloads folder</string>
+    <string name="downloads_share">Share</string>
+    <string name="downloads_share_nothing">Nothing to share yet</string>
+    <string name="downloads_share_failed">Couldn&apos;t open the share sheet</string>
     <string name="downloads_pause_all">Pause all</string>
     <string name="downloads_resume_all">Resume all</string>
     <string name="downloads_section_active">Active</string>

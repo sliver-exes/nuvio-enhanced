@@ -1,7 +1,10 @@
 package com.nuvio.app.features.downloads
 
 import android.content.Context
+import android.content.ClipData
 import android.content.Intent
+import android.net.Uri
+import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -117,6 +120,39 @@ internal actual object DownloadsPlatformDownloader {
         return localFile.takeIf { it.exists() }?.toURI()?.toString()
     }
 
+    /** Files go out as content URIs; nothing is copied. SAF/MediaStore URIs are passed through unchanged. */
+    actual fun shareFiles(localFileUris: List<String>): Boolean {
+        val context = appContext ?: return false
+        val uris = localFileUris.mapNotNull { raw ->
+            if (AndroidDownloadExport.isContentUri(raw)) {
+                Uri.parse(raw)
+            } else {
+                raw.toLocalFileOrNull()?.takeIf { it.exists() }?.let { file ->
+                    runCatching {
+                        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                    }.getOrNull()
+                }
+            }
+        }
+        if (uris.isEmpty()) return false
+        val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+            type = shareMimeType(uris, context)
+            if (uris.size == 1) {
+                putExtra(Intent.EXTRA_STREAM, uris.single())
+            } else {
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            }
+            clipData = ClipData.newRawUri(null, uris.first()).also { clip ->
+                uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+            }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(send, null).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(chooser) }.isSuccess
+    }
+
     actual fun openDownloadsDirectory(): Boolean {
         val context = appContext ?: return false
         val treeUri = DownloadsSettingsRepository.run {
@@ -158,6 +194,24 @@ internal actual object DownloadsPlatformDownloader {
                 true
             }.getOrDefault(false)
         }
+    }
+}
+
+private const val FALLBACK_MIME = "video/*"
+
+private fun shareMimeType(uris: List<Uri>, context: Context): String {
+    val types = uris.map { uri ->
+        val fromResolver = if (uri.scheme == "content") context.contentResolver.getType(uri) else null
+        fromResolver?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: MimeTypeMap.getFileExtensionFromUrl(uri.toString()).lowercase()
+                .takeIf { it.isNotBlank() }
+                ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+            ?: FALLBACK_MIME
+    }.distinct()
+    return when {
+        types.size == 1 -> types.single()
+        types.all { it.startsWith("video/") } -> FALLBACK_MIME
+        else -> "*/*"
     }
 }
 

@@ -41,4 +41,7 @@ internal expect object DownloadsPlatformDownloader {
     fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String?
 
     fun openDownloadsDirectory(): Boolean
+
+    /** Opens the system share sheet for local file URIs without copying them. False when it cannot be shown. */
+    fun shareFiles(localFileUris: List<String>): Boolean
 }

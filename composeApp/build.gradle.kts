@@ -606,7 +606,6 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)
             implementation(libs.compose.materialRipple)
-            implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
             implementation(libs.compose.ui)
             implementation(libs.compose.components.resources)
             implementation(libs.compose.uiToolingPreview)
@@ -653,6 +652,9 @@ configurations.matching { it.name == "iosMainImplementation" }.configureEach {
 }
 
 configurations.all {
+    // The few extended icons the app uses are vendored under src/commonMain/kotlin/androidx/compose/material/icons.
+    exclude(group = "org.jetbrains.compose.material", module = "material-icons-extended")
+    exclude(group = "androidx.compose.material", module = "material-icons-extended")
     exclude(group = "androidx.media3", module = "media3-exoplayer")
     exclude(group = "androidx.media3", module = "media3-exoplayer-hls")
     exclude(group = "androidx.media3", module = "media3-ui")

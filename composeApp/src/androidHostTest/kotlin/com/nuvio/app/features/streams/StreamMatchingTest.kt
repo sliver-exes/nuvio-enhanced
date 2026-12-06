@@ -42,17 +42,14 @@ class StreamMatchingTest {
     }
 
     @Test
-    fun similarReleaseAndSizeBreakTies() {
-        val otherGroup = stream("A", "1080p", 2 * gb, "Show.S01E02.1080p.BluRay.x264-XYZ.mkv")
-        val sameGroup = stream("A", "1080p", 2 * gb + gb / 10, "Show.S01E02.1080p.WEB-DL.x265-GRP.mkv")
-        assertEquals(sameGroup, StreamSourcePrefillSelector.selectMatching(reference, listOf(otherGroup, sameGroup))?.stream)
-        val near = stream("A", "1080p", 2 * gb + 1, "Show.S01E02.1080p.WEB-DL.x265-GRP.mkv")
-        val far = stream("A", "1080p", 8 * gb, "Show.S01E02.1080p.WEB-DL.x265-GRP.mkv")
-        assertEquals(near, StreamSourcePrefillSelector.selectMatching(reference, listOf(far, near))?.stream)
+    fun largestSizeBreaksTiesAtTheSameResolution() {
+        val small = stream("A", "1080p", 2 * gb, "Show.S01E02.1080p.WEB-DL.x265-GRP.mkv")
+        val large = stream("A", "1080p", 8 * gb, "Show.S01E02.1080p.BluRay.x264-XYZ.mkv")
+        assertEquals(large, StreamSourcePrefillSelector.selectMatching(reference, listOf(small, large))?.stream)
     }
 
     @Test
-    fun fallsBackToClosestResolution() {
+    fun fallsBackToHighestResolutionOfTheAddon() {
         val p720 = stream("A", "720p", gb, "Show.S01E02.720p.mkv")
         val p480 = stream("A", "480p", gb / 2, "Show.S01E02.480p.mkv")
         assertEquals(p720, StreamSourcePrefillSelector.selectMatching(reference, listOf(p480, p720))?.stream)

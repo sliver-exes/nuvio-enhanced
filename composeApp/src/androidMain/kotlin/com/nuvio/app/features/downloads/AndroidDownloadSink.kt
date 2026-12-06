@@ -7,11 +7,21 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
 
 internal interface DownloadSink {
     fun length(): Long
 
     fun open(append: Boolean): FileOutputStream
+
+    /** A channel positioned at [offset] that keeps the bytes before it, for parallel segment writes. */
+    fun openAt(offset: Long): FileChannel
+
+    /** Cuts the file to [size] bytes; a no-op when it is already that short. */
+    fun truncate(size: Long) {
+        if (length() > size) openAt(size).use { it.truncate(size) }
+    }
 }
 
 internal class FileDownloadSink(private val file: File) : DownloadSink {
@@ -21,6 +31,12 @@ internal class FileDownloadSink(private val file: File) : DownloadSink {
         val parent = file.parentFile
         check(parent == null || parent.isDirectory || parent.mkdirs()) { "Cannot create downloads directory" }
         return FileOutputStream(file, append)
+    }
+
+    override fun openAt(offset: Long): FileChannel {
+        val parent = file.parentFile
+        check(parent == null || parent.isDirectory || parent.mkdirs()) { "Cannot create downloads directory" }
+        return RandomAccessFile(file, "rw").channel.also { it.position(offset) }
     }
 }
 
@@ -45,6 +61,16 @@ internal class DocumentDownloadSink(
             throw error
         }
         return output
+    }
+
+    override fun openAt(offset: Long): FileChannel {
+        val output = ParcelFileDescriptor.AutoCloseOutputStream(openDescriptor("rw"))
+        try {
+            return output.channel.also { it.position(offset) }
+        } catch (error: Throwable) {
+            output.close()
+            throw error
+        }
     }
 
     private fun openDescriptor(mode: String): ParcelFileDescriptor = try {

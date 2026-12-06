@@ -330,6 +330,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 sink = sink,
                 validator = transfer.validator,
                 client = client,
+                safeOffset = store.get(transfer.item.fileName)?.safeOffset,
+                onSafeOffset = { offset -> updateActive(transfer) { it.copy(safeOffset = offset) } },
                 onHeaders = onHeaders,
                 onProgress = onProgress,
             )

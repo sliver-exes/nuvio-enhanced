@@ -631,7 +631,7 @@ private fun DeleteDownloadDialog(
     )
 }
 
-private fun showKey(parentMetaId: String) = "show:$parentMetaId"
+internal fun showKey(parentMetaId: String) = "show:$parentMetaId"
 
 private sealed interface DownloadedEntry {
     val key: String

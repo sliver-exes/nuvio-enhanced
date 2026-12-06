@@ -683,9 +683,6 @@
     <string name="detail_tab_trailer">Trailer</string>
     <string name="detail_trailer_category_count">%1$s (%2$d)</string>
     <string name="detail_trailers_title">Trailers</string>
-    <string name="downloads_delete_all">Delete all</string>
-    <string name="downloads_delete_season">Delete season</string>
-    <string name="downloads_delete_group_message">This removes %1$d downloads and frees %2$s.</string>
     <string name="downloads_delete_message">This frees %1$s on this device.</string>
     <string name="downloads_delete_title">Delete %1$s?</string>
     <string name="downloads_downloading_count">%1$d downloading</string>
@@ -3291,6 +3288,7 @@
     <string name="downloads_override_source">Change</string>
     <string name="downloads_select_source_dialog_title">Select stream for E%1$d</string>
     <string name="downloads_select_source_dialog_title_single">Select stream</string>
+    <string name="downloads_action_select">Select</string>
     <string name="downloads_select_all">Select all</string>
     <string name="downloads_select_unwatched">Select unwatched</string>
     <string name="downloads_deselect_all">Deselect all</string>

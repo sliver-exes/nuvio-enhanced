@@ -1,6 +1,7 @@
 package com.nuvio.app.features.downloads
 
 import android.os.Process
+import com.nuvio.app.features.p2p.TorrentDownloadEngine
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -59,7 +60,7 @@ internal suspend fun transferAndroidDownload(
                 sink.truncate(offset)
             }
             var restarted = false
-            var segmentsTried = item.torrent != null
+            var segmentsTried = false
 
             while (true) {
                 ensureActive()
@@ -102,7 +103,15 @@ internal suspend fun transferAndroidDownload(
                     if (!segmentsTried && totalBytes != null && totalBytes >= SEGMENTED_MIN_TOTAL_BYTES &&
                         (resumed || response.header("Accept-Ranges").equals("bytes", ignoreCase = true))) {
                         segmentsTried = true
-                        val plan = planDownloadSegments(startingBytes, totalBytes)
+                        val plan = planDownloadSegments(
+                            startingBytes,
+                            totalBytes,
+                            maxParts = if (item.torrent != null) {
+                                torrentSegmentCount(TorrentDownloadEngine.activeTorrents)
+                            } else {
+                                SEGMENT_COUNT
+                            },
+                        )
                         if (plan.isNotEmpty()) {
                             segmentPlan = plan
                             segmentTotal = totalBytes

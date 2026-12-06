@@ -22,6 +22,17 @@ internal const val SEGMENT_COUNT = 4
 internal const val MIN_SEGMENT_BYTES = 8L * 1024 * 1024
 private const val SEGMENT_RETRIES = 3
 
+/** The download engine serves its loopback HTTP with this many workers; one segment holds one. */
+internal const val ENGINE_HTTP_WORKERS = 8
+internal const val TORRENT_MAX_SEGMENTS = 6
+
+/**
+ * Segments for one torrent file when [activeTorrents] share the engine's HTTP workers: more readers
+ * keep several piece windows hot at once, but never more connections than the workers can serve.
+ */
+internal fun torrentSegmentCount(activeTorrents: Int): Int =
+    (ENGINE_HTTP_WORKERS / activeTorrents.coerceAtLeast(1)).coerceIn(2, TORRENT_MAX_SEGMENTS)
+
 /** Bytes `[start, endInclusive]` of the file, fetched by one connection. */
 internal data class DownloadSegment(val start: Long, val endInclusive: Long) {
     val length: Long get() = endInclusive - start + 1

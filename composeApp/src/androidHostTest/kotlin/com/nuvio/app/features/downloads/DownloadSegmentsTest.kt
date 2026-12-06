@@ -44,4 +44,20 @@ class DownloadSegmentsTest {
         assertEquals(7L, contiguousSegmentPrefix(plan, longArrayOf(7, plan[1].length, plan[2].length, 0), 0))
         assertEquals(40 * mb, contiguousSegmentPrefix(plan, LongArray(4) { plan[it].length }, 0))
     }
+
+    @Test
+    fun torrentSegmentsShareTheEngineWorkers() {
+        assertEquals(6, torrentSegmentCount(0))
+        assertEquals(6, torrentSegmentCount(1))
+        assertEquals(4, torrentSegmentCount(2))
+        assertEquals(2, torrentSegmentCount(3))
+        assertEquals(2, torrentSegmentCount(8))
+    }
+
+    @Test
+    fun aTorrentFileIsCutIntoSixSegments() {
+        val plan = planDownloadSegments(0, 3000 * mb, maxParts = torrentSegmentCount(1))
+        assertEquals(6, plan.size)
+        assertEquals(3000 * mb, plan.sumOf { it.length })
+    }
 }

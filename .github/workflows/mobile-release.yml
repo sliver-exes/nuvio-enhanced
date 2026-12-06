@@ -473,14 +473,14 @@ jobs:
     if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'ios-only')
     needs: prepare
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 100
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
-      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
-      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
-      NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases }}
+      KOTLIN_DAEMON_JVMARGS: -Xmx768M
+      NUVIO_GRADLE_JVMARGS: -Xmx1536M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=512M -XX:+UseG1GC
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx6144M -XX:+UseG1GC
+      NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases || 'skip-devirtualization' }}
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL }}
 
@@ -548,6 +548,9 @@ jobs:
 
       - name: Build unsigned full IPA
         run: |
+          mem_log="${RUNNER_TEMP}/mem.log"
+          ./scripts/ci-mem-sample.sh run "${mem_log}" &
+          sampler_pid=$!
           (
             while sleep 60; do
               echo "::group::Build resources $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
@@ -558,7 +561,7 @@ jobs:
             done
           ) &
           monitor_pid=$!
-          trap 'kill "${monitor_pid}" 2>/dev/null || true' EXIT
+          trap 'kill "${monitor_pid}" "${sampler_pid}" 2>/dev/null || true; ./scripts/ci-mem-sample.sh summary "${mem_log}" || true' EXIT
           ./scripts/build-ios-ipa.sh "${{ needs.prepare.outputs.version }}"
 
       - name: Upload iOS artifact

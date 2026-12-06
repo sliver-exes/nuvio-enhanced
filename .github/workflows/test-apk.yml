@@ -251,13 +251,13 @@ jobs:
     name: Build unsigned test IPA
     if: ${{ startsWith(github.ref_name, 'test-ipa/') || inputs.ipa }}
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 100
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
-      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
-      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
+      KOTLIN_DAEMON_JVMARGS: -Xmx768M
+      NUVIO_GRADLE_JVMARGS: -Xmx1536M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=512M -XX:+UseG1GC
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx6144M -XX:+UseG1GC
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       CONTRIBUTIONS_URL: https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100
 
@@ -306,14 +306,19 @@ jobs:
             echo "org.gradle.parallel=false"
             echo "org.gradle.workers.max=1"
             echo "kotlin.native.disableCompilerDaemon=true"
-            echo "nuvio.ios.releaseDisablePhases=DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase"
+            echo "nuvio.ios.releaseDisablePhases=DevirtualizationAnalysis,Devirtualization"
           } >> "${gradle_user_home}/gradle.properties"
 
       - name: Prepare iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
 
       - name: Build unsigned full IPA
-        run: ./scripts/build-ios-ipa.sh
+        run: |
+          mem_log="${RUNNER_TEMP}/mem.log"
+          ./scripts/ci-mem-sample.sh run "${mem_log}" &
+          sampler_pid=$!
+          trap 'kill "${sampler_pid}" 2>/dev/null || true; ./scripts/ci-mem-sample.sh summary "${mem_log}" || true' EXIT
+          ./scripts/build-ios-ipa.sh
 
       - name: Upload IPA
         uses: actions/upload-artifact@v7

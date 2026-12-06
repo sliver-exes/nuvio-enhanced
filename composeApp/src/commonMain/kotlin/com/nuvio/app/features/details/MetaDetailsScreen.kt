@@ -844,6 +844,18 @@ fun MetaDetailsScreen(
                         else -> playText
                     }
                 }
+                val playProgress: Float? = remember(movieProgress, seriesAction, progressByVideoId, meta.type, hasEpisodes) {
+                    val entry = if ((meta.type == "series" || hasEpisodes) && seriesAction != null) {
+                        progressByVideoId[seriesAction.videoId]?.takeIf { seriesAction.resumePositionMs != null }
+                    } else {
+                        movieProgress
+                    }
+                    entry?.takeUnless { it.isEffectivelyCompleted }?.progressFraction?.takeIf { it > 0.01f }
+                }
+                val actionTrailer = remember(meta.trailers) {
+                    selectHeroTrailer(meta.trailers) ?: meta.trailers.firstOrNull()
+                }
+                val onTrailerActionClick: (() -> Unit)? = actionTrailer?.let { trailer -> { resolveTrailer(trailer) } }
                 val onPrimaryPlayClick: () -> Unit = {
                     stopHeroTrailerForNavigation()
                     when {
@@ -1290,6 +1302,8 @@ fun MetaDetailsScreen(
                                                             onDownloadClick = onDownloadClick,
                                                             onPlayFromStartClick = onPlayFromStartClick,
                                                             onPlayExternallyClick = onPlayExternallyClick,
+                                                            playProgress = playProgress,
+                                                            onTrailerActionClick = onTrailerActionClick,
                                                             userRating = titleUserRating,
                                                             onRateClick = openTitleRating,
                                                         )
@@ -1343,6 +1357,8 @@ fun MetaDetailsScreen(
                                         onDownloadClick = onDownloadClick,
                                         onPlayFromStartClick = onPlayFromStartClick,
                                         onPlayExternallyClick = onPlayExternallyClick,
+                                        playProgress = playProgress,
+                                        onTrailerActionClick = onTrailerActionClick,
                                         onShuffleClick = onShuffleClick,
                                         shuffleEnabled = shuffleSettings.enabled,
                                         onPrimaryPlayLongClick = onPrimaryPlayLongClick,
@@ -2158,6 +2174,8 @@ private fun LazyListScope.configuredMetaSectionItems(
     onDownloadClick: (() -> Unit)?,
     onPlayFromStartClick: (() -> Unit)?,
     onPlayExternallyClick: (() -> Unit)?,
+    playProgress: Float? = null,
+    onTrailerActionClick: (() -> Unit)? = null,
     onShuffleClick: (() -> Unit)?,
     shuffleEnabled: Boolean,
     onPrimaryPlayLongClick: (() -> Unit)?,
@@ -2254,6 +2272,8 @@ private fun LazyListScope.configuredMetaSectionItems(
                     onDownloadClick = onDownloadClick,
                     onPlayFromStartClick = onPlayFromStartClick,
                     onPlayExternallyClick = onPlayExternallyClick,
+                    playProgress = playProgress,
+                    onTrailerActionClick = onTrailerActionClick,
                     onShuffleClick = onShuffleClick,
                     shuffleEnabled = shuffleEnabled,
                     onPrimaryPlayLongClick = onPrimaryPlayLongClick,
@@ -2444,6 +2464,8 @@ private fun ConfiguredMetaSections(
     onDownloadClick: (() -> Unit)?,
     onPlayFromStartClick: (() -> Unit)?,
     onPlayExternallyClick: (() -> Unit)?,
+    playProgress: Float? = null,
+    onTrailerActionClick: (() -> Unit)? = null,
     onShuffleClick: (() -> Unit)?,
     shuffleEnabled: Boolean,
     onPrimaryPlayLongClick: (() -> Unit)?,
@@ -2525,6 +2547,8 @@ private fun ConfiguredMetaSections(
                     onSaveLongClick = onSaveLongClick,
                     onPlayFromStartClick = onPlayFromStartClick,
                     onPlayExternallyClick = onPlayExternallyClick,
+                    playProgress = playProgress,
+                    onTrailerActionClick = onTrailerActionClick,
                     iconActionRow = settings.iconActionRow,
                     userRating = userRating,
                     onRateClick = onRateClick,

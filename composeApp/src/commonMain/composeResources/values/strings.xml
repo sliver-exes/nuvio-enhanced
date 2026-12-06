@@ -693,7 +693,7 @@
     <string name="detail_trailers_title">Trailers</string>
     <string name="downloads_delete_message">This frees %1$s on this device.</string>
     <string name="downloads_delete_title">Delete %1$s?</string>
-    <string name="downloads_downloading_count">%1$d downloading</string>
+    <string name="downloads_downloading_count">%1$d more downloading</string>
     <string name="downloads_empty_message">Long-press a stream and choose Download file to watch it offline.</string>
     <string name="downloads_empty_title">No downloads yet</string>
     <string name="downloads_open_directory">Open downloads folder</string>

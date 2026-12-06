@@ -240,7 +240,7 @@ fun NuvioScreenHeader(
             verticalAlignment = Alignment.Bottom,
         ) {
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(end = NuvioTokens.Space.s12),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(tokens.spacing.controlGap),
             ) {
@@ -275,7 +275,7 @@ fun NuvioScreenHeader(
                 }
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s2),
+                horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
                 verticalAlignment = Alignment.CenterVertically,
                 content = actions,
             )
@@ -314,6 +314,8 @@ fun NuvioActionLabel(
         ),
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.nuvio.colors.accent,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }
 

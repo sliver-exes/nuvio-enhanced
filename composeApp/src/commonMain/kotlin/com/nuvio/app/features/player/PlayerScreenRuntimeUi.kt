@@ -521,12 +521,10 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
 ) {
     val isInPip = rememberIsInPictureInPicture()
     val seekPreview = rememberSeekPreviewController(
-        url = activePlaybackSourceUrl?.takeIf {
-            playerSettingsUiState.seekPreviewEnabled &&
-                !isLiveTvPlayback &&
-                activeTorrentInfoHash == null
+        url = (if (activeTorrentInfoHash != null) p2pResolvedSourceUrl else activePlaybackSourceUrl)?.takeIf {
+            playerSettingsUiState.seekPreviewEnabled && !isLiveTvPlayback
         },
-        headers = activeSourceHeaders,
+        headers = if (activeTorrentInfoHash != null) emptyMap() else activeSourceHeaders,
     )
     val seekPreviewHasDuration by remember(seekPreview) { derivedStateOf { playbackSnapshot.durationMs > 0L } }
     LaunchedEffect(seekPreview, seekPreviewHasDuration) {

@@ -1373,6 +1373,8 @@
     <string name="settings_playback_hold_to_speed_description">Long-press anywhere on the player surface to temporarily boost playback speed.</string>
     <string name="settings_playback_seek_preview">Seek Bar Thumbnails</string>
     <string name="settings_playback_seek_preview_description">Show a preview frame above the seek bar while you drag it. Frames are fetched from the stream only while you scrub.</string>
+    <string name="settings_playback_title_accent">Match player colour to title</string>
+    <string name="settings_playback_title_accent_description">Tint the seek bar and player accents with a colour from the poster. Off uses your theme colour.</string>
     <string name="settings_playback_touch_gestures">Touch Gestures</string>
     <string name="settings_playback_touch_gestures_description">Allow swipes and double-taps on the player surface to seek, adjust brightness, or adjust volume.</string>
     <string name="settings_playback_swipe_to_seek">Swipe to Seek</string>
@@ -2012,6 +2014,8 @@
     <string name="profile_delete_title">Delete Profile</string>
     <string name="profile_edit_add_title">Add Profile</string>
     <string name="profile_edit_edit_title">Edit Profile</string>
+    <string name="profile_change_pin_lock">Change PIN</string>
+    <string name="profile_confirm_new_pin">Confirm new PIN</string>
     <string name="profile_enter_current_pin">Enter current PIN</string>
     <string name="profile_enter_new_pin">Enter new PIN</string>
     <string name="profile_label_number">Profile %1$d</string>
@@ -2195,6 +2199,7 @@
     <string name="profile_pin_clear_failed">Couldn't remove PIN lock. Try again.</string>
     <string name="profile_pin_clear_requires_internet">Connect to the internet to remove the PIN lock.</string>
     <string name="profile_pin_offline_verification_requires_online">This PIN can't be verified offline on this device yet. Connect once and unlock it online first.</string>
+    <string name="profile_pin_mismatch">PINs don\'t match. Try again.</string>
     <string name="profile_pin_set_failed">Couldn't set PIN. Try again.</string>
     <string name="profile_pin_set_requires_internet">Connect to the internet to set a PIN.</string>
     <string name="profile_primary_addons_required">This profile uses primary addons.</string>

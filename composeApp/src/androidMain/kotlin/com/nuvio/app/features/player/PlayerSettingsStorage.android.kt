@@ -44,6 +44,7 @@ actual object PlayerSettingsStorage {
     private const val showSkipButtonsKey = "player_show_skip_buttons"
     private const val showEndTimeKey = "player_show_end_time"
     private const val seekPreviewEnabledKey = "seek_preview_enabled"
+    private const val titleAccentEnabledKey = "title_accent_enabled"
     private const val movieRecommendationsEnabledKey = "movie_recommendations_enabled"
     private const val autoShowSubtitlesOnRewindEnabledKey = "auto_show_subtitles_on_rewind_enabled"
     private const val autoShowSubtitlesOnMuteEnabledKey = "auto_show_subtitles_on_mute_enabled"
@@ -541,6 +542,23 @@ actual object PlayerSettingsStorage {
         preferences
             ?.edit()
             ?.putBoolean(ProfileScopedKey.of(seekPreviewEnabledKey), enabled)
+            ?.apply()
+    }
+
+    actual fun loadTitleAccentEnabled(): Boolean? =
+        preferences?.let { sharedPreferences ->
+            val key = ProfileScopedKey.of(titleAccentEnabledKey)
+            if (sharedPreferences.contains(key)) {
+                sharedPreferences.getBoolean(key, true)
+            } else {
+                null
+            }
+        }
+
+    actual fun saveTitleAccentEnabled(enabled: Boolean) {
+        preferences
+            ?.edit()
+            ?.putBoolean(ProfileScopedKey.of(titleAccentEnabledKey), enabled)
             ?.apply()
     }
 

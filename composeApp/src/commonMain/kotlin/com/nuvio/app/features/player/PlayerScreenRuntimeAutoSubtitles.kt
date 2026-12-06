@@ -9,6 +9,13 @@ private const val AutoSubtitleLogTag = "AutoSubtitle"
 private fun PlayerScreenRuntime.hasRealSubtitleSelection(): Boolean =
     (selectedSubtitleIndex != -1 || selectedAddonSubtitleId != null) && !isAutoSubtitleShowing
 
+/** An explicit "None" pick sticks for the session; only a new playback or a new pick lifts it. */
+internal fun isSubtitleExplicitlyOff(
+    isUserExplicitSelection: Boolean,
+    selectedSubtitleIndex: Int,
+    selectedAddonSubtitleId: String?,
+): Boolean = isUserExplicitSelection && selectedSubtitleIndex == -1 && selectedAddonSubtitleId == null
+
 private fun PlayerScreenRuntime.pickAutoShowSubtitleTrackIndex(): Int? {
     if (subtitleTracks.isEmpty()) return null
 
@@ -74,6 +81,10 @@ internal fun PlayerScreenRuntime.notifyRewindOccurred(fromPositionMs: Long) {
     }
     if (hasRealSubtitleSelection()) {
         InAppLogger.debug(AutoSubtitleLogTag, "notifyRewindOccurred: skipped, real selection active")
+        return
+    }
+    if (isSubtitleExplicitlyOff(isUserExplicitSubtitleSelection, selectedSubtitleIndex, selectedAddonSubtitleId)) {
+        InAppLogger.debug(AutoSubtitleLogTag, "notifyRewindOccurred: skipped, subtitles explicitly off")
         return
     }
     val safeFrom = fromPositionMs.coerceAtLeast(0L)

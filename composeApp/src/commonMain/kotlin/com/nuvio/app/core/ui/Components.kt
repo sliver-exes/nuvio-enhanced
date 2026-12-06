@@ -409,6 +409,7 @@ fun NuvioPrimaryButton(
     text: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    icon: ImageVector? = null,
     onClick: () -> Unit = {},
 ) {
     val tokens = MaterialTheme.nuvio
@@ -434,6 +435,14 @@ fun NuvioPrimaryButton(
             disabledContentColor = tokens.colors.onAccent.copy(alpha = tokens.opacity.disabled),
         ),
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+        }
         AnimatedContent(
             targetState = text,
             transitionSpec = { fadeIn() togetherWith fadeOut() },

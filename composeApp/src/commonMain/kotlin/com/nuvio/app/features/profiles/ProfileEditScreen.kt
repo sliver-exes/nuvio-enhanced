@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Button
@@ -91,6 +94,10 @@ fun ProfileEditScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showPinSetup by remember { mutableStateOf(false) }
     var showPinClear by remember { mutableStateOf(false) }
+    // An existing PIN guards editing, deleting, changing and removing: the profile stays hidden
+    // behind a PIN (or biometric) prompt until it is verified for this visit.
+    var editUnlocked by rememberSaveable { mutableStateOf(false) }
+    var unlockedPin by remember { mutableStateOf<String?>(null) }
     var showBiometricEnablePin by remember { mutableStateOf(false) }
     var showBiometricDisablePin by remember { mutableStateOf(false) }
     var biometricConfigured by remember(
@@ -182,6 +189,19 @@ fun ProfileEditScreen(
                 isSaving = false
             }
         }
+    }
+
+    if (!isNew && !editUnlocked && profileEditRequiresUnlock(currentProfile)) {
+        ProfileEditUnlockGate(
+            profile = currentProfile!!,
+            onUnlocked = { pin ->
+                unlockedPin = pin
+                editUnlocked = true
+            },
+            onCancel = onBack,
+            modifier = modifier.fillMaxSize(),
+        )
+        return
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -383,12 +403,19 @@ fun ProfileEditScreen(
                         )
                         if (pinEnabled) {
                             NuvioPrimaryButton(
+                                text = stringResource(Res.string.profile_change_pin_lock),
+                                icon = Icons.Rounded.Edit,
+                                onClick = { showPinSetup = true },
+                            )
+                            NuvioPrimaryButton(
                                 text = stringResource(Res.string.profile_remove_pin_lock),
+                                icon = Icons.Rounded.Delete,
                                 onClick = { showPinClear = true },
                             )
                         } else {
                             NuvioPrimaryButton(
                                 text = stringResource(Res.string.profile_set_pin_lock),
+                                icon = Icons.Rounded.Lock,
                                 onClick = { showPinSetup = true },
                             )
                         }
@@ -587,8 +614,10 @@ fun ProfileEditScreen(
         PinSetupDialog(
             profileIndex = currentProfile.profileIndex,
             hasExistingPin = currentProfile.pinEnabled,
+            knownCurrentPin = unlockedPin,
             onDone = {
                 showPinSetup = false
+                unlockedPin = null
             },
             onDismiss = { showPinSetup = false },
         )
@@ -871,10 +900,13 @@ fun PinSetupDialog(
     hasExistingPin: Boolean,
     onDone: () -> Unit,
     onDismiss: () -> Unit,
+    knownCurrentPin: String? = null,
 ) {
-    var step by remember { mutableStateOf(if (hasExistingPin) "current" else "new") }
-    var currentPin by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
+    var step by remember {
+        mutableStateOf(if (hasExistingPin && knownCurrentPin == null) "current" else "new")
+    }
+    var currentPin by remember { mutableStateOf(knownCurrentPin.orEmpty()) }
+    var newPin by remember { mutableStateOf("") }
 
     when (step) {
         "current" -> PinEntryDialog(
@@ -889,17 +921,69 @@ fun PinSetupDialog(
 
         "new" -> PinEntryDialog(
             profileName = stringResource(Res.string.profile_enter_new_pin),
-            onVerify = { pin ->
-                ProfileRepository.setPin(
-                    profileIndex = profileIndex,
-                    pin = pin,
-                    currentPin = currentPin.ifEmpty { null },
-                )
-            },
-            onVerified = {
-                onDone()
+            onVerify = { PinVerifyResult(unlocked = true) },
+            onVerified = { pin ->
+                newPin = pin
+                step = "confirm"
             },
             onDismiss = onDismiss,
+        )
+
+        "confirm" -> {
+            val mismatch = stringResource(Res.string.profile_pin_mismatch)
+            PinEntryDialog(
+                profileName = stringResource(Res.string.profile_confirm_new_pin),
+                onVerify = { pin ->
+                    if (pin == newPin) {
+                        ProfileRepository.setPin(
+                            profileIndex = profileIndex,
+                            pin = pin,
+                            currentPin = currentPin.ifEmpty { null },
+                        )
+                    } else {
+                        PinVerifyResult(unlocked = false, message = mismatch)
+                    }
+                },
+                onVerified = { onDone() },
+                onDismiss = onDismiss,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileEditUnlockGate(
+    profile: NuvioProfile,
+    onUnlocked: (String?) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val biometricEligible = profile.profileIndex == 1 && profile.userId.isNotBlank()
+    var biometricPending by remember { mutableStateOf(biometricEligible) }
+
+    LaunchedEffect(profile.profileIndex, profile.userId) {
+        if (!biometricEligible) return@LaunchedEffect
+        val result = try {
+            ProfileBiometricAuth.authenticate(profile.profileIndex, profile.userId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A platform failure is never an unlock; fall back to the PIN prompt.
+            ProfileBiometricResult.Failed
+        }
+        when (result) {
+            ProfileBiometricResult.Success -> onUnlocked(null)
+            else -> biometricPending = false
+        }
+    }
+
+    Box(modifier = modifier.background(MaterialTheme.colorScheme.background))
+    if (!biometricPending) {
+        PinEntryDialog(
+            profileName = profile.name,
+            onVerify = { pin -> ProfileRepository.verifyPin(profile.profileIndex, pin) },
+            onVerified = { pin -> onUnlocked(pin) },
+            onDismiss = onCancel,
         )
     }
 }

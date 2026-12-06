@@ -48,6 +48,8 @@ import com.nuvio.app.features.profiles.ProfileBiometricResult
 import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.features.profiles.ProfileEditScreen
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.profiles.ProfileUnlockSession
+import com.nuvio.app.features.profiles.shouldResetRestoredGate
 import com.nuvio.app.features.profiles.ProfileSelectionScreen
 import com.nuvio.app.features.profiles.profileAvatarImageUrl
 import com.nuvio.app.navigation.AppRoute
@@ -168,6 +170,12 @@ internal fun AppGate(
 
     val gateScope = rememberCoroutineScope()
     var gateScreen by rememberSaveable { mutableStateOf(AppGateScreen.Loading.name) }
+    // A restored saved state can say Main in a fresh process where no profile was verified yet.
+    remember {
+        if (shouldResetRestoredGate(gateScreen == AppGateScreen.Main.name, ProfileUnlockSession.hasSelection)) {
+            gateScreen = AppGateScreen.Loading.name
+        }
+    }
     var introHoldElapsed by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(AppIntroMinDurationMs)

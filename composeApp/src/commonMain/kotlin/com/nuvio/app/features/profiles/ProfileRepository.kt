@@ -33,6 +33,7 @@ import com.nuvio.app.features.search.SearchRepository
 import com.nuvio.app.features.servers.ServerRepository
 import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.features.streams.PinnedStreamSourcesRepository
+import com.nuvio.app.features.streams.epochMs
 import com.nuvio.app.features.streams.StreamBadgeSettingsRepository
 import com.nuvio.app.features.tracking.TrackingProviderRegistry
 import com.nuvio.app.features.tracking.TrackingSettingsRepository
@@ -184,6 +185,7 @@ object ProfileRepository {
     }
 
     fun selectProfile(profileIndex: Int) {
+        ProfileUnlockSession.markSelected()
         activeProfileIndex = profileIndex
         CustomPosterUrlRepository.onProfileChanged()
         val selectedProfile = _state.value.profiles.find { it.profileIndex == profileIndex }
@@ -334,6 +336,7 @@ object ProfileRepository {
         if (AuthRepository.state.value.isAnonymous) {
             val remaining = _state.value.profiles.filter { it.profileIndex != profileIndex }
             val localLockCleanupSucceeded = withContext(Dispatchers.IO) {
+                ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
                 val pinCacheRemoved = ProfilePinCacheStorage.removePayload(profileIndex)
                 val biometricRemoved = ProfileBiometricAuth.disable(profileIndex, userId)
                 pinCacheRemoved && biometricRemoved
@@ -369,6 +372,7 @@ object ProfileRepository {
             // Remote deletion succeeded; remove device-local authentication artifacts even if
             // the subsequent profile refresh is interrupted or unavailable.
             val localLockCleanupSucceeded = withContext(Dispatchers.IO) {
+                ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
                 val pinCacheRemoved = ProfilePinCacheStorage.removePayload(profileIndex)
                 val biometricRemoved = ProfileBiometricAuth.disable(profileIndex, userId)
                 pinCacheRemoved && biometricRemoved
@@ -419,6 +423,10 @@ object ProfileRepository {
     }
 
     suspend fun setPin(profileIndex: Int, pin: String, currentPin: String? = null): PinVerifyResult {
+        val existing = _state.value.profiles.find { it.profileIndex == profileIndex }
+        if (pinChangeMissingCurrentPin(existing, currentPin)) {
+            return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_set_failed))
+        }
         if (AuthRepository.state.value !is AuthState.Authenticated) {
             return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_set_requires_internet))
         }
@@ -443,7 +451,10 @@ object ProfileRepository {
         }
     }
 
-    suspend fun clearPin(profileIndex: Int, currentPin: String? = null): PinVerifyResult {
+    suspend fun clearPin(profileIndex: Int, currentPin: String): PinVerifyResult {
+        if (currentPin.isBlank()) {
+            return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_clear_failed))
+        }
         val accountUserId =
             (AuthRepository.state.value as? AuthState.Authenticated)?.userId.orEmpty()
         if (accountUserId.isBlank()) {
@@ -458,7 +469,7 @@ object ProfileRepository {
 
         val params = buildJsonObject {
             put("p_profile_id", profileIndex)
-            currentPin?.let { put("p_current_pin", it) }
+            put("p_current_pin", currentPin)
         }
         try {
             SupabaseProvider.client.postgrest.rpc("clear_profile_pin", params)
@@ -621,6 +632,15 @@ object ProfileRepository {
             profileUpdatedAt = profile?.updatedAt.orEmpty(),
         )
         ProfilePinCacheStorage.savePayload(profileIndex, json.encodeToString(payload))
+        ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
+    }
+
+    private fun loadAttemptState(profileIndex: Int): PinAttemptState {
+        val raw = ProfilePinCacheStorage.loadPayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
+            .orEmpty().trim()
+        if (raw.isEmpty()) return PinAttemptState()
+        return runCatching { json.decodeFromString<PinAttemptState>(raw) }
+            .getOrDefault(PinAttemptState())
     }
 
     private fun verifyPinLocally(profileIndex: Int, pin: String): PinVerifyResult {
@@ -666,11 +686,28 @@ object ProfileRepository {
             )
         }
 
+        val attempts = loadAttemptState(profileIndex)
+        val lockedFor = attempts.remainingLockSeconds(epochMs())
+        if (lockedFor > 0) {
+            return PinVerifyResult(unlocked = false, retryAfterSeconds = lockedFor)
+        }
+
         val digest = hashProfilePin(profileIndex = profileIndex, salt = cached.salt, pin = pin)
         return if (digest == cached.digest) {
+            ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
             PinVerifyResult(unlocked = true)
         } else {
-            PinVerifyResult(unlocked = false, message = localizedString(Res.string.pin_incorrect))
+            val next = attempts.afterFailure(epochMs())
+            ProfilePinCacheStorage.savePayload(
+                PIN_ATTEMPT_STORAGE_OFFSET + profileIndex,
+                json.encodeToString(next),
+            )
+            val locked = next.remainingLockSeconds(epochMs())
+            if (locked > 0) {
+                PinVerifyResult(unlocked = false, retryAfterSeconds = locked)
+            } else {
+                PinVerifyResult(unlocked = false, message = localizedString(Res.string.pin_incorrect))
+            }
         }
     }
 

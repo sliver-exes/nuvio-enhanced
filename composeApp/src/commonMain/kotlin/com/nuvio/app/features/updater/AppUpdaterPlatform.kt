@@ -4,6 +4,9 @@ expect object AppUpdaterPlatform {
     val isSupported: Boolean
     val isDebugBuild: Boolean
 
+    /** iOS cannot install an update itself; the user hands the IPA to SideStore or LiveContainer. */
+    val installsViaSideloader: Boolean
+
     fun getSupportedAbis(): List<String>
 
     fun getIgnoredTag(): String?

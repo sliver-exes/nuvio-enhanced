@@ -83,6 +83,17 @@ fun AppUpdaterHost(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    if (AppFeaturePolicy.inAppUpdaterEnabled && AppUpdaterPlatform.installsViaSideloader) {
+        val state by controller.uiState.collectAsStateWithLifecycle()
+        LaunchedEffect(controller) {
+            controller.ensureAutoCheckStarted()
+        }
+        Box(modifier = modifier) { content() }
+        state.update?.takeIf { state.showDialog }?.let { available ->
+            SideloaderUpdateDialog(update = available, onDismiss = controller::dismissDialog)
+        }
+        return
+    }
     if (!AppFeaturePolicy.inAppUpdaterEnabled || !AppUpdaterPlatform.isSupported) {
         content()
         return

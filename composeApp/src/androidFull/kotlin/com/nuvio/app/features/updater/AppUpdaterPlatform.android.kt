@@ -3,6 +3,7 @@ package com.nuvio.app.features.updater
 actual object AppUpdaterPlatform {
     actual val isSupported: Boolean = true
     actual val isDebugBuild: Boolean
+    actual val installsViaSideloader: Boolean = false
         get() = AndroidAppUpdaterPlatform.isDebugBuild()
 
     actual fun getSupportedAbis(): List<String> = AndroidAppUpdaterPlatform.getSupportedAbis()

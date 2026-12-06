@@ -59,15 +59,29 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
-
+        with:
+          cache-read-only: false
+      - name: Read Kotlin version
+        id: kotlin
+        run: echo "version=$(sed -nE 's/^kotlin = "([^"]+)".*/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
       - name: Cache Kotlin Native
         uses: actions/cache@v5
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml') }}
           restore-keys: |
-            konan-${{ runner.os }}-${{ runner.arch }}-
-
+            konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}-
+      - name: Cache build state
+        uses: actions/cache@v5
+        with:
+          path: |
+            .gradle
+            composeApp/build
+            build/ios-derived-full-debug
+          key: ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
+            ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-
       - name: Verify Apple toolchain
         run: |
           xcodebuild -version
@@ -93,6 +107,7 @@ jobs:
             echo "org.gradle.parallel=false"
             echo "org.gradle.workers.max=1"
             echo "kotlin.native.disableCompilerDaemon=true"
+            echo "kotlin.incremental.native=true"
             case "${NUVIO_IOS_PHASE_PROFILE:-skip-both}" in
               full) NUVIO_IOS_DISABLE_PHASES="" ;;
               skip-static-init) NUVIO_IOS_DISABLE_PHASES="RemoveRedundantCallsToStaticInitializersPhase" ;;
@@ -108,6 +123,16 @@ jobs:
       - name: Prepare iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
 
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies -project iosApp/iosApp.xcodeproj -scheme iosApp \
+            -derivedDataPath build/ios-derived-full-debug
+      - name: Compile Kotlin framework
+        if: env.IOS_CONFIGURATION == 'Debug'
+        run: NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:linkDebugFrameworkIosArm64 --build-cache
+      - name: Report cache sizes
+        if: always()
+        run: du -sh ~/.konan ~/.gradle composeApp/build .gradle build/ios-derived-full-debug 2>/dev/null || true
       - name: Build unsigned full ${{ inputs.configuration || 'Debug' }} IPA
         run: |
           (

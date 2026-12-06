@@ -95,7 +95,7 @@ jobs:
     needs: box-start
     if: ${{ !cancelled() && needs.box-start.result == 'success' }}
     runs-on: [self-hosted, nuvio-ci]
-    timeout-minutes: 55
+    timeout-minutes: 30
     env:
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       RELEASE_KEYSTORE_BASE64: ${{ secrets.NUVIO_RELEASE_KEYSTORE_BASE64 }}
@@ -251,7 +251,7 @@ jobs:
     name: Build unsigned test IPA
     if: ${{ startsWith(github.ref_name, 'test-ipa/') || inputs.ipa }}
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8

@@ -322,7 +322,7 @@ jobs:
       - prepare
       - box-start
     runs-on: [self-hosted, nuvio-ci]
-    timeout-minutes: 55
+    timeout-minutes: 30
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
@@ -473,7 +473,7 @@ jobs:
     if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'ios-only')
     needs: prepare
     runs-on: xcode-27
-    timeout-minutes: 180
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8

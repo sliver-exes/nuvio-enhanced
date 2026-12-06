@@ -25,6 +25,7 @@ internal data class StoredEpisodeReleaseNotificationsPayload(
     val enabled: Boolean = false,
 )
 
+@Serializable
 internal data class EpisodeReleaseNotificationRequest(
     val requestId: String,
     val notificationTitle: String,

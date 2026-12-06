@@ -477,9 +477,9 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
-      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
-      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
+      KOTLIN_DAEMON_JVMARGS: -Xmx768M
+      NUVIO_GRADLE_JVMARGS: -Xmx1536M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=512M -XX:+UseG1GC
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4608M -XX:+UseG1GC
       NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases }}
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL }}
@@ -529,6 +529,7 @@ jobs:
             echo "kotlin.daemon.jvmargs=${KOTLIN_DAEMON_JVMARGS}"
             echo "kotlin.native.jvmArgs=${NUVIO_KOTLIN_NATIVE_JVMARGS}"
             echo "org.gradle.parallel=false"
+            echo "kotlin.compiler.execution.strategy=in-process"
             echo "org.gradle.workers.max=1"
             echo "kotlin.native.disableCompilerDaemon=true"
             case "${NUVIO_IOS_PHASE_PROFILE:-skip-both}" in

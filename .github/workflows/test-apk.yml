@@ -256,7 +256,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
       KOTLIN_DAEMON_JVMARGS: -Xmx256M
-      NUVIO_GRADLE_JVMARGS: -Xmx1024M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=384M -XX:+UseSerialGC
+      NUVIO_GRADLE_JVMARGS: -Xmx512M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=256M -XX:+UseSerialGC
       NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx5120M -XX:+UseParallelGC
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       CONTRIBUTIONS_URL: https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100
@@ -309,6 +309,7 @@ jobs:
             echo "kotlin.compiler.execution.strategy=in-process"
             echo "org.gradle.daemon=true"
             echo "nuvio.ios.profilePhases=true"
+            echo "nuvio.ios.smallBinary=true"
             echo "nuvio.ios.releaseDisablePhases=DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase"
           } >> "${gradle_user_home}/gradle.properties"
 
@@ -331,7 +332,7 @@ jobs:
           [ -f build/mem-samples.log ] && {
             echo "min free MB: $(sed -E 's/.*free_mb=([0-9]+).*/\1/' build/mem-samples.log | sort -n | head -1)"
             echo "max swap: $(sed -E 's/.*swap_used=([0-9.]+[MG]).*/\1/' build/mem-samples.log | sort -h | tail -1)"
-            tail -n 5 build/mem-samples.log
+            awk 'NR % 4 == 1' build/mem-samples.log | cut -c1-200
           }
           find ~/.gradle/caches/modules-2 build composeApp/build -name '*.klib' -size +2M -exec ls -l {} \; 2>/dev/null | awk '{printf "%6.1f MB %s\n", $5/1048576, $9}' | sort -rn | head -40
 

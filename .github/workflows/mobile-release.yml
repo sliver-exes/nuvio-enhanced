@@ -473,7 +473,7 @@ jobs:
     if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'ios-only')
     needs: prepare
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 150
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8

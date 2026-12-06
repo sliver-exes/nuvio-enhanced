@@ -18,6 +18,10 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +87,19 @@ internal fun ActiveDownloadRow(
                 )
             } else {
                 StatusText(text = activeStatusText(item, speedBytesPerSecond))
+                if (item.hasKnownSize) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(NuvioTokens.Space.s3)
+                            .clip(RoundedCornerShape(NuvioTokens.Space.s2)),
+                        color = tokens.colors.accent,
+                        trackColor = tokens.colors.borderStrong,
+                        gapSize = NuvioTokens.Space.none,
+                        drawStopIndicator = {},
+                    )
+                }
             }
         },
         trailing = {

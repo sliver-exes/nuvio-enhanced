@@ -54,6 +54,9 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import com.nuvio.app.core.ui.AppIconResource
 import com.nuvio.app.core.ui.nuvio
+import androidx.compose.ui.text.style.TextAlign
+import com.nuvio.app.core.ui.nuvioTypeScale
+import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.appIconPainter
 import com.nuvio.app.core.ui.backdropControlColor
 import nuvio.composeapp.generated.resources.Res
@@ -640,16 +643,30 @@ private fun DetailIconActionRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             actions.forEach { action ->
-                DetailIconAction(
-                    label = action.label,
-                    icon = action.icon,
-                    drawable = action.drawable,
-                    active = action.isActive,
-                    progress = 1f,
-                    size = layout.size,
-                    onClick = action.onClick,
-                    onLongClick = action.onLongClick,
-                )
+                Column(
+                    modifier = Modifier.width(layout.size),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
+                ) {
+                    DetailIconAction(
+                        label = action.label,
+                        icon = action.icon,
+                        drawable = action.drawable,
+                        active = action.isActive,
+                        progress = 1f,
+                        size = layout.size,
+                        onClick = action.onClick,
+                        onLongClick = action.onLongClick,
+                    )
+                    Text(
+                        text = action.label,
+                        style = MaterialTheme.nuvioTypeScale.labelSm,
+                        color = MaterialTheme.nuvio.colors.textSecondary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

@@ -15,7 +15,9 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Settings
 import com.nuvio.app.core.ui.nuvio
@@ -40,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.NuvioActionLabel
 import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioScreenHeader
+import com.nuvio.app.core.ui.NuvioTooltipIconButton
 import com.nuvio.app.core.ui.NuvioSectionLabel
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioToastController
@@ -188,38 +191,31 @@ fun DownloadsScreen(
                 },
                 actions = {
                     if (selection.active) {
-                        NuvioActionLabel(
-                            text = stringResource(
-                                if (selection.isAllSelected(selectableKeys)) {
-                                    Res.string.downloads_deselect_all
-                                } else {
-                                    Res.string.downloads_select_all
-                                },
+                        val allSelected = selection.isAllSelected(selectableKeys)
+                        NuvioTooltipIconButton(
+                            icon = Icons.Rounded.SelectAll,
+                            contentDescription = stringResource(
+                                if (allSelected) Res.string.downloads_deselect_all else Res.string.downloads_select_all,
                             ),
                             onClick = { selection = selection.toggleAll(selectableKeys) },
                         )
-                        IconButton(
+                        NuvioTooltipIconButton(
+                            icon = Icons.Rounded.Delete,
+                            contentDescription = stringResource(Res.string.action_delete),
                             onClick = { confirmSelectionDelete = true },
                             enabled = selection.count > 0,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = stringResource(Res.string.action_delete),
-                                tint = MaterialTheme.nuvio.colors.textPrimary,
-                            )
-                        }
-                        IconButton(onClick = { selection = selection.exit() }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(Res.string.action_close),
-                                tint = MaterialTheme.nuvio.colors.textPrimary,
-                            )
-                        }
+                        )
+                        NuvioTooltipIconButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = stringResource(Res.string.action_close),
+                            onClick = { selection = selection.exit() },
+                        )
                         return@NuvioScreenHeader
                     }
                     if (selectableKeys.isNotEmpty()) {
-                        NuvioActionLabel(
-                            text = stringResource(Res.string.downloads_action_select),
+                        NuvioTooltipIconButton(
+                            icon = Icons.Rounded.Checklist,
+                            contentDescription = stringResource(Res.string.downloads_action_select),
                             onClick = { selection = selection.start() },
                         )
                     }

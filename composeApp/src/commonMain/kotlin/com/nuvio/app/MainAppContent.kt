@@ -420,6 +420,7 @@ internal fun MainAppContent(
     val continueWatchingSettingsTitle = stringResource(Res.string.compose_settings_page_continue_watching)
     val debridSettingsTitle = stringResource(Res.string.compose_settings_page_debrid)
     val downloadsTitle = stringResource(Res.string.compose_settings_root_downloads_title)
+    val calendarTitle = stringResource(Res.string.calendar_title)
     val addonsSettingsTitle = stringResource(Res.string.compose_settings_page_addons)
     val pluginsSettingsTitle = stringResource(Res.string.compose_settings_page_plugins)
     val accountSettingsTitle = stringResource(Res.string.compose_settings_page_account)
@@ -1405,18 +1406,6 @@ internal fun MainAppContent(
             )
         }
 
-        val openLibraryCalendarEpisode: (LibraryItem, Int?, Int?) -> Unit = { item, season, episode ->
-            navController.navigate(
-                DetailRoute(
-                    type = item.type,
-                    id = item.id,
-                    title = item.name,
-                    initialSeasonNumber = season,
-                    initialEpisodeNumber = episode,
-                ),
-            )
-        }
-
         val resolveLibrarySectionTitle = rememberLibrarySectionTitleResolver()
 
         val onLibrarySectionViewAllClick: (LibrarySection, LibrarySortOption) -> Unit = { section, sortOption ->
@@ -1733,7 +1722,6 @@ internal fun MainAppContent(
                                     openPosterActions(PosterActionTarget(preview = meta))
                                 },
                                 onLibraryPosterClick = openLibraryItem,
-                                onLibraryCalendarEpisodeClick = openLibraryCalendarEpisode,
                                 onLibraryPosterLongClick = { item, section ->
                                     openPosterActions(
                                         PosterActionTarget(
@@ -1781,6 +1769,7 @@ internal fun MainAppContent(
                                 },
                                 onDownloadsClick = { navController.navigate(DownloadsRoute(downloadsTitle)) },
                                 onOpenDownload = ::openDownloadedItem,
+                                onCalendarClick = { navController.navigate(CalendarRoute(calendarTitle)) },
                                 onContinueWatchingClick = onContinueWatchingClick,
                                 onContinueWatchingLongPress = onContinueWatchingLongPress,
                                 onLiveTvChannelClick = onLiveTvChannelClick,
@@ -2014,6 +2003,9 @@ internal fun MainAppContent(
                     SettingsDestination(route, navController) { onBack ->
                         DownloadsSettingsScreen(onBack = onBack)
                     }
+                }
+                entry<CalendarRoute> { route ->
+                    CalendarDestination(route = route, navController = navController)
                 }
                 entry<DownloadShowRoute> { route ->
                     DownloadShowDestination(

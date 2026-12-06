@@ -81,4 +81,83 @@ class StreamSourcePrefillSelectorTest {
             StreamSourcePrefillSelector.selectForBatch(streams, DownloadPreferredResolution.P1080, torrentsSupported = true)?.stream?.name,
         )
     }
+
+    private fun release(addon: String, file: String, size: String) = StreamItem(
+        name = file,
+        description = "$size | $file",
+        url = "https://example.test/$addon/$file.mkv",
+        addonName = addon,
+        addonId = addon,
+    )
+
+    private fun match(reference: StreamItem, vararg streams: StreamItem) =
+        StreamSourcePrefillSelector.selectMatching(reference, streams.toList())?.stream?.name
+
+    private val picked = release("alpha", "Show.S01E01.1080p.WEB-DL", "1.4 GB")
+
+    @Test fun `match keeps same addon and same resolution over other addons`() {
+        assertEquals(
+            "Show.S01E02.1080p.WEB-DL",
+            match(
+                picked,
+                release("beta", "Show.S01E02.2160p.WEB-DL", "6.1 GB"),
+                release("beta", "Show.S01E02.1080p.WEB-DL", "2.9 GB"),
+                release("alpha", "Show.S01E02.1080p.WEB-DL", "1.4 GB"),
+            ),
+        )
+    }
+
+    @Test fun `match takes the largest of the same addon and resolution`() {
+        assertEquals(
+            "Show.S01E03.1080p.BluRay",
+            match(
+                picked,
+                release("alpha", "Show.S01E03.1080p.WEB-DL", "1.4 GB"),
+                release("alpha", "Show.S01E03.1080p.BluRay", "3.2 GB"),
+            ),
+        )
+    }
+
+    @Test fun `match falls back to the highest resolution of the same addon`() {
+        assertEquals(
+            "Show.S01E04.2160p.WEB-DL",
+            match(
+                picked,
+                release("alpha", "Show.S01E04.720p.WEB-DL", "700 MB"),
+                release("alpha", "Show.S01E04.2160p.WEB-DL", "6.1 GB"),
+                release("beta", "Show.S01E04.1080p.WEB-DL", "2.9 GB"),
+            ),
+        )
+    }
+
+    @Test fun `match falls back to any addon with highest resolution then size`() {
+        assertEquals(
+            "Show.S01E05.2160p.REMUX",
+            match(
+                picked,
+                release("beta", "Show.S01E05.1080p.WEB-DL", "2.9 GB"),
+                release("gamma", "Show.S01E05.2160p.WEB-DL", "6.1 GB"),
+                release("beta", "Show.S01E05.2160p.REMUX", "9.8 GB"),
+            ),
+        )
+    }
+
+    @Test fun `size is read from the stream text`() {
+        assertEquals(1_400_000_000L, StreamSourcePrefillSelector.sizeBytes(picked))
+    }
+
+    @Test fun `picker lists resolution then size descending`() {
+        val sorted = StreamSourcePrefillSelector.sortForPicker(
+            listOf(
+                release("a", "Show.S01E06.1080p.A", "1.4 GB"),
+                release("a", "Show.S01E06.2160p.B", "6.1 GB"),
+                release("a", "Show.S01E06.1080p.C", "2.9 GB"),
+                release("a", "Show.S01E06.2160p.D", "8.0 GB"),
+            ),
+        )
+        assertEquals(
+            listOf("Show.S01E06.2160p.D", "Show.S01E06.2160p.B", "Show.S01E06.1080p.C", "Show.S01E06.1080p.A"),
+            sorted.map { it.name },
+        )
+    }
 }

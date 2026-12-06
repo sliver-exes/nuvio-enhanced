@@ -21,6 +21,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.3.3",
+          "buildVersion": "176",
+          "date": "2026-12-06T10:51:54Z",
+          "localizedDescription": "- ci(release): give the iOS release job 150 minutes\n- bump version\n- docs: README rewritten for this repo, with install, features and credits\n- docs: issue template links point at our repo\n- docs: store sources use our icon, website and sourceURL, list only our releases\n- docs: drop the leftover upstream AltStore sources\n- chore(store): publish 1.3.2\n- bump version\n- downloads: no rate limit for playback, background-priority download threads\n- downloads: throttle instead of pause while the stream needs bandwidth\n- ci: keep only the newest build-output caches per branch\n- ci: measure warm-cache Build Check\n- ci: cache everything that is slow to fetch or rebuild\n- ci: retry gradle once on network errors and cache Robolectric jars\n- ci: rerun host tests after Robolectric artifact download failed\n- downloads: import the play string in the download rows\n- downloads: show Play on a running download once 5% is on disk\n- downloads: track a playable partial download and keep the watched one running\n- chore(store): publish 1.3.1\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v1.3.3/nuvio-1.3.3-enhanced-release.ipa",
+          "size": 92913273,
+          "sha256": "b9c6cd43289db2e88099bec79b14b24953dc9dd9befde34739e017caf3742cf2",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.3.2",
           "buildVersion": "175",
           "date": "2026-12-05T19:29:44Z",

@@ -251,7 +251,7 @@ jobs:
     name: Build unsigned test IPA
     if: ${{ startsWith(github.ref_name, 'test-ipa/') || inputs.ipa }}
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 150
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8

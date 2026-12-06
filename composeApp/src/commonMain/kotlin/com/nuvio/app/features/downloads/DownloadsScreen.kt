@@ -51,7 +51,10 @@ import nuvio.composeapp.generated.resources.action_delete
 import nuvio.composeapp.generated.resources.action_delete_confirm_message
 import nuvio.composeapp.generated.resources.compose_settings_page_root
 import nuvio.composeapp.generated.resources.compose_settings_root_downloads_title
+import nuvio.composeapp.generated.resources.downloads_delete_all
+import nuvio.composeapp.generated.resources.downloads_delete_group_message
 import nuvio.composeapp.generated.resources.downloads_delete_message
+import nuvio.composeapp.generated.resources.downloads_delete_season
 import nuvio.composeapp.generated.resources.downloads_delete_title
 import nuvio.composeapp.generated.resources.downloads_empty_message
 import nuvio.composeapp.generated.resources.downloads_empty_title
@@ -100,6 +103,7 @@ fun DownloadsScreen(
     var selectedShowId by rememberSaveable(initialShowId) { mutableStateOf(initialShowId) }
     var actionsItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteItemId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteGroup by remember { mutableStateOf<DownloadGroupDelete?>(null) }
     val speeds = rememberDownloadSpeeds(uiState.items)
     val watchStatusOf = remember(watchProgressState, watchedState) {
         { item: DownloadItem -> item.watchStatus(watchProgressState) }
@@ -187,6 +191,7 @@ fun DownloadsScreen(
                 watchStatusOf = watchStatusOf,
                 onPlay = onOpenDownload,
                 onOpenActions = onOpenActions,
+                onDeleteGroup = { deleteGroup = it },
             )
         }
     }
@@ -213,7 +218,30 @@ fun DownloadsScreen(
             onDismiss = { deleteItemId = null },
         )
     }
+
+    deleteGroup?.let { group ->
+        NuvioStatusModal(
+            title = stringResource(Res.string.downloads_delete_title, group.name),
+            message = stringResource(
+                Res.string.downloads_delete_group_message,
+                group.ids.size,
+                formatBytes(group.sizeBytes),
+            ),
+            isVisible = true,
+            destructive = true,
+            confirmText = stringResource(Res.string.action_delete),
+            dismissText = stringResource(Res.string.action_cancel),
+            onConfirm = {
+                DownloadsRepository.cancelDownloads(group.ids)
+                deleteGroup = null
+            },
+            onDismiss = { deleteGroup = null },
+        )
+    }
 }
+
+/** A season or a whole show queued for a confirmed delete. */
+private data class DownloadGroupDelete(val name: String, val ids: List<String>, val sizeBytes: Long)
 
 private fun LazyListScope.downloadsRootContent(
     items: List<DownloadItem>,
@@ -316,6 +344,7 @@ private fun LazyListScope.downloadsShowContent(
     watchStatusOf: (DownloadItem) -> DownloadWatchStatus,
     onPlay: (DownloadItem) -> Unit,
     onOpenActions: (DownloadItem) -> Unit,
+    onDeleteGroup: (DownloadGroupDelete) -> Unit,
 ) {
     if (episodes.isEmpty()) {
         item(key = "empty") {
@@ -326,13 +355,28 @@ private fun LazyListScope.downloadsShowContent(
 
     item(key = "summary") {
         val watchedCount = episodes.count { watchStatusOf(it).isWatched }
-        SummaryText(
-            listOfNotNull(
-                pluralStringResource(Res.plurals.downloads_episodes, episodes.size, episodes.size),
-                formatBytes(episodes.sumOf { it.sizeOnDiskBytes }),
-                stringResource(Res.string.downloads_watched_count, watchedCount).takeIf { watchedCount > 0 },
-            ),
-        )
+        val showTitle = episodes.first().title
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SummaryText(
+                listOfNotNull(
+                    pluralStringResource(Res.plurals.downloads_episodes, episodes.size, episodes.size),
+                    formatBytes(episodes.sumOf { it.sizeOnDiskBytes }),
+                    stringResource(Res.string.downloads_watched_count, watchedCount).takeIf { watchedCount > 0 },
+                ),
+            )
+            NuvioActionLabel(
+                text = stringResource(Res.string.downloads_delete_all),
+                onClick = {
+                    onDeleteGroup(
+                        DownloadGroupDelete(showTitle, episodes.map { it.id }, episodes.sumOf { it.sizeOnDiskBytes }),
+                    )
+                },
+            )
+        }
     }
 
     episodes
@@ -341,11 +385,22 @@ private fun LazyListScope.downloadsShowContent(
         .sortedBy { (season, _) -> season }
         .forEach { (season, seasonEpisodes) ->
             item(key = "season_$season") {
+                val seasonName = if (season == 0) {
+                    stringResource(Res.string.episodes_specials)
+                } else {
+                    stringResource(Res.string.episodes_season, season)
+                }
                 SectionHeader(
-                    title = if (season == 0) {
-                        stringResource(Res.string.episodes_specials)
-                    } else {
-                        stringResource(Res.string.episodes_season, season)
+                    title = seasonName,
+                    actionText = stringResource(Res.string.downloads_delete_season),
+                    onAction = {
+                        onDeleteGroup(
+                            DownloadGroupDelete(
+                                "${episodes.first().title} $seasonName",
+                                seasonEpisodes.map { it.id },
+                                seasonEpisodes.sumOf { it.sizeOnDiskBytes },
+                            ),
+                        )
                     },
                     detail = listOf(
                         pluralStringResource(Res.plurals.downloads_episodes, seasonEpisodes.size, seasonEpisodes.size),
@@ -399,13 +454,18 @@ private fun SectionHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         NuvioSectionLabel(text = title)
-        when {
-            actionText != null -> NuvioActionLabel(text = actionText, onClick = onAction)
-            detail != null -> Text(
-                text = detail,
-                style = MaterialTheme.nuvioTypeScale.bodySm,
-                color = MaterialTheme.nuvio.colors.textMuted,
-            )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s12),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (detail != null) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.nuvioTypeScale.bodySm,
+                    color = MaterialTheme.nuvio.colors.textMuted,
+                )
+            }
+            if (actionText != null) NuvioActionLabel(text = actionText, onClick = onAction)
         }
     }
 }

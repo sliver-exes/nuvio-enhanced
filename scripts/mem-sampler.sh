@@ -6,7 +6,7 @@ page=$(sysctl -n hw.pagesize)
 while true; do
     free=$(vm_stat | awk -v p="$page" '/Pages free|Pages speculative/ {gsub("\\.","",$NF); s+=$NF} END {printf "%d", s*p/1048576}')
     swap=$(sysctl -n vm.swapusage | awk '{print $6}')
-    top1=$(ps -Ao rss=,comm= -r | head -n 3 | awk '{printf "%dMB:%s ", $1/1024, $2}')
+    top1=$(ps -Ao rss=,comm= | sort -rn | awk 'NR<=3 {n=split($0,a,"/"); printf "%dMB:%s ", $1/1024, a[n]}')
     echo "$(date -u +%H:%M:%S) free_mb=${free} swap_used=${swap} top=${top1}" >> "$log"
     sleep 30
 done

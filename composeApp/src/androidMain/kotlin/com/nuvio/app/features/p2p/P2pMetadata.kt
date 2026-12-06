@@ -41,6 +41,7 @@ internal suspend fun NuvioEngine.addMagnetRacingCache(infoHash: String, magnetUr
         addTorrent = { addTorrent(it) },
         remove = { removeTorrent(it) },
         fetchCached = ::fetchCachedTorrent,
+        log = { Log.w(TAG, it) },
     )
 
 /**
@@ -57,6 +58,7 @@ internal suspend fun addTorrentWithMetadataRace(
     fetchCached: suspend (String) -> ByteArray?,
     timeoutMs: Long = METADATA_TIMEOUT_MS,
     attempts: Int = METADATA_ATTEMPTS,
+    log: (String) -> Unit = {},
 ): String {
     val hash = canonicalP2pInfoHash(infoHash)
     var lastError: Throwable? = null
@@ -69,7 +71,7 @@ internal suspend fun addTorrentWithMetadataRace(
             lastError = error
         }
         outcome.getOrNull()?.let { return it }
-        Log.w(TAG, "metadata attempt ${attempt + 1}/$attempts failed for ${hash.take(12)}: ${lastError?.message ?: "timeout"}")
+        log("metadata attempt ${attempt + 1}/$attempts failed for ${hash.take(12)}: ${lastError?.message ?: "timeout"}")
         withContext(NonCancellable) { runCatching { remove(hash) } }
     }
     val reason = lastError?.message?.let { " ($it)" }.orEmpty()

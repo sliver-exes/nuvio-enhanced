@@ -49,6 +49,7 @@ private const val TorboxUrl = "https://torbox.app"
 private const val MdbListUrl = "https://mdblist.com"
 private const val IntroDbUrl = "https://introdb.app/"
 private const val NuvioRepositoryUrl = "https://github.com/NuvioMedia/NuvioMobile"
+private const val EnhancedBaseUrl = "https://github.com/luqmanfadlli/NuvioMobile-Enhanced"
 private const val MpvKitUrl = "https://github.com/mpvkit/MPVKit"
 private const val ApacheLicenseUrl = "https://www.apache.org/licenses/LICENSE-2.0"
 private const val BackdropLicenseUrl = "https://github.com/Kyant0/AndroidLiquidGlass/blob/kmp/LICENSE"
@@ -107,10 +108,12 @@ private fun LicensesAttributionsBody(
             title = stringResource(Res.string.settings_licenses_attributions_section_app),
             isTablet = isTablet,
         ) {
-            LicenseRow(
-                item = appLicenseItem(),
-                isTablet = isTablet,
-            )
+            appLicenseItems().forEach { item ->
+                LicenseRow(
+                    item = item,
+                    isTablet = isTablet,
+                )
+            }
         }
 
         PlainSettingsStack(
@@ -408,13 +411,26 @@ private fun attributionItems(): List<AttributionItem> = listOf(
     ),
 )
 
-private fun appLicenseItem(): LicenseItem =
+private fun appLicenseItems(): List<LicenseItem> = listOf(
+    LicenseItem(
+        titleRes = Res.string.settings_licenses_attributions_enhanced_title,
+        bodyRes = Res.string.settings_licenses_attributions_enhanced_body,
+        licenseRes = Res.string.settings_licenses_attributions_nuvio_license,
+        link = ProjectLinks.repository,
+    ),
     LicenseItem(
         titleRes = Res.string.settings_licenses_attributions_nuvio_title,
         bodyRes = Res.string.settings_licenses_attributions_nuvio_body,
         licenseRes = Res.string.settings_licenses_attributions_nuvio_license,
         link = NuvioRepositoryUrl,
-    )
+    ),
+    LicenseItem(
+        titleRes = Res.string.settings_licenses_attributions_enhanced_base_title,
+        bodyRes = Res.string.settings_licenses_attributions_enhanced_base_body,
+        licenseRes = Res.string.settings_licenses_attributions_nuvio_license,
+        link = EnhancedBaseUrl,
+    ),
+)
 
 private fun platformLicenseItems(): List<LicenseItem> =
     if (isIos) {

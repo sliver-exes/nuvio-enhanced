@@ -12,6 +12,10 @@
     <string name="profile_custom_background_url_description">Paste an image link to use as this profile\'s background, or leave this empty to use the default background.</string>
     <string name="profile_custom_background_url_placeholder">https://example.com/background.jpg</string>
     <string name="profile_background_url_invalid">Enter a valid http:// or https:// image URL.</string>
+    <string name="about_source_code_title">Source code</string>
+    <string name="about_source_code_description">Nuvio Enhanced on GitHub</string>
+    <string name="about_report_bug_title">Report a bug</string>
+    <string name="about_report_bug_description">Open an issue on GitHub</string>
     <string name="about_licenses_attributions_subtitle">Data sources, acknowledgements, and platform licenses</string>
     <string name="about_supporters_contributors_subtitle">Open recognition and project credits</string>
     <string name="action_back">Back</string>
@@ -637,8 +641,12 @@
     <string name="settings_licenses_attributions_backdrop_title">Backdrop 2.0.1</string>
     <string name="settings_licenses_attributions_backdrop_body">Used for liquid glass effects. Created by Kyant.</string>
     <string name="settings_licenses_attributions_backdrop_license">Licensed under the Apache License, Version 2.0.</string>
-    <string name="settings_licenses_attributions_nuvio_title">Nuvio Mobile</string>
-    <string name="settings_licenses_attributions_nuvio_body">Source code and license terms are available in the project repository.</string>
+    <string name="settings_licenses_attributions_enhanced_title">Nuvio Enhanced</string>
+    <string name="settings_licenses_attributions_enhanced_body">This app. Source code, releases and license terms are in our repository.</string>
+    <string name="settings_licenses_attributions_enhanced_base_title">Nuvio Mobile Enhanced</string>
+    <string name="settings_licenses_attributions_enhanced_base_body">Community fork by luqmanfadlli that this app started from.</string>
+    <string name="settings_licenses_attributions_nuvio_title">Nuvio Mobile (original)</string>
+    <string name="settings_licenses_attributions_nuvio_body">Original app by NuvioMedia. Source code and license terms are in their repository.</string>
     <string name="settings_licenses_attributions_nuvio_license">Licensed under the GNU General Public License v3.0.</string>
     <string name="settings_licenses_attributions_tmdb_title">The Movie Database (TMDB)</string>
     <string name="settings_licenses_attributions_tmdb_body">Nuvio uses the TMDB API for movie and TV metadata, artwork, trailers, cast, production details, collections, and recommendations. This product uses the TMDB API but is not endorsed or certified by TMDB.</string>

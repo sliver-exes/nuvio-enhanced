@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +21,10 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_settings_page_whats_new
 import nuvio.composeapp.generated.resources.whats_new_root_description
 import nuvio.composeapp.generated.resources.about_licenses_attributions_subtitle
+import nuvio.composeapp.generated.resources.about_report_bug_description
+import nuvio.composeapp.generated.resources.about_report_bug_title
+import nuvio.composeapp.generated.resources.about_source_code_description
+import nuvio.composeapp.generated.resources.about_source_code_title
 import nuvio.composeapp.generated.resources.about_supporters_contributors_subtitle
 import nuvio.composeapp.generated.resources.compose_about_made_with
 import nuvio.composeapp.generated.resources.compose_about_version_format
@@ -72,6 +77,22 @@ internal fun LazyListScope.aboutSettingsContent(
                     )
                     SettingsGroupDivider(isTablet = isTablet)
                 }
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.about_source_code_title),
+                    description = stringResource(Res.string.about_source_code_description),
+                    icon = Icons.Rounded.Code,
+                    isTablet = isTablet,
+                    onClick = { uriHandler.openUri(ProjectLinks.repository) },
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.about_report_bug_title),
+                    description = stringResource(Res.string.about_report_bug_description),
+                    icon = Icons.Default.BugReport,
+                    isTablet = isTablet,
+                    onClick = { uriHandler.openUri(ProjectLinks.newIssue) },
+                )
+                SettingsGroupDivider(isTablet = isTablet)
                 SettingsNavigationRow(
                     title = stringResource(Res.string.compose_settings_page_privacy_policy),
                     description = stringResource(Res.string.compose_settings_root_privacy_policy_description),

@@ -34,7 +34,7 @@ internal data class GitHubAssetDto(
 internal class NoChannelReleaseException : IllegalStateException()
 
 internal const val GITHUB_API_BASE = "https://api.github.com"
-private const val DEFAULT_RELEASE_REPO = "luqmanfadlli/NuvioMobile-Enhanced"
+private const val DEFAULT_RELEASE_REPO = "sliver-exes/nuvio-enhanced"
 
 internal fun parseReleaseRepo(value: String): Pair<String, String> {
     val parts = value.trim().split('/')

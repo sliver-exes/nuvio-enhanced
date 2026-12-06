@@ -30,11 +30,7 @@ internal object TorrentDownloadEngine {
             var torrentId: String? = null
             var streamId: String? = null
             try {
-                val magnet = buildP2pMagnetUri(
-                    request.infoHash,
-                    (P2pStreamingEngine.DEFAULT_TRACKERS + request.trackers).distinct(),
-                )
-                val id = active.addMagnet(magnet)
+                val id = active.addMagnetRacingCache(request.infoHash, magnetForRequest(request))
                 torrentId = id
                 val fileIndex = if (request.fileIdx == null && request.episode != null) {
                     val files = active.files(id).map { P2pTorrentFile(it.index, it.path, it.size) }

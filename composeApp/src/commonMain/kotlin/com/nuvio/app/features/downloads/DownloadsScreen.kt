@@ -532,10 +532,10 @@ private fun SectionHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = NuvioTokens.Space.s8),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s12),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             if (checked != null) Checkbox(checked = checked, onCheckedChange = { onCheckedChange() })
             NuvioSectionLabel(text = title)
         }

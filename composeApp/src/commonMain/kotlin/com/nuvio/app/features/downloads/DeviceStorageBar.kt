@@ -37,6 +37,8 @@ import com.nuvio.app.core.ui.nuvio
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.nuvio.app.core.ui.NuvioTokens
+import androidx.compose.ui.text.style.TextOverflow
 
 private const val STORAGE_REFRESH_INTERVAL_MS = 10_000L
 
@@ -75,14 +77,17 @@ fun DeviceStorageBar(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s12),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(Res.string.downloads_storage_title),
+                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (totalBytes > 0L) {
                     Text(

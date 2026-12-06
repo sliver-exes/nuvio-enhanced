@@ -63,6 +63,7 @@ internal fun ActiveDownloadRow(
     onToggle: () -> Unit,
     onOpenActions: () -> Unit,
     onPlay: () -> Unit = {},
+    onLongClick: () -> Unit = onOpenActions,
 ) {
     val tokens = MaterialTheme.nuvio
     val progress by animateFloatAsState(targetValue = item.progressFraction, label = "downloadProgress")
@@ -73,7 +74,7 @@ internal fun ActiveDownloadRow(
         title = if (inShowPage) item.episodeDisplayTitle() else item.title,
         subtitle = if (inShowPage) null else item.episodeLabel(),
         onClick = onOpenActions,
-        onLongClick = onOpenActions,
+        onLongClick = onLongClick,
         footer = {
             if (item.status == DownloadStatus.Failed) {
                 StatusText(
@@ -106,6 +107,7 @@ internal fun DownloadedMovieRow(
     watchStatus: DownloadWatchStatus,
     onPlay: () -> Unit,
     onOpenActions: () -> Unit,
+    onLongClick: () -> Unit = onOpenActions,
 ) {
     DownloadRow(
         artwork = {
@@ -117,7 +119,7 @@ internal fun DownloadedMovieRow(
             formatBytes(item.sizeOnDiskBytes),
         ).joinToString(DownloadTextSeparator),
         onClick = onPlay,
-        onLongClick = onOpenActions,
+        onLongClick = onLongClick,
         footer = {
             watchStatusText(watchStatus)?.let { StatusText(text = it) }
         },
@@ -134,6 +136,7 @@ internal fun DownloadedShowRow(
     sizeBytes: Long,
     downloadingCount: Int,
     onOpen: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     DownloadRow(
@@ -147,7 +150,7 @@ internal fun DownloadedShowRow(
             formatBytes(sizeBytes),
         ).joinToString(DownloadTextSeparator),
         onClick = onOpen,
-        onLongClick = null,
+        onLongClick = onLongClick,
         footer = {
             if (downloadingCount > 0) {
                 StatusText(text = stringResource(Res.string.downloads_downloading_count, downloadingCount))
@@ -170,6 +173,7 @@ internal fun DownloadedEpisodeRow(
     watchStatus: DownloadWatchStatus,
     onPlay: () -> Unit,
     onOpenActions: () -> Unit,
+    onLongClick: () -> Unit = onOpenActions,
 ) {
     DownloadRow(
         artwork = {
@@ -184,7 +188,7 @@ internal fun DownloadedEpisodeRow(
             watchStatusText(watchStatus),
         ).joinToString(DownloadTextSeparator),
         onClick = onPlay,
-        onLongClick = onOpenActions,
+        onLongClick = onLongClick,
         trailing = {
             MoreActionsButton(onClick = onOpenActions)
         },

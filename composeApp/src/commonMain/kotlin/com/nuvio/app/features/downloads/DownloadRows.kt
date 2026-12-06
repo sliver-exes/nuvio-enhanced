@@ -177,6 +177,8 @@ internal fun DownloadedShowRow(
             formatBytes(sizeBytes),
             stringResource(Res.string.downloads_downloading_count, downloadingCount).takeIf { downloadingCount > 0 },
         ).joinToString(DownloadTextSeparator),
+        onClick = onOpen,
+        onLongClick = onLongClick,
         trailing = {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,

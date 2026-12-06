@@ -77,7 +77,6 @@ jobs:
           path: |
             .gradle
             composeApp/build
-            build/ios-derived-full-debug
           key: ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.sha }}
           restore-keys: |
             ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
@@ -129,11 +128,18 @@ jobs:
             -derivedDataPath build/ios-derived-full-debug
       - name: Compile Kotlin framework
         if: env.IOS_CONFIGURATION == 'Debug'
-        run: NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:linkDebugFrameworkIosArm64 --build-cache
+        run: |
+          sample_log="${RUNNER_TEMP}/mem.csv"
+          .github/scripts/mem-sample.sh "${sample_log}" &
+          sampler_pid=$!
+          trap 'kill "${sampler_pid}" 2>/dev/null || true; .github/scripts/mem-sample.sh summary "${sample_log}"' EXIT
+          NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:linkDebugFrameworkIosArm64 --build-cache
       - name: Report cache sizes
         if: always()
-        run: du -sh ~/.konan ~/.gradle composeApp/build .gradle build/ios-derived-full-debug 2>/dev/null || true
+        run: du -sh ~/.konan ~/.gradle composeApp/build .gradle 2>/dev/null || true
       - name: Build unsigned full ${{ inputs.configuration || 'Debug' }} IPA
+        env:
+          NUVIO_PREBUILT_FRAMEWORK: ${{ (inputs.configuration || 'Debug') == 'Debug' && '1' || '' }}
         run: |
           (
             while sleep 60; do

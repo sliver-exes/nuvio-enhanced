@@ -1,0 +1,56 @@
+name: Warm iOS Cache
+
+# Tag builds can only read caches saved from the default branch, so main compiles the
+# shared iOS framework here and saves the Gradle and Kotlin/Native caches for them.
+# The weekly run keeps the entries from being evicted after 7 days without use.
+on:
+  push:
+    branches: [main, wip/ci]
+    paths-ignore:
+      - '**.md'
+      - 'store*.json'
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-cache-warm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    name: Compile iOS framework and save caches
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
+      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
+      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up iOS build
+        uses: ./.github/actions/setup-ios
+        with:
+          properties-base64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+          contributions-url: ${{ secrets.CONTRIBUTIONS_URL }}
+
+      - name: Compile the iOS framework
+        run: ./gradlew :composeApp:linkReleaseFrameworkIosArm64 --build-cache
+
+      - name: Save Kotlin Native
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Remove secrets
+        if: always()
+        run: rm -f local.properties

@@ -5,6 +5,7 @@ on:
   push:
     tags:
       - 'v*'
+      # vX.Y.Z builds the APK and the IPA into one release.
       # ipa/vX.Y.Z (or ipa/vX.Y.Z/2 for a retry) builds only the IPA and attaches it to the existing vX.Y.Z release.
       - 'ipa/**'
   workflow_dispatch:
@@ -94,7 +95,7 @@ jobs:
           INPUT_CHANNEL: ${{ inputs.channel }}
           INPUT_TARGET: ${{ inputs.target }}
         run: |
-          default_target=android-only
+          default_target=all
           if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == ipa/* ]]; then
             default_target=ios-only
           fi
@@ -379,7 +380,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
+          cache-read-only: ${{ github.ref_type == 'tag' || (github.ref_name != 'main' && github.ref_name != 'next') }}
 
       - name: Configure release properties
         run: |
@@ -480,71 +481,19 @@ jobs:
       KOTLIN_DAEMON_JVMARGS: -Xmx1024M
       NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
       NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
-      NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases }}
-      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
-      CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL }}
 
     steps:
       - name: Check out source
         uses: actions/checkout@v6
 
-      - name: Set up Java
-        uses: actions/setup-java@v5
+      - name: Set up iOS build
+        uses: ./.github/actions/setup-ios
         with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
-
-      - name: Cache Kotlin Native
-        uses: actions/cache@v5
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
-          restore-keys: |
-            konan-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Verify Apple toolchain
-        run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-
-      - name: Configure runtime properties
-        run: |
-          printf '%s' "${RELEASE_PROPERTIES_BASE64}" | base64 --decode > local.properties
-          sed -i '' -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
-          if [[ -n "${CONTRIBUTIONS_URL}" ]]; then
-            printf 'CONTRIBUTIONS_URL=%s\n' "${CONTRIBUTIONS_URL}" >> local.properties
-          fi
-
-      - name: Constrain Gradle memory for the hosted runner
-        run: |
-          gradle_user_home="${GRADLE_USER_HOME:-${HOME}/.gradle}"
-          mkdir -p "${gradle_user_home}"
-          {
-            echo "org.gradle.jvmargs=${NUVIO_GRADLE_JVMARGS}"
-            echo "kotlin.daemon.jvmargs=${KOTLIN_DAEMON_JVMARGS}"
-            echo "kotlin.native.jvmArgs=${NUVIO_KOTLIN_NATIVE_JVMARGS}"
-            echo "org.gradle.parallel=false"
-            echo "org.gradle.workers.max=1"
-            echo "kotlin.native.disableCompilerDaemon=true"
-            case "${NUVIO_IOS_PHASE_PROFILE:-skip-both}" in
-              full) NUVIO_IOS_DISABLE_PHASES="" ;;
-              skip-static-init) NUVIO_IOS_DISABLE_PHASES="RemoveRedundantCallsToStaticInitializersPhase" ;;
-              skip-devirtualization) NUVIO_IOS_DISABLE_PHASES="DevirtualizationAnalysis,Devirtualization" ;;
-              *) NUVIO_IOS_DISABLE_PHASES="DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase" ;;
-            esac
-            if [ -n "${NUVIO_IOS_DISABLE_PHASES}" ]; then
-              echo "nuvio.ios.releaseDisablePhases=${NUVIO_IOS_DISABLE_PHASES}"
-            fi
-          } >> "${gradle_user_home}/gradle.properties"
-          cat "${gradle_user_home}/gradle.properties"
-
-      - name: Prepare iOS dependencies
-        run: ./scripts/prepare-ios-dependencies.sh
+          properties-base64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+          contributions-url: ${{ secrets.CONTRIBUTIONS_URL }}
+          phase-profile: ${{ inputs.ios_disable_phases }}
+          # Caches saved on a tag are invisible to other tags; ios-cache-warm.yml saves them from main.
+          cache-read-only: ${{ github.ref_type == 'tag' || (github.ref_name != 'main' && github.ref_name != 'next') }}
 
       - name: Build unsigned full IPA
         run: |
@@ -567,6 +516,17 @@ jobs:
           name: nuvio-${{ needs.prepare.outputs.version }}-ios-full-release
           path: build/ios-ipa/*.ipa
           if-no-files-found: error
+
+      - name: Save Kotlin Native
+        if: success() && github.ref_type != 'tag'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Remove secrets
+        if: always()
+        run: rm -f local.properties
 
   # Creates the release with the APKs as soon as Android succeeds — does not wait for iOS.
   release:

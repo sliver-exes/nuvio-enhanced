@@ -13,7 +13,7 @@ run-name: ${{ inputs.description != '' && format('Apple - {0}', inputs.descripti
 #   ipa/vX.Y.Z[-rN]      the same for a release that exists already (-rN: re-run, a tag name can't be reused)
 #   ipa-dry/vX.Y.Z[-rN]  the same, but nothing is published and store.json is left alone
 #   test-ipa/<label>     unsigned test IPA as an artifact (7 days)
-#   push to wip/ci2      CI dry run: prebuild + ipa-dry
+#   push to wip/ci2      same as next/main, so the prebuild can be verified before merging
 # The release itself is shared with android.yml (scripts/ci-publish-assets.sh).
 
 on:

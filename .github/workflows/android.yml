@@ -6,7 +6,7 @@ run-name: ${{ inputs.description != '' && format('Android - {0}', inputs.descrip
 #   v* tag               the same run also builds the signed R8 APK on a spot box (started at the same
 #                        time as the checks), checks the signer, and publishes once all three are green
 #   test/* tag           the same, but the APK is only an artifact (7 days), nothing is published
-#   push to wip/ci2      CI dry run: builds the APK like a test/* tag
+#   branch pushes       never start the box, sign or publish: those jobs are skipped
 # The release creation is shared with apple.yml (scripts/ci-publish-assets.sh): whichever finishes first
 # creates the release for the tag, the other uploads into it.
 
@@ -224,7 +224,6 @@ jobs:
     name: Prepare ${{ inputs.mode || 'release' }}
     if: >-
       (github.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'test/')))
-      || github.ref_name == 'wip/ci2'
       || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -268,7 +267,6 @@ jobs:
     name: Launch build box
     if: >-
       (github.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'test/')))
-      || github.ref_name == 'wip/ci2'
       || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check' && inputs.mode != 'dry-run')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -281,7 +279,7 @@ jobs:
       GH_TOKEN: ${{ secrets.NUVIO_CI_RUNNER_PAT }}
       BOX_SUBNET: subnet-09b237ea1af7cd114
       BOX_SG: sg-0da8310e6ffe339c7
-      BOX_TYPE: c7i.4xlarge
+      BOX_TYPES: c7i.4xlarge c7a.4xlarge c6i.4xlarge m7i.4xlarge
 
     steps:
       - name: Launch an ephemeral runner box
@@ -316,7 +314,7 @@ jobs:
           sed -i -e "s|@VERSION@|${runner_version}|g" -e "s|@REPO@|${GITHUB_REPOSITORY}|g" -e "s|@TOKEN@|${reg_token}|g" user-data.sh
 
           common=(
-            --image-id "${ami}" --instance-type "${BOX_TYPE}"
+            --image-id "${ami}"
             --subnet-id "${BOX_SUBNET}" --security-group-ids "${BOX_SG}" --associate-public-ip-address
             --instance-initiated-shutdown-behavior terminate
             --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":100,"VolumeType":"gp3","DeleteOnTermination":true}}]'
@@ -325,14 +323,26 @@ jobs:
             --user-data file://user-data.sh
             --query 'Instances[0].InstanceId' --output text
           )
-          if id="$(aws ec2 run-instances "${common[@]}" \
-            --instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time","InstanceInterruptionBehavior":"terminate"}}')"; then
-            market=spot
-          else
-            echo "::warning::Spot launch failed, falling back to on-demand."
-            id="$(aws ec2 run-instances "${common[@]}")"
-            market=on-demand
+          # Spot capacity differs per type, so try a few 16 vCPU types before paying on demand. The account's
+          # 16 vCPU limit rules out an on-demand 4xlarge whenever anything else runs, so the last resort is smaller.
+          id=""
+          for type in ${BOX_TYPES}; do
+            if id="$(aws ec2 run-instances "${common[@]}" --instance-type "${type}" \
+              --instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time","InstanceInterruptionBehavior":"terminate"}}')"; then
+              market="spot ${type}"; break
+            fi
+            echo "::warning::Spot ${type} not available."
+            id=""
+          done
+          if [[ -z "${id}" ]]; then
+            for type in c7i.4xlarge c7i.2xlarge; do
+              if id="$(aws ec2 run-instances "${common[@]}" --instance-type "${type}")"; then
+                market="on-demand ${type}"; break
+              fi
+              id=""
+            done
           fi
+          [[ -n "${id}" ]] || { echo "Could not launch a build box." >&2; exit 1; }
           rm -f user-data.sh
           echo "instance_id=${id}" >> "${GITHUB_OUTPUT}"
           echo "Launched ${id} (${market})" >> "${GITHUB_STEP_SUMMARY}"

@@ -10,7 +10,7 @@
 # nothing published), prebuild (apple: framework only), draft, publish.
 #   android: v* -> publish; test/* -> test-build
 #   apple:   v* and ipa/* -> publish; ipa-dry/* -> ipa-dry; test-ipa/* -> test-build; next/main -> prebuild
-#   branch push of wip/ci2 is the CI dry-run: android test-build, apple ipa-dry.
+#   a branch push only prebuilds (apple); android never prepares one.
 set -euo pipefail
 
 platform="${PLATFORM:?android or apple}"
@@ -26,8 +26,6 @@ if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
     ipa-dry/*) default_mode=ipa-dry ;;
     test/*|test-ipa/*) default_mode=test-build ;;
   esac
-elif [[ "${ref}" == "wip/ci2" ]]; then
-  [[ "${platform}" == "apple" ]] && default_mode=ipa-dry || default_mode=test-build
 elif [[ "${platform}" == "apple" ]]; then
   default_mode=prebuild
 fi

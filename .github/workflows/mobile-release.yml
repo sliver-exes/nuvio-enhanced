@@ -559,7 +559,7 @@ jobs:
               full) NUVIO_IOS_DISABLE_PHASES="" ;;
               skip-static-init) NUVIO_IOS_DISABLE_PHASES="RemoveRedundantCallsToStaticInitializersPhase" ;;
               skip-devirtualization) NUVIO_IOS_DISABLE_PHASES="DevirtualizationAnalysis,Devirtualization" ;;
-              *) NUVIO_IOS_DISABLE_PHASES="DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase" ;;
+              *) NUVIO_IOS_DISABLE_PHASES="DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase,EscapeAnalysis,LocalEscapeAnalysis,LTOBitcodeOptimization" ;;
             esac
             if [ -n "${NUVIO_IOS_DISABLE_PHASES}" ]; then
               echo "nuvio.ios.releaseDisablePhases=${NUVIO_IOS_DISABLE_PHASES}"

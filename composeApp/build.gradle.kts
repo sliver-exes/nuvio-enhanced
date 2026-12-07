@@ -260,6 +260,7 @@ val releaseAppVersionName = providers.gradleProperty("nuvio.app.versionName").or
 val iosReleaseDisabledPhases = providers.gradleProperty("nuvio.ios.releaseDisablePhases").orNull
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
+val iosBackendThreads = providers.gradleProperty("nuvio.ios.backendThreads").orNull?.trim()?.takeIf { it.isNotEmpty() }
 val iosProfilePhases = providers.gradleProperty("nuvio.ios.profilePhases").orNull == "true"
 val iosSmallBinary = providers.gradleProperty("nuvio.ios.smallBinary").orNull == "true"
 val releaseAppVersionCode = readXcconfigValue(appVersionConfigFile, "CURRENT_PROJECT_VERSION")
@@ -487,6 +488,11 @@ kotlin {
             }
             if (iosProfilePhases) {
                 freeCompilerArgs += listOf("-Xprofile-phases")
+            }
+            iosBackendThreads?.let { threads ->
+                if (buildType == org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType.RELEASE) {
+                    freeCompilerArgs += listOf("-Xbackend-threads=$threads")
+                }
             }
             iosReleaseDisabledPhases?.let { phases ->
                 if (buildType == org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType.RELEASE) {

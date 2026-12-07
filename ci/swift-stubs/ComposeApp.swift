@@ -12,7 +12,7 @@ open class KotlinDouble {
 }
 
 open class AppRoute {
-    public var preferredTabName: String { "" }
+    public var preferredTabName: String? { nil }
     public var navigationIdentity: String { "" }
     public var hidesNavigationBar: Bool { false }
     public var title: String? { nil }
@@ -37,14 +37,25 @@ open class NativeToolbarAction {
 }
 open class NativeToolbarActions {
     public static let shared = NativeToolbarActions()
-    public func addListener(_ listener: @escaping () -> Void) {}
-    public func actionsFor(owner: AppRoute) -> [NativeToolbarAction] { [] }
-    public func perform(owner: AppRoute, actionId: String) {}
+    public func addListener(listener: @escaping () -> Void) {}
+    public func actionsFor(owner: Any) -> [NativeToolbarAction] { [] }
+    public func perform(owner: Any, actionId: String) {}
+}
+
+// object InAppLogBridge (core/logging/InAppLogger.kt:195); the Swift sources call InAppLogBridge.shared.*
+open class InAppLogBridge {
+    public static let shared = InAppLogBridge()
+    public func debug(tag: String, message: String) {}
+    public func info(tag: String, message: String) {}
+    public func warn(tag: String, message: String) {}
+    public func error(tag: String, message: String) {}
+    public func mpv(platform: String, prefix: String, level: String, message: String) {}
 }
 
 open class AppGateController { public init() {} }
 
-public struct NativeProfileSwitcherResult {
+// Kotlin PinVerifyResult (profiles/ProfileModels.kt:43), the argument of chooseProfile's completion.
+open class PinVerifyResult {
     public var unlocked: Bool { false }
     public var message: String? { nil }
     public var retryAfterSeconds: Int32 { 0 }
@@ -53,7 +64,7 @@ open class NativeProfileOption {
     public var profileIndex: Int32 { 0 }
     public var name: String { "" }
     public var avatarColorHex: String { "" }
-    public var avatarBackgroundColorHex: String { "" }
+    public var avatarBackgroundColorHex: String? { nil }
     public var avatarImageUrl: String? { nil }
     public var pinEnabled: Bool { false }
     public var active: Bool { false }
@@ -66,10 +77,10 @@ open class NativeProfileSwitcherState {
 open class NativeProfileSwitcherController {
     public init() {}
     public func currentState() -> NativeProfileSwitcherState { NativeProfileSwitcherState() }
-    public func observeState(_ onState: @escaping (NativeProfileSwitcherState) -> Void) {}
+    public func observeState(callback: @escaping (NativeProfileSwitcherState) -> Void) {}
     public func stopObserving() {}
     public func requestManageProfiles() {}
-    public func chooseProfile(profileIndex: Int32, pin: String?, _ onResult: @escaping (NativeProfileSwitcherResult) -> Void) {}
+    public func chooseProfile(profileIndex: Int32, pin: String?, completion: @escaping (PinVerifyResult) -> Void) {}
 }
 
 public enum DownloadsPlatformDownloader_iosKt {
@@ -87,8 +98,8 @@ public enum NativeTabBridgeKt {
     public static func nativeTabSelect(tabName: String) {}
     public static func nativeTabVisibilityChanged(tabName: String) {}
     public static func publishProfileTabIconFrame(xDp: Float, yDp: Float, widthDp: Float, heightDp: Float) {}
-    public static func observeNativePopToRoot(_ onPop: @escaping (String) -> Void) {}
-    public static func observeNativeTabBarVisible(_ onVisible: @escaping (KotlinBoolean) -> Void) {}
+    public static func observeNativePopToRoot(listener: @escaping (String) -> Void) {}
+    public static func observeNativeTabBarVisible(listener: @escaping (KotlinBoolean) -> Void) {}
 }
 
 open class Hinge {

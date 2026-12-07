@@ -561,6 +561,7 @@ jobs:
               skip-devirtualization) NUVIO_IOS_DISABLE_PHASES="DevirtualizationAnalysis,Devirtualization" ;;
               *) NUVIO_IOS_DISABLE_PHASES="DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase" ;;
             esac
+            echo "nuvio.ios.backendThreads=0"
             if [ -n "${NUVIO_IOS_DISABLE_PHASES}" ]; then
               echo "nuvio.ios.releaseDisablePhases=${NUVIO_IOS_DISABLE_PHASES}"
             fi

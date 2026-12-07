@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -114,6 +115,10 @@ internal fun mergeDuplicateAddons(addons: List<ManagedAddon>): List<ManagedAddon
 }
 
 object AddonRepository {
+    private const val MANIFEST_ATTEMPT_TIMEOUT_MS = 20_000L
+    private const val MANIFEST_MAX_ATTEMPTS = 3
+    private const val MANIFEST_RETRY_BASE_DELAY_MS = 1_500L
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val log = Logger.withTag("AddonRepository")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -535,6 +540,45 @@ object AddonRepository {
         }
     }
 
+    /**
+     * Re-runs the normal refresh for enabled addons that never produced a manifest or whose last
+     * attempt failed. Called when the app returns to the foreground and when connectivity comes back.
+     */
+    fun refreshStale() {
+        val stale = _uiState.value.addons
+            .filter { it.enabled && !it.isRefreshing && (it.manifest == null || it.errorMessage != null) }
+            .distinctBy { it.manifestUrl }
+        if (stale.isEmpty()) return
+        InAppLogger.info("Addons/Repository", "refreshStale count=${stale.size}")
+        stale.forEach { refreshAddon(manifestUrl = it.manifestUrl, forceRefresh = true) }
+    }
+
+    /**
+     * A hung host must not pin the refresh job (and with it the addon) forever, so each attempt is
+     * bounded and transient failures are retried with a short backoff.
+     */
+    private suspend fun fetchManifestWithRetry(manifestUrl: String, forceRefresh: Boolean): String {
+        var attempt = 0
+        while (true) {
+            attempt++
+            try {
+                return withTimeout(MANIFEST_ATTEMPT_TIMEOUT_MS) {
+                    fetchAddonResponseText(url = manifestUrl, forceRefresh = forceRefresh || attempt > 1)
+                }
+            } catch (error: Throwable) {
+                // Rethrow when our own job was cancelled; a per-attempt timeout is also a
+                // CancellationException but leaves the job active.
+                currentCoroutineContext().ensureActive()
+                if (attempt >= MANIFEST_MAX_ATTEMPTS) throw error
+                InAppLogger.info(
+                    "Addons/Manifest",
+                    "attempt $attempt failed url=${InAppLogger.redactUrl(manifestUrl)}: ${InAppLogger.throwableSummary(error)}",
+                )
+                delay(MANIFEST_RETRY_BASE_DELAY_MS * (1L shl (attempt - 1)))
+            }
+        }
+    }
+
     fun refreshAddon(
         manifestUrl: String,
         forceRefresh: Boolean = false,
@@ -545,10 +589,7 @@ object AddonRepository {
             markRefreshing(manifestUrl, job)
             val result = runCatching {
                 InAppLogger.info("Addons/Manifest", "GET ${InAppLogger.redactUrl(manifestUrl)} reason=refresh")
-                val payload = fetchAddonResponseText(
-                    url = manifestUrl,
-                    forceRefresh = forceRefresh,
-                )
+                val payload = fetchManifestWithRetry(manifestUrl, forceRefresh)
                 InAppLogger.info("Addons/Manifest", "GET ${InAppLogger.redactUrl(manifestUrl)} ok chars=${payload.length} reason=refresh")
                 AddonManifestParser.parse(
                     manifestUrl = manifestUrl,

@@ -1,8 +1,8 @@
 name: Engine AAR
 
-# Rebuilds the prebuilt nuvio-engine Android AAR with our peer-discovery patch.
+# Rebuilds the prebuilt nuvio-engine Android AAR and Apple XCFramework zip with our peer-discovery patch.
 # Tag engine/<upstream version>-n<N>, e.g. engine/0.1.7-n1. The release is always
-# a prerelease and never "latest", and it carries only an .aar, so the in-app
+# a prerelease and never "latest", and it carries only an .aar and the Apple .zip, so the in-app
 # updater (releases/latest or the release list, APK assets only) never offers it.
 
 on:
@@ -93,9 +93,103 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           notes="Nuvio Engine ${{ steps.v.outputs.upstream }} (NuvioMedia/nuvio-engine, GPL-3.0 upstream, see LICENSE and THIRD_PARTY_NOTICES.md inside the AAR) rebuilt with ci/engine patches: DHT bootstrap nodes, uTP in and out. Not an app release."
-          gh release create "${GITHUB_REF_NAME}" "${{ steps.v.outputs.aar }}" \
-            --title "${{ steps.v.outputs.release }}" \
-            --notes "${notes}" \
-            --prerelease \
-            --latest=false \
-            --verify-tag
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "${{ steps.v.outputs.aar }}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "${{ steps.v.outputs.aar }}" \
+              --title "${{ steps.v.outputs.release }}" \
+              --notes "${notes}" \
+              --prerelease \
+              --latest=false \
+              --verify-tag \
+            || gh release upload "${GITHUB_REF_NAME}" "${{ steps.v.outputs.aar }}" --clobber
+          fi
+
+  apple:
+    name: Build engine Apple XCFramework
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      ENGINE_REPO: https://github.com/NuvioMedia/nuvio-engine.git
+    steps:
+      - name: Check out our repo
+        uses: actions/checkout@v6
+
+      - name: Resolve versions
+        id: v
+        run: |
+          tag="${GITHUB_REF_NAME#engine/}"
+          upstream="${tag%%-*}"
+          [[ "${upstream}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad tag ${GITHUB_REF_NAME}" >&2; exit 1; }
+          echo "upstream=${upstream}" >> "$GITHUB_OUTPUT"
+          echo "release=engine-${tag}" >> "$GITHUB_OUTPUT"
+          echo "package=nuvio-engine-apple-${upstream}" >> "$GITHUB_OUTPUT"
+
+      - name: Check out nuvio-engine at the pinned tag
+        run: |
+          git clone --depth 1 --branch "v${{ steps.v.outputs.upstream }}" "$ENGINE_REPO" "$RUNNER_TEMP/nuvio-engine"
+
+      - name: Apply our patches
+        working-directory: ${{ runner.temp }}/nuvio-engine
+        run: |
+          shopt -s nullglob
+          patches=("$GITHUB_WORKSPACE"/ci/engine/*.patch)
+          [[ ${#patches[@]} -gt 0 ]] || { echo "No patches found" >&2; exit 1; }
+          for p in "${patches[@]}"; do
+            echo "Applying $p"
+            git apply --check "$p"
+            git apply "$p"
+          done
+          git diff --stat
+
+      - name: Install build tools
+        run: brew install ninja cmake
+
+      - name: Build XCFramework (macOS, iOS, iOS simulator)
+        working-directory: ${{ runner.temp }}/nuvio-engine
+        env:
+          NUVIO_BUILD_JOBS: 4
+        run: scripts/build-apple-xcframework.sh
+
+      - name: Verify XCFramework with the engine's own script
+        working-directory: ${{ runner.temp }}/nuvio-engine
+        run: scripts/verify-apple-xcframework.sh
+
+      - name: Package zip (same layout as upstream)
+        id: pack
+        working-directory: ${{ runner.temp }}/nuvio-engine
+        run: |
+          pkg="${{ steps.v.outputs.package }}"
+          stage="$RUNNER_TEMP/stage/$pkg"
+          rm -rf "$RUNNER_TEMP/stage"
+          mkdir -p "$stage"
+          cp platform/apple/build/distribution-licenses/* "$stage/"
+          ditto platform/apple/NuvioEngine.xcframework "$stage/NuvioEngine.xcframework"
+          python3 scripts/create-deterministic-zip.py "$stage" "$GITHUB_WORKSPACE/$pkg.zip"
+          ls -l "$GITHUB_WORKSPACE/$pkg.zip"
+          shasum -a 256 "$GITHUB_WORKSPACE/$pkg.zip"
+          unzip -l "$GITHUB_WORKSPACE/$pkg.zip"
+
+      - name: Check the patch is in the library
+        run: |
+          unzip -q "$GITHUB_WORKSPACE/${{ steps.v.outputs.package }}.zip" -d "$RUNNER_TEMP/check"
+          lib="$(find "$RUNNER_TEMP/check" -path '*ios-arm64/libCNuvioEngine.a' -print -quit)"
+          grep -c 'dht.libtorrent.org:25401' "$lib"
+
+      - name: Publish to the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset="${{ steps.v.outputs.package }}.zip"
+          notes="Nuvio Engine ${{ steps.v.outputs.upstream }} (NuvioMedia/nuvio-engine, GPL-3.0 upstream, see LICENSE and THIRD_PARTY_NOTICES.md inside the AAR) rebuilt with ci/engine patches: DHT bootstrap nodes, uTP in and out. Not an app release."
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "${asset}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "${asset}" \
+              --title "${{ steps.v.outputs.release }}" \
+              --notes "${notes}" \
+              --prerelease \
+              --latest=false \
+              --verify-tag \
+            || gh release upload "${GITHUB_REF_NAME}" "${asset}" --clobber
+          fi

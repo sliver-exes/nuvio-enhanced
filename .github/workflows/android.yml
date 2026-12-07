@@ -219,7 +219,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # ---- release: v* and test/* tags, wip/ci2 dry run, manual runs ----------------------------------
+  # ---- release: v* and test/* tags and manual runs only ---------------------------------
   prepare:
     name: Prepare ${{ inputs.mode || 'release' }}
     if: >-

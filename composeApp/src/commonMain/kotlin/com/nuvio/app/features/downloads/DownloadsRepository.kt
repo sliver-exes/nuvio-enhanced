@@ -8,6 +8,7 @@ import com.nuvio.app.features.player.addonSubtitleRequests
 import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.core.logging.InAppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -387,16 +388,39 @@ object DownloadsRepository {
             persist()
             started.forEach { metadata.consume(it.id) }
             started.forEach(::startDownload)
+        } else {
+            logStalledQueue(policy, items)
         }
+        if (items.any { it.status == DownloadStatus.Queued }) ensureQueueWatchdog()
     }
 
-    private var queueRetryJob: Job? = null
+    private fun logStalledQueue(policy: DownloadQueuePolicy, items: List<DownloadItem>) {
+        val queued = items.filter { it.status == DownloadStatus.Queued }
+        if (queued.isEmpty()) return
+        val running = items.count { it.status == DownloadStatus.Downloading }
+        val reasons = queued.joinToString { "${it.id}=${policy.skipReason(it, items, metadata::isReady)}" }
+        InAppLogger.debug(
+            "Downloads/Queue",
+            "nothing started: running=$running limit=${policy.maxDownloads} queued=${queued.size} [$reasons]",
+        )
+    }
 
-    private fun scheduleQueueRetry() {
-        if (queueRetryJob?.isActive == true) return
-        queueRetryJob = scope.launch {
-            delay(QUEUE_RETRY_DELAY_MS)
-            advanceDownloadQueue()
+    private var watchdogJob: Job? = null
+
+    /**
+     * Keeps the queue moving whatever stalled it: while anything is Queued and a slot is free it
+     * advances every [QUEUE_WATCHDOG_INTERVAL_MS]. One job; it ends when nothing is queued.
+     */
+    private fun ensureQueueWatchdog() {
+        if (watchdogJob?.isActive == true) return
+        watchdogJob = scope.launch {
+            while (true) {
+                delay(QUEUE_WATCHDOG_INTERVAL_MS)
+                val items = _uiState.value.items
+                if (items.none { it.status == DownloadStatus.Queued }) break
+                val running = items.count { it.status == DownloadStatus.Downloading }
+                if (running < DownloadQueuePolicy.current().maxDownloads) advanceDownloadQueue()
+            }
         }
     }
 
@@ -690,8 +714,8 @@ object DownloadsRepository {
                         if (current.status == DownloadStatus.Downloading) current.copy(status = DownloadStatus.Queued, errorMessage = null) else current
                     }
                     // The platform bounced the start (e.g. Android 14 refuses user-initiated jobs from the
-                    // background). Nothing else would wake the queue, so try again after a pause.
-                    scheduleQueueRetry()
+                    // background); the watchdog tries again.
+                    ensureQueueWatchdog()
                 }
             },
         )
@@ -848,7 +872,7 @@ internal object DownloadsCodec {
         json.encodeToString(StoredDownloadItemsPayload(items = items.toList()))
 }
 
-private const val QUEUE_RETRY_DELAY_MS = 10_000L
+private const val QUEUE_WATCHDOG_INTERVAL_MS = 15_000L
 private const val PROGRESS_PERSIST_INTERVAL_MS = 5_000L
 private const val SKIP_INTERVAL_SAVE_TIMEOUT_MS = 15_000L
 

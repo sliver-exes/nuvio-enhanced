@@ -116,4 +116,23 @@ class DownloadQueuePolicyTest {
         val afterPause = running.map { if (it.id == "e11") it.copy(status = DownloadStatus.Paused) else it } + queued
         assertEquals(listOf("e13"), policy.startable(afterPause).map { it.id })
     }
+
+    @Test fun `a stalled queue with a free slot is started by the next tick`() {
+        val policy = DownloadQueuePolicy(3, 3, 3, true)
+        val stalled = listOf(
+            item("run", DownloadStatus.Downloading, createdAt = 1, episode = 1),
+            item("q1", createdAt = 2, episode = 2),
+            item("q2", createdAt = 3, episode = 3),
+        )
+        assertEquals("startable", policy.skipReason(stalled[1], stalled))
+        assertEquals(listOf("q1", "q2"), policy.startable(stalled).map { it.id })
+    }
+
+    @Test fun `skip reasons name the limit that holds an item back`() {
+        val running = (1..3).map { item("r$it", DownloadStatus.Downloading, createdAt = it.toLong(), episode = it) }
+        val queued = item("q", createdAt = 9, episode = 9)
+        assertEquals("total limit", DownloadQueuePolicy(3, 3, 3, true).skipReason(queued, running + queued))
+        assertEquals("network not allowed", DownloadQueuePolicy(3, 3, 3, false).skipReason(queued, listOf(queued)))
+        assertEquals("show limit", DownloadQueuePolicy(3, 1, 3, true).skipReason(queued, listOf(running[0], queued)))
+    }
 }

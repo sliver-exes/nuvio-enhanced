@@ -77,10 +77,9 @@ jobs:
           path: |
             .gradle
             composeApp/build
-          key: ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.sha }}
+          key: ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/prepare-ios-dependencies.sh') }}-${{ github.sha }}
           restore-keys: |
-            ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
-            ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-
+            ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/prepare-ios-dependencies.sh') }}-
       - name: Verify Apple toolchain
         run: |
           xcodebuild -version

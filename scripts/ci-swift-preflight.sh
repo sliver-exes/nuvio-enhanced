@@ -29,9 +29,9 @@ while IFS= read -r file; do sources+=("${file}"); done < <(
     ! -name MPVPlayerBridge.swift ! -name AudioSyncNativeBridge.swift ! -name FFmpegSeekPreviewGenerator.swift | sort)
 echo "Type-checking ${#sources[@]} Swift files from ${source_root}/iosApp/iosApp"
 
+# The full compiler output goes to the log; the exit code of swiftc decides.
 status=0
-xcrun swiftc -typecheck "${flags[@]}" -I "${work}" "${stubs}/PlayerStubs.swift" "${sources[@]}" 2>&1 \
-  | tee "${work}/out.txt" | grep -E "error:" | grep -v '^ ' | sed "s#${source_root}/##" || true
-if grep -q "error:" "${work}/out.txt"; then status=1; fi
-echo "swift-preflight: $([[ ${status} == 0 ]] && echo PASS || echo FAIL) in $((SECONDS - start)) s"
+xcrun swiftc -typecheck "${flags[@]}" -I "${work}" "${stubs}/PlayerStubs.swift" "${sources[@]}" > "${work}/out.txt" 2>&1 || status=$?
+sed "s#${source_root}/##" "${work}/out.txt"
+echo "swift-preflight: $([[ ${status} == 0 ]] && echo PASS || echo "FAIL (swiftc exit ${status})") in $((SECONDS - start)) s"
 exit "${status}"

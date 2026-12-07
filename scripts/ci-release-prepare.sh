@@ -131,15 +131,22 @@ if [[ "${mode}" == "draft" || "${mode}" == "publish" || "${mode}" == "dry-run" ]
     echo "Tag ${release_tag} already exists." >&2
     exit 1
   fi
-  if [[ "${platform}" == "android" ]] && gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${release_tag}" >/dev/null 2>&1; then
-    echo "A GitHub release for ${release_tag} already exists." >&2
-    exit 1
+  if [[ "${platform}" == "android" ]]; then
+    # Only HTTP 404 means there is no release yet; any other gh error fails with its raw message.
+    if api_error="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${release_tag}" 2>&1 >/dev/null)"; then
+      echo "A GitHub release for ${release_tag} already exists." >&2
+      exit 1
+    elif [[ "${api_error}" != *"HTTP 404"* ]]; then
+      echo "gh api releases/tags/${release_tag} failed: ${api_error}" >&2
+      exit 1
+    fi
   fi
 
+  changed_files="$(git diff --name-only "$(meta current_bump)..$(meta release_commit)")"
+  # grep -v exits 1 when every file is allowed; any other status is a real failure.
   unexpected_changes="$(
-    git diff --name-only "$(meta current_bump)..$(meta release_commit)" \
-      | grep -Ev '^(\.github/(workflows|scripts)/.*|\.github/ios-runner\.txt|store(-beta)?\.json|scripts/(build-ios-ipa|generate-release-notes|prepare-ios-dependencies|release-metadata|ci-[a-z-]+|ios-framework-fingerprint)\.sh|scripts/update-store-source\.py)$' \
-      || true
+    grep -Ev '^(\.github/(workflows|scripts)/.*|\.github/ios-runner\.txt|store(-beta)?\.json|scripts/(build-ios-ipa|generate-release-notes|prepare-ios-dependencies|release-metadata|ci-[a-z-]+|ios-framework-fingerprint)\.sh|scripts/update-store-source\.py)$' <<< "${changed_files}" \
+      || test $? -eq 1
   )"
   if [[ -n "${unexpected_changes}" ]]; then
     echo "The version bump must be the final application change before release." >&2
@@ -168,7 +175,15 @@ if [[ "${mode}" == "test-build" ]]; then
 fi
 notes_from="$(printf '%s' "${NOTES_FROM:-}" | tr -d '[:space:]')"
 if [[ -z "${notes_from}" ]]; then
-  notes_from="$(git describe --tags --abbrev=0 --match 'v*' "${sha}^" 2>/dev/null || true)"
+  # No v* tag before the commit is the only accepted failure; any other git error is printed and fails.
+  if describe_out="$(git describe --tags --abbrev=0 --match 'v*' "${sha}^" 2>&1)"; then
+    notes_from="${describe_out}"
+  elif [[ "${describe_out}" == *"No names found"* || "${describe_out}" == *"No tags can describe"* ]]; then
+    notes_from=""
+  else
+    echo "git describe failed: ${describe_out}" >&2
+    exit 1
+  fi
 fi
 if [[ -n "${notes_from}" ]]; then
   range="${notes_from}..${sha}"

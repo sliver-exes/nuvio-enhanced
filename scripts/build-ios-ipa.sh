@@ -59,7 +59,7 @@ products_directory="${derived_data}/Build/Products/${configuration}-iphoneos"
 app_paths=()
 while IFS= read -r candidate; do
     app_paths+=("${candidate}")
-done < <(/usr/bin/find "${products_directory}" -maxdepth 1 -type d -name '*.app' -print 2>/dev/null | sort)
+done < <(/usr/bin/find "${products_directory}" -maxdepth 1 -type d -name '*.app' -print | sort)
 if (( ${#app_paths[@]} != 1 )); then
     echo "Expected exactly one .app in ${products_directory}, found ${#app_paths[@]}." >&2
     exit 1
@@ -79,8 +79,8 @@ if [[ " ${architectures} " != *" arm64 "* ]]; then
     echo "Built iOS application does not contain arm64." >&2
     exit 1
 fi
-if ! launch_screen_plist="$(plutil -extract UILaunchScreen xml1 -o - "${app_path}/Info.plist" 2>/dev/null)"; then
-    echo "Built iOS application does not contain UILaunchScreen." >&2
+if ! launch_screen_plist="$(plutil -extract UILaunchScreen xml1 -o - "${app_path}/Info.plist")"; then
+    echo "Built iOS application does not contain UILaunchScreen (plutil error above)." >&2
     exit 1
 fi
 if [[ "${launch_screen_plist}" == *"<key>UILaunchScreen</key>"* ]]; then

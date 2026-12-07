@@ -25,7 +25,7 @@ for attempt in 1 2 3; do
   rm -f "${work}/${archive}"
   if curl --fail --silent --show-error --location --connect-timeout 30 --max-time 600 \
       --output "${work}/${archive}" "${base_url}/${archive}" \
-    && echo "${sha1}  ${work}/${archive}" | sha1sum --check --status; then
+    && echo "${sha1}  ${work}/${archive}" | sha1sum --check; then
     mkdir -p "${sdk}/ndk" "${work}/extracted"
     rm -rf "${dest}"
     unzip -q "${work}/${archive}" -d "${work}/extracted"

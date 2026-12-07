@@ -12,6 +12,10 @@ on:
 permissions:
   contents: write
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     name: Build engine AAR
@@ -64,7 +68,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ripgrep
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses < <(yes) > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}" "platforms;android-36" "build-tools;36.0.0"
 
@@ -93,7 +97,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           notes="Nuvio Engine ${{ steps.v.outputs.upstream }} (NuvioMedia/nuvio-engine, GPL-3.0 upstream, see LICENSE and THIRD_PARTY_NOTICES.md inside the AAR) rebuilt with ci/engine patches: DHT bootstrap nodes, uTP in and out. Not an app release."
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+          # Only "release not found" means the release is absent; any other gh error fails with its raw message.
+          if view_error="$(gh release view "${GITHUB_REF_NAME}" 2>&1 >/dev/null)"; then
+            release_exists=true
+          elif [[ "${view_error}" == *"release not found"* ]]; then
+            release_exists=false
+          else
+            echo "gh release view failed: ${view_error}" >&2
+            exit 1
+          fi
+          if [[ "${release_exists}" == true ]]; then
             gh release upload "${GITHUB_REF_NAME}" "${{ steps.v.outputs.aar }}" --clobber
           else
             gh release create "${GITHUB_REF_NAME}" "${{ steps.v.outputs.aar }}" \
@@ -194,7 +207,16 @@ jobs:
         run: |
           asset="${{ steps.v.outputs.package }}.zip"
           notes="Nuvio Engine ${{ steps.v.outputs.upstream }} (NuvioMedia/nuvio-engine, GPL-3.0 upstream, see LICENSE and THIRD_PARTY_NOTICES.md inside the AAR) rebuilt with ci/engine patches: DHT bootstrap nodes, uTP in and out. Not an app release."
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+          # Only "release not found" means the release is absent; any other gh error fails with its raw message.
+          if view_error="$(gh release view "${GITHUB_REF_NAME}" 2>&1 >/dev/null)"; then
+            release_exists=true
+          elif [[ "${view_error}" == *"release not found"* ]]; then
+            release_exists=false
+          else
+            echo "gh release view failed: ${view_error}" >&2
+            exit 1
+          fi
+          if [[ "${release_exists}" == true ]]; then
             gh release upload "${GITHUB_REF_NAME}" "${asset}" --clobber
           else
             gh release create "${GITHUB_REF_NAME}" "${asset}" \

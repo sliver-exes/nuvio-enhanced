@@ -57,6 +57,10 @@ concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # ---- checks: every push -------------------------------------------------------------------------
   compile:
@@ -493,9 +497,10 @@ jobs:
         run: |
           apksigner="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
           for abi in ${MATRIX_ABIS//,/ }; do
-            apk="$(find ${{ matrix.apks }} -name "*-${abi}-release.apk" | head -n 1)"
+            apk="$(find ${{ matrix.apks }} -name "*-${abi}-release.apk" -print -quit)"
             [[ -n "${apk}" ]] || { echo "No ${abi} APK was built." >&2; exit 1; }
-            signer="$("${apksigner}" verify --print-certs "${apk}" | sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+).*/\1/p' | head -n 1)"
+            certs="$("${apksigner}" verify --print-certs "${apk}")"
+            signer="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+).*/\1/p' <<< "${certs}" | head -n 1)"
             echo "${apk}: signer ${signer}"
             if [[ "${signer}" != "${EXPECTED_SIGNER}"* ]]; then
               echo "Signer ${signer} is not ${EXPECTED_SIGNER}." >&2
@@ -613,8 +618,10 @@ jobs:
     steps:
       - name: Keep the newest 2 per-sha caches per prefix
         run: |
+          set -euo pipefail
           for prefix in "android-check-${GITHUB_REF_NAME}-" "android-test-${GITHUB_REF_NAME}-"; do
-            gh cache list --key "$prefix" --ref "$GITHUB_REF" --sort created_at --order desc --limit 100 --json id --jq '.[].id' \
-              | tail -n +3 \
-              | while read -r id; do gh cache delete "$id" || true; done || true
+            ids="$(gh cache list --key "$prefix" --ref "$GITHUB_REF" --sort created_at --order desc --limit 100 --json id --jq '.[].id')"
+            while read -r id; do
+              [[ -n "${id}" ]] && gh cache delete "${id}"
+            done < <(tail -n +3 <<< "${ids}")
           done

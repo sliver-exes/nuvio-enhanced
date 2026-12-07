@@ -14,7 +14,16 @@ files=("$@")
 repo="${GITHUB_REPOSITORY}"
 
 for attempt in 1 2 3 4; do
-  if gh release view "${tag}" --repo "${repo}" >/dev/null 2>&1; then
+  # Only "release not found" means the release is absent; any other gh error fails with its raw message.
+  if view_error="$(gh release view "${tag}" --repo "${repo}" 2>&1 >/dev/null)"; then
+    release_exists=true
+  elif [[ "${view_error}" == *"release not found"* ]]; then
+    release_exists=false
+  else
+    echo "gh release view ${tag} failed: ${view_error}" >&2
+    exit 1
+  fi
+  if [[ "${release_exists}" == true ]]; then
     gh release upload "${tag}" --repo "${repo}" --clobber "${files[@]}"
     echo "Uploaded ${#files[@]} file(s) to the existing release ${tag}."
     exit 0

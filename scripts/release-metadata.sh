@@ -5,7 +5,7 @@ set -euo pipefail
 version_file="${VERSION_FILE:-iosApp/Configuration/Version.xcconfig}"
 target_ref="${1:-HEAD}"
 
-if ! git cat-file -e "${target_ref}^{commit}" 2>/dev/null; then
+if ! git cat-file -e "${target_ref}^{commit}"; then
     echo "Unknown release target: ${target_ref}" >&2
     exit 1
 fi

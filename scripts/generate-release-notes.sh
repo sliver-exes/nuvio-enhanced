@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+# A failing command inside $(...) must stop the script too.
+shopt -s inherit_errexit
 
 from_ref=""
 to_ref="HEAD"
@@ -65,11 +67,11 @@ if [[ -z "$from_ref" ]]; then
     exit 1
 fi
 
-git cat-file -e "${from_ref}^{commit}" 2>/dev/null || {
+git cat-file -e "${from_ref}^{commit}" || {
     echo "Unknown starting commit: ${from_ref}" >&2
     exit 1
 }
-git cat-file -e "${to_ref}^{commit}" 2>/dev/null || {
+git cat-file -e "${to_ref}^{commit}" || {
     echo "Unknown ending commit: ${to_ref}" >&2
     exit 1
 }
@@ -100,6 +102,21 @@ is_release_note() {
     return 0
 }
 
+# gh api that treats only "commit unknown to GitHub" (HTTP 404/422) as an empty answer; every other failure prints
+# the raw gh error and returns non-zero, which stops the script at the calling assignment.
+gh_lookup() {
+    local out
+    if out="$(gh api "$@" 2>&1)"; then
+        printf '%s' "$out"
+        return 0
+    fi
+    case "$out" in
+        *"HTTP 404"*|*"HTTP 422"*) return 0 ;;
+    esac
+    echo "gh api $1 failed: $out" >&2
+    return 1
+}
+
 resolve_username() {
     local commit="$1"
     local author_name="$2"
@@ -111,16 +128,10 @@ resolve_username() {
     elif [[ "$author_email" =~ ^([^@]+)@users\.noreply\.github\.com$ ]]; then
         username="${BASH_REMATCH[1]}"
     elif [[ "$offline" == false && -n "$repository" && -n "${GH_TOKEN:-}" ]] && command -v gh >/dev/null 2>&1; then
-        username="$(gh api "repos/${repository}/commits/${commit}" --jq '.author.login // empty' 2>/dev/null || true)"
+        username="$(gh_lookup "repos/${repository}/commits/${commit}" --jq '.author.login // empty')"
         if [[ -z "$username" ]]; then
-            username="$(
-                gh api \
-                    -H 'Accept: application/vnd.github+json' \
-                    "repos/${repository}/commits/${commit}/pulls" \
-                    --jq '.[0].user.login // empty' \
-                    2>/dev/null \
-                    || true
-            )"
+            username="$(gh_lookup "repos/${repository}/commits/${commit}/pulls" \
+                -H 'Accept: application/vnd.github+json' --jq '.[0].user.login // empty')"
         fi
     fi
 
@@ -138,12 +149,9 @@ resolve_pull_request() {
         return
     fi
 
-    gh api \
+    gh_lookup "repos/${repository}/commits/${commit}/pulls" \
         -H 'Accept: application/vnd.github+json' \
-        "repos/${repository}/commits/${commit}/pulls" \
-        --jq '[.[] | select(.merged_at != null)][0] | if . == null then empty else [.number, .title, (.user.login // "unknown")] | @tsv end' \
-        2>/dev/null \
-        || true
+        --jq '[.[] | select(.merged_at != null)][0] | if . == null then empty else [.number, .title, (.user.login // "unknown")] | @tsv end'
 }
 
 seen_subjects=$'\n'
@@ -195,9 +203,10 @@ done < <(
 
 upstream_args=()
 upstream_base=""
-if [[ -n "$upstream_ref" ]] && git cat-file -e "${upstream_ref}^{commit}" 2>/dev/null; then
+if [[ -n "$upstream_ref" ]] && git cat-file -e "${upstream_ref}^{commit}"; then
     upstream_args=("^${upstream_ref}")
-    upstream_base="$(git merge-base "$to_ref" "$upstream_ref" || true)"
+    # merge-base exits 1 when there is no common ancestor; any other status is a real failure.
+    upstream_base="$(git merge-base "$to_ref" "$upstream_ref" || test $? -eq 1)"
 fi
 
 fork_notes="$(emit_notes "$repository" "${from_ref}..${to_ref}" ${exclude_refs[@]+"${exclude_refs[@]}"} ${upstream_args[@]+"${upstream_args[@]}"})"

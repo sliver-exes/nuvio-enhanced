@@ -73,6 +73,10 @@ concurrency:
   group: apple-${{ github.ref }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   plan:
     name: Plan
@@ -353,12 +357,12 @@ jobs:
               echo "::group::Build resources $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
               uptime
               vm_stat
-              ps -Ao pid,etime,%cpu,rss,command -r | head -n 12 || true
+              ps -Ao pid,etime,%cpu,rss,command -r | sed -n 1,12p
               echo "::endgroup::"
             done
           ) &
           monitor_pid=$!
-          trap 'kill "${monitor_pid}" 2>/dev/null || true' EXIT
+          trap 'kill "${monitor_pid}"' EXIT
           ./scripts/build-ios-ipa.sh "${{ needs.plan.outputs.ipa_version }}"
 
       - name: Verify the framework is in the IPA

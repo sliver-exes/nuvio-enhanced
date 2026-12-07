@@ -19,11 +19,13 @@ executable="${app}/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${a
 echo "Framework binary: $(shasum -a 256 "${binary}" | cut -c1-16) $(stat -f %z "${binary}") bytes"
 echo "App executable:   $(stat -f %z "${executable}") bytes"
 
-nm -gU "${binary}" 2>/dev/null | awk '$NF ~ /^_OBJC_CLASS_\$_ComposeApp/ { print $NF }' | sort -u > "${work}/framework-classes.txt" || true
-nm -gU "${executable}" 2>/dev/null | awk '{ print $NF }' | sort -u > "${work}/app-symbols.txt" || true
+nm -gU "${binary}" | awk '$NF ~ /^_OBJC_CLASS_\$_ComposeApp/ { print $NF }' | sort -u > "${work}/framework-classes.txt"
+nm -gU "${executable}" | awk '{ print $NF }' | sort -u > "${work}/app-symbols.txt"
 framework_classes="$(wc -l < "${work}/framework-classes.txt" | tr -d ' ')"
 matched="$(comm -12 "${work}/framework-classes.txt" "${work}/app-symbols.txt" | wc -l | tr -d ' ')"
-strings_hits="$(strings -a "${executable}" | grep -c 'com\.nuvio\.app\.' || true)"
+strings -a "${executable}" > "${work}/strings.txt"
+# grep -c exits 1 when it counts 0 matches; any other status is a real failure.
+strings_hits="$(grep -c 'com\.nuvio\.app\.' "${work}/strings.txt" || test $? -eq 1)"
 echo "ComposeApp classes in framework: ${framework_classes}; found in the app executable: ${matched}; Kotlin package strings: ${strings_hits}"
 if [[ "${matched}" == 0 && "${strings_hits}" == 0 ]]; then
   echo "The Kotlin framework is not inside the IPA executable." >&2

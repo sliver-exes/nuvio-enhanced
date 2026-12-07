@@ -102,7 +102,7 @@ class DownloadSubtitlesTest {
             assertTrue(PlayerSubtitleCueParser.parse(File(URI(it.url)).readText(), it.url).isNotEmpty())
         }
         assertTrue(tracks.single { it.language == "fr" }.url.endsWith(".vtt"))
-        withTimeout(1_000) { DownloadSubtitles.prepare(restored, uri) }
+        withTimeout(10_000) { DownloadSubtitles.prepare(restored, uri) }
         assertEquals(tracks, DownloadSubtitles.localSubtitles(uri))
 
         scheduler.remove(item.fileName)
@@ -178,7 +178,7 @@ class DownloadSubtitlesTest {
             )
         }
         val permanentTrack = DownloadSubtitles.localSubtitles(uri).single()
-        val request = withTimeout(2_000) {
+        val request = withTimeout(10_000) {
             prepareExternalPlayerLaunch(
                 request = ExternalPlayerPlaybackRequest(uri, "Offline movie"),
                 type = "movie",

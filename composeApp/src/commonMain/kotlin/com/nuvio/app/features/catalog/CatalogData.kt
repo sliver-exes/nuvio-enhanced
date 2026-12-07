@@ -3,6 +3,7 @@ package com.nuvio.app.features.catalog
 import com.nuvio.app.features.addons.AddonCatalog
 import com.nuvio.app.features.addons.buildAddonResourceUrl
 import com.nuvio.app.features.addons.fetchAddonResponseText
+import com.nuvio.app.features.addons.withAddonRequestRetry
 import com.nuvio.app.features.home.HomeCatalogParser
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.stableKey
@@ -85,10 +86,12 @@ suspend fun fetchCatalogPage(
         search = search,
         skip = skip,
     )
-    val payload = deduplicatedHttpGetText(
-        url = url,
-        forceRefresh = forceRefresh,
-    )
+    val payload = withAddonRequestRetry("Catalog/Fetch", url) { attempt ->
+        deduplicatedHttpGetText(
+            url = url,
+            forceRefresh = forceRefresh || attempt > 1,
+        )
+    }
     val parsed = HomeCatalogParser.parseCatalogResponse(
         payload = payload,
         maxItems = maxItems,

@@ -59,7 +59,11 @@ class UpdatePickingTest {
 
     @Test
     fun releasesWithoutAnIpaAreNeverOffered() {
-        assertNull(pick(releases(release("v1.3.7", apk)), "1.3.1"))
+        val error = assertFailsWith<IosBuildPendingException> {
+            pick(releases(release("v1.3.7", apk)), "1.3.1")
+        }
+        assertEquals("v1.3.7", error.tag)
+        assertNull(pick(releases(release("v1.3.7", apk)), "1.3.7"))
     }
 
     @Test

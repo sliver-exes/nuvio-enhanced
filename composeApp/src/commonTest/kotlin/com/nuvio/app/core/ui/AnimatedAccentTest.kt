@@ -25,4 +25,26 @@ class AnimatedAccentTest {
         assertEquals(gradient, accentStops(gradient))
         assertTrue(AnimatedAccentBrush(gradient, 0f) == AnimatedAccentBrush(gradient, 0f))
     }
+
+    @Test
+    fun styleKeysRoundTripAndUnknownFallsBackToFlow() {
+        AccentStyle.entries.forEach { assertEquals(it, AccentStyle.fromKey(it.key)) }
+        assertEquals(AccentStyle.FLOW, AccentStyle.fromKey(null))
+        assertEquals(AccentStyle.FLOW, AccentStyle.fromKey("wave"))
+    }
+
+    @Test
+    fun brushesOfDifferentStylesAreNotEqual() {
+        val gradient = listOf(Color.Red, Color.Green, Color.Blue)
+        assertFalse(AnimatedAccentBrush(gradient, 0.2f, AccentStyle.MESH) == AnimatedAccentBrush(gradient, 0.2f, AccentStyle.LINES))
+        assertEquals(AnimatedAccentBrush(gradient, 0.2f, AccentStyle.MESH), AnimatedAccentBrush(gradient, 0.2f, AccentStyle.MESH))
+    }
+
+    @Test
+    fun flatAccentBuildsEveryStyle() {
+        val palette = ThemeColors.Crimson.copy(animatedAccent = true)
+        AccentStyle.entries.forEach { style ->
+            assertIs<AnimatedAccentBrush>(palette.copy(accentStyle = style).accentBrush())
+        }
+    }
 }

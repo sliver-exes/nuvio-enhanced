@@ -2564,4 +2564,7 @@
     <string name="stream_info_server">Διακομιστής</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Σύγχρονος renderer libmpv με επεξεργασία υψηλότερης ποιότητας.</string>
     <string name="player_android_libmpv_output_gpu_desc">Renderer συμβατότητας για συσκευές με προβλήματα στο GPU next.</string>
+    <string name="settings_appearance_theme_animation_style">Στυλ κίνησης</string>
+    <string name="theme_animation_flow">Ροή</string>
+    <string name="theme_animation_shimmer">Λάμψη</string>
 </resources>

@@ -2599,4 +2599,7 @@
     <string name="subtitle_outline_width">Šírka obrysu</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Moderný renderer libmpv s kvalitnejším spracovaním.</string>
     <string name="player_android_libmpv_output_gpu_desc">Kompatibilný renderer pre zariadenia s problémami s GPU next.</string>
+    <string name="settings_appearance_theme_animation_style">Štýl animácie</string>
+    <string name="theme_animation_flow">Tok</string>
+    <string name="theme_animation_shimmer">Lesk</string>
 </resources>

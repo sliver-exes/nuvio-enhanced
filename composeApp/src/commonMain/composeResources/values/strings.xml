@@ -750,6 +750,11 @@
     <string name="settings_appearance_amoled_black">AMOLED Black</string>
     <string name="settings_appearance_amoled_description">Use pure black backgrounds for OLED screens.</string>
     <string name="settings_appearance_animated_accent">Animated accent</string>
+    <string name="settings_appearance_theme_animation_style">Animation style</string>
+    <string name="theme_animation_flow">Flow</string>
+    <string name="theme_animation_shimmer">Shimmer</string>
+    <string name="theme_animation_mesh">Mesh</string>
+    <string name="theme_animation_lines">Lines</string>
     <string name="settings_appearance_animated_accent_description">Slowly move the accent gradient on buttons, tabs and progress bars. Pauses in the background, during playback and when reduce motion is on.</string>
     <string name="settings_appearance_dynamic_artwork_background">Dynamic background color</string>
     <string name="settings_appearance_catalog_accent">Catalog accent underline</string>

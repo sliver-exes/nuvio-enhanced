@@ -3228,4 +3228,7 @@
     <string name="settings_p2p_cache_memory_only_description">Data torrent hanya disimpan di RAM dan tidak pernah ditulis ke penyimpanan. Mundur ke bagian sebelumnya akan mengunduhnya lagi.</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Renderer libmpv modern dengan pemrosesan berkualitas lebih tinggi.</string>
     <string name="player_android_libmpv_output_gpu_desc">Renderer kompatibilitas untuk perangkat yang bermasalah dengan GPU next.</string>
+    <string name="settings_appearance_theme_animation_style">Gaya animasi</string>
+    <string name="theme_animation_flow">Alur</string>
+    <string name="theme_animation_shimmer">Kilau</string>
 </resources>

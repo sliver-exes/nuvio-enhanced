@@ -2554,4 +2554,7 @@
     <string name="subtitle_outline_width">Grosor del contorno</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Renderer libmpv moderno con procesamiento de mayor calidad.</string>
     <string name="player_android_libmpv_output_gpu_desc">Renderer de compatibilidad para dispositivos con problemas con GPU next.</string>
+    <string name="settings_appearance_theme_animation_style">Estilo de animación</string>
+    <string name="theme_animation_flow">Flujo</string>
+    <string name="theme_animation_shimmer">Brillo</string>
 </resources>

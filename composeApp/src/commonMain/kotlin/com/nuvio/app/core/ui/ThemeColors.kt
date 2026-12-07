@@ -18,6 +18,7 @@ data class ThemeColorPalette(
     val isLight: Boolean = false,
     /** Set by [NuvioTheme] when the animated accent switch is on; see [AnimatedAccent]. */
     val animatedAccent: Boolean = false,
+    val accentStyle: AccentStyle = AccentStyle.FLOW,
 )
 
 object ThemeColors {

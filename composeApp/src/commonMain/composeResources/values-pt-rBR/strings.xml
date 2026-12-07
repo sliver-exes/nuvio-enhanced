@@ -3005,4 +3005,7 @@
     <string name="library_type_all">Todos</string>
     <string name="addons_tracking_consent_checkbox">Concordo em compartilhar minha atividade de reprodução e minha biblioteca com este addon</string>
     <string name="library_watched_filter_all">Todos</string>
+    <string name="settings_appearance_theme_animation_style">Estilo da animação</string>
+    <string name="theme_animation_flow">Fluxo</string>
+    <string name="theme_animation_shimmer">Brilho</string>
 </resources>

@@ -2596,4 +2596,7 @@
     <string name="subtitle_reset_appearance">Repor aparência</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Renderer libmpv moderno com processamento de maior qualidade.</string>
     <string name="player_android_libmpv_output_gpu_desc">Renderer de compatibilidade para dispositivos com problemas com GPU next.</string>
+    <string name="settings_appearance_theme_animation_style">Estilo da animação</string>
+    <string name="theme_animation_flow">Fluxo</string>
+    <string name="theme_animation_shimmer">Brilho</string>
 </resources>

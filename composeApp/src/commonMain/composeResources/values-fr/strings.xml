@@ -2626,4 +2626,9 @@
     <string name="settings_appearance_theme_animation_style">Style d'animation</string>
     <string name="theme_animation_flow">Flux</string>
     <string name="theme_animation_shimmer">Reflet</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Améthyste</string>
+    <string name="theme_blossom">Floraison</string>
+    <string name="theme_lagoon">Lagon</string>
+    <string name="theme_sunset">Coucher de soleil</string>
 </resources>

@@ -2476,4 +2476,9 @@
     <string name="settings_appearance_theme_animation_style">Стил на анимацията</string>
     <string name="theme_animation_flow">Поток</string>
     <string name="theme_animation_shimmer">Блясък</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Аметист</string>
+    <string name="theme_blossom">Цвят</string>
+    <string name="theme_lagoon">Лагуна</string>
+    <string name="theme_sunset">Залез</string>
 </resources>

@@ -2571,4 +2571,9 @@ Bu özelliği tamamen kendi sorumluluğunuzda kullanırsınız. P2P istediğiniz
     <string name="settings_appearance_theme_animation_style">Animasyon stili</string>
     <string name="theme_animation_flow">Akış</string>
     <string name="theme_animation_shimmer">Parıltı</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Ametist</string>
+    <string name="theme_blossom">Çiçek</string>
+    <string name="theme_lagoon">Lagün</string>
+    <string name="theme_sunset">Gün batımı</string>
 </resources>

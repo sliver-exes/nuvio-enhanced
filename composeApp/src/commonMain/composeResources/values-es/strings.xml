@@ -2557,4 +2557,9 @@
     <string name="settings_appearance_theme_animation_style">Estilo de animación</string>
     <string name="theme_animation_flow">Flujo</string>
     <string name="theme_animation_shimmer">Brillo</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Amatista</string>
+    <string name="theme_blossom">Flor</string>
+    <string name="theme_lagoon">Laguna</string>
+    <string name="theme_sunset">Atardecer</string>
 </resources>

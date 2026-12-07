@@ -2558,4 +2558,9 @@
     <string name="settings_appearance_theme_animation_style">アニメーションスタイル</string>
     <string name="theme_animation_flow">フロー</string>
     <string name="theme_animation_shimmer">シマー</string>
+    <string name="theme_messenger">メッセンジャー</string>
+    <string name="theme_amethyst">アメジスト</string>
+    <string name="theme_blossom">ブロッサム</string>
+    <string name="theme_lagoon">ラグーン</string>
+    <string name="theme_sunset">サンセット</string>
 </resources>

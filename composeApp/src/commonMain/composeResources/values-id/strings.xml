@@ -3231,4 +3231,9 @@
     <string name="settings_appearance_theme_animation_style">Gaya animasi</string>
     <string name="theme_animation_flow">Alur</string>
     <string name="theme_animation_shimmer">Kilau</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Ametis</string>
+    <string name="theme_blossom">Mekar</string>
+    <string name="theme_lagoon">Laguna</string>
+    <string name="theme_sunset">Matahari terbenam</string>
 </resources>

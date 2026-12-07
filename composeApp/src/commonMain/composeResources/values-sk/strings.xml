@@ -2602,4 +2602,9 @@
     <string name="settings_appearance_theme_animation_style">Štýl animácie</string>
     <string name="theme_animation_flow">Tok</string>
     <string name="theme_animation_shimmer">Lesk</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Ametyst</string>
+    <string name="theme_blossom">Kvet</string>
+    <string name="theme_lagoon">Lagúna</string>
+    <string name="theme_sunset">Západ slnka</string>
 </resources>

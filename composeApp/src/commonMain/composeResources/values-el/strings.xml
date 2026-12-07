@@ -2567,4 +2567,9 @@
     <string name="settings_appearance_theme_animation_style">Στυλ κίνησης</string>
     <string name="theme_animation_flow">Ροή</string>
     <string name="theme_animation_shimmer">Λάμψη</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Αμέθυστος</string>
+    <string name="theme_blossom">Άνθος</string>
+    <string name="theme_lagoon">Λιμνοθάλασσα</string>
+    <string name="theme_sunset">Ηλιοβασίλεμα</string>
 </resources>

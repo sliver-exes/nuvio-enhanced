@@ -13,7 +13,7 @@ binary="${framework}/ComposeApp"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ipa-verify.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
 unzip -q "${ipa}" -d "${work}"
-app="$(find "${work}/Payload" -maxdepth 1 -type d -name '*.app' | head -n 1)"
+app="$(find "${work}/Payload" -maxdepth 1 -type d -name '*.app' | sed -n 1p)"
 executable="${app}/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app}/Info.plist")"
 
 echo "Framework binary: $(shasum -a 256 "${binary}" | cut -c1-16) $(stat -f %z "${binary}") bytes"
@@ -32,7 +32,7 @@ if [[ "${matched}" == 0 && "${strings_hits}" == 0 ]]; then
   exit 1
 fi
 
-resources="$(find "${app}" -type d \( -name compose-resources -o -name composeResources \) | head -n 1)"
+resources="$(find "${app}" -type d \( -name compose-resources -o -name composeResources \) | sed -n 1p)"
 if [[ -z "${resources}" ]]; then
   echo "The IPA has no compose-resources directory." >&2
   exit 1

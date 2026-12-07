@@ -1,0 +1,6 @@
+self-hosted-runner:
+  labels:
+    - xcode-27
+    - macos-26
+    - macos-26-intel
+    - nuvio-ci

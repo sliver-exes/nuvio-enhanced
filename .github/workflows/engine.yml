@@ -85,7 +85,8 @@ jobs:
         working-directory: ${{ runner.temp }}/nuvio-engine
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
-          aar="$(ls platform/android/engine/build/outputs/aar/*release*.aar | head -n1)"
+          aars=(platform/android/engine/build/outputs/aar/*release*.aar)
+          aar="${aars[0]}"
           scripts/verify-android-aar.sh "$aar"
           cp "$aar" "$GITHUB_WORKSPACE/${{ steps.v.outputs.aar }}"
           unzip -l "$aar" | grep -E 'jni/.*/libnuvio_engine.so'
@@ -173,7 +174,7 @@ jobs:
           if ! out="$(scripts/verify-apple-xcframework.sh 2>&1)"; then
             echo "${out}"
             lib=platform/apple/NuvioEngine.xcframework/ios-arm64/libCNuvioEngine.a
-            extra="$(xcrun vtool -show-build "$lib" 2>&1 | head -12; xcrun lipo -archs "$lib" 2>&1; ls platform/apple/NuvioEngine.xcframework 2>&1)"
+            extra="$(xcrun vtool -show-build "$lib" 2>&1 | sed -n 1,12p; xcrun lipo -archs "$lib" 2>&1; ls platform/apple/NuvioEngine.xcframework 2>&1)"
             msg="${out}"$'\n'"${extra}"
             msg="${msg//'%'/'%25'}"; msg="${msg//$'\n'/'%0A'}"
             echo "::error title=verify-apple::${msg}"

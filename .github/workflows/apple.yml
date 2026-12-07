@@ -362,7 +362,7 @@ jobs:
             done
           ) &
           monitor_pid=$!
-          trap 'kill "${monitor_pid}"' EXIT
+          trap 'if kill -0 "${monitor_pid}"; then kill "${monitor_pid}"; fi' EXIT
           ./scripts/build-ios-ipa.sh "${{ needs.plan.outputs.ipa_version }}"
 
       - name: Verify the framework is in the IPA

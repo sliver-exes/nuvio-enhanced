@@ -14,7 +14,7 @@ read_version() {
     local commit="$1"
     git show "${commit}:${version_file}" \
         | sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' \
-        | head -n 1
+        | sed -n 1p
 }
 
 current_version=""

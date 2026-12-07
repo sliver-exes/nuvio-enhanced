@@ -500,7 +500,7 @@ jobs:
             apk="$(find ${{ matrix.apks }} -name "*-${abi}-release.apk" -print -quit)"
             [[ -n "${apk}" ]] || { echo "No ${abi} APK was built." >&2; exit 1; }
             certs="$("${apksigner}" verify --print-certs "${apk}")"
-            signer="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+).*/\1/p' <<< "${certs}" | head -n 1)"
+            signer="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+).*/\1/p' <<< "${certs}" | sed -n 1p)"
             echo "${apk}: signer ${signer}"
             if [[ "${signer}" != "${EXPECTED_SIGNER}"* ]]; then
               echo "Signer ${signer} is not ${EXPECTED_SIGNER}." >&2

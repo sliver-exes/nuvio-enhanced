@@ -44,7 +44,7 @@ if [[ "${mode}" == "prebuild" ]]; then
 fi
 
 # --- version ---------------------------------------------------------------------------------
-xcconfig_version="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' iosApp/Configuration/Version.xcconfig | head -n 1)"
+xcconfig_version="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' iosApp/Configuration/Version.xcconfig | sed -n 1p)"
 tag=""
 version=""
 if [[ "${GITHUB_REF_TYPE}" == "tag" && "${ref}" == test/* ]]; then

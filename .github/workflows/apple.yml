@@ -41,6 +41,7 @@ on:
           - test-build
           - draft
           - publish
+          - klib
         default: ipa-dry
       channel:
         description: Stable release, or beta published as a pre-release
@@ -182,7 +183,8 @@ jobs:
   # (run 47901725747) + cinterops 4 + compile 13.8 on a 14 GB M1, run 47558917075).
   ipa-klib:
     name: Compile Kotlin klibs for the IPA
-    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == 'main'
+    # main push, or a manual run with mode klib (dispatched from main so tag runs can read the cache).
+    if: ${{ (github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == 'main') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'klib') }}
     runs-on: macos-26-intel
     timeout-minutes: 30
     env:
@@ -272,7 +274,7 @@ jobs:
 
   ipa:
     name: Build and release IPA
-    if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'klib') }}
     runs-on: macos-26-intel
     outputs:
       mode: ${{ steps.prepare.outputs.mode }}

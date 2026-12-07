@@ -592,7 +592,7 @@ jobs:
         env:
           RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-          RELEASE_TARGET: ${{ github.ref_type == 'tag' && github.sha || github.ref_name }}
+          RELEASE_TARGET: ${{ github.sha }}
         run: |
           mapfile -t apks < <(find release-assets -maxdepth 1 -type f -name '*.apk' -print | sort)
           for abi in armeabi-v7a arm64-v8a; do

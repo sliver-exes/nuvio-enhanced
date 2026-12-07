@@ -1029,7 +1029,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             movieRecommendationDismissedStage = 0
         }
         movieRecommendationStage = stage
-        showMovieRecommendationCard = stage > movieRecommendationDismissedStage
+        showMovieRecommendationCard = PlayerNextEpisodeRules.movieRecommendationShown(stage, movieRecommendationDismissedStage)
     }
 
     LaunchedEffect(stillWatchingCountdown != null, playbackSnapshot.isPlaying) {

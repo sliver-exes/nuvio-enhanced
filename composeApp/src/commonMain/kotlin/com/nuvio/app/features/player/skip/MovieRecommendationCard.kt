@@ -67,7 +67,7 @@ fun MovieRecommendationCard(
     if (recommendations.isEmpty()) return
 
     val ended = stage >= PlayerNextEpisodeRules.MOVIE_RECOMMENDATION_STAGE_ENDED
-    val shouldShow = stage > 0 && (!dismissed || controlsVisible)
+    val shouldShow = stage > 0 && !dismissed
     var autoHidden by remember { mutableStateOf(false) }
 
     LaunchedEffect(stage) {

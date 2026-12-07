@@ -122,7 +122,11 @@ jobs:
         run: |
           release_tag="${GITHUB_REF_NAME}"
           if [[ "${release_tag}" == ipa/* || "${release_tag}" == ipa-dry/* ]]; then
-            release_tag="${release_tag#ipa-dry/}"
+            if [[ "${release_tag}" == ipa-dry/* ]]; then
+              # ipa-dry/v1.2.3-r2 is a re-run of ipa-dry/v1.2.3 (a tag name can't be reused or nested).
+              release_tag="${release_tag#ipa-dry/}"
+              release_tag="${release_tag%-r[0-9]*}"
+            fi
             release_tag="${release_tag#ipa/}"
             release_tag="${release_tag%%/*}"
           fi

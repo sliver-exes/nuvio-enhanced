@@ -990,7 +990,10 @@ final class MPVPlayerViewController: UIViewController {
     private static let constrainedDemuxerMaxBackBytes = 8 * 1024 * 1024
 
     private static var isMemoryConstrained: Bool {
+        // 4 GB iPads are killed by jetsam near 2.8 GB with the full gpu-next setup (Enhanced#501), so
+        // treat any device with 4 GB or less of RAM as constrained, not just the ones short on free memory.
         os_proc_available_memory() < 2 * 1024 * 1024 * 1024
+            || ProcessInfo.processInfo.physicalMemory <= 4 * 1024 * 1024 * 1024 + 512 * 1024 * 1024
     }
 
     private func setSetupOption(_ name: String, _ value: String) {

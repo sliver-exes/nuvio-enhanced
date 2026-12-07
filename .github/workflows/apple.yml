@@ -14,6 +14,9 @@ run-name: ${{ inputs.description != '' && format('Apple - {0}', inputs.descripti
 #   ipa-dry/vX.Y.Z[-rN]  the same, but nothing is published and store.json is left alone
 #   test-ipa/<label>     unsigned test IPA as an artifact (7 days)
 #   other branches       nothing (the K/N release link is long; it never runs for wip pushes)
+# Every macOS job waits for `preflight` (8 min cap): it selects Xcode like the release job and type-checks the
+# Swift sources against that SDK (scripts/ci-swift-preflight.sh), so an SDK mismatch fails in minutes, not after
+# the Kotlin link.
 # The release itself is shared with android.yml (scripts/ci-publish-assets.sh).
 
 on:
@@ -148,9 +151,30 @@ jobs:
           echo "exists=$([[ -n "${id}" ]] && echo true || echo false)" >> "${GITHUB_OUTPUT}"
           echo "Existing framework artifact: ${id:-none}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
+  preflight:
+    name: Preflight (Xcode and Swift)
+    needs: plan
+    # Only when macOS work follows: a framework compile, or an IPA.
+    if: needs.plan.outputs.exists != 'true' || needs.plan.outputs.mode != 'prebuild'
+    runs-on: ${{ needs.plan.outputs.runner }}
+    # Fail fast: the Swift sources must compile against the SDK of the selected Xcode before the long Kotlin link.
+    timeout-minutes: 8
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Select Xcode
+        run: ./scripts/ci-select-xcode.sh
+
+      - name: Type-check the iOS Swift sources against the SDK
+        run: ./scripts/ci-swift-preflight.sh
+
   framework:
     name: Release framework ${{ needs.plan.outputs.fp }}
-    needs: plan
+    needs:
+      - plan
+      - preflight
     if: needs.plan.outputs.exists != 'true'
     runs-on: ${{ needs.plan.outputs.runner }}
     timeout-minutes: 150
@@ -256,8 +280,9 @@ jobs:
     name: Archive IPA (${{ matrix.target }})
     needs:
       - plan
+      - preflight
       - framework
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode != 'prebuild' && (needs.framework.result == 'success' || needs.framework.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.preflight.result == 'success' && needs.plan.outputs.mode != 'prebuild' && (needs.framework.result == 'success' || needs.framework.result == 'skipped') }}
     runs-on: ${{ needs.plan.outputs.runner }}
     timeout-minutes: 160
     strategy:
@@ -304,7 +329,9 @@ jobs:
         run: ./scripts/ci-select-xcode.sh
 
       - name: Verify Apple toolchain
-        run: xcrun --sdk iphoneos --show-sdk-version
+        run: |
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun swiftc --version
 
       - name: Configure runtime properties and Gradle memory
         run: ./scripts/ci-ios-configure.sh

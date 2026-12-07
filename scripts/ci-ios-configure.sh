@@ -34,3 +34,17 @@ mkdir -p "${gradle_user_home}"
   fi
 } >> "${gradle_user_home}/gradle.properties"
 cat "${gradle_user_home}/gradle.properties"
+
+# Local Gradle build cache in a directory the workflow saves/restores (NUVIO_BUILD_CACHE_DIR; unset = Gradle default).
+# org.gradle.caching=true is already set in gradle.properties; the directory is the only thing set here.
+if [[ -n "${NUVIO_BUILD_CACHE_DIR:-}" ]]; then
+  mkdir -p "${NUVIO_BUILD_CACHE_DIR}" "${gradle_user_home}/init.d"
+  cat > "${gradle_user_home}/init.d/nuvio-build-cache.gradle" <<'GRADLE'
+settings.buildCache {
+    local {
+        directory = new File(System.getenv('NUVIO_BUILD_CACHE_DIR'))
+    }
+}
+GRADLE
+  cat "${gradle_user_home}/init.d/nuvio-build-cache.gradle"
+fi

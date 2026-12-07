@@ -13,6 +13,10 @@ run-name: ${{ inputs.description != '' && format('Apple - {0}', inputs.descripti
 #   ipa-dry/vX.Y.Z[-rN]  IPA artifact only; publishes nothing and leaves store.json alone
 #   test-ipa/<label>     unsigned test IPA as an artifact (7 days)
 #   workflow_dispatch    ipa-dry, test-build, draft or publish
+# Faster release: a push to main runs "ipa-klib" (cinterops + compileKotlinIosArm64 with a local Gradle build cache, saved
+# as actions/cache ios-klib-<sha>); the tag run's "ipa" restores that cache and only has to link and package. Push main,
+# wait for ipa-klib to go green, THEN push the tag (a cache is saved only when its job ends). The tag points at the same
+# commit, so the exact key hits. KotlinNativeCompile is cacheable, CInteropProcess is not (see scripts/ci-ios-klib.sh).
 # Run budget (user rule, 2026-12-07: IPA run <= 30 min): the single job "ipa" has timeout-minutes 30; the store job
 # (a git commit, ESTIMATE under 1 min, cap 15 in update-store-source.yml) follows. Every other job is capped at 15 or less.
 # Measured basis: the Gradle job took 28 min cold on a 14 GB arm64 VM (run 47558917075); the Intel timings are unmeasured.
@@ -173,6 +177,99 @@ jobs:
         if: always()
         run: rm -f local.properties
 
+  # Compiles the Kotlin/Native klibs the release link needs and saves them as a Gradle build cache for the tag run.
+  # Same runner, JDK, Xcode, heap and konan setup as ipa. Cap 30 (ipa-keyed budget; ESTIMATE 20 min: setup 4.7 min
+  # (run 47901725747) + cinterops 4 + compile 13.8 on a 14 GB M1, run 47558917075).
+  ipa-klib:
+    name: Compile Kotlin klibs for the IPA
+    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == 'main'
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    env:
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
+      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
+      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
+      NUVIO_IOS_DISTRIBUTION: full
+      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+      CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL || 'https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100' }}
+
+    steps:
+      - name: Check the VM and size the Kotlin/Native heap
+        run: |
+          sysctl -n hw.memsize hw.ncpu
+          memsize="$(sysctl -n hw.memsize)"
+          if (( memsize < 13 * 1024 * 1024 * 1024 )); then
+            echo "::error::Runner has $(( memsize / 1048576 )) MiB RAM, need at least 13 GiB (macos-26-intel has 14 GB)."
+            exit 1
+          fi
+          heap_mib=$(( memsize / 1048576 / 2 ))
+          if (( heap_mib > 7168 )); then heap_mib=7168; fi
+          if (( heap_mib < 4096 )); then heap_mib=4096; fi
+          echo "Kotlin/Native heap: ${heap_mib} MiB"
+          echo "NUVIO_KOTLIN_NATIVE_JVMARGS=-Xmx${heap_mib}M -XX:+UseG1GC" >> "${GITHUB_ENV}"
+          # The runner context is not available in job-level env, so the cache directory is set here.
+          echo "NUVIO_BUILD_CACHE_DIR=${RUNNER_TEMP}/nuvio-gradle-build-cache" >> "${GITHUB_ENV}"
+
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Read the Kotlin version
+        id: kotlin
+        run: |
+          version="$(sed -nE 's/^kotlin = "([^"]+)".*/\1/p' gradle/libs.versions.toml | head -n 1)"
+          [[ -n "${version}" ]] || { echo "No kotlin version in gradle/libs.versions.toml" >&2; exit 1; }
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Read-only: the warm job on main writes the Gradle dependency cache.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      - name: Restore Kotlin Native
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
+
+      # Saved at the end of the job under this commit's key. The prefix restore seeds it with the previous commit's
+      # entries, so unchanged modules are FROM-CACHE here too.
+      - name: Restore the klib build cache (previous commit)
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.NUVIO_BUILD_CACHE_DIR }}
+          key: ios-klib-${{ github.sha }}
+          restore-keys: |
+            ios-klib-
+
+      - name: Select Xcode
+        run: ./scripts/ci-select-xcode.sh
+
+      - name: Configure runtime properties and Gradle memory
+        run: ./scripts/ci-ios-configure.sh
+
+      - name: Prepare iOS dependencies
+        run: ./scripts/prepare-ios-dependencies.sh
+
+      - name: Compile the iosArm64 klibs (cinterops and compileKotlinIosArm64)
+        run: ./scripts/ci-ios-klib.sh
+
+      - name: Save the klib build cache
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.NUVIO_BUILD_CACHE_DIR }}
+          key: ios-klib-${{ github.sha }}
+
+      - name: Remove secrets
+        if: always()
+        run: rm -f local.properties
+
   ipa:
     name: Build and release IPA
     if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
@@ -214,6 +311,8 @@ jobs:
           if (( heap_mib < 4096 )); then heap_mib=4096; fi
           echo "Kotlin/Native heap: ${heap_mib} MiB"
           echo "NUVIO_KOTLIN_NATIVE_JVMARGS=-Xmx${heap_mib}M -XX:+UseG1GC" >> "${GITHUB_ENV}"
+          # The runner context is not available in job-level env, so the cache directory is set here.
+          echo "NUVIO_BUILD_CACHE_DIR=${RUNNER_TEMP}/nuvio-gradle-build-cache" >> "${GITHUB_ENV}"
 
       # Full history: the release notes and the version bump check read it.
       - name: Check out full history
@@ -264,6 +363,26 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
             build/ios-derived-full-release/SourcePackages
           key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
+      # The klibs compiled by ipa-klib on the main push of this commit: exact sha key first, then the newest older one.
+      - name: Restore the klib build cache
+        id: klibcache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.NUVIO_BUILD_CACHE_DIR }}
+          key: ios-klib-${{ github.sha }}
+          restore-keys: |
+            ios-klib-
+
+      - name: Report the klib cache hit
+        env:
+          EXACT: ${{ steps.klibcache.outputs.cache-hit }}
+          MATCHED: ${{ steps.klibcache.outputs.cache-matched-key }}
+        run: |
+          echo "klib cache: exact=${EXACT:-false} matched='${MATCHED}'"
+          if [[ "${EXACT}" != "true" ]]; then
+            echo "::warning::No exact ios-klib cache for ${GITHUB_SHA}: the klibs may be recompiled (ipa-klib on main not finished or not run). Matched: '${MATCHED:-none}'."
+          fi
 
       - name: Select Xcode
         run: ./scripts/ci-select-xcode.sh

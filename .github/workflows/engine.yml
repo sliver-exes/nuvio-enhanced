@@ -163,7 +163,8 @@ jobs:
             extra="$(xcrun vtool -show-build "$lib" 2>&1 | head -12; xcrun lipo -archs "$lib" 2>&1; ls platform/apple/NuvioEngine.xcframework 2>&1)"
             msg="${out}"$'\n'"${extra}"
             msg="${msg//'%'/'%25'}"; msg="${msg//$'\n'/'%0A'}"
-            echo "::warning title=verify-apple::${msg}"
+            echo "::error title=verify-apple::${msg}"
+            exit 1
           fi
 
       - name: Package zip (same layout as upstream)

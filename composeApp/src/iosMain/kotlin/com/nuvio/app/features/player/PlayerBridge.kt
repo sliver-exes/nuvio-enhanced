@@ -116,6 +116,8 @@ interface NuvioPlayerBridge {
     fun getVideoWidth(): Int
     fun getVideoHeight(): Int
     fun getErrorMessage(): String
+    /** True once after playback started on the retry that dropped an unplayable audio track. */
+    fun consumeAudioDroppedNotice(): Boolean
     fun getMediaInfoJson(): String
     fun setKeyboardShortcutsEnabled(enabled: Boolean)
     fun setKeyboardShortcutHandler(handler: ((String) -> Unit)?)

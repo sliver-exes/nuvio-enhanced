@@ -53,10 +53,10 @@ internal object StreamSourcePrefillSelector {
             }
 
     /**
-     * Picks the stream of another episode that best matches [reference], the one the user chose.
-     * Tiers, in order: the same addon at the same resolution; the same addon at any resolution;
-     * any addon. Within a tier the highest resolution wins, then the largest size.
-     * Torrents are the last resort, as in [selectForBatch].
+     * Picks the stream of another episode that is equivalent to [reference], the one the user chose:
+     * the same addon at the same resolution, and among those the closest by name, then release
+     * group, then size. Returns null when the addon has no such stream, so the caller keeps its pick.
+     * Torrents are only considered when no direct or debrid stream is equivalent, as in [selectForBatch].
      */
     fun selectMatching(
         reference: StreamItem,
@@ -75,17 +75,36 @@ internal object StreamSourcePrefillSelector {
         .thenByDescending { it.size ?: 0L }
         .thenBy { it.index }
 
+    private val episodeToken = Regex("""s\d+e\d+|\d+x\d+|e\d+|ep\d+""")
+
+    private fun nameTokens(stream: StreamItem): Set<String> =
+        (stream.behaviorHints.filename ?: stream.name ?: "")
+            .lowercase()
+            .split(Regex("""[^a-z0-9]+"""))
+            .filter { it.isNotEmpty() && !episodeToken.matches(it) }
+            .toSet()
+
+    private fun similarity(a: Set<String>, b: Set<String>): Double {
+        if (a.isEmpty() && b.isEmpty()) return 1.0
+        return a.intersect(b).size.toDouble() / a.union(b).size
+    }
+
     private fun matching(reference: StreamItem, eligible: List<StreamItem>): StreamSelectionResult? {
-        val candidates = eligible.mapIndexed { index, stream ->
-            Candidate(index, stream, DebridStreamMetadata.facts(stream, DebridStreamPreferences()), sizeBytes(stream))
-        }
-        if (candidates.isEmpty()) return null
-        val refResolution = DebridStreamMetadata.facts(reference, DebridStreamPreferences()).resolution.value
-        val sameAddon = candidates.filter { it.stream.addonId == reference.addonId }
-        val best = sameAddon.filter { it.resolution == refResolution }.minWithOrNull(bestFirst)
-            ?: sameAddon.minWithOrNull(bestFirst)
-            ?: candidates.minWithOrNull(bestFirst)
-            ?: return null
+        val refFacts = DebridStreamMetadata.facts(reference, DebridStreamPreferences())
+        val refTokens = nameTokens(reference)
+        val refSize = sizeBytes(reference)
+        val best = eligible
+            .mapIndexed { index, stream ->
+                Candidate(index, stream, DebridStreamMetadata.facts(stream, DebridStreamPreferences()), sizeBytes(stream))
+            }
+            .filter { it.stream.addonId == reference.addonId && it.resolution == refFacts.resolution.value }
+            .sortedWith(
+                compareByDescending<Candidate> { similarity(refTokens, nameTokens(it.stream)) }
+                    .thenBy { !(refFacts.releaseGroup.isNotBlank() && it.facts.releaseGroup.equals(refFacts.releaseGroup, ignoreCase = true)) }
+                    .thenBy { c -> c.size?.let { s -> refSize?.let { r -> kotlin.math.abs(s - r) } } ?: Long.MAX_VALUE }
+                    .thenBy { it.index },
+            )
+            .firstOrNull() ?: return null
         return StreamSelectionResult(stream = best.stream, facts = best.facts, sizeBytes = best.size)
     }
 

@@ -12,6 +12,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -145,6 +150,7 @@ fun StreamsScreen(
     manualSelection: Boolean = false,
     startFromBeginning: Boolean = false,
     showLoadingScreen: Boolean = false,
+    pick: StreamPick? = null,
     onStreamSelected: (stream: StreamItem, resumePositionMs: Long?, resumeProgressFraction: Float?) -> Unit = { _, _, _ -> },
     onStreamActionOpen: (
         stream: StreamItem,
@@ -155,7 +161,18 @@ fun StreamsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LaunchedEffect(Unit) { com.nuvio.app.features.player.closeBackgroundPlayerForNewPlayback() }
+    if (pick == null) {
+        LaunchedEffect(Unit) { com.nuvio.app.features.player.closeBackgroundPlayerForNewPlayback() }
+    } else {
+        DisposableEffect(pick) { onDispose { pick.onClosed() } }
+    }
+    var matchRest by remember(pick) { mutableStateOf(pick?.matchByDefault == true) }
+    val pickStream: (StreamItem) -> Unit = { stream ->
+        pick?.onPicked?.invoke(stream, pick.offerMatch && matchRest)
+        onBack()
+    }
+    val selectStream: (StreamItem, Long?, Float?) -> Unit =
+        if (pick != null) { stream, _, _ -> pickStream(stream) } else onStreamSelected
     val useNativeNavigation = LocalUseNativeNavigation.current
     val nativeNavigationBarHidden = LocalNativeNavigationBarHidden.current
     val uiState by StreamsRepository.uiState.collectAsStateWithLifecycle()
@@ -258,7 +275,7 @@ fun StreamsScreen(
         )
     }
 
-    val startStreamDownload: (StreamItem) -> Unit = { stream ->
+    val startStreamDownload: (StreamItem) -> Unit = if (pick != null) pickStream else { stream ->
 
             if (DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream)) {
                 downloadScope.launch {
@@ -318,10 +335,15 @@ fun StreamsScreen(
 
     if (showLoadingScreen) return
 
-    BoxWithConstraints(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
+    ) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f),
     ) {
         val isTabletLayout = maxWidth >= 768.dp
 
@@ -344,7 +366,7 @@ fun StreamsScreen(
                 appendInstantServiceToDefaultName = debridSettings.canResolvePlayableLinks && !debridSettings.hasCustomStreamFormatting,
                 resumePositionMs = effectiveResumePositionMs,
                 resumeProgressFraction = effectiveResumeProgressFraction,
-                onStreamSelected = onStreamSelected,
+                onStreamSelected = selectStream,
                 onStreamLongPress = { stream -> streamActionsTarget = stream },
                 onRefresh = reloadStreams,
                 backgroundMode = streamDisplaySettings.backgroundMode,
@@ -368,7 +390,7 @@ fun StreamsScreen(
                 appendInstantServiceToDefaultName = debridSettings.canResolvePlayableLinks && !debridSettings.hasCustomStreamFormatting,
                 resumePositionMs = effectiveResumePositionMs,
                 resumeProgressFraction = effectiveResumeProgressFraction,
-                onStreamSelected = onStreamSelected,
+                onStreamSelected = selectStream,
                 onStreamLongPress = { stream -> streamActionsTarget = stream },
                 onRefresh = reloadStreams,
             )
@@ -445,14 +467,37 @@ fun StreamsScreen(
             },
             onDownload = startStreamDownload,
             onOpen = { stream, openExternally ->
-                onStreamActionOpen(
-                    stream,
-                    openExternally,
-                    effectiveResumePositionMs,
-                    effectiveResumeProgressFraction,
-                )
+                if (pick != null) {
+                    pickStream(stream)
+                } else {
+                    onStreamActionOpen(
+                        stream,
+                        openExternally,
+                        effectiveResumePositionMs,
+                        effectiveResumeProgressFraction,
+                    )
+                }
             },
         )
+    }
+    if (pick != null && pick.offerMatch) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                .toggleable(value = matchRest, role = Role.Checkbox, onValueChange = { matchRest = it })
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = matchRest, onCheckedChange = null)
+            Text(
+                text = stringResource(Res.string.downloads_match_rest_toggle),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+    }
     }
 }
 

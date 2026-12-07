@@ -498,14 +498,14 @@ jobs:
     name: Build iOS IPA
     if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'ios-only')
     needs: prepare
-    runs-on: macos-26
-    timeout-minutes: 150
+    runs-on: macos-26-intel
+    timeout-minutes: 240
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
       KOTLIN_DAEMON_JVMARGS: -Xmx1024M
       NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx8192M -XX:+UseG1GC
       NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases }}
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL }}

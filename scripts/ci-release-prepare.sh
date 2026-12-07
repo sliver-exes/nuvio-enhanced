@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# Shared "prepare" step of the Android and Apple workflows: decides what the run is for, reads the
+# version, validates the release state and writes release-notes.md.
+#
+# Env: PLATFORM (android|apple), GH_TOKEN, INPUT_MODE, INPUT_CHANNEL, EXCLUDE_COMMITS, NOTES_FROM,
+#      RELEASE_PROPERTIES_BASE64, RELEASE_KEYSTORE_BASE64 (android only), DEFAULT_BRANCH,
+#      plus the usual GITHUB_* variables. Writes mode/channel/tag/version/app_version to GITHUB_OUTPUT.
+#
+# Modes: test-build (artifact only), dry-run (validate only), ipa-dry (apple: IPA artifact only,
+# nothing published), prebuild (apple: framework only), draft, publish.
+#   android: v* -> publish; test/* -> test-build
+#   apple:   v* and ipa/* -> publish; ipa-dry/* -> ipa-dry; test-ipa/* -> test-build; next/main -> prebuild
+#   branch push of wip/ci2 is the CI dry-run: android test-build, apple ipa-dry.
+set -euo pipefail
+
+platform="${PLATFORM:?android or apple}"
+ref="${GITHUB_REF_NAME}"
+sha="${GITHUB_SHA}"
+channel="${INPUT_CHANNEL:-stable}"
+default_mode=""
+
+if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+  case "${ref}" in
+    v*) default_mode=publish ;;
+    ipa/*) default_mode=publish ;;
+    ipa-dry/*) default_mode=ipa-dry ;;
+    test/*|test-ipa/*) default_mode=test-build ;;
+  esac
+elif [[ "${ref}" == "wip/ci2" ]]; then
+  [[ "${platform}" == "apple" ]] && default_mode=ipa-dry || default_mode=test-build
+elif [[ "${platform}" == "apple" ]]; then
+  default_mode=prebuild
+fi
+mode="${INPUT_MODE:-${default_mode}}"
+if [[ -z "${mode}" ]]; then
+  echo "Nothing to prepare for ${GITHUB_REF_TYPE} ${ref}." >&2
+  exit 1
+fi
+
+out() { echo "$1=$2" >> "${GITHUB_OUTPUT}"; }
+out mode "${mode}"
+out channel "${channel}"
+
+if [[ "${mode}" == "prebuild" ]]; then
+  exit 0
+fi
+
+# --- version ---------------------------------------------------------------------------------
+xcconfig_version="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' iosApp/Configuration/Version.xcconfig | head -n 1)"
+tag=""
+version=""
+if [[ "${GITHUB_REF_TYPE}" == "tag" && "${ref}" == test/* ]]; then
+  app_version="${ref#test/}-${sha::7}"
+  out app_version "${app_version}"
+  out version "${app_version}"
+  out tag ""
+  echo "Test build ${app_version}."
+  exit 0
+fi
+
+metadata="$(RELEASE_CHANNEL="${channel}" ./scripts/release-metadata.sh "${sha}")"
+meta() { sed -n "s/^$1=//p" <<< "${metadata}"; }
+
+if [[ "${GITHUB_REF_TYPE}" == "tag" && "${ref}" != test-ipa/* ]]; then
+  release_tag="${ref}"
+  if [[ "${release_tag}" == ipa/* || "${release_tag}" == ipa-dry/* ]]; then
+    # A tag name can't be reused or nested, so a re-run is ipa/v1.2.3-r2 (or ipa-dry/v1.2.3-r2).
+    release_tag="${release_tag#ipa-dry/}"
+    release_tag="${release_tag#ipa/}"
+    release_tag="${release_tag%%/*}"
+    release_tag="${release_tag%-r[0-9]*}"
+  fi
+  if [[ ! "${release_tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+    echo "Tag ${ref} is not a version tag like v1.1.0 or ipa/v1.1.0." >&2
+    exit 1
+  fi
+  if [[ ( "${ref}" == ipa/* || "${ref}" == ipa-dry/* ) && "${release_tag#v}" != "$(meta version)" ]]; then
+    echo "Version.xcconfig at this commit does not match ${release_tag}." >&2
+    exit 1
+  fi
+  tag="${release_tag}"
+  version="${release_tag#v}"
+elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+  # test-ipa/<label>: unsigned test IPA at the project version
+  tag=""
+  version="${xcconfig_version}"
+else
+  tag="$(meta tag)"
+  version="$(meta version)"
+fi
+
+if [[ "${mode}" == "test-build" || "${mode}" == "ipa-dry" && "${GITHUB_REF_TYPE}" == "branch" ]]; then
+  app_version="${xcconfig_version}-dev-${sha::7}"
+elif [[ "${mode}" == "test-build" ]]; then
+  app_version="${xcconfig_version}-${sha::7}"
+else
+  app_version="${version}"
+fi
+out tag "${tag:-$(meta tag)}"
+out version "${version}"
+out app_version "${app_version}"
+
+# For a test-build or branch dry-run the IPA keeps the project version (build-ios-ipa.sh checks it).
+if [[ "${mode}" == "test-build" ]]; then
+  out version "${xcconfig_version}"
+  out ipa_version ""
+else
+  out ipa_version "${version}"
+fi
+
+# --- release state ------------------------------------------------------------------------------
+release_tag="${tag:-$(meta tag)}"
+event="${EVENT_NAME:-${GITHUB_EVENT_NAME}}"
+if [[ "${event}" == "workflow_dispatch" && "${GITHUB_REF_TYPE}" != "branch" ]]; then
+  echo "Releases must be dispatched from a branch, not ${GITHUB_REF_TYPE}." >&2
+  exit 1
+fi
+if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+  echo "Tag ${ref} was pushed: releasing it as ${release_tag}."
+elif [[ "${mode}" == "draft" || "${mode}" == "publish" ]]; then
+  if [[ "${ref}" != "${DEFAULT_BRANCH}" ]]; then
+    echo "Mode '${mode}' creates a tag, so it must be dispatched from the default branch (${DEFAULT_BRANCH})." >&2
+    echo "Use mode 'test-build' to build '${ref}' without tagging." >&2
+    exit 1
+  fi
+else
+  echo "Mode '${mode}' on branch '${ref}': no tag or release will be created."
+fi
+
+if [[ "${mode}" == "draft" || "${mode}" == "publish" || "${mode}" == "dry-run" ]]; then
+  # The Apple run of a v* tag finds the release the Android run created, so only Android refuses.
+  if [[ "${platform}" == "android" && "${GITHUB_REF_TYPE}" == "branch" ]] && git rev-parse --verify --quiet "refs/tags/${release_tag}"; then
+    echo "Tag ${release_tag} already exists." >&2
+    exit 1
+  fi
+  if [[ "${platform}" == "android" ]] && gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${release_tag}" >/dev/null 2>&1; then
+    echo "A GitHub release for ${release_tag} already exists." >&2
+    exit 1
+  fi
+
+  unexpected_changes="$(
+    git diff --name-only "$(meta current_bump)..$(meta release_commit)" \
+      | grep -Ev '^(\.github/(workflows|scripts)/.*|\.github/ios-runner\.txt|store(-beta)?\.json|scripts/(build-ios-ipa|generate-release-notes|prepare-ios-dependencies|release-metadata|ci-[a-z-]+|ios-framework-fingerprint)\.sh|scripts/update-store-source\.py)$' \
+      || true
+  )"
+  if [[ -n "${unexpected_changes}" ]]; then
+    echo "The version bump must be the final application change before release." >&2
+    echo "Unexpected files changed after the bump:" >&2
+    echo "${unexpected_changes}" >&2
+    exit 1
+  fi
+fi
+
+if [[ "${mode}" != "ipa-dry" && "${mode}" != "dry-run" ]]; then
+  required_secrets=(RELEASE_PROPERTIES_BASE64)
+  [[ "${platform}" == "android" ]] && required_secrets+=(RELEASE_KEYSTORE_BASE64)
+  missing=()
+  for secret_name in "${required_secrets[@]}"; do
+    [[ -n "${!secret_name:-}" ]] || missing+=("${secret_name}")
+  done
+  if (( ${#missing[@]} > 0 )); then
+    printf 'Missing required release secrets: %s\n' "${missing[*]}" >&2
+    exit 1
+  fi
+fi
+
+# --- release notes ------------------------------------------------------------------------------
+if [[ "${mode}" == "test-build" ]]; then
+  exit 0
+fi
+notes_from="$(printf '%s' "${NOTES_FROM:-}" | tr -d '[:space:]')"
+if [[ -z "${notes_from}" ]]; then
+  notes_from="$(git describe --tags --abbrev=0 --match 'v*' "${sha}^" 2>/dev/null || true)"
+fi
+if [[ -n "${notes_from}" ]]; then
+  range="${notes_from}..${sha}"
+  echo "Release notes start after ${notes_from}."
+else
+  range="${sha}"
+  echo "No earlier v* tag found; listing the whole history."
+fi
+
+curated="docs/release-notes/v$(meta version).md"
+if [[ -f "${curated}" ]]; then
+  echo "Using curated notes from ${curated}."
+  cp "${curated}" release-notes.md
+else
+  exclude="$(printf '%s' "${EXCLUDE_COMMITS:-}" | tr ',' ' ')"
+  git log "${range}" --no-merges --format='%h %s' | while read -r hash subject; do
+    skip=0
+    for ex in ${exclude}; do
+      [[ "${hash}" == "${ex:0:7}"* || "${ex}" == "${hash}"* ]] && skip=1
+    done
+    case "${subject}" in
+      "bump version"*|"chore(store)"*) skip=1 ;;
+    esac
+    (( skip )) || printf -- '- %s\n' "${subject}"
+  done > release-notes.md
+fi
+
+if [[ ! -s release-notes.md ]]; then
+  if [[ "${mode}" == "ipa-dry" || "${mode}" == "dry-run" ]]; then
+    echo "- No release-note commits in this range (${mode})." > release-notes.md
+  else
+    echo "No release-note commits were found." >&2
+    exit 1
+  fi
+fi
+
+{
+  echo "## $(meta version) release notes"
+  echo
+  cat release-notes.md
+} >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

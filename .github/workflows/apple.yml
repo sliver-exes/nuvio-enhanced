@@ -1,0 +1,417 @@
+name: Apple
+run-name: ${{ inputs.description != '' && format('Apple - {0}', inputs.description) || format('Apple - {0}', github.ref_name) }}
+
+# One pipeline for iOS (a DMG target can be added next to the IPA one, see the matrix in the ipa job).
+#   push to next/main    prebuild the Release iosArm64 Kotlin framework, keyed by a fingerprint of everything it
+#                        is built from (scripts/ios-framework-fingerprint.sh). The framework is kept as the
+#                        artifact ios-relfw-<fingerprint> (14 days). A push that does not change the fingerprint
+#                        (Android code, docs, version bump) finds the artifact and ends after the plan job.
+#   v* tag               the framework job runs only if no artifact exists for the tag's fingerprint (it waits
+#                        for a prebuild of the same fingerprint that is still running); the ipa job then
+#                        archives the unsigned IPA around the prebuilt framework (or compiles in place if the
+#                        download fails), attaches it to the tag's release and updates store.json
+#   ipa/vX.Y.Z[-rN]      the same for a release that exists already (-rN: re-run, a tag name can't be reused)
+#   ipa-dry/vX.Y.Z[-rN]  the same, but nothing is published and store.json is left alone
+#   test-ipa/<label>     unsigned test IPA as an artifact (7 days)
+#   push to wip/ci2      CI dry run: prebuild + ipa-dry
+# The release itself is shared with android.yml (scripts/ci-publish-assets.sh).
+
+on:
+  push:
+    branches: [next, main, wip/ci2]
+    tags:
+      - 'v*'
+      - 'ipa/**'
+      - 'ipa-dry/**'
+      - 'test-ipa/**'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Prebuild the framework only, build an IPA artifact, or create a draft or the release
+        required: true
+        type: choice
+        options:
+          - prebuild
+          - ipa-dry
+          - test-build
+          - draft
+          - publish
+        default: prebuild
+      channel:
+        description: Stable release, or beta published as a pre-release
+        required: true
+        type: choice
+        options:
+          - stable
+          - beta
+        default: stable
+      description:
+        description: Run description
+        required: false
+        type: string
+      exclude_commits:
+        description: Optional comma-separated commit hashes to omit from the notes
+        required: false
+        type: string
+      notes_from:
+        description: Optional commit to start the release notes after (default - the last v* tag before this commit)
+        required: false
+        type: string
+      ios_disable_phases:
+        description: "Kotlin/Native phases to skip in the Release link."
+        required: false
+        type: choice
+        default: skip-both
+        options:
+          - full
+          - skip-static-init
+          - skip-devirtualization
+          - skip-both
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.prepare.outputs.mode }}
+      channel: ${{ steps.prepare.outputs.channel }}
+      tag: ${{ steps.prepare.outputs.tag }}
+      version: ${{ steps.prepare.outputs.version }}
+      ipa_version: ${{ steps.prepare.outputs.ipa_version }}
+      runner: ${{ steps.runner.outputs.label }}
+      fp: ${{ steps.fingerprint.outputs.fp }}
+      exists: ${{ steps.exists.outputs.exists }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+      CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL || 'https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100' }}
+      NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases }}
+      # Only the fingerprint is computed here; the heap settings belong to the macOS jobs.
+      NUVIO_GRADLE_JVMARGS: ''
+      KOTLIN_DAEMON_JVMARGS: ''
+      NUVIO_KOTLIN_NATIVE_JVMARGS: ''
+
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Read the iOS runner label
+        id: runner
+        run: echo "label=$(tr -d '[:space:]' < .github/ios-runner.txt)" >> "${GITHUB_OUTPUT}"
+
+      - name: Resolve the run, validate the release, write the notes
+        id: prepare
+        env:
+          PLATFORM: apple
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          EXCLUDE_COMMITS: ${{ inputs.exclude_commits }}
+          NOTES_FROM: ${{ inputs.notes_from }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: ./scripts/ci-release-prepare.sh
+
+      - name: Upload release notes
+        if: steps.prepare.outputs.mode == 'publish' || steps.prepare.outputs.mode == 'draft'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+      - name: Fingerprint the Kotlin framework
+        id: fingerprint
+        run: |
+          ./scripts/ci-ios-configure.sh > /dev/null
+          fp="$(./scripts/ios-framework-fingerprint.sh "${{ steps.runner.outputs.label }}|${NUVIO_IOS_PHASE_PROFILE:-skip-both}")"
+          echo "fp=${fp}" >> "${GITHUB_OUTPUT}"
+          echo "Framework fingerprint: ${fp}" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Look for an existing framework
+        id: exists
+        run: |
+          id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=ios-relfw-${{ steps.fingerprint.outputs.fp }}&per_page=10" \
+            --jq '[.artifacts[] | select(.expired == false)][0].id // empty')"
+          echo "exists=$([[ -n "${id}" ]] && echo true || echo false)" >> "${GITHUB_OUTPUT}"
+          echo "Existing framework artifact: ${id:-none}" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+  framework:
+    name: Release framework ${{ needs.plan.outputs.fp }}
+    needs: plan
+    if: needs.plan.outputs.exists != 'true'
+    runs-on: ${{ needs.plan.outputs.runner }}
+    timeout-minutes: 150
+    # One compile per fingerprint: a second run for the same fingerprint waits, then finds the artifact.
+    concurrency:
+      group: ios-relfw-${{ needs.plan.outputs.fp }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
+      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
+      NUVIO_GRADLE_JVMARGS: -Xmx1024M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=512M -XX:+UseG1GC
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx8192M -XX:+UseG1GC
+      NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases }}
+      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+      CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL || 'https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100' }}
+      FP: ${{ needs.plan.outputs.fp }}
+
+    steps:
+      - name: Check again that nobody built it while this run was queued
+        id: recheck
+        run: |
+          id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=ios-relfw-${FP}&per_page=10" \
+            --jq '[.artifacts[] | select(.expired == false)][0].id // empty')"
+          if [[ -n "${id}" ]]; then
+            echo "ios-relfw-${FP} already exists (artifact ${id}); nothing to build."
+            echo "skip=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Check out source
+        if: steps.recheck.outputs.skip != 'true'
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        if: steps.recheck.outputs.skip != 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        if: steps.recheck.outputs.skip != 'true'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref_name != 'main' && github.ref_name != 'next' }}
+
+      - name: Cache Kotlin Native
+        if: steps.recheck.outputs.skip != 'true'
+        uses: actions/cache@v5
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Select Xcode
+        if: steps.recheck.outputs.skip != 'true'
+        run: ./scripts/ci-select-xcode.sh
+
+      - name: Configure runtime properties and Gradle memory
+        if: steps.recheck.outputs.skip != 'true'
+        run: ./scripts/ci-ios-configure.sh
+
+      - name: Prepare iOS dependencies
+        if: steps.recheck.outputs.skip != 'true'
+        run: ./scripts/prepare-ios-dependencies.sh
+
+      - name: Check the fingerprint
+        if: steps.recheck.outputs.skip != 'true'
+        run: |
+          fp="$(./scripts/ios-framework-fingerprint.sh "${{ needs.plan.outputs.runner }}|${NUVIO_IOS_PHASE_PROFILE:-skip-both}")"
+          if [[ "${fp}" != "${FP}" ]]; then
+            echo "Fingerprint changed between the plan job and this job: ${FP} vs ${fp}." >&2
+            exit 1
+          fi
+
+      # The same task the Xcode "Compile Kotlin Framework" phase runs in a full IPA compile.
+      - name: Compile the Release iosArm64 framework
+        if: steps.recheck.outputs.skip != 'true'
+        run: NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:linkReleaseFrameworkIosArm64 --build-cache
+
+      - name: Pack the framework
+        if: steps.recheck.outputs.skip != 'true'
+        run: |
+          tar -czf framework.tar.gz -C composeApp/build/bin/iosArm64/releaseFramework ComposeApp.framework
+          ls -l framework.tar.gz
+          shasum -a 256 composeApp/build/bin/iosArm64/releaseFramework/ComposeApp.framework/ComposeApp
+
+      - name: Upload the framework
+        if: steps.recheck.outputs.skip != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-relfw-${{ needs.plan.outputs.fp }}
+          path: framework.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Remove secrets
+        if: always() && steps.recheck.outputs.skip != 'true'
+        run: rm -f local.properties
+
+  ipa:
+    name: Archive IPA (${{ matrix.target }})
+    needs:
+      - plan
+      - framework
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode != 'prebuild' && (needs.framework.result == 'success' || needs.framework.result == 'skipped') }}
+    runs-on: ${{ needs.plan.outputs.runner }}
+    timeout-minutes: 160
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # DMG slot: add { target: dmg } with its own build steps and an `if: matrix.target == 'dmg'` on them.
+          - target: ios
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
+      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
+      NUVIO_GRADLE_JVMARGS: -Xmx1024M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=512M -XX:+UseG1GC
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx8192M -XX:+UseG1GC
+      NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases }}
+      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+      CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL || 'https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100' }}
+      MODE: ${{ needs.plan.outputs.mode }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
+
+      - name: Cache Kotlin Native
+        uses: actions/cache@v5
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Select Xcode
+        run: ./scripts/ci-select-xcode.sh
+
+      - name: Verify Apple toolchain
+        run: xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Configure runtime properties and Gradle memory
+        run: ./scripts/ci-ios-configure.sh
+
+      - name: Prepare iOS dependencies
+        run: ./scripts/prepare-ios-dependencies.sh
+
+      - name: Fetch the prebuilt Kotlin framework
+        id: prebuilt
+        run: ./scripts/ci-fetch-prebuilt-framework.sh "${{ needs.plan.outputs.fp }}"
+
+      - name: Build unsigned full IPA
+        # The prebuilt path only links and packages; a full compile in place needs the long budget.
+        timeout-minutes: ${{ steps.prebuilt.outputs.found == 'true' && 40 || 150 }}
+        env:
+          # Set: the Xcode "Compile Kotlin Framework" phase copies the prebuilt framework. Empty: it runs Gradle.
+          NUVIO_PREBUILT_FRAMEWORK: ${{ steps.prebuilt.outputs.found == 'true' && '1' || '' }}
+        run: |
+          if [[ -n "${NUVIO_PREBUILT_FRAMEWORK}" ]]; then
+            echo "iOS framework path: PREBUILT (Gradle compile skipped)"
+          else
+            echo "iOS framework path: FULL Gradle compile"
+          fi
+          (
+            while sleep 60; do
+              echo "::group::Build resources $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+              uptime
+              vm_stat
+              ps -Ao pid,etime,%cpu,rss,command -r | head -n 12 || true
+              echo "::endgroup::"
+            done
+          ) &
+          monitor_pid=$!
+          trap 'kill "${monitor_pid}" 2>/dev/null || true' EXIT
+          ./scripts/build-ios-ipa.sh "${{ needs.plan.outputs.ipa_version }}"
+
+      - name: Verify the framework is in the IPA
+        run: |
+          ./scripts/ci-verify-ipa-framework.sh build/ios-ipa/*.ipa composeApp/build/bin/iosArm64/releaseFramework/ComposeApp.framework | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuvio-${{ needs.plan.outputs.version }}-ios-full-release
+          path: build/ios-ipa/*.ipa
+          if-no-files-found: error
+          retention-days: ${{ needs.plan.outputs.mode == 'ipa-dry' && 1 || needs.plan.outputs.mode == 'test-build' && 7 || 0 }}
+
+      - name: Remove secrets
+        if: always()
+        run: rm -f local.properties
+
+  publish:
+    name: Attach IPA to ${{ needs.plan.outputs.mode }} release
+    needs:
+      - plan
+      - ipa
+    if: ${{ !cancelled() && (needs.plan.outputs.mode == 'publish' || needs.plan.outputs.mode == 'draft') && needs.ipa.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check out scripts
+        uses: actions/checkout@v6
+
+      - name: Download release notes
+        uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: release-assets
+
+      - name: Download iOS artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nuvio-*-ios-full-release
+          path: release-assets
+          merge-multiple: true
+
+      - name: Attach the IPA to the GitHub release
+        env:
+          RELEASE_MODE: ${{ needs.plan.outputs.mode }}
+          RELEASE_CHANNEL: ${{ needs.plan.outputs.channel }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE_TARGET: ${{ github.ref_type == 'tag' && github.sha || github.ref_name }}
+        run: |
+          mapfile -t ipas < <(find release-assets -maxdepth 1 -type f -name '*.ipa' -print | sort)
+          if (( ${#ipas[@]} == 0 )); then
+            echo "No iOS packages were produced." >&2
+            exit 1
+          fi
+          ./scripts/ci-publish-assets.sh "${RELEASE_TAG}" "${RELEASE_TARGET}" release-assets/release-notes.md \
+            "${RELEASE_MODE}" "${RELEASE_CHANNEL}" "${ipas[@]}"
+
+  store:
+    name: Update sideload source
+    needs:
+      - plan
+      - publish
+    if: ${{ !cancelled() && needs.plan.outputs.mode == 'publish' && needs.publish.result == 'success' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/update-store-source.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      version: ${{ needs.plan.outputs.version }}
+      prerelease: ${{ needs.plan.outputs.channel == 'beta' }}

@@ -659,6 +659,20 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
                 return
             }
 
+            if (isPartialResume) {
+                // Keep the .part file for Retry when the 206 did not carry the rest of the file.
+                val expectedSize = parseContentRangeTotal(
+                    (downloadTask.response as? NSHTTPURLResponse)?.valueForHTTPHeaderField("Content-Range"),
+                )
+                if (expectedSize == null || fileSizeOrNull(tempPath) != expectedSize) {
+                    finishWithFailure(
+                        downloadId,
+                        runBlocking { getString(Res.string.downloads_error_finalize_file_failed) },
+                    )
+                    return
+                }
+            }
+
             removePathIfExists(destinationPath)
             val moved = moveOrCopy(tempPath, destinationPath)
             if (!moved) {
@@ -1183,7 +1197,19 @@ internal class IosDownloadDelegate(
             return
         }
 
-        completion.complete(result ?: task.response.toIosDownloadResult())
+        val response = result ?: task.response.toIosDownloadResult()
+        if (attemptedRangeRequest && response.statusCode == 206) {
+            // A short 206 is valid HTTP; only the Content-Range total says whether the file is whole.
+            val expectedSize = parseContentRangeTotal(response.contentRange)
+            if (expectedSize == null || fileSizeOrNull(tempPath) != expectedSize) {
+                completion.completeExceptionally(
+                    IllegalStateException(runBlocking { getString(Res.string.downloads_error_finalize_file_failed) }),
+                )
+                return
+            }
+        }
+
+        completion.complete(response)
     }
 
     private fun closeOutputFile() {

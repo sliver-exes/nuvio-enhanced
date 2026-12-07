@@ -62,7 +62,7 @@ jobs:
   compile:
     name: Compile Android (arm64, no R8)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
 
@@ -138,7 +138,7 @@ jobs:
   test:
     name: Host tests (Android)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
 
@@ -200,7 +200,7 @@ jobs:
             robolectric-
 
       - name: Run host tests
-        timeout-minutes: 20
+        timeout-minutes: 14
         run: |
           .github/scripts/retry-on-network.sh ./gradlew :composeApp:testAndroidHostTest \
             -Pnuvio.android.distribution=full \
@@ -361,7 +361,7 @@ jobs:
       - box-start
     if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.box-start.result == 'success' }}
     runs-on: [self-hosted, nuvio-ci]
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

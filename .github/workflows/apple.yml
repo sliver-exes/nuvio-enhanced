@@ -2,29 +2,22 @@ name: Apple
 run-name: ${{ inputs.description != '' && format('Apple - {0}', inputs.description) || format('Apple - {0}', github.ref_name) }}
 
 # One pipeline for iOS (a DMG target can be added next to the IPA one, see the matrix in the ipa job).
-#   push to next/main    prebuild the Release iosArm64 Kotlin framework, keyed by a fingerprint of everything it
-#                        is built from (scripts/ios-framework-fingerprint.sh). The framework is kept as the
-#                        artifact ios-relfw-<fingerprint> (14 days). A push that does not change the fingerprint
-#                        (Android code, docs, version bump) finds the artifact and ends after the plan job.
-#   v* tag               the framework job runs only if no artifact exists for the tag's fingerprint (it waits
-#                        for a prebuild of the same fingerprint that is still running); the ipa job then
-#                        archives the unsigned IPA around the prebuilt framework (or compiles in place if the
-#                        download fails), attaches it to the tag's release and updates store.json
-#   ipa/vX.Y.Z[-rN]      the same for a release that exists already (-rN: re-run, a tag name can't be reused)
-#   ipa-dry/vX.Y.Z[-rN]  the same, but nothing is published and store.json is left alone
+#   push to next/main    plan + preflight only (selects Xcode like the release job and type-checks the Swift sources
+#                        against that SDK with scripts/ci-swift-preflight.sh, 8 min cap). No macOS job runs for
+#                        any other branch.
+#   ipa/vX.Y.Z[-rN]      framework (the K/N release link, once per fingerprint) + unsigned IPA for a release that
+#   ipa-dry/vX.Y.Z[-rN]  exists already; ipa-dry publishes nothing and leaves store.json alone
 #   test-ipa/<label>     unsigned test IPA as an artifact (7 days)
-#   other branches       only compile-ios (compileKotlinIosArm64, no framework link, 15 min cap); the K/N release
-#                        link is long and never runs for them
-# Every macOS job waits for `preflight` (8 min cap): it selects Xcode like the release job and type-checks the
-# Swift sources against that SDK (scripts/ci-swift-preflight.sh), so an SDK mismatch fails in minutes, not after
-# the Kotlin link.
+#   workflow_dispatch    prebuild, ipa-dry, test-build, draft or publish
+# OFF BY DESIGN: the framework and ipa jobs run only for ipa tags and manual dispatch. Measured: K/N release prebuild
+# 51.5 and 107.5 min, full IPA 105.2 min (run 47769621110, job 146462889239), far over the 15 min CI limit. They stay
+# off for pushes and v* tags until a design under 15 min per job is measured. Their timeouts below are the old ones.
 # The release itself is shared with android.yml (scripts/ci-publish-assets.sh).
 
 on:
   push:
-    branches: ['**']
+    branches: [next, main]
     tags:
-      - 'v*'
       - 'ipa/**'
       - 'ipa-dry/**'
       - 'test-ipa/**'
@@ -83,8 +76,6 @@ concurrency:
 jobs:
   plan:
     name: Plan
-    # Branches other than next/main only get compile-ios.
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || github.ref_name == 'next' || github.ref_name == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -157,8 +148,7 @@ jobs:
   preflight:
     name: Preflight (Xcode and Swift)
     needs: plan
-    # Only when macOS work follows: a framework compile, or an IPA.
-    if: needs.plan.outputs.exists != 'true' || needs.plan.outputs.mode != 'prebuild'
+    # Every run that reaches macOS: next/main pushes (this is all they run), ipa tags, dispatch.
     runs-on: ${{ needs.plan.outputs.runner }}
     # Fail fast: the Swift sources must compile against the SDK of the selected Xcode before the long Kotlin link.
     timeout-minutes: 8
@@ -173,64 +163,12 @@ jobs:
       - name: Type-check the iOS Swift sources against the SDK
         run: ./scripts/ci-swift-preflight.sh
 
-  compile-ios:
-    name: Compile Kotlin iosArm64 (no link)
-    if: github.event_name == 'push' && github.ref_type == 'branch'
-    # Same label as .github/ios-runner.txt (a job's runs-on cannot read a file without the plan job).
-    runs-on: macos-26-intel
-    timeout-minutes: 15
-    env:
-      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
-      GRADLE_OPTS: -Dfile.encoding=UTF-8
-      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
-      NUVIO_GRADLE_JVMARGS: -Xmx1024M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=512M -XX:+UseG1GC
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx8192M -XX:+UseG1GC
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v6
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: ${{ github.ref_name != 'main' && github.ref_name != 'next' }}
-
-      - name: Cache Kotlin Native
-        uses: actions/cache@v5
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
-          restore-keys: |
-            konan-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Select Xcode
-        run: ./scripts/ci-select-xcode.sh
-
-      - name: Configure runtime properties and Gradle memory
-        run: ./scripts/ci-ios-configure.sh
-
-      - name: Prepare iOS dependencies
-        run: ./scripts/prepare-ios-dependencies.sh
-
-      - name: Compile Kotlin for iosArm64
-        run: NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:compileKotlinIosArm64 --build-cache
-
-      - name: Remove secrets
-        if: always()
-        run: rm -f local.properties
-
   framework:
     name: Release framework ${{ needs.plan.outputs.fp }}
     needs:
       - plan
       - preflight
-    if: needs.plan.outputs.exists != 'true'
+    if: needs.plan.outputs.exists != 'true' && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')
     runs-on: ${{ needs.plan.outputs.runner }}
     timeout-minutes: 150
     # One compile per fingerprint: a second run for the same fingerprint waits, then finds the artifact.
@@ -337,7 +275,7 @@ jobs:
       - plan
       - preflight
       - framework
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.preflight.result == 'success' && needs.plan.outputs.mode != 'prebuild' && (needs.framework.result == 'success' || needs.framework.result == 'skipped') }}
+    if: ${{ !cancelled() && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && needs.plan.result == 'success' && needs.preflight.result == 'success' && needs.plan.outputs.mode != 'prebuild' && (needs.framework.result == 'success' || needs.framework.result == 'skipped') }}
     runs-on: ${{ needs.plan.outputs.runner }}
     timeout-minutes: 160
     strategy:

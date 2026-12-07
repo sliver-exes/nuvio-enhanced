@@ -36,6 +36,7 @@ jobs:
   bulk-close:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Close existing legacy issues and pull requests
         uses: actions/github-script@v7
@@ -129,6 +130,7 @@ jobs:
   auto-close-issue:
     if: github.event_name == 'issues'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Close new issues for the discontinued legacy app
         uses: actions/github-script@v7
@@ -164,6 +166,7 @@ jobs:
   auto-close-pull-request:
     if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Close new pull requests for the legacy app
         uses: actions/github-script@v7

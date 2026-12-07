@@ -15,12 +15,14 @@ permissions:
 jobs:
   build:
     name: Build engine AAR
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
       ENGINE_REPO: https://github.com/NuvioMedia/nuvio-engine.git
       NDK_VERSION: 29.0.14206865
       CMAKE_VERSION: 4.1.2
+      # FindOpenSSL must not pull host pkg-config link flags (jitterentropy, zstd) into the Android link.
+      PKG_CONFIG_LIBDIR: /nonexistent
     steps:
       - name: Check out our repo
         uses: actions/checkout@v6

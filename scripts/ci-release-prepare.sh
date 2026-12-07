@@ -58,6 +58,8 @@ fi
 
 metadata="$(RELEASE_CHANNEL="${channel}" ./scripts/release-metadata.sh "${sha}")"
 meta() { sed -n "s/^$1=//p" <<< "${metadata}"; }
+# release-metadata.sh prints the tag without the leading v (2.0.0, 2.0.0-beta); our git tags are v2.0.0 and v2.0.0-beta.
+meta_tag="v$(meta tag)"
 
 if [[ "${GITHUB_REF_TYPE}" == "tag" && "${ref}" != test-ipa/* ]]; then
   release_tag="${ref}"
@@ -83,7 +85,7 @@ elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
   tag=""
   version="${xcconfig_version}"
 else
-  tag="$(meta tag)"
+  tag="${meta_tag}"
   version="$(meta version)"
 fi
 
@@ -94,7 +96,7 @@ elif [[ "${mode}" == "test-build" ]]; then
 else
   app_version="${version}"
 fi
-out tag "${tag:-$(meta tag)}"
+out tag "${tag:-${meta_tag}}"
 out version "${version}"
 out app_version "${app_version}"
 
@@ -107,7 +109,7 @@ else
 fi
 
 # --- release state ------------------------------------------------------------------------------
-release_tag="${tag:-$(meta tag)}"
+release_tag="${tag:-${meta_tag}}"
 event="${EVENT_NAME:-${GITHUB_EVENT_NAME}}"
 if [[ "${event}" == "workflow_dispatch" && "${GITHUB_REF_TYPE}" != "branch" ]]; then
   echo "Releases must be dispatched from a branch, not ${GITHUB_REF_TYPE}." >&2
@@ -117,7 +119,7 @@ if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
   echo "Tag ${ref} was pushed: releasing it as ${release_tag}."
 elif [[ "${mode}" == "draft" || "${mode}" == "publish" ]]; then
   if [[ "${ref}" != "${DEFAULT_BRANCH}" ]]; then
-    echo "Mode '${mode}' creates a tag, so it must be dispatched from the default branch (${DEFAULT_BRANCH})." >&2
+    echo "Mode '${mode}' releases an existing tag, so it must be dispatched from the default branch (${DEFAULT_BRANCH})." >&2
     echo "Use mode 'test-build' to build '${ref}' without tagging." >&2
     exit 1
   fi
@@ -125,6 +127,20 @@ else
   echo "Mode '${mode}' on branch '${ref}': no tag or release will be created."
 fi
 
+# Workflows never create tags: a draft or publish run needs the tag to be on origin already (pushed by hand), and
+# fails here, in seconds, instead of at the end of the build when gh release create is refused.
+if [[ "${mode}" == "draft" || "${mode}" == "publish" ]]; then
+  tag_status=0
+  tag_out="$(git ls-remote --exit-code --tags origin "refs/tags/${release_tag}" 2>&1)" || tag_status=$?
+  if (( tag_status == 2 )); then
+    echo "Tag ${release_tag} does not exist on origin. Push it first (git tag ${release_tag} <commit> && git push origin ${release_tag}); workflows never create tags." >&2
+    exit 1
+  elif (( tag_status != 0 )); then
+    echo "git ls-remote for ${release_tag} failed (status ${tag_status}): ${tag_out}" >&2
+    exit 1
+  fi
+  echo "Tag ${release_tag} exists on origin."
+fi
 if [[ "${mode}" == "draft" || "${mode}" == "publish" || "${mode}" == "dry-run" ]]; then
   # First come, first released: the Apple run may have created the release (IPA only) before this run, so an existing
   # release is fine. Only a release that already holds APKs means this version was released by Android already.

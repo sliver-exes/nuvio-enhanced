@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Last step of the IPA run: put the IPA on the GitHub release of the tag. First come, first released: the Android run
-# does the same with its APKs, and whichever finishes first creates the release.
+# does the same with its APKs, and whichever finishes first creates the release. The tag must already exist on origin
+# (--verify-tag): workflows never create tags.
 #   release exists, draft or published   upload the IPA (--clobber); mode publish also publishes a draft
 #   release does not exist               create it with the IPA (published in mode publish, draft in mode draft);
 #                                        if the other run created it meanwhile ("already exists"), upload instead
 # Env: GH_TOKEN, GITHUB_REPOSITORY. Usage:
-#   ci-finish-release.sh <tag> <mode: draft|publish> <ipa-file> <target-sha> <notes-file> <channel: stable|beta>
+#   ci-finish-release.sh <tag> <mode: draft|publish> <ipa-file> <notes-file> <channel: stable|beta>
 set -euo pipefail
 
-tag="${1:?tag}"; mode="${2:?mode}"; ipa="${3:?ipa file}"; target="${4:?target}"; notes="${5:?notes file}"; channel="${6:?channel}"
+tag="${1:?tag}"; mode="${2:?mode}"; ipa="${3:?ipa file}"; notes="${4:?notes file}"; channel="${5:?channel}"
 repo="${GITHUB_REPOSITORY:?}"
 [[ "${mode}" == "draft" || "${mode}" == "publish" ]] || { echo "::error::Unsupported mode ${mode}"; exit 1; }
 [[ -f "${ipa}" && "${ipa}" == *.ipa ]] || { echo "::error::IPA not found: ${ipa}"; exit 1; }
@@ -28,7 +29,7 @@ release_state() {
 }
 
 create_release() {
-  local args=("${tag}" --repo "${repo}" --target "${target}" --title "${tag}" --notes-file "${notes}")
+  local args=("${tag}" --repo "${repo}" --verify-tag --title "${tag}" --notes-file "${notes}")
   [[ "${mode}" == "draft" ]] && args+=(--draft)
   [[ "${channel}" == "beta" ]] && args+=(--prerelease)
   gh release create "${args[@]}" "${ipa}"

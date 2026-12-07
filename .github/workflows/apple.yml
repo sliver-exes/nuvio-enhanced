@@ -239,7 +239,7 @@ jobs:
             echo "::error::Expected exactly one IPA in build/ios-ipa, found ${count}."
             exit 1
           fi
-          ./scripts/ci-finish-release.sh "${RELEASE_TAG}" "${RELEASE_MODE}" "${ipa}" "${GITHUB_SHA}" release-notes.md "${RELEASE_CHANNEL}"
+          ./scripts/ci-finish-release.sh "${RELEASE_TAG}" "${RELEASE_MODE}" "${ipa}" release-notes.md "${RELEASE_CHANNEL}"
 
       - name: Remove secrets
         if: always()

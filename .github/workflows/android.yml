@@ -646,7 +646,6 @@ jobs:
           RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
           RELEASE_MODE: ${{ needs.prepare.outputs.mode }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-          RELEASE_TARGET: ${{ github.sha }}
         run: |
           mapfile -t apks < <(find release-assets -maxdepth 1 -type f -name '*.apk' -print | sort)
           for abi in armeabi-v7a arm64-v8a; do
@@ -658,7 +657,7 @@ jobs:
           done
           # First come, first released: mode publish creates the release published, draft creates a draft. If the
           # Apple run created it first, the APKs are added to it.
-          ./scripts/ci-publish-assets.sh "${RELEASE_TAG}" "${RELEASE_TARGET}" release-assets/release-notes.md \
+          ./scripts/ci-publish-assets.sh "${RELEASE_TAG}" release-assets/release-notes.md \
             "${RELEASE_MODE}" "${RELEASE_CHANNEL}" "${apks[@]}"
 
   # ---- housekeeping --------------------------------------------------------------------------------

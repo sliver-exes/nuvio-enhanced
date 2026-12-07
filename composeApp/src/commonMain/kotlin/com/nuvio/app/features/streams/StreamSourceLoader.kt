@@ -7,6 +7,7 @@ import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.buildAddonResourceUrl
 import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.fetchAddonResponseText
+import com.nuvio.app.features.addons.withAddonRequestRetry
 import com.nuvio.app.features.debrid.DebridSettings
 import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.debrid.DebridStreamPresentation
@@ -128,10 +129,12 @@ internal object StreamSourceLoader {
             "Fetching streams addon=$displayName addonId=${addon.addonId} url=${InAppLogger.redactUrl(url)}",
         )
         return runCatchingUnlessCancelled {
-            val payload = fetchAddonResponseText(
-                url = url,
-                forceRefresh = forceRefresh,
-            )
+            val payload = withAddonRequestRetry("Streams/AddonFetch", url) { attempt ->
+                fetchAddonResponseText(
+                    url = url,
+                    forceRefresh = forceRefresh || attempt > 1,
+                )
+            }
             StreamParser.parse(
                 payload = payload,
                 addonName = displayName,

@@ -4,14 +4,18 @@ internal data class SemanticVersion(
     val major: Long,
     val minor: Long,
     val patch: Long,
-    val prerelease: List<String>
+    val prerelease: List<String>,
+    /** `-rN` re-release of the same version; sorts above the plain version. */
+    val revision: Long = 0,
 ) : Comparable<SemanticVersion> {
     override fun compareTo(other: SemanticVersion): Int {
         compareValues(major, other.major).takeIf { it != 0 }?.let { return it }
         compareValues(minor, other.minor).takeIf { it != 0 }?.let { return it }
         compareValues(patch, other.patch).takeIf { it != 0 }?.let { return it }
 
-        if (prerelease.isEmpty() && other.prerelease.isEmpty()) return 0
+        if (prerelease.isEmpty() && other.prerelease.isEmpty()) {
+            return compareValues(revision, other.revision)
+        }
         if (prerelease.isEmpty()) return 1
         if (other.prerelease.isEmpty()) return -1
 
@@ -44,6 +48,7 @@ internal data class SemanticVersion(
 }
 
 internal object VersionUtils {
+    private val revisionPattern = Regex("^r(\\d+)$")
     private val versionPattern = Regex(
         "^(\\d+)\\.(\\d+)\\.(\\d+)" +
             "(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?" +
@@ -57,14 +62,20 @@ internal object VersionUtils {
 
     fun parse(raw: String?): SemanticVersion? {
         val match = versionPattern.matchEntire(normalize(raw)) ?: return null
+        val identifiers = match.groupValues[4]
+            .takeIf(String::isNotEmpty)
+            ?.split('.')
+            .orEmpty()
+        val revision = identifiers.singleOrNull()
+            ?.let { revisionPattern.matchEntire(it) }
+            ?.groupValues?.get(1)
+            ?.toLongOrNull()
         return SemanticVersion(
             major = match.groupValues[1].toLongOrNull() ?: return null,
             minor = match.groupValues[2].toLongOrNull() ?: return null,
             patch = match.groupValues[3].toLongOrNull() ?: return null,
-            prerelease = match.groupValues[4]
-                .takeIf(String::isNotEmpty)
-                ?.split('.')
-                .orEmpty()
+            prerelease = if (revision != null) emptyList() else identifiers,
+            revision = revision ?: 0,
         )
     }
 

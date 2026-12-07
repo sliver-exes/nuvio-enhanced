@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+set -euo pipefail
 # Samples swap and Java RSS every 10 s into $1 until killed. Summary: mem-sample.sh summary $1
 if [[ "${1:-}" == summary ]]; then
   awk -F, 'NR==1{s0=$2} {if($2>ms)ms=$2; if($3>mj)mj=$3; if(min==""||$4<min)min=$4}

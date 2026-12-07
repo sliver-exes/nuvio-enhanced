@@ -12,6 +12,7 @@ permissions:
 jobs:
   needs_info:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Label low-context issues
         uses: actions/github-script@v7

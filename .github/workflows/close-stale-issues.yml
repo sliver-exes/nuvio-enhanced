@@ -17,6 +17,7 @@ permissions:
 jobs:
   close_stale:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Close bug issues inactive longer than 30 days
         uses: actions/github-script@v7

@@ -18,18 +18,41 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Properties
 
-abstract class GenerateRuntimeConfigsTask : DefaultTask() {
+// Android only. iOS reads the version from its bundle at runtime (AppVersion.ios.kt), so bumping
+// Version.xcconfig does not change the iOS framework that the release IPA reuses from a prebuild.
+abstract class GenerateAppVersionConfigTask : DefaultTask() {
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
-
-    @get:InputFiles
-    abstract val localPropertiesFile: RegularFileProperty
 
     @get:Input
     abstract val appVersionName: Property<String>
 
     @get:Input
     abstract val appVersionCode: Property<Int>
+
+    @TaskAction
+    fun generate() {
+        val outDir = outputDir.get().asFile.resolve("com/nuvio/app/core/build")
+        outDir.mkdirs()
+        outDir.resolve("AppVersionConfig.kt").writeText(
+            """
+            |package com.nuvio.app.core.build
+            |
+            |internal object GeneratedAppVersion {
+            |    const val NAME = "${appVersionName.get()}"
+            |    const val CODE = ${appVersionCode.get()}
+            |}
+            """.trimMargin()
+        )
+    }
+}
+
+abstract class GenerateRuntimeConfigsTask : DefaultTask() {
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @get:InputFiles
+    abstract val localPropertiesFile: RegularFileProperty
 
     @get:Input
     abstract val supabaseUrl: Property<String>
@@ -55,6 +78,8 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
         localPropertiesFile.asFile.orNull?.takeIf { it.exists() }?.inputStream()?.use { props.load(it) }
 
         val outDir = outputDir.get().asFile
+        // The version moved out of this task; drop the copy that an older build may have left behind.
+        outDir.resolve("com/nuvio/app/core/build/AppVersionConfig.kt").delete()
         outDir.resolve("com/nuvio/app/core/network").apply {
             mkdirs()
             resolve("SupabaseConfig.kt").writeText(
@@ -195,20 +220,6 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
             )
         }
 
-        outDir.resolve("com/nuvio/app/core/build").apply {
-            mkdirs()
-            resolve("AppVersionConfig.kt").writeText(
-                """
-                |package com.nuvio.app.core.build
-                |
-                |object AppVersionConfig {
-                |    const val VERSION_NAME = "${appVersionName.get()}"
-                |    const val VERSION_CODE = ${appVersionCode.get()}
-                |}
-                """.trimMargin()
-            )
-        }
-
         outDir.resolve("com/nuvio/app/features/settings").apply {
             mkdirs()
             resolve("CommunityConfig.kt").writeText(
@@ -283,6 +294,7 @@ val iosFrameworkBundleId = "com.nuvio.media"
 val nuvioEngineAppleFramework = rootProject.file("../nuvio-engine/platform/apple/NuvioEngine.xcframework")
 val fullCommonSourceDir = project.file("src/fullCommonMain/kotlin")
 val generatedRuntimeConfigDir = layout.buildDirectory.dir("generated/runtime-config/kotlin")
+val generatedAppVersionDir = layout.buildDirectory.dir("generated/app-version/kotlin")
 val requestedGradleTasks = gradle.startParameter.taskNames.map { taskName ->
     taskName.substringAfterLast(':').lowercase()
 }
@@ -341,8 +353,6 @@ fun runtimeConfigBoolean(key: String, default: Boolean): Boolean =
 val generateRuntimeConfigs = tasks.register<GenerateRuntimeConfigsTask>("generateRuntimeConfigs") {
     outputDir.set(generatedRuntimeConfigDir)
     localPropertiesFile.set(rootProject.layout.projectDirectory.file("local.properties"))
-    appVersionName.set(releaseAppVersionName)
-    appVersionCode.set(releaseAppVersionCode)
     supabaseUrl.set(runtimeConfigValue("NUVIO_SUPABASE_URL"))
     supabaseAnonKey.set(runtimeConfigValue("NUVIO_SUPABASE_ANON_KEY"))
     supabaseFallbackUrl.set(runtimeConfigValue("NUVIO_SUPABASE_FALLBACK_URL"))
@@ -357,8 +367,14 @@ val generateRuntimeConfigs = tasks.register<GenerateRuntimeConfigsTask>("generat
     )
 }
 
+val generateAppVersionConfig = tasks.register<GenerateAppVersionConfigTask>("generateAppVersionConfig") {
+    outputDir.set(generatedAppVersionDir)
+    appVersionName.set(releaseAppVersionName)
+    appVersionCode.set(releaseAppVersionCode)
+}
+
 tasks.withType<KotlinCompilationTask<*>>().configureEach {
-    dependsOn(generateRuntimeConfigs)
+    dependsOn(generateRuntimeConfigs, generateAppVersionConfig)
 }
 
 composeCompiler {
@@ -533,6 +549,7 @@ kotlin {
             kotlin.srcDir(generatedRuntimeConfigDir)
         }
         androidMain {
+            kotlin.srcDir(generatedAppVersionDir)
             kotlin.srcDir(project.file(androidDistributionSourceDir))
             if (androidDistribution == "full") {
                 kotlin.srcDir(fullCommonSourceDir)

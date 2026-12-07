@@ -1,5 +1,6 @@
 package com.nuvio.app.features.updater
 
+import com.nuvio.app.core.build.InstalledVersion
 import com.nuvio.app.features.addons.httpRequestRaw
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -31,7 +32,10 @@ internal data class GitHubAssetDto(
     @SerialName("content_type") val contentType: String? = null,
 )
 
-internal class NoChannelReleaseException : IllegalStateException()
+internal open class NoChannelReleaseException : IllegalStateException()
+
+/** A newer release on the selected channel exists, but its IPA has not been published yet. */
+internal class IosBuildPendingException(val tag: String, val installed: String = "") : NoChannelReleaseException()
 
 internal const val GITHUB_API_BASE = "https://api.github.com"
 private const val DEFAULT_RELEASE_REPO = "sliver-exes/nuvio-enhanced"
@@ -78,8 +82,12 @@ internal object AppUpdaterRepository {
             ?: throw NoChannelReleaseException()
     }
 
-    internal fun releasePath(channel: UpdateChannel): String = when (channel) {
-        UpdateChannel.STABLE -> "releases/latest"
+    internal fun releasePath(
+        channel: UpdateChannel,
+        ipa: Boolean = AppUpdaterPlatform.installsViaSideloader,
+    ): String = when (channel) {
+        // The IPA lands after the APK, so iOS has to look past a latest release that has none yet.
+        UpdateChannel.STABLE -> if (ipa) "releases?per_page=20" else "releases/latest"
         UpdateChannel.BETA -> "releases?per_page=100"
     }
 
@@ -89,12 +97,15 @@ internal object AppUpdaterRepository {
         supportedAbis: List<String>,
         useApiAssetUrl: Boolean = UpdaterConfig.TOKEN.isNotBlank(),
         ipa: Boolean = AppUpdaterPlatform.installsViaSideloader,
+        installedVersion: String = InstalledVersion.name,
     ): AppUpdate? {
-        val releases = when (channel) {
-            UpdateChannel.STABLE -> listOf(json.decodeFromString<GitHubReleaseDto>(responseBody))
-            UpdateChannel.BETA -> json.decodeFromString<List<GitHubReleaseDto>>(responseBody)
+        val releases = if (channel == UpdateChannel.STABLE && !ipa) {
+            listOf(json.decodeFromString<GitHubReleaseDto>(responseBody))
+        } else {
+            json.decodeFromString<List<GitHubReleaseDto>>(responseBody)
         }
-        return ReleaseSelector.eligibleReleases(releases, channel).firstNotNullOfOrNull { release ->
+        val eligible = ReleaseSelector.eligibleReleases(releases, channel)
+        val update = eligible.firstNotNullOfOrNull { release ->
             val asset = if (ipa) {
                 release.assets.firstOrNull { it.name.endsWith(".ipa", ignoreCase = true) }
             } else {
@@ -113,6 +124,17 @@ internal object AppUpdaterRepository {
                 assetSizeBytes = asset.size,
             )
         }
+        if (ipa) {
+            val latest = eligible.firstOrNull()
+            val latestTag = latest?.tagName?.takeIf { VersionUtils.parse(it) != null } ?: latest?.name
+            if (latestTag != null &&
+                VersionUtils.isRemoteNewer(latestTag, installedVersion) &&
+                (update == null || !VersionUtils.isRemoteNewer(update.tag, installedVersion))
+            ) {
+                throw IosBuildPendingException(latestTag, installedVersion)
+            }
+        }
+        return update
     }
 
     private fun assetDownloadUrl(asset: GitHubAssetDto, useApiAssetUrl: Boolean): String =

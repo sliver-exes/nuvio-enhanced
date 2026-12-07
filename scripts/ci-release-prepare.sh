@@ -126,18 +126,17 @@ else
 fi
 
 if [[ "${mode}" == "draft" || "${mode}" == "publish" || "${mode}" == "dry-run" ]]; then
-  # The Apple run of a v* tag finds the release the Android run created, so only Android refuses.
-  if [[ "${platform}" == "android" && "${GITHUB_REF_TYPE}" == "branch" ]] && git rev-parse --verify --quiet "refs/tags/${release_tag}"; then
-    echo "Tag ${release_tag} already exists." >&2
-    exit 1
-  fi
+  # First come, first released: the Apple run may have created the release (IPA only) before this run, so an existing
+  # release is fine. Only a release that already holds APKs means this version was released by Android already.
   if [[ "${platform}" == "android" ]]; then
     # Only HTTP 404 means there is no release yet; any other gh error fails with its raw message.
-    if api_error="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${release_tag}" 2>&1 >/dev/null)"; then
-      echo "A GitHub release for ${release_tag} already exists." >&2
-      exit 1
-    elif [[ "${api_error}" != *"HTTP 404"* ]]; then
-      echo "gh api releases/tags/${release_tag} failed: ${api_error}" >&2
+    if api_out="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${release_tag}" --jq '[.assets[].name | select(endswith(".apk"))] | length' 2>&1)"; then
+      if [[ "${api_out}" != "0" ]]; then
+        echo "The GitHub release for ${release_tag} already holds ${api_out} APK(s)." >&2
+        exit 1
+      fi
+    elif [[ "${api_out}" != *"HTTP 404"* ]]; then
+      echo "gh api releases/tags/${release_tag} failed: ${api_out}" >&2
       exit 1
     fi
   fi

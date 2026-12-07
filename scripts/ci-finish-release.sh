@@ -1,25 +1,23 @@
 #!/usr/bin/env bash
-# Last step of the IPA run: attach the IPA to the DRAFT release the Android run created, check that the draft holds
-# exactly the three public files (armeabi-v7a APK, arm64-v8a APK, IPA), and only then publish it.
-# A release without all three stays a draft and the job fails.
-#
-# Waits at most WAIT_SECONDS (default 180) for the Android run's draft and both APKs; no other retry.
-# Env: GH_TOKEN, GITHUB_REPOSITORY. Usage: ci-finish-release.sh <tag> <mode: draft|publish> <ipa-file>
-#   draft: attach and verify, leave the draft.   publish: attach, verify, publish (draft=false).
+# Last step of the IPA run: put the IPA on the GitHub release of the tag. First come, first released: the Android run
+# does the same with its APKs, and whichever finishes first creates the release.
+#   release exists, draft or published   upload the IPA (--clobber); mode publish also publishes a draft
+#   release does not exist               create it with the IPA (published in mode publish, draft in mode draft);
+#                                        if the other run created it meanwhile ("already exists"), upload instead
+# Env: GH_TOKEN, GITHUB_REPOSITORY. Usage:
+#   ci-finish-release.sh <tag> <mode: draft|publish> <ipa-file> <target-sha> <notes-file> <channel: stable|beta>
 set -euo pipefail
 
-tag="${1:?tag}"; mode="${2:?mode}"; ipa="${3:?ipa file}"
+tag="${1:?tag}"; mode="${2:?mode}"; ipa="${3:?ipa file}"; target="${4:?target}"; notes="${5:?notes file}"; channel="${6:?channel}"
 repo="${GITHUB_REPOSITORY:?}"
-wait_seconds="${WAIT_SECONDS:-180}"
 [[ "${mode}" == "draft" || "${mode}" == "publish" ]] || { echo "::error::Unsupported mode ${mode}"; exit 1; }
 [[ -f "${ipa}" && "${ipa}" == *.ipa ]] || { echo "::error::IPA not found: ${ipa}"; exit 1; }
+[[ -f "${notes}" ]] || { echo "::error::Release notes not found: ${notes}"; exit 1; }
 
-deadline=$(( SECONDS + wait_seconds ))
-
-# Prints the asset names of the release, one per line; status 2 when the release does not exist yet.
-asset_names() {
+# Prints "draft" or "published"; status 2 when the release does not exist. Only "release not found" means absent.
+release_state() {
   local out
-  if out="$(gh release view "${tag}" --repo "${repo}" --json assets,isDraft --jq 'if .isDraft then .assets[].name else error("release is not a draft") end' 2>&1)"; then
+  if out="$(gh release view "${tag}" --repo "${repo}" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>&1)"; then
     printf '%s\n' "${out}"
   elif [[ "${out}" == *"release not found"* ]]; then
     return 2
@@ -29,48 +27,33 @@ asset_names() {
   fi
 }
 
-# Number of lines of $2 that match the regex $1 (awk exits 0 even when nothing matches).
-count_matching() { awk -v pattern="$1" '$0 ~ pattern { n++ } END { print n + 0 }' <<< "$2"; }
-
-has_apks() {
-  grep -q -- '-armeabi-v7a-release\.apk$' <<< "$1" && grep -q -- '-arm64-v8a-release\.apk$' <<< "$1"
+create_release() {
+  local args=("${tag}" --repo "${repo}" --target "${target}" --title "${tag}" --notes-file "${notes}")
+  [[ "${mode}" == "draft" ]] && args+=(--draft)
+  [[ "${channel}" == "beta" ]] && args+=(--prerelease)
+  gh release create "${args[@]}" "${ipa}"
 }
 
-# Bounded wait for the draft with both APKs (the APK run ends long before the IPA run, so this normally passes at once).
-while true; do
-  status=0
-  names="$(asset_names)" || status=$?
-  if (( status == 0 )) && has_apks "${names}"; then
-    break
-  fi
-  if (( status == 1 )); then
-    exit 1
-  fi
-  if (( SECONDS >= deadline )); then
-    echo "::error::No draft release ${tag} with both APKs (armeabi-v7a, arm64-v8a) within ${wait_seconds} s. Nothing was published."
-    exit 1
-  fi
-  echo "Waiting for the Android run's draft release ${tag} (APKs so far: $(count_matching '[.]apk$' "${names}"))."
-  sleep 15
-done
-
-gh release upload "${tag}" --repo "${repo}" --clobber "${ipa}"
-
-names="$(asset_names)"
-count="$(count_matching '.' "${names}")"
-apk7="$(count_matching '-armeabi-v7a-release[.]apk$' "${names}")"
-apk8="$(count_matching '-arm64-v8a-release[.]apk$' "${names}")"
-ipas="$(count_matching '[.]ipa$' "${names}")"
-echo "Draft ${tag} assets: ${count} (v7a ${apk7}, v8a ${apk8}, ipa ${ipas})"
-printf '%s\n' "${names}"
-if [[ "${count}" != 3 || "${apk7}" != 1 || "${apk8}" != 1 || "${ipas}" != 1 ]]; then
-  echo "::error::Release ${tag} must hold exactly 3 files (one armeabi-v7a APK, one arm64-v8a APK, one IPA); it has ${count}. It stays a draft."
+state=0
+current="$(release_state)" || state=$?
+if (( state == 1 )); then
   exit 1
+elif (( state == 2 )); then
+  if err="$(create_release 2>&1)"; then
+    echo "Created release ${tag} with the IPA (${mode})."
+    exit 0
+  elif [[ "${err}" == *"already exists"* ]]; then
+    echo "The Android run created ${tag} first; uploading into it."
+    current="$(release_state)"
+  else
+    echo "gh release create ${tag} failed: ${err}" >&2
+    exit 1
+  fi
 fi
 
-if [[ "${mode}" == "publish" ]]; then
+gh release upload "${tag}" --repo "${repo}" --clobber "${ipa}"
+echo "Uploaded the IPA to the ${current} release ${tag}."
+if [[ "${current}" == "draft" && "${mode}" == "publish" ]]; then
   gh release edit "${tag}" --repo "${repo}" --draft=false
-  echo "Published ${tag} with all 3 files."
-else
-  echo "Mode draft: ${tag} verified and left as a draft."
+  echo "Published ${tag}."
 fi

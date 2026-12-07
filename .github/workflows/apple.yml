@@ -2,21 +2,16 @@ name: Apple
 run-name: ${{ inputs.description != '' && format('Apple - {0}', inputs.description) || format('Apple - {0}', github.ref_name) }}
 
 # One pipeline for iOS.
-#   push to wip/**, next, main   Swift preflight (selects Xcode like the release job and type-checks the Swift sources
-#                        against that SDK with scripts/ci-swift-preflight.sh, 8 min cap). A push to main also warms the
-#                        ~/.konan and SwiftPM caches (tag runs can read caches of the default branch, not of next).
-#   vX.Y.Z               release: this run and the Android run start together. Android makes the DRAFT release with both
-#                        APKs; this run is ONE macOS job "ipa" (macos-26-intel, 14 GB): prepare, build the IPA, attach it,
-#                        check the draft holds exactly 3 files (armeabi-v7a APK, arm64-v8a APK, IPA), publish. Then the
-#                        store.json workflow (separate, 15 min cap). Anything else leaves a draft and fails.
-#   ipa/vX.Y.Z[-rN]      re-run of the IPA half for an existing draft (same attach, check, publish)
+#   push to wip/**, next, main   Swift preflight only (selects Xcode like the release job and type-checks the Swift sources
+#                        against that SDK with scripts/ci-swift-preflight.sh, 4 min cap).
+#   vX.Y.Z               release: this run and the Android run start together. This run is ONE macOS job "ipa"
+#                        (macos-26-intel, 14 GB): prepare, build the IPA, attach it to the release. First come, first
+#                        released: whichever run finishes first creates the release (published in mode publish), the
+#                        other uploads into it. Then the store.json workflow (separate, 15 min cap).
+#   ipa/vX.Y.Z[-rN]      re-run of the IPA half for an existing release (same upload)
 #   ipa-dry/vX.Y.Z[-rN]  IPA artifact only; publishes nothing and leaves store.json alone
 #   test-ipa/<label>     unsigned test IPA as an artifact (7 days)
 #   workflow_dispatch    ipa-dry, test-build, draft or publish
-# Faster release: a push to main runs "ipa-klib" (cinterops + compileKotlinIosArm64 with a local Gradle build cache, saved
-# as actions/cache ios-klib-<sha>); the tag run's "ipa" restores that cache and only has to link and package. Push main,
-# wait for ipa-klib to go green, THEN push the tag (a cache is saved only when its job ends). The tag points at the same
-# commit, so the exact key hits. KotlinNativeCompile is cacheable, CInteropProcess is not (see scripts/ci-ios-klib.sh).
 # Run budget (user rule, 2026-12-07: IPA run <= 30 min): the single job "ipa" has timeout-minutes 30; the store job
 # (a git commit, ESTIMATE under 1 min, cap 15 in update-store-source.yml) follows. Every other job is capped at 15 or less.
 # Measured basis: the Gradle job took 28 min cold on a 14 GB arm64 VM (run 47558917075); the Intel timings are unmeasured.
@@ -41,7 +36,6 @@ on:
           - test-build
           - draft
           - publish
-          - klib
         default: ipa-dry
       channel:
         description: Stable release, or beta published as a pre-release
@@ -90,11 +84,12 @@ jobs:
   preflight:
     name: Preflight (Xcode and Swift)
     # wip/next/main pushes. The release commit passed this on its way to next/main; the ipa job does not repeat it.
-    # The runner label is literal here and in warm and ipa (runs-on cannot read a file).
+    # The runner label is literal here and in ipa (runs-on cannot read a file).
     if: github.event_name == 'push' && github.ref_type == 'branch'
     runs-on: macos-26-intel
     # Fail fast: the Swift sources must compile against the SDK of the selected Xcode before the long Kotlin link.
-    timeout-minutes: 8
+    # Last 3 green push runs: 1.7, 0.7, 1.2 min (runs 47904029484, 47903624657, 47897100342).
+    timeout-minutes: 4
 
     steps:
       - name: Check out source
@@ -106,175 +101,9 @@ jobs:
       - name: Type-check the iOS Swift sources against the SDK
         run: ./scripts/ci-swift-preflight.sh
 
-  # Fills the caches the ipa job reads. Caches saved on a tag are visible to that tag only; main is the default
-  # branch, so its caches are readable from every tag run. Saved only on a miss of the exact key.
-  warm:
-    name: Warm caches (konan, SwiftPM)
-    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == 'main'
-    runs-on: macos-26-intel
-    timeout-minutes: 15
-    env:
-      GRADLE_OPTS: -Dfile.encoding=UTF-8
-      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
-      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4096M -XX:+UseG1GC
-      NUVIO_IOS_DISTRIBUTION: full
-      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
-      CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL || 'https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100' }}
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v6
-
-      - name: Read the Kotlin version
-        id: kotlin
-        run: |
-          version="$(sed -nE 's/^kotlin = "([^"]+)".*/\1/p' gradle/libs.versions.toml | head -n 1)"
-          [[ -n "${version}" ]] || { echo "No kotlin version in gradle/libs.versions.toml" >&2; exit 1; }
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Cache Kotlin Native
-        uses: actions/cache@v5
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
-
-      - name: Cache SwiftPM
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            build/ios-derived-full-release/SourcePackages
-          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-
-      - name: Select Xcode
-        run: ./scripts/ci-select-xcode.sh
-
-      - name: Configure runtime properties and Gradle memory
-        run: ./scripts/ci-ios-configure.sh
-
-      - name: Prepare iOS dependencies
-        run: ./scripts/prepare-ios-dependencies.sh
-
-      # The cinterop tasks make the compiler download LLVM and the sysroot into ~/.konan.
-      - name: Fetch the Kotlin/Native toolchain
-        run: ./gradlew :composeApp:cinteropCommoncryptoIosArm64 :composeApp:cinteropAppiconIosArm64
-
-      - name: Resolve Swift packages
-        run: |
-          xcodebuild -resolvePackageDependencies -project iosApp/iosApp.xcodeproj -scheme iosApp \
-            -derivedDataPath build/ios-derived-full-release
-
-      - name: Remove secrets
-        if: always()
-        run: rm -f local.properties
-
-  # Compiles the Kotlin/Native klibs the release link needs and saves them as a Gradle build cache for the tag run.
-  # Same runner, JDK, Xcode, heap and konan setup as ipa. Cap 30 (ipa-keyed budget; ESTIMATE 20 min: setup 4.7 min
-  # (run 47901725747) + cinterops 4 + compile 13.8 on a 14 GB M1, run 47558917075).
-  ipa-klib:
-    name: Compile Kotlin klibs for the IPA
-    # main push, or a manual run with mode klib (dispatched from main so tag runs can read the cache).
-    if: ${{ (github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == 'main') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'klib') }}
-    runs-on: macos-26-intel
-    timeout-minutes: 30
-    env:
-      GRADLE_OPTS: -Dfile.encoding=UTF-8
-      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
-      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
-      NUVIO_IOS_DISTRIBUTION: full
-      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
-      CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL || 'https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100' }}
-
-    steps:
-      - name: Check the VM and size the Kotlin/Native heap
-        run: |
-          sysctl -n hw.memsize hw.ncpu
-          memsize="$(sysctl -n hw.memsize)"
-          if (( memsize < 13 * 1024 * 1024 * 1024 )); then
-            echo "::error::Runner has $(( memsize / 1048576 )) MiB RAM, need at least 13 GiB (macos-26-intel has 14 GB)."
-            exit 1
-          fi
-          heap_mib=$(( memsize / 1048576 / 2 ))
-          if (( heap_mib > 7168 )); then heap_mib=7168; fi
-          if (( heap_mib < 4096 )); then heap_mib=4096; fi
-          echo "Kotlin/Native heap: ${heap_mib} MiB"
-          echo "NUVIO_KOTLIN_NATIVE_JVMARGS=-Xmx${heap_mib}M -XX:+UseG1GC" >> "${GITHUB_ENV}"
-          # The runner context is not available in job-level env, so the cache directory is set here.
-          echo "NUVIO_BUILD_CACHE_DIR=${RUNNER_TEMP}/nuvio-gradle-build-cache" >> "${GITHUB_ENV}"
-
-      - name: Check out source
-        uses: actions/checkout@v6
-
-      - name: Read the Kotlin version
-        id: kotlin
-        run: |
-          version="$(sed -nE 's/^kotlin = "([^"]+)".*/\1/p' gradle/libs.versions.toml | head -n 1)"
-          [[ -n "${version}" ]] || { echo "No kotlin version in gradle/libs.versions.toml" >&2; exit 1; }
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
-
-      # Read-only: the warm job on main writes the Gradle dependency cache.
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: true
-
-      - name: Restore Kotlin Native
-        uses: actions/cache/restore@v5
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
-
-      # Saved at the end of the job under this commit's key. The prefix restore seeds it with the previous commit's
-      # entries, so unchanged modules are FROM-CACHE here too.
-      - name: Restore the klib build cache (previous commit)
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ env.NUVIO_BUILD_CACHE_DIR }}
-          key: ios-klib-${{ github.sha }}
-          restore-keys: |
-            ios-klib-
-
-      - name: Select Xcode
-        run: ./scripts/ci-select-xcode.sh
-
-      - name: Configure runtime properties and Gradle memory
-        run: ./scripts/ci-ios-configure.sh
-
-      - name: Prepare iOS dependencies
-        run: ./scripts/prepare-ios-dependencies.sh
-
-      - name: Compile the iosArm64 klibs (cinterops and compileKotlinIosArm64)
-        run: ./scripts/ci-ios-klib.sh
-
-      - name: Save the klib build cache
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ env.NUVIO_BUILD_CACHE_DIR }}
-          key: ios-klib-${{ github.sha }}
-
-      - name: Remove secrets
-        if: always()
-        run: rm -f local.properties
-
   ipa:
     name: Build and release IPA
-    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'klib') }}
+    if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
     runs-on: macos-26-intel
     outputs:
       mode: ${{ steps.prepare.outputs.mode }}
@@ -313,8 +142,6 @@ jobs:
           if (( heap_mib < 4096 )); then heap_mib=4096; fi
           echo "Kotlin/Native heap: ${heap_mib} MiB"
           echo "NUVIO_KOTLIN_NATIVE_JVMARGS=-Xmx${heap_mib}M -XX:+UseG1GC" >> "${GITHUB_ENV}"
-          # The runner context is not available in job-level env, so the cache directory is set here.
-          echo "NUVIO_BUILD_CACHE_DIR=${RUNNER_TEMP}/nuvio-gradle-build-cache" >> "${GITHUB_ENV}"
 
       # Full history: the release notes and the version bump check read it.
       - name: Check out full history
@@ -346,7 +173,7 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Read-only: the Gradle, konan and SwiftPM caches are written by the warm job on main.
+      # Read-only: nothing on this pipeline writes the Gradle cache any more.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
@@ -365,26 +192,6 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
             build/ios-derived-full-release/SourcePackages
           key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
-
-      # The klibs compiled by ipa-klib on the main push of this commit: exact sha key first, then the newest older one.
-      - name: Restore the klib build cache
-        id: klibcache
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ env.NUVIO_BUILD_CACHE_DIR }}
-          key: ios-klib-${{ github.sha }}
-          restore-keys: |
-            ios-klib-
-
-      - name: Report the klib cache hit
-        env:
-          EXACT: ${{ steps.klibcache.outputs.cache-hit }}
-          MATCHED: ${{ steps.klibcache.outputs.cache-matched-key }}
-        run: |
-          echo "klib cache: exact=${EXACT:-false} matched='${MATCHED}'"
-          if [[ "${EXACT}" != "true" ]]; then
-            echo "::warning::No exact ios-klib cache for ${GITHUB_SHA}: the klibs may be recompiled (ipa-klib on main not finished or not run). Matched: '${MATCHED:-none}'."
-          fi
 
       - name: Select Xcode
         run: ./scripts/ci-select-xcode.sh
@@ -412,13 +219,14 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ steps.prepare.outputs.mode == 'ipa-dry' && 1 || steps.prepare.outputs.mode == 'test-build' && 7 || 0 }}
 
-      # No retry here beyond the 180 s wait for the Android run's draft inside ci-finish-release.sh.
-      # Bash 3.2 on macOS: no mapfile.
-      - name: Attach the IPA, check the draft holds exactly 3 files, publish
+      # First come, first released: ci-finish-release.sh uploads the IPA to the release, creating it if the Android run
+      # has not. Bash 3.2 on macOS: no mapfile.
+      - name: Attach the IPA to the release (create or publish it if needed)
         if: ${{ steps.prepare.outputs.mode == 'publish' || steps.prepare.outputs.mode == 'draft' }}
         env:
           RELEASE_MODE: ${{ steps.prepare.outputs.mode }}
           RELEASE_TAG: ${{ steps.prepare.outputs.tag }}
+          RELEASE_CHANNEL: ${{ steps.prepare.outputs.channel }}
         run: |
           count=0
           ipa=""
@@ -431,7 +239,7 @@ jobs:
             echo "::error::Expected exactly one IPA in build/ios-ipa, found ${count}."
             exit 1
           fi
-          ./scripts/ci-finish-release.sh "${RELEASE_TAG}" "${RELEASE_MODE}" "${ipa}"
+          ./scripts/ci-finish-release.sh "${RELEASE_TAG}" "${RELEASE_MODE}" "${ipa}" "${GITHUB_SHA}" release-notes.md "${RELEASE_CHANNEL}"
 
       - name: Remove secrets
         if: always()

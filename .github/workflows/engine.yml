@@ -37,9 +37,11 @@ jobs:
           tag="${GITHUB_REF_NAME#engine/}"
           upstream="${tag%%-*}"
           [[ "${upstream}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad tag ${GITHUB_REF_NAME}" >&2; exit 1; }
-          echo "upstream=${upstream}" >> "$GITHUB_OUTPUT"
-          echo "release=engine-${tag}" >> "$GITHUB_OUTPUT"
-          echo "aar=lib-nuvio-engine-android-${tag}.aar" >> "$GITHUB_OUTPUT"
+          {
+            echo "upstream=${upstream}"
+            echo "release=engine-${tag}"
+            echo "aar=lib-nuvio-engine-android-${tag}.aar"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Check out nuvio-engine at the pinned tag
         run: |
@@ -136,9 +138,11 @@ jobs:
           tag="${GITHUB_REF_NAME#engine/}"
           upstream="${tag%%-*}"
           [[ "${upstream}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad tag ${GITHUB_REF_NAME}" >&2; exit 1; }
-          echo "upstream=${upstream}" >> "$GITHUB_OUTPUT"
-          echo "release=engine-${tag}" >> "$GITHUB_OUTPUT"
-          echo "package=nuvio-engine-apple-${upstream}" >> "$GITHUB_OUTPUT"
+          {
+            echo "upstream=${upstream}"
+            echo "release=engine-${tag}"
+            echo "package=nuvio-engine-apple-${upstream}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Check out nuvio-engine at the pinned tag
         run: |

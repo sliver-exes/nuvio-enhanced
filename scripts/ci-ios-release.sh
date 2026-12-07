@@ -24,8 +24,8 @@ echo "::group::Kotlin/Native Release framework link"
 gradle_log="$(mktemp "${TMPDIR:-/tmp}/nuvio-link.XXXXXX")"
 NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:linkReleaseFrameworkIosArm64 --build-cache --console=plain 2>&1 | tee "${gradle_log}"
 echo "::endgroup::"
-# The klibs should come FROM-CACHE (compileKotlinIosArm64) or run (cinterops are not cacheable). Print what happened.
-echo "::group::Task outcomes (FROM-CACHE / UP-TO-DATE are reuse)"
+# Print which of the klib tasks ran or were reused.
+echo "::group::Task outcomes"
 grep -E '^> Task .*(cinterop|compileKotlinIosArm64|linkReleaseFrameworkIosArm64)' "${gradle_log}" || test $? -eq 1
 grep -cE '^> Task .*compileKotlinIosArm64.*(FROM-CACHE|UP-TO-DATE)' "${gradle_log}" || test $? -eq 1
 echo "::endgroup::"

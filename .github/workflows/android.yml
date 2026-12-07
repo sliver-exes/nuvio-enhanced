@@ -5,11 +5,12 @@ run-name: ${{ inputs.description != '' && format('Android - {0}', inputs.descrip
 #   every push           compile + host tests, in parallel
 #   v* tag               the same run also builds the signed R8 APK on a spot box (started at the same
 #                        time as the checks), checks the signer, and creates or fills a DRAFT release once all three are
-#                        green. It never publishes: apple.yml attaches the IPA to that draft, checks that it holds
-#                        exactly the armeabi-v7a APK, the arm64-v8a APK and the IPA, and then publishes it.
+#                        green. First come, first released: this run and apple.yml each add their files to the
+#                        release for the tag; whichever finishes first creates it (published in mode publish),
+#                        the other uploads into it.
 #   test/* tag           the same, but the APK is only an artifact (7 days), nothing is published
 #   branch pushes       never start the box, sign or publish: those jobs are skipped
-# The draft is created here (scripts/ci-publish-assets.sh); apple.yml waits for it (scripts/ci-finish-release.sh).
+# Release creation is shared with apple.yml (scripts/ci-publish-assets.sh here, scripts/ci-finish-release.sh there).
 
 on:
   push:
@@ -67,7 +68,8 @@ jobs:
   compile:
     name: Compile Android (arm64, no R8)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Last 3 green push runs: 4.7, 0.8, 4.8 min (runs 47904029476, 47903624687, 47897100370). Hard push budget: the whole run under 4 min.
+    timeout-minutes: 4
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
 
@@ -143,7 +145,8 @@ jobs:
   test:
     name: Host tests (Android)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Last 3 green push runs: 1.1, 1.1, 9.9 min (runs 47904029476, 47903624687, 47897100370). Hard push budget: the whole run under 4 min.
+    timeout-minutes: 4
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
 
@@ -205,7 +208,7 @@ jobs:
             robolectric-
 
       - name: Run host tests
-        timeout-minutes: 14
+        timeout-minutes: 4
         run: |
           .github/scripts/retry-on-network.sh ./gradlew :composeApp:testAndroidHostTest \
             -Pnuvio.android.distribution=full \
@@ -552,7 +555,7 @@ jobs:
         run: aws ec2 terminate-instances --instance-ids "${BOX_INSTANCE_ID}" >/dev/null
 
   publish:
-    name: Draft release with both APKs
+    name: Release with both APKs
     needs:
       - prepare
       - compile
@@ -591,6 +594,7 @@ jobs:
       - name: Create or update the GitHub release
         env:
           RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+          RELEASE_MODE: ${{ needs.prepare.outputs.mode }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_TARGET: ${{ github.sha }}
         run: |
@@ -602,9 +606,10 @@ jobs:
               exit 1
             fi
           done
-          # Always a draft: the Apple run publishes it once the IPA is attached and all 3 files are there.
+          # First come, first released: mode publish creates the release published, draft creates a draft. If the
+          # Apple run created it first, the APKs are added to it.
           ./scripts/ci-publish-assets.sh "${RELEASE_TAG}" "${RELEASE_TARGET}" release-assets/release-notes.md \
-            draft "${RELEASE_CHANNEL}" "${apks[@]}"
+            "${RELEASE_MODE}" "${RELEASE_CHANNEL}" "${apks[@]}"
 
   # ---- housekeeping --------------------------------------------------------------------------------
   prune-caches:
@@ -612,7 +617,7 @@ jobs:
     needs: [compile, test]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 4
     permissions:
       actions: write
       contents: read

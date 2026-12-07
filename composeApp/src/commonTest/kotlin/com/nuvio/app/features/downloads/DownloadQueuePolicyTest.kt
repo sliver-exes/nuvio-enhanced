@@ -113,7 +113,7 @@ class DownloadQueuePolicyTest {
         val afterSecond = afterFirst.map { if (it.id == "e10") it.copy(status = DownloadStatus.Failed) else it }
         assertEquals(listOf("e13", "e8"), policy.startable(afterSecond).map { it.id })
 
-        val afterPause = afterFirst.map { if (it.id == "e11") it.copy(status = DownloadStatus.Paused) else it }
+        val afterPause = running.map { if (it.id == "e11") it.copy(status = DownloadStatus.Paused) else it } + queued
         assertEquals(listOf("e13"), policy.startable(afterPause).map { it.id })
     }
 }

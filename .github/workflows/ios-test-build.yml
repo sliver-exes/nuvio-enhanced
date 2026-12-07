@@ -2,7 +2,7 @@ name: Build Test IPA
 
 on:
   push:
-    branches: ['wip/**']
+    tags: ['test/*']
   workflow_dispatch:
     inputs:
       configuration:
@@ -42,8 +42,8 @@ jobs:
       IOS_CONFIGURATION: ${{ inputs.configuration || 'Debug' }}
       NUVIO_IOS_PHASE_PROFILE: ${{ inputs.disable_phases || 'skip-both' }}
       KOTLIN_DAEMON_JVMARGS: -Xmx1024M
-      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
+      NUVIO_GRADLE_JVMARGS: ${{ (inputs.configuration || 'Debug') == 'Debug' && '-Xmx1024M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=512M -XX:+UseG1GC' || '-Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC' }}
+      NUVIO_KOTLIN_NATIVE_JVMARGS: ${{ (inputs.configuration || 'Debug') == 'Debug' && '-Xmx5120M -XX:+UseG1GC' || '-Xmx9216M -XX:+UseG1GC' }}
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       CONTRIBUTIONS_URL: https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100
 
@@ -59,15 +59,28 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
-
+        with:
+          cache-read-only: false
+      - name: Read Kotlin version
+        id: kotlin
+        run: echo "version=$(sed -nE 's/^kotlin = "([^"]+)".*/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
       - name: Cache Kotlin Native
         uses: actions/cache@v5
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml') }}
           restore-keys: |
-            konan-${{ runner.os }}-${{ runner.arch }}-
-
+            konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}-
+      - name: Cache build state
+        uses: actions/cache@v5
+        with:
+          path: |
+            .gradle
+            composeApp/build
+          key: ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
+            ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-
       - name: Verify Apple toolchain
         run: |
           xcodebuild -version
@@ -93,6 +106,7 @@ jobs:
             echo "org.gradle.parallel=false"
             echo "org.gradle.workers.max=1"
             echo "kotlin.native.disableCompilerDaemon=true"
+            echo "kotlin.incremental.native=true"
             case "${NUVIO_IOS_PHASE_PROFILE:-skip-both}" in
               full) NUVIO_IOS_DISABLE_PHASES="" ;;
               skip-static-init) NUVIO_IOS_DISABLE_PHASES="RemoveRedundantCallsToStaticInitializersPhase" ;;
@@ -108,7 +122,24 @@ jobs:
       - name: Prepare iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
 
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies -project iosApp/iosApp.xcodeproj -scheme iosApp \
+            -derivedDataPath build/ios-derived-full-debug
+      - name: Compile Kotlin framework
+        if: env.IOS_CONFIGURATION == 'Debug'
+        run: |
+          sample_log="${RUNNER_TEMP}/mem.csv"
+          .github/scripts/mem-sample.sh "${sample_log}" &
+          sampler_pid=$!
+          trap 'kill "${sampler_pid}" 2>/dev/null || true; .github/scripts/mem-sample.sh summary "${sample_log}"' EXIT
+          NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:linkDebugFrameworkIosArm64 --build-cache
+      - name: Report cache sizes
+        if: always()
+        run: du -sh ~/.konan ~/.gradle composeApp/build .gradle 2>/dev/null || true
       - name: Build unsigned full ${{ inputs.configuration || 'Debug' }} IPA
+        env:
+          NUVIO_PREBUILT_FRAMEWORK: ${{ (inputs.configuration || 'Debug') == 'Debug' && '1' || '' }}
         run: |
           (
             while sleep 60; do

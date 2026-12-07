@@ -78,7 +78,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: apple-${{ github.ref }}
+  group: apple-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 
 defaults:

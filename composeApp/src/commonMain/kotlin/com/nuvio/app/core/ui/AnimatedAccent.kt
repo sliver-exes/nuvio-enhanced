@@ -42,9 +42,11 @@ private const val PhaseSteps = 420f
 @Composable
 internal fun AnimatedAccentClock(enabled: Boolean) {
     if (!enabled) return
+    // Reduce motion leaves the gradient still at its starting phase.
+    val reduceMotion = rememberReduceMotion()
     val resumed = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value
         .isAtLeast(Lifecycle.State.RESUMED)
-    val running = resumed && !AccentMotion.playerOpen
+    val running = resumed && !AccentMotion.playerOpen && !reduceMotion
     LaunchedEffect(running) {
         if (!running) return@LaunchedEffect
         var last = withFrameNanos { it }

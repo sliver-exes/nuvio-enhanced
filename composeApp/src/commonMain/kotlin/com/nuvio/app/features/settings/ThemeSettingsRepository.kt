@@ -1,5 +1,6 @@
 package com.nuvio.app.features.settings
 
+import com.nuvio.app.core.ui.AccentStyle
 import com.nuvio.app.core.ui.AppTheme
 import com.nuvio.app.core.ui.CustomThemeColors
 import com.nuvio.app.core.ui.NativeTabBridge
@@ -57,6 +58,9 @@ object ThemeSettingsRepository {
 
     private val _animatedAccentEnabled = MutableStateFlow(false)
     val animatedAccentEnabled: StateFlow<Boolean> = _animatedAccentEnabled.asStateFlow()
+
+    private val _animatedAccentStyle = MutableStateFlow(AccentStyle.FLOW)
+    val animatedAccentStyle: StateFlow<AccentStyle> = _animatedAccentStyle.asStateFlow()
 
     private val _selectedAppLanguage = MutableStateFlow(AppLanguage.DEVICE)
     val selectedAppLanguage: StateFlow<AppLanguage> = _selectedAppLanguage.asStateFlow()
@@ -121,6 +125,7 @@ object ThemeSettingsRepository {
         _dynamicArtworkBackgroundEnabled.value = false
         _showCatalogAccentEnabled.value = false
         _animatedAccentEnabled.value = false
+        _animatedAccentStyle.value = AccentStyle.FLOW
         NativeTabBridge.publishAccentColor(
             hexColor = AppTheme.WHITE.nativeTabAccentHex(),
             gradientHexColors = ThemeColors.getColorPalette(AppTheme.WHITE).nativeAccentGradientHex(),
@@ -163,6 +168,7 @@ object ThemeSettingsRepository {
             ThemeSettingsStorage.loadShowCatalogAccentEnabled() ?: false
         _animatedAccentEnabled.value =
             ThemeSettingsStorage.loadAnimatedAccentEnabled() ?: false
+        _animatedAccentStyle.value = AccentStyle.fromKey(ThemeSettingsStorage.loadAnimatedAccentStyle())
         val appLanguage = AppLanguage.fromCode(ThemeSettingsStorage.loadSelectedAppLanguage())
         ThemeSettingsStorage.applySelectedAppLanguage(appLanguage.code)
         _selectedAppLanguage.value = appLanguage
@@ -254,6 +260,13 @@ object ThemeSettingsRepository {
         if (_animatedAccentEnabled.value == enabled) return
         _animatedAccentEnabled.value = enabled
         ThemeSettingsStorage.saveAnimatedAccentEnabled(enabled)
+    }
+
+    fun setAnimatedAccentStyle(style: AccentStyle) {
+        ensureLoaded()
+        if (_animatedAccentStyle.value == style) return
+        _animatedAccentStyle.value = style
+        ThemeSettingsStorage.saveAnimatedAccentStyle(style.key)
     }
 
     fun setAppLanguage(language: AppLanguage) {

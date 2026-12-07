@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -53,12 +55,13 @@ import nuvio.composeapp.generated.resources.action_play
 import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.compose_action_pause
 import nuvio.composeapp.generated.resources.details_actions_menu_label
-import nuvio.composeapp.generated.resources.downloads_downloading_count
+import nuvio.composeapp.generated.resources.downloads_downloading_chip
+import nuvio.composeapp.generated.resources.downloads_status_connecting
+import nuvio.composeapp.generated.resources.downloads_status_downloading_plain
+import nuvio.composeapp.generated.resources.downloads_status_paused_plain
 import nuvio.composeapp.generated.resources.downloads_episodes
 import nuvio.composeapp.generated.resources.downloads_speed
-import nuvio.composeapp.generated.resources.downloads_status_downloading
 import nuvio.composeapp.generated.resources.downloads_status_failed
-import nuvio.composeapp.generated.resources.downloads_status_paused
 import nuvio.composeapp.generated.resources.downloads_status_queued
 import nuvio.composeapp.generated.resources.downloads_status_queued_fetching
 import nuvio.composeapp.generated.resources.episodes_cd_watched
@@ -81,9 +84,12 @@ internal fun ActiveDownloadRow(
     val tokens = MaterialTheme.nuvio
     val progress by animateFloatAsState(targetValue = item.progressFraction, label = "downloadProgress")
     val fetchingInfo = item.id in DownloadsRepository.metadataPending.collectAsState().value
+    val failed = item.status == DownloadStatus.Failed
+    val stateText = activeStateText(item, fetchingInfo)
+    val detail = if (failed) emptyList() else activeDetailParts(item, speedBytesPerSecond)
     DownloadRow(
         artwork = {
-            DownloadThumbnail(imageUrl = item.landscapeArtwork())
+            DownloadThumbnail(urls = item.landscapeArtworkChain())
         },
         title = if (inShowPage) item.episodeDisplayTitle() else item.title,
         subtitle = null,
@@ -91,18 +97,16 @@ internal fun ActiveDownloadRow(
         onClick = onOpenActions,
         onLongClick = onLongClick,
         footer = {
-            val failed = item.status == DownloadStatus.Failed
-            val status = if (failed) {
-                item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
-            } else {
-                activeStatusText(item, speedBytesPerSecond, fetchingInfo)
-            }
             MetaLine(
                 icon = item.statusIcon(),
-                text = listOfNotNull(if (inShowPage) null else item.episodeCode(), status)
-                    .joinToString(DownloadTextSeparator),
+                parts = listOfNotNull(if (inShowPage) null else item.episodeCode(), stateText),
                 color = if (failed) tokens.colors.danger else tokens.colors.textMuted,
             )
+            if (detail.isNotEmpty()) {
+                StatusParts(parts = detail, color = tokens.colors.textMuted)
+            }
+        },
+        bottom = {
             if (!failed && item.hasKnownSize) {
                 LinearProgressIndicator(
                     progress = { progress },
@@ -179,10 +183,18 @@ internal fun DownloadedShowRow(
             stringResource(Res.string.media_series),
             pluralStringResource(Res.plurals.downloads_episodes, episodeCount, episodeCount),
             formatBytes(sizeBytes),
-            stringResource(Res.string.downloads_downloading_count, downloadingCount).takeIf { downloadingCount > 0 },
         ).joinToString(DownloadTextSeparator),
         onClick = onOpen,
         onLongClick = onLongClick,
+        footer = {
+            if (downloadingCount > 0) {
+                MetaLine(
+                    icon = Icons.Rounded.ArrowDownward,
+                    parts = listOf(stringResource(Res.string.downloads_downloading_chip, downloadingCount)),
+                    color = tokens.colors.accent,
+                )
+            }
+        },
         trailing = {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -205,7 +217,7 @@ internal fun DownloadedEpisodeRow(
     DownloadRow(
         artwork = {
             DownloadThumbnail(
-                imageUrl = item.landscapeArtwork(),
+                urls = item.landscapeArtworkChain(),
                 watchProgress = watchStatus.progress,
             )
         },
@@ -232,13 +244,18 @@ private fun DownloadRow(
     onLongClick: (() -> Unit)?,
     badges: List<String> = emptyList(),
     footer: @Composable ColumnScope.() -> Unit = {},
+    bottom: @Composable () -> Unit = {},
     trailing: @Composable () -> Unit = {},
 ) {
     val tokens = MaterialTheme.nuvio
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        verticalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
+    ) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s12),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -266,13 +283,15 @@ private fun DownloadRow(
                     text = subtitle,
                     style = MaterialTheme.nuvioTypeScale.bodySm,
                     color = tokens.colors.textSecondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             footer()
         }
         trailing()
+    }
+    bottom()
     }
 }
 
@@ -291,7 +310,7 @@ private fun QualityPill(text: String) {
 }
 
 @Composable
-private fun MetaLine(icon: ImageVector, text: String, color: Color) {
+private fun MetaLine(icon: ImageVector, parts: List<String>, color: Color) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
         verticalAlignment = Alignment.CenterVertically,
@@ -302,7 +321,7 @@ private fun MetaLine(icon: ImageVector, text: String, color: Color) {
             tint = color,
             modifier = Modifier.size(NuvioTokens.Space.s14),
         )
-        StatusText(text = text, color = color)
+        StatusParts(parts = parts, color = color)
     }
 }
 
@@ -396,51 +415,60 @@ private fun MoreActionsButton(onClick: () -> Unit) {
     }
 }
 
+/** Wraps between parts, never inside one, so no status is ever cut off. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StatusText(
-    text: String,
+private fun StatusParts(
+    parts: List<String>,
     color: Color = MaterialTheme.nuvio.colors.textMuted,
 ) {
-    Text(
-        text = text,
-        style = MaterialTheme.nuvioTypeScale.bodySm,
-        color = color,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
+    ) {
+        parts.forEachIndexed { index, part ->
+            Text(
+                text = if (index < parts.lastIndex) "$part ·" else part,
+                style = MaterialTheme.nuvioTypeScale.bodySm,
+                color = color,
+                softWrap = index == parts.lastIndex,
+            )
+        }
+    }
 }
 
 @Composable
-private fun activeStatusText(item: DownloadItem, speedBytesPerSecond: Long?, fetchingInfo: Boolean): String {
-    if (item.status == DownloadStatus.Queued) {
-        return stringResource(
-            if (fetchingInfo) Res.string.downloads_status_queued_fetching else Res.string.downloads_status_queued,
-        )
-    }
+private fun activeStateText(item: DownloadItem, fetchingInfo: Boolean): String = when (item.status) {
+    DownloadStatus.Queued -> stringResource(
+        if (fetchingInfo) Res.string.downloads_status_queued_fetching else Res.string.downloads_status_queued,
+    )
+    DownloadStatus.Paused -> stringResource(Res.string.downloads_status_paused_plain)
+    DownloadStatus.Failed -> item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
+    DownloadStatus.Downloading -> stringResource(
+        if (item.downloadedBytes <= 0L) Res.string.downloads_status_connecting else Res.string.downloads_status_downloading_plain,
+    )
+    DownloadStatus.Completed -> stringResource(Res.string.downloads_status_downloading_plain)
+}
+
+/** "77%", "1.2/1.6 GB", "4.2 MB/s", "2m left"; parts without data are left out. */
+@Composable
+private fun activeDetailParts(item: DownloadItem, speedBytesPerSecond: Long?): List<String> {
+    if (item.status == DownloadStatus.Queued) return emptyList()
     val total = item.totalBytes?.takeIf { it > 0L }
-    val transferred = if (total != null) {
-        "${formatBytes(item.downloadedBytes)} / ${formatBytes(total)}"
+    val speed = speedBytesPerSecond?.takeIf { it > 0L && item.status == DownloadStatus.Downloading }
+    val percent = total?.let { "${(item.progressFraction * 100f).toInt()}%" }
+    val size = if (total != null || item.downloadedBytes > 0L) {
+        formatDownloadBadgeProgress(item.downloadedBytes, total)
     } else {
-        formatBytes(item.downloadedBytes)
+        null
     }
-    if (item.status == DownloadStatus.Paused) {
-        return stringResource(Res.string.downloads_status_paused, transferred)
+    val speedText = speed?.let { stringResource(Res.string.downloads_speed, formatBytes(it)) }
+    val timeLeft = if (total != null && speed != null) {
+        formatTimeLeft((total - item.downloadedBytes).coerceAtLeast(0L) * 1_000L / speed)
+    } else {
+        null
     }
-    val percent = "${(item.progressFraction * 100f).toInt()}%"
-    val speed = speedBytesPerSecond?.takeIf { it > 0L }
-    if (speed == null) {
-        return if (total != null) {
-            listOf(percent, transferred).joinToString(DownloadTextSeparator)
-        } else {
-            stringResource(Res.string.downloads_status_downloading, transferred)
-        }
-    }
-    val speedText = stringResource(Res.string.downloads_speed, formatBytes(speed))
-    if (total == null) {
-        return listOf(transferred, speedText).joinToString(DownloadTextSeparator)
-    }
-    val timeLeft = formatTimeLeft((total - item.downloadedBytes).coerceAtLeast(0L) * 1_000L / speed)
-    return listOf(percent, speedText, timeLeft).joinToString(DownloadTextSeparator)
+    return listOfNotNull(percent, size, speedText, timeLeft)
 }
 
 @Composable

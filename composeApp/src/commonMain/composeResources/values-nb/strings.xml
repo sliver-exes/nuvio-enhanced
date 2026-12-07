@@ -2323,4 +2323,12 @@ Du bruker denne funksjonen helt på eget ansvar. P2P kan deaktiveres når som he
     <string name="movie_status_post_production">Postproduksjon</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Moderne libmpv-renderer med høyere kvalitet på behandlingen.</string>
     <string name="player_android_libmpv_output_gpu_desc">Kompatibilitetsrenderer for enheter som har problemer med GPU next.</string>
+    <string name="settings_appearance_theme_animation_style">Animasjonsstil</string>
+    <string name="theme_animation_flow">Flyt</string>
+    <string name="theme_animation_shimmer">Skimmer</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Ametyst</string>
+    <string name="theme_blossom">Blomst</string>
+    <string name="theme_lagoon">Lagune</string>
+    <string name="theme_sunset">Solnedgang</string>
 </resources>

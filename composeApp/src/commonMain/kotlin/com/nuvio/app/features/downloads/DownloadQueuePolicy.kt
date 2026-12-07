@@ -35,6 +35,19 @@ internal data class DownloadQueuePolicy(
             }
     }
 
+    /** Why [item], a queued download, is not starting now; for diagnostics only. */
+    fun skipReason(item: DownloadItem, items: List<DownloadItem>, isReady: (DownloadItem) -> Boolean = { true }): String {
+        val downloading = items.filter { it.status == DownloadStatus.Downloading }
+        return when {
+            !isNetworkAllowed -> "network not allowed"
+            downloading.size >= maxDownloads -> "total limit"
+            item.showKey != null && !canStart(item.showKey, downloading) -> "show limit"
+            item.isTorrentDownload() && downloading.count { it.isTorrentDownload() } >= MAX_PARALLEL_TORRENT_DOWNLOADS -> "torrent limit"
+            !isReady(item) -> "metadata pending"
+            else -> "startable"
+        }
+    }
+
     /** Every queued download that may start now, in start order; each start counts against the limits. */
     fun startable(items: List<DownloadItem>, isReady: (DownloadItem) -> Boolean = { true }): List<DownloadItem> {
         val working = items.toMutableList()

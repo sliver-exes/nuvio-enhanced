@@ -113,12 +113,14 @@ internal fun AppEnvironment(
     val customThemeColors by ThemeSettingsRepository.customThemeColors.collectAsStateWithLifecycle()
 
     val animatedAccent by ThemeSettingsRepository.animatedAccentEnabled.collectAsStateWithLifecycle()
+    val accentStyle by ThemeSettingsRepository.animatedAccentStyle.collectAsStateWithLifecycle()
 
     NuvioTheme(
         appTheme = selectedTheme,
         amoled = amoledEnabled,
         customThemeColors = customThemeColors,
         animatedAccent = animatedAccent,
+        accentStyle = accentStyle,
     ) {
         if (drawAppBackground) {
             AppBackgroundHost {

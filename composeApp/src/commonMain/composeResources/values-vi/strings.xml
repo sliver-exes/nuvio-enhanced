@@ -2623,4 +2623,7 @@
     <string name="subtitle_reset_appearance">Đặt lại giao diện</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Trình kết xuất libmpv hiện đại với xử lý chất lượng cao hơn.</string>
     <string name="player_android_libmpv_output_gpu_desc">Trình kết xuất tương thích cho thiết bị gặp sự cố với GPU next.</string>
+    <string name="settings_continue_watching_show_premieres_title">Hiển thị mục Ra mắt trong Tiếp tục xem</string>
+    <string name="settings_continue_watching_show_premieres_description">Hiển thị tập đầu tiên của các loạt phim mới từ thư viện của bạn trong Tiếp tục xem.</string>
+    <string name="settings_meta_hero_trailer_playback_description_direct_only">Phát bản xem trước trailer trong khu vực nổi bật khi có sẵn trailer. Yêu cầu tiện ích siêu dữ liệu trả về luồng trailer trực tiếp; phiên bản này chưa hỗ trợ trailer từ YouTube.</string>
 </resources>

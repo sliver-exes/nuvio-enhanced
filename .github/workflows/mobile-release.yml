@@ -7,6 +7,8 @@ on:
       - 'v*'
       # ipa/vX.Y.Z (or ipa/vX.Y.Z/2 for a retry) builds only the IPA and attaches it to the existing vX.Y.Z release.
       - 'ipa/**'
+      # ipa-dry/vX.Y.Z builds the release IPA exactly like a release but uploads nothing and leaves store.json alone.
+      - 'ipa-dry/**'
   workflow_dispatch:
     inputs:
       mode:
@@ -95,11 +97,15 @@ jobs:
           INPUT_TARGET: ${{ inputs.target }}
         run: |
           default_target=android-only
+          default_mode=publish
           if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == ipa/* ]]; then
             default_target=ios-only
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == ipa-dry/* ]]; then
+            default_target=ios-only
+            default_mode=ipa-dry
           fi
           {
-            echo "mode=${INPUT_MODE:-publish}"
+            echo "mode=${INPUT_MODE:-${default_mode}}"
             echo "channel=${INPUT_CHANNEL:-stable}"
             echo "target=${INPUT_TARGET:-${default_target}}"
           } >> "${GITHUB_OUTPUT}"
@@ -115,7 +121,12 @@ jobs:
         if: github.ref_type == 'tag'
         run: |
           release_tag="${GITHUB_REF_NAME}"
-          if [[ "${release_tag}" == ipa/* ]]; then
+          if [[ "${release_tag}" == ipa/* || "${release_tag}" == ipa-dry/* ]]; then
+            if [[ "${release_tag}" == ipa-dry/* ]]; then
+              # ipa-dry/v1.2.3-r2 is a re-run of ipa-dry/v1.2.3 (a tag name can't be reused or nested).
+              release_tag="${release_tag#ipa-dry/}"
+              release_tag="${release_tag%-r[0-9]*}"
+            fi
             release_tag="${release_tag#ipa/}"
             release_tag="${release_tag%%/*}"
           fi
@@ -123,7 +134,7 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} is not a version tag like v1.1.0 or ipa/v1.1.0." >&2
             exit 1
           fi
-          if [[ "${GITHUB_REF_NAME}" == ipa/* && "${release_tag#v}" != "$(grep -E '^version=' <<< "$(./scripts/release-metadata.sh "${GITHUB_SHA}")" | cut -d= -f2)" ]]; then
+          if [[ ( "${GITHUB_REF_NAME}" == ipa/* || "${GITHUB_REF_NAME}" == ipa-dry/* ) && "${release_tag#v}" != "$(grep -E '^version=' <<< "$(./scripts/release-metadata.sh "${GITHUB_SHA}")" | cut -d= -f2)" ]]; then
             echo "Version.xcconfig at this commit does not match ${release_tag}." >&2
             exit 1
           fi
@@ -159,7 +170,7 @@ jobs:
             echo "Mode '${RELEASE_MODE}' on branch '${RELEASE_BRANCH}': no tag or release will be created."
           fi
 
-          if [[ "${RELEASE_MODE}" != "test-build" ]]; then
+          if [[ "${RELEASE_MODE}" != "test-build" && "${RELEASE_MODE}" != "ipa-dry" ]]; then
             if [[ "${RELEASE_REF_TYPE}" == "branch" ]] && git rev-parse --verify --quiet "refs/tags/${RELEASE_TAG}"; then
               echo "Tag ${RELEASE_TAG} already exists." >&2
               exit 1
@@ -182,7 +193,7 @@ jobs:
             fi
           fi
 
-          if [[ "${RELEASE_MODE}" != "dry-run" ]]; then
+          if [[ "${RELEASE_MODE}" != "dry-run" && "${RELEASE_MODE}" != "ipa-dry" ]]; then
             required_secrets=(
               RELEASE_PROPERTIES_BASE64
               RELEASE_KEYSTORE_BASE64
@@ -216,18 +227,31 @@ jobs:
             echo "No earlier v* tag found; listing the whole history."
           fi
 
-          exclude="$(printf '%s' "${EXCLUDE_COMMITS}" | tr ',' ' ')"
-          git log "${range}" --first-parent --no-merges --format='%h %s' | while read -r hash subject; do
-            skip=0
-            for ex in ${exclude}; do
-              [[ "${hash}" == "${ex:0:7}"* || "${ex}" == "${hash}"* ]] && skip=1
-            done
-            (( skip )) || printf -- '- %s\n' "${subject}"
-          done > release-notes.md
+          curated="docs/release-notes/v${{ steps.release.outputs.version }}.md"
+          if [[ -f "${curated}" ]]; then
+            echo "Using curated notes from ${curated}."
+            cp "${curated}" release-notes.md
+          else
+            exclude="$(printf '%s' "${EXCLUDE_COMMITS}" | tr ',' ' ')"
+            git log "${range}" --no-merges --format='%h %s' | while read -r hash subject; do
+              skip=0
+              for ex in ${exclude}; do
+                [[ "${hash}" == "${ex:0:7}"* || "${ex}" == "${hash}"* ]] && skip=1
+              done
+              case "${subject}" in
+                "bump version"*|"chore(store)"*) skip=1 ;;
+              esac
+              (( skip )) || printf -- '- %s\n' "${subject}"
+            done > release-notes.md
+          fi
 
           if [[ ! -s release-notes.md ]]; then
-            echo "No release-note commits were found." >&2
-            exit 1
+            if [[ "${{ steps.options.outputs.mode }}" == "ipa-dry" ]]; then
+              echo "- No release-note commits in this range (ipa-dry)." > release-notes.md
+            else
+              echo "No release-note commits were found." >&2
+              exit 1
+            fi
           fi
 
           {
@@ -237,7 +261,7 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload release notes
-        if: steps.options.outputs.mode != 'dry-run'
+        if: steps.options.outputs.mode != 'dry-run' && steps.options.outputs.mode != 'ipa-dry'
         uses: actions/upload-artifact@v7
         with:
           name: release-notes
@@ -567,6 +591,7 @@ jobs:
           name: nuvio-${{ needs.prepare.outputs.version }}-ios-full-release
           path: build/ios-ipa/*.ipa
           if-no-files-found: error
+          retention-days: ${{ needs.prepare.outputs.mode == 'ipa-dry' && 1 || 0 }}
 
   # Creates the release with the APKs as soon as Android succeeds — does not wait for iOS.
   release:

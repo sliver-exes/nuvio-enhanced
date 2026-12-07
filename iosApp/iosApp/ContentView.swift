@@ -28,6 +28,7 @@ private enum NuvioComposeHost {
         disablesInteractiveContentPopGesture: Bool = false,
         passesThroughEmptyNavigationBarAreas: Bool = false,
         hidesContainingTabBar: Bool = false,
+        ignoresSideSafeArea: Bool = false,
         verticalBar: VerticalBar? = nil,
         hinge: Hinge? = nil,
         onTabBarControllerAvailable: ((UITabBarController) -> Void)? = nil
@@ -40,6 +41,7 @@ private enum NuvioComposeHost {
             disablesInteractiveContentPopGesture: disablesInteractiveContentPopGesture,
             passesThroughEmptyNavigationBarAreas: passesThroughEmptyNavigationBarAreas,
             hidesContainingTabBar: hidesContainingTabBar,
+            ignoresSideSafeArea: ignoresSideSafeArea,
             verticalBar: verticalBar,
             hinge: hinge,
             onTabBarControllerAvailable: onTabBarControllerAvailable
@@ -53,6 +55,7 @@ final class RootComposeViewController: UIViewController {
     private let disablesInteractiveContentPopGesture: Bool
     private let passesThroughEmptyNavigationBarAreas: Bool
     private let hidesContainingTabBar: Bool
+    private let ignoresSideSafeArea: Bool
     private let hinge: Hinge?
     private let onTabBarControllerAvailable: ((UITabBarController) -> Void)?
     private var immersiveSystemUIObserver: NSObjectProtocol?
@@ -68,6 +71,7 @@ final class RootComposeViewController: UIViewController {
         disablesInteractiveContentPopGesture: Bool,
         passesThroughEmptyNavigationBarAreas: Bool = false,
         hidesContainingTabBar: Bool,
+        ignoresSideSafeArea: Bool,
         verticalBar: VerticalBar?,
         hinge: Hinge?,
         onTabBarControllerAvailable: ((UITabBarController) -> Void)?
@@ -77,6 +81,7 @@ final class RootComposeViewController: UIViewController {
         self.disablesInteractiveContentPopGesture = disablesInteractiveContentPopGesture
         self.passesThroughEmptyNavigationBarAreas = passesThroughEmptyNavigationBarAreas
         self.hidesContainingTabBar = hidesContainingTabBar
+        self.ignoresSideSafeArea = ignoresSideSafeArea
         self.verticalBar = verticalBar
         self.hinge = hinge
         self.onTabBarControllerAvailable = onTabBarControllerAvailable
@@ -165,7 +170,13 @@ final class RootComposeViewController: UIViewController {
     private func updateVerticalBar() {
         let insets = verticalBarInsets
         if let verticalBar {
-            verticalBar.update(start: Double(insets.leading), end: Double(insets.trailing))
+            let safeArea = sideSafeAreaInsets
+            verticalBar.update(
+                start: Double(insets.leading),
+                end: Double(insets.trailing),
+                safeStart: Double(safeArea.leading),
+                safeEnd: Double(safeArea.trailing)
+            )
         } else {
             leadingConstraint?.constant = insets.leading
             trailingConstraint?.constant = -insets.trailing
@@ -184,6 +195,18 @@ final class RootComposeViewController: UIViewController {
         default:
             return .zero
         }
+    }
+
+    private var sideSafeAreaInsets: NSDirectionalEdgeInsets {
+        guard !ignoresSideSafeArea else { return .zero }
+        let insets = view.safeAreaInsets
+        let isRightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        return NSDirectionalEdgeInsets(
+            top: 0,
+            leading: isRightToLeft ? insets.right : insets.left,
+            bottom: 0,
+            trailing: isRightToLeft ? insets.left : insets.right
+        )
     }
 
     override var childForHomeIndicatorAutoHidden: UIViewController? {
@@ -1429,6 +1452,7 @@ struct DetailComposeView: UIViewControllerRepresentable {
             controller,
             disablesInteractiveContentPopGesture: true,
             passesThroughEmptyNavigationBarAreas: true,
+            ignoresSideSafeArea: route is PlayerRoute,
             verticalBar: verticalBar,
             hinge: route is PlayerRoute ? hinge : nil
         )
@@ -1598,7 +1622,7 @@ private struct DetailDestinationView: View {
     }
 
     private var showsReadabilityFade: Bool {
-        !wrapper.route.hidesNavigationBar && !usesComposeNavigationHeader
+        !wrapper.route.hidesNavigationBar && !usesComposeNavigationHeader && !(wrapper.route is CalendarRoute)
     }
 
     private var content: some View {
@@ -1640,6 +1664,11 @@ private struct DetailDestinationView: View {
                     }
                 }
             }
+            if wrapper.route is CalendarRoute {
+                ToolbarItem(placement: .primaryAction) {
+                    CalendarViewModeButton()
+                }
+            }
         }
         .toolbar(
             usesNativeTabBar &&
@@ -1668,6 +1697,19 @@ private struct DetailDestinationView: View {
             content.navigationSubtitle(wrapper.route.subtitle ?? "")
         } else {
             content
+        }
+    }
+}
+
+@available(iOS 16.0, *)
+private struct CalendarViewModeButton: View {
+    @State private var showsAgenda = CalendarRepository.shared.viewMode() == CalendarViewMode.agenda
+
+    var body: some View {
+        Button {
+            showsAgenda = CalendarRepository.shared.toggleViewMode() == CalendarViewMode.agenda
+        } label: {
+            Image(showsAgenda ? "CalendarMonth" : "ViewAgenda")
         }
     }
 }

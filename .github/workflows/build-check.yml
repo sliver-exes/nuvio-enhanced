@@ -147,6 +147,7 @@ jobs:
             robolectric-
 
       - name: Run host tests
+        timeout-minutes: 20
         run: |
           .github/scripts/retry-on-network.sh ./gradlew :composeApp:testAndroidHostTest \
             -Pnuvio.android.distribution=full \
@@ -156,12 +157,18 @@ jobs:
             --max-workers=2 \
             --stacktrace
 
+      - name: Annotate failed tests
+        if: failure()
+        run: python3 .github/scripts/annotate-test-failures.py composeApp/build/test-results
+
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: host-test-reports
-          path: composeApp/build/reports/tests/testAndroidHostTest
+          path: |
+            composeApp/build/reports/tests
+            composeApp/build/test-results
           if-no-files-found: ignore
           retention-days: 7
 

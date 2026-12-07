@@ -278,6 +278,7 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
     func getVideoWidth() -> Int32 { Int32(playerVC?.currentVideoWidth ?? 0) }
     func getVideoHeight() -> Int32 { Int32(playerVC?.currentVideoHeight ?? 0) }
     func getErrorMessage() -> String { playerVC?.currentErrorMessage ?? "" }
+    func consumeAudioDroppedNotice() -> Bool { playerVC?.consumeAudioDroppedNotice() ?? false }
     func getMediaInfoJson() -> String { playerVC?.getMediaInfoJson() ?? "{}" }
     func getProperty(name: String) -> String { playerVC?.getString(name) ?? "" }
 
@@ -505,6 +506,9 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private var lastLoadRequest: PendingLoadRequest?
+    // Set once a failed load was retried without audio, so a stream that is broken for other reasons only retries once.
+    private var audioDropRetryUsed = false
+    private var audioDroppedNoticePending = false
     private var lastVideoOutputSettings: VideoOutputSettings?
     private var lastSubtitleStyle: SubtitleStyleSettings?
     private var lastAudioOutput: String?
@@ -988,7 +992,10 @@ final class MPVPlayerViewController: UIViewController {
     private static let constrainedDemuxerMaxBackBytes = 8 * 1024 * 1024
 
     private static var isMemoryConstrained: Bool {
+        // 4 GB iPads are killed by jetsam near 2.8 GB with the full gpu-next setup (Enhanced#501), so
+        // treat any device with 4 GB or less of RAM as constrained, not just the ones short on free memory.
         os_proc_available_memory() < 2 * 1024 * 1024 * 1024
+            || ProcessInfo.processInfo.physicalMemory <= 4 * 1024 * 1024 * 1024 + 512 * 1024 * 1024
     }
 
     private func setSetupOption(_ name: String, _ value: String) {
@@ -1263,10 +1270,50 @@ final class MPVPlayerViewController: UIViewController {
         cancelPendingDeviceLossResume()
         hasGivenUpOnDeviceLossRecovery = false
         deviceLossRecoveryAttempts = 0
+        audioDropRetryUsed = false
+        errorStateLock.lock()
+        audioDroppedNoticePending = false
+        errorStateLock.unlock()
         startLoad(request)
     }
 
-    private func startLoad(_ request: PendingLoadRequest) {
+    // An HLS master can advertise an audio rendition that cannot be opened or decoded, and libmpv then
+    // rejects the whole stream. Retry once with audio disabled so the video still plays.
+    // Only audio failures qualify: a network or video error would otherwise "succeed" as silent video.
+    private func retryLoadWithoutAudio(after errorText: String) {
+        guard !audioDropRetryUsed, !isPlayerDestroyed, mpv != nil, let request = lastLoadRequest else { return }
+        let position = getDouble("time-pos")
+        guard !isFileLoaded || position < 15 else { return }
+        audioDropRetryUsed = true
+        errorStateLock.lock()
+        audioDroppedNoticePending = true
+        errorStateLock.unlock()
+        InAppLogBridge.shared.warn(tag: "MPV/iOS", message: "Load failed (\(errorText)); retrying with audio disabled")
+        startLoad(request, audioDisabled: true)
+    }
+
+    func consumeAudioDroppedNotice() -> Bool {
+        errorStateLock.lock()
+        defer { errorStateLock.unlock() }
+        let pending = audioDroppedNoticePending && isFileLoaded
+        if pending { audioDroppedNoticePending = false }
+        return pending
+    }
+
+    // True when the end-file error or the log lines just before it point at audio: the audio output
+    // failed to start, or the audio decoder/rendition (log prefixes "ad"/"ao", or the word "audio") complained.
+    private func isAudioRelatedFailure(errorCode: Int32) -> Bool {
+        if errorCode == Int32(MPV_ERROR_AO_INIT_FAILED.rawValue) { return true }
+        errorStateLock.lock()
+        let logs = recentPlaybackLogs
+        errorStateLock.unlock()
+        return logs.contains { line in
+            let lower = line.lowercased()
+            return lower.hasPrefix("[ad]") || lower.hasPrefix("[ao]") || lower.contains("audio")
+        }
+    }
+
+    private func startLoad(_ request: PendingLoadRequest, audioDisabled: Bool = false) {
         guard mpv != nil else { return }
         layoutPlayerSurfaces()
         clearPlaybackError()
@@ -1280,6 +1327,7 @@ final class MPVPlayerViewController: UIViewController {
         setStringProperty("demuxer-lavf-o", request.demuxerLavfOptions)
         // ClearKey keys for FFmpeg's DASH/MP4 demuxers; global like the headers, so set (or cleared) per file.
         checkError(mpv_set_property_string(mpv, "demuxer-lavf-o", request.lavfOptions))
+        setStringProperty("aid", audioDisabled ? "no" : "auto")
         isPlayerLoading = true
         isPlayerEnded = false
         playbackStateGeneration &+= 1
@@ -2894,7 +2942,11 @@ final class MPVPlayerViewController: UIViewController {
                         let endFile = UnsafePointer<mpv_event_end_file>(OpaquePointer(data)).pointee
                         if endFile.reason == MPV_END_FILE_REASON_ERROR {
                             let errorText = String(cString: mpv_error_string(endFile.error))
-                            DispatchQueue.main.async { self.cancelPendingDeviceLossResume() }
+                            let audioRelated = self.isAudioRelatedFailure(errorCode: endFile.error)
+                            DispatchQueue.main.async {
+                                self.cancelPendingDeviceLossResume()
+                                if audioRelated { self.retryLoadWithoutAudio(after: errorText) }
+                            }
                             self.setPlaybackError("[mpv] \(errorText)")
                             InAppLogBridge.shared.error(tag: "MPV/iOS", message: "End file error: \(errorText)")
                             print("[MPV] End file error: \(errorText)")

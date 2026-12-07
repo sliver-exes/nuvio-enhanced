@@ -275,7 +275,7 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun restoreItem(item: DownloadItem): DownloadItem =
         if (item.status == DownloadStatus.Downloading) {
-            item.copy(status = DownloadStatus.Paused, errorMessage = null)
+            item.copy(status = DownloadStatus.Queued, errorMessage = null)
         } else {
             item
         }

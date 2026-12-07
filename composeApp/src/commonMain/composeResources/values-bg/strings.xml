@@ -2473,4 +2473,12 @@
     <string name="stream_info_player_engine">Двигател на плейъра</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Модерен рендер libmpv с по-високо качество на обработка.</string>
     <string name="player_android_libmpv_output_gpu_desc">Съвместим рендер за устройства с проблеми с GPU next.</string>
+    <string name="settings_appearance_theme_animation_style">Стил на анимацията</string>
+    <string name="theme_animation_flow">Поток</string>
+    <string name="theme_animation_shimmer">Блясък</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Аметист</string>
+    <string name="theme_blossom">Цвят</string>
+    <string name="theme_lagoon">Лагуна</string>
+    <string name="theme_sunset">Залез</string>
 </resources>

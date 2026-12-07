@@ -1280,4 +1280,12 @@
 <string name="settings_nav_bar_glass_lens_affect_floating_bar_description">Die Linse bricht das Glas der schwebenden Leiste beim Bewegen.</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Moderner libmpv-Renderer mit hochwertigerer Verarbeitung.</string>
     <string name="player_android_libmpv_output_gpu_desc">Kompatibilitäts-Renderer für Geräte mit Problemen bei GPU next.</string>
+    <string name="settings_appearance_theme_animation_style">Animationsstil</string>
+    <string name="theme_animation_flow">Fluss</string>
+    <string name="theme_animation_shimmer">Schimmer</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Amethyst</string>
+    <string name="theme_blossom">Blüte</string>
+    <string name="theme_lagoon">Lagune</string>
+    <string name="theme_sunset">Sonnenuntergang</string>
 </resources>

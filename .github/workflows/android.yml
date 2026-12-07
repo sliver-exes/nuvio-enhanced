@@ -233,6 +233,63 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  release-dry-run:
+    name: Dry-run release APK (Gradle, no build)
+    # Runs the exact Gradle command of the apk job (same script and flags) with --dry-run, so a bad task name,
+    # flag or property in the release path fails on every push instead of on the build box. Nothing is compiled
+    # and no signing secret is read: without NUVIO_RELEASE_STORE_FILE the release signing config stays empty
+    # (androidApp/build.gradle.kts, signingConfigs) and the task graph still resolves.
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+      DRY_RUN: '1'
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install the NDK (retry, checksum)
+        run: ./.github/scripts/ci-install-ndk.sh
+
+      - name: Tune Gradle network retries
+        run: |
+          mkdir -p ~/.gradle
+          {
+            echo 'org.gradle.caching=true'
+            echo 'org.gradle.configuration-cache=true'
+            echo 'org.gradle.configuration-cache.problems=warn'
+            echo 'systemProp.org.gradle.internal.repository.max.retries=6'
+            echo 'systemProp.org.gradle.internal.repository.initial.backoff=1000'
+            echo 'systemProp.org.gradle.internal.http.connectionTimeout=60000'
+            echo 'systemProp.org.gradle.internal.http.socketTimeout=120000'
+          } >> ~/.gradle/gradle.properties
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      - name: Prepare runtime properties
+        run: |
+          printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
+          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
+
+      - name: Dry-run the release APK task
+        run: |
+          APP_VERSION="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' iosApp/Configuration/Version.xcconfig | sed -n 1p)"
+          export APP_VERSION
+          # The task and ABIs are those of the matrix entry in the apk job below.
+          ./.github/scripts/ci-android-release.sh :androidApp:assembleFullRelease arm64-v8a,armeabi-v7a \
+            -Dorg.gradle.jvmargs="-Xmx5g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
+            --max-workers=2
+
   # ---- release: v* and test/* tags and manual runs only ---------------------------------
   prepare:
     name: Prepare ${{ inputs.mode || 'release' }}
@@ -488,14 +545,7 @@ jobs:
           tool: cargo-ndk
 
       - name: Build full release APK
-        run: |
-          .github/scripts/retry-on-network.sh ./gradlew ${{ matrix.task }} \
-            -Pnuvio.app.versionName="${APP_VERSION}" \
-            -Pnuvio.abis=${{ matrix.abis }} \
-            -x lintVitalAnalyzeFullRelease \
-            -x lintVitalReportFullRelease \
-            -x lintVitalFullRelease \
-            --stacktrace
+        run: ./.github/scripts/ci-android-release.sh "${{ matrix.task }}" "${{ matrix.abis }}"
 
       - name: Check the signer and the ABI split
         run: |

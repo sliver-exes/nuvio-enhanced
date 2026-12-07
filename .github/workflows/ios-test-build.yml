@@ -80,7 +80,6 @@ jobs:
           key: ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/prepare-ios-dependencies.sh') }}-${{ github.sha }}
           restore-keys: |
             ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/prepare-ios-dependencies.sh') }}-
-            ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-
       - name: Verify Apple toolchain
         run: |
           xcodebuild -version

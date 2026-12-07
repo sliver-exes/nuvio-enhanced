@@ -1,0 +1,99 @@
+name: Engine AAR
+
+# Rebuilds the prebuilt nuvio-engine Android AAR with our peer-discovery patch.
+# Tag engine/<upstream version>-n<N>, e.g. engine/0.1.7-n1. The release is always
+# a prerelease and never "latest", and it carries only an .aar, so the in-app
+# updater (releases/latest or the release list, APK assets only) never offers it.
+
+on:
+  push:
+    tags: ['engine/*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build engine AAR
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      ENGINE_REPO: https://github.com/NuvioMedia/nuvio-engine.git
+      NDK_VERSION: 29.0.14206865
+      CMAKE_VERSION: 4.1.2
+    steps:
+      - name: Check out our repo
+        uses: actions/checkout@v6
+
+      - name: Resolve versions
+        id: v
+        run: |
+          tag="${GITHUB_REF_NAME#engine/}"
+          upstream="${tag%%-*}"
+          [[ "${upstream}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad tag ${GITHUB_REF_NAME}" >&2; exit 1; }
+          echo "upstream=${upstream}" >> "$GITHUB_OUTPUT"
+          echo "release=engine-${tag}" >> "$GITHUB_OUTPUT"
+          echo "aar=lib-nuvio-engine-android-${tag}.aar" >> "$GITHUB_OUTPUT"
+
+      - name: Check out nuvio-engine at the pinned tag
+        run: |
+          git clone --depth 1 --branch "v${{ steps.v.outputs.upstream }}" "$ENGINE_REPO" "$RUNNER_TEMP/nuvio-engine"
+
+      - name: Apply our patches
+        working-directory: ${{ runner.temp }}/nuvio-engine
+        run: |
+          shopt -s nullglob
+          patches=("$GITHUB_WORKSPACE"/ci/engine/*.patch)
+          [[ ${#patches[@]} -gt 0 ]] || { echo "No patches found" >&2; exit 1; }
+          for p in "${patches[@]}"; do
+            echo "Applying $p"
+            git apply --check "$p"
+            git apply "$p"
+          done
+          git diff --stat
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install NDK, CMake and tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ripgrep
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Build release AAR (armeabi-v7a, arm64-v8a, x86, x86_64)
+        working-directory: ${{ runner.temp }}/nuvio-engine/platform/android
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+          ./gradlew --no-daemon :engine:assembleRelease
+
+      - name: Verify AAR with the engine's own script
+        working-directory: ${{ runner.temp }}/nuvio-engine
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+          aar="$(ls platform/android/engine/build/outputs/aar/*release*.aar | head -n1)"
+          scripts/verify-android-aar.sh "$aar"
+          cp "$aar" "$GITHUB_WORKSPACE/${{ steps.v.outputs.aar }}"
+          unzip -l "$aar" | grep -E 'jni/.*/libnuvio_engine.so'
+          ls -l "$GITHUB_WORKSPACE/${{ steps.v.outputs.aar }}"
+          sha256sum "$GITHUB_WORKSPACE/${{ steps.v.outputs.aar }}"
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Nuvio Engine ${{ steps.v.outputs.upstream }} (NuvioMedia/nuvio-engine, GPL-3.0 upstream, see LICENSE and THIRD_PARTY_NOTICES.md inside the AAR) rebuilt with ci/engine patches: DHT bootstrap nodes, uTP in and out. Not an app release."
+          gh release create "${GITHUB_REF_NAME}" "${{ steps.v.outputs.aar }}" \
+            --title "${{ steps.v.outputs.release }}" \
+            --notes "${notes}" \
+            --prerelease \
+            --latest=false \
+            --verify-tag

@@ -1,0 +1,26 @@
+diff --git a/src/torrent/libtorrent_backend.cpp b/src/torrent/libtorrent_backend.cpp
+index 86efd3a..4b9ce88 100644
+--- a/src/torrent/libtorrent_backend.cpp
++++ b/src/torrent/libtorrent_backend.cpp
+@@ -111,6 +111,11 @@ lt::settings_pack make_settings(const ProtocolBackendConfig& config) {
+     settings.set_str(lt::settings_pack::user_agent, "Nuvio Engine/0.1.7");
+     settings.set_str(lt::settings_pack::listen_interfaces, "0.0.0.0:0,[::]:0");
+     settings.set_bool(lt::settings_pack::enable_dht, true);
++    settings.set_str(
++        lt::settings_pack::dht_bootstrap_nodes,
++        "router.bittorrent.com:6881,router.utorrent.com:6881,"
++        "dht.transmissionbt.com:6881,dht.libtorrent.org:25401,dht.aelitis.com:6881"
++    );
+     settings.set_bool(lt::settings_pack::enable_lsd, true);
+     settings.set_bool(lt::settings_pack::enable_upnp, true);
+     settings.set_bool(lt::settings_pack::enable_natpmp, true);
+@@ -129,7 +134,8 @@ lt::settings_pack make_settings(const ProtocolBackendConfig& config) {
+     settings.set_int(lt::settings_pack::request_timeout, piece_request_timeout_seconds);
+     settings.set_int(lt::settings_pack::request_queue_time, request_queue_seconds);
+     settings.set_int(lt::settings_pack::tick_interval, idle_session_tick_milliseconds);
+-    settings.set_bool(lt::settings_pack::enable_outgoing_utp, false);
++    settings.set_bool(lt::settings_pack::enable_incoming_utp, true);
++    settings.set_bool(lt::settings_pack::enable_outgoing_utp, true);
+     settings.set_int(
+         lt::settings_pack::max_out_request_queue,
+         maximum_outstanding_requests_per_peer

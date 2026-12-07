@@ -49,7 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
-import com.nuvio.app.core.build.AppVersionConfig
+import com.nuvio.app.core.build.InstalledVersion
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioSectionLabel
@@ -145,7 +145,7 @@ fun WhatsNewSettingsScreen(onBack: () -> Unit) {
         try {
             val result = WhatsNewRepository.load(
                 channel = channel,
-                currentVersion = AppVersionConfig.VERSION_NAME,
+                currentVersion = InstalledVersion.name,
                 forceRefresh = forceRefresh,
                 matchBaseVersion = !releaseChannelsEnabled,
             )
@@ -166,7 +166,7 @@ fun WhatsNewSettingsScreen(onBack: () -> Unit) {
         },
     )
     val buildChannel = if (
-        !releaseChannelsEnabled || VersionUtils.isPrerelease(AppVersionConfig.VERSION_NAME)
+        !releaseChannelsEnabled || VersionUtils.isPrerelease(InstalledVersion.name)
     ) {
         UpdateChannel.BETA
     } else {

@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import com.nuvio.app.core.build.InstalledVersion
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.core.ui.DialogSurface
@@ -17,6 +18,7 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_later
 import nuvio.composeapp.generated.resources.updates_download_ipa
 import nuvio.composeapp.generated.resources.updates_ios_message
+import nuvio.composeapp.generated.resources.updates_ios_versions
 import nuvio.composeapp.generated.resources.updates_open_livecontainer
 import nuvio.composeapp.generated.resources.updates_open_sidestore
 import nuvio.composeapp.generated.resources.updates_title_available
@@ -67,6 +69,15 @@ internal fun SideloaderUpdateDialog(
         Text(
             text = stringResource(Res.string.updates_ios_message, update.title),
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = stringResource(
+                Res.string.updates_ios_versions,
+                InstalledVersion.name,
+                VersionUtils.normalize(update.tag),
+            ),
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Column(

@@ -1,6 +1,6 @@
 package com.nuvio.app.features.whatsnew
 
-import com.nuvio.app.core.build.AppVersionConfig
+import com.nuvio.app.core.build.InstalledVersion
 import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.updater.AppUpdaterPlatform
 import com.nuvio.app.features.updater.GITHUB_API_BASE
@@ -41,7 +41,7 @@ internal object WhatsNewRepository {
 
     suspend fun load(
         channel: UpdateChannel = UpdatePreferences.shared.channel.value,
-        currentVersion: String = AppVersionConfig.VERSION_NAME,
+        currentVersion: String = InstalledVersion.name,
         forceRefresh: Boolean = false,
         matchBaseVersion: Boolean = false,
     ): Result<WhatsNewContent> {

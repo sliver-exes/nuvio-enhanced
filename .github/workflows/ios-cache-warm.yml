@@ -20,7 +20,7 @@ jobs:
   warm:
     name: Compile iOS framework and save caches
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
@@ -60,16 +60,6 @@ jobs:
           restore-keys: |
             ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
             ios-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-
-      - name: Cache release build state
-        uses: actions/cache@v5
-        with:
-          path: |
-            .gradle
-            composeApp/build
-          key: ios-rel-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.sha }}
-          restore-keys: |
-            ios-rel-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
-            ios-rel-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-
       - name: Configure runtime properties
         run: |
           printf '%s' "${RELEASE_PROPERTIES_BASE64}" | base64 --decode > local.properties
@@ -92,12 +82,6 @@ jobs:
         run: ./scripts/prepare-ios-dependencies.sh
       - name: Compile the Debug iOS framework
         run: NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:linkDebugFrameworkIosArm64 --build-cache
-      - name: Compile the Release iOS framework
-        env:
-          NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
-        run: |
-          echo "kotlin.native.jvmArgs=${NUVIO_KOTLIN_NATIVE_JVMARGS}" >> "${GRADLE_USER_HOME:-${HOME}/.gradle}/gradle.properties"
-          NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:linkReleaseFrameworkIosArm64 --build-cache
       - name: Remove secrets
         if: always()
         run: rm -f local.properties

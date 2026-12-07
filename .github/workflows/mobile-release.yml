@@ -492,7 +492,6 @@ jobs:
       NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
       NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
       NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases }}
-      IOS_CONFIGURATION: Release
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL }}
 
@@ -506,34 +505,18 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Tag runs can only read caches saved on the default branch; ios-cache-warm.yml fills these keys from main.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: ${{ github.ref_name != 'main' }}
-
-      - name: Read Kotlin version
-        id: kotlin
-        run: echo "version=$(sed -nE 's/^kotlin = "([^"]+)".*/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
+          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
 
       - name: Cache Kotlin Native
         uses: actions/cache@v5
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
           restore-keys: |
-            konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}-
-
-      - name: Cache build state
-        uses: actions/cache/restore@v5
-        with:
-          path: |
-            .gradle
-            composeApp/build
-          key: ios-rel-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.sha }}
-          restore-keys: |
-            ios-rel-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
-            ios-rel-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-
+            konan-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Verify Apple toolchain
         run: |
@@ -574,16 +557,7 @@ jobs:
       - name: Prepare iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
 
-      - name: Compile Kotlin framework
-        run: NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:linkReleaseFrameworkIosArm64 --build-cache
-
-      - name: Report cache sizes
-        if: always()
-        run: du -sh ~/.konan ~/.gradle composeApp/build .gradle 2>/dev/null || true
-
       - name: Build unsigned full IPA
-        env:
-          NUVIO_PREBUILT_FRAMEWORK: '1'
         run: |
           (
             while sleep 60; do

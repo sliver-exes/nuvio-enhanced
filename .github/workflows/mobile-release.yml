@@ -227,18 +227,31 @@ jobs:
             echo "No earlier v* tag found; listing the whole history."
           fi
 
-          exclude="$(printf '%s' "${EXCLUDE_COMMITS}" | tr ',' ' ')"
-          git log "${range}" --first-parent --no-merges --format='%h %s' | while read -r hash subject; do
-            skip=0
-            for ex in ${exclude}; do
-              [[ "${hash}" == "${ex:0:7}"* || "${ex}" == "${hash}"* ]] && skip=1
-            done
-            (( skip )) || printf -- '- %s\n' "${subject}"
-          done > release-notes.md
+          curated="docs/release-notes/v${{ steps.release.outputs.version }}.md"
+          if [[ -f "${curated}" ]]; then
+            echo "Using curated notes from ${curated}."
+            cp "${curated}" release-notes.md
+          else
+            exclude="$(printf '%s' "${EXCLUDE_COMMITS}" | tr ',' ' ')"
+            git log "${range}" --no-merges --format='%h %s' | while read -r hash subject; do
+              skip=0
+              for ex in ${exclude}; do
+                [[ "${hash}" == "${ex:0:7}"* || "${ex}" == "${hash}"* ]] && skip=1
+              done
+              case "${subject}" in
+                "bump version"*|"chore(store)"*) skip=1 ;;
+              esac
+              (( skip )) || printf -- '- %s\n' "${subject}"
+            done > release-notes.md
+          fi
 
           if [[ ! -s release-notes.md ]]; then
-            echo "No release-note commits were found." >&2
-            exit 1
+            if [[ "${{ steps.options.outputs.mode }}" == "ipa-dry" ]]; then
+              echo "- No release-note commits in this range (ipa-dry)." > release-notes.md
+            else
+              echo "No release-note commits were found." >&2
+              exit 1
+            fi
           fi
 
           {

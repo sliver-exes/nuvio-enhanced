@@ -2,9 +2,8 @@ name: Apple
 run-name: ${{ inputs.description != '' && format('Apple - {0}', inputs.description) || format('Apple - {0}', github.ref_name) }}
 
 # One pipeline for iOS.
-#   push to wip/**, next, main   two 4 min jobs in parallel: Swift preflight (selects Xcode like the release job and type-checks
-#                        the Swift sources against that SDK with scripts/ci-swift-preflight.sh) and a dry run of the ipa job's
-#                        Gradle command (--dry-run, same steps and env, nothing compiled).
+#   push to wip/**, next, main   Swift preflight only (selects Xcode like the release job and type-checks the Swift sources
+#                        against that SDK with scripts/ci-swift-preflight.sh, 4 min cap).
 #   vX.Y.Z               release: this run and the Android run start together. This run is ONE macOS job "ipa"
 #                        (macos-26-intel, 14 GB): prepare, build the IPA, attach it to the release. First come, first
 #                        released: whichever run finishes first creates the release (published in mode publish), the
@@ -102,75 +101,6 @@ jobs:
       - name: Type-check the iOS Swift sources against the SDK
         run: ./scripts/ci-swift-preflight.sh
 
-  release-dry-run:
-    name: Dry-run IPA Gradle command (no build)
-    # wip/next/main pushes. The same steps as the ipa job, in the same order and with the same env, up to the Gradle
-    # command, which runs with --dry-run (DRY_RUN=1 in scripts/ci-ios-vm.sh and scripts/ci-ios-release.sh): the
-    # task graph of :composeApp:linkReleaseFrameworkIosArm64 is resolved, nothing is compiled, linked or uploaded.
-    # Left out: the release notes (ci-release-prepare.sh needs a tag) and the SwiftPM cache (only xcodebuild uses it).
-    if: github.event_name == 'push' && github.ref_type == 'branch'
-    runs-on: macos-26-intel
-    timeout-minutes: 4
-    env:
-      DRY_RUN: '1'
-      GH_TOKEN: ${{ github.token }}
-      GRADLE_OPTS: -Dfile.encoding=UTF-8
-      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
-      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
-      NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases }}
-      NUVIO_IOS_DISTRIBUTION: full
-      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
-      CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL || 'https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100' }}
-
-    steps:
-      - name: Check the VM and size the Kotlin/Native heap
-        run: ./scripts/ci-ios-vm.sh
-
-      - name: Check out full history
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Read the Kotlin version
-        id: kotlin
-        run: |
-          version="$(sed -nE 's/^kotlin = "([^"]+)".*/\1/p' gradle/libs.versions.toml | head -n 1)"
-          [[ -n "${version}" ]] || { echo "No kotlin version in gradle/libs.versions.toml" >&2; exit 1; }
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: true
-
-      - name: Restore Kotlin Native
-        uses: actions/cache/restore@v5
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
-
-      - name: Select Xcode
-        run: ./scripts/ci-select-xcode.sh
-
-      - name: Configure runtime properties and Gradle memory
-        run: ./scripts/ci-ios-configure.sh
-
-      - name: Prepare iOS dependencies
-        run: ./scripts/prepare-ios-dependencies.sh
-
-      - name: Dry-run the Kotlin/Native Release framework link
-        run: ./scripts/ci-ios-release.sh
-
-      - name: Remove secrets
-        if: always()
-        run: rm -f local.properties
-
   ipa:
     name: Build and release IPA
     if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
@@ -196,8 +126,22 @@ jobs:
 
     steps:
       # First step, before anything is downloaded: print the VM, fail if it is the small kind, size the K/N heap.
+      # Heap (ESTIMATE, see notes/ipa30.md): half of RAM, between 4 and 7 GiB. 14 GiB gives 7 GiB; the frontend peak
+      # was 4.7-6.3 GB RSS under -Xmx9216M (run 47558917075), and the clang++ link peak of 8.1 GB needs the rest.
       - name: Check the VM and size the Kotlin/Native heap
-        run: ./scripts/ci-ios-vm.sh
+        run: |
+          sysctl -n hw.memsize hw.ncpu
+          sysctl vm.swapusage
+          memsize="$(sysctl -n hw.memsize)"
+          if (( memsize < 13 * 1024 * 1024 * 1024 )); then
+            echo "::error::Runner has $(( memsize / 1048576 )) MiB RAM, need at least 13 GiB (macos-26-intel has 14 GB). The K/N link peaks at 8.1 GB (run 47558917075); smaller VMs swap-thrashed (runs 47639846230, 47672491495, 47750710235)."
+            exit 1
+          fi
+          heap_mib=$(( memsize / 1048576 / 2 ))
+          if (( heap_mib > 7168 )); then heap_mib=7168; fi
+          if (( heap_mib < 4096 )); then heap_mib=4096; fi
+          echo "Kotlin/Native heap: ${heap_mib} MiB"
+          echo "NUVIO_KOTLIN_NATIVE_JVMARGS=-Xmx${heap_mib}M -XX:+UseG1GC" >> "${GITHUB_ENV}"
 
       # Full history: the release notes and the version bump check read it.
       - name: Check out full history

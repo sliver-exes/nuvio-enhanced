@@ -1,0 +1,27 @@
+name: Cancel runs
+
+on:
+  push:
+    tags: ['ops/cancel-*']
+
+permissions:
+  actions: write
+
+jobs:
+  cancel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Cancel listed runs
+        run: |
+          while read -r id; do
+            [ -n "$id" ] || continue
+            timeout 60 gh run cancel "$id" || echo "cancel $id: skipped"
+            sleep 5
+            timeout 60 gh run view "$id" --json status,conclusion --jq '"\(.status) \(.conclusion)"' | sed "s/^/$id: /" || echo "$id: status unknown"
+          done < .github/cancel-ids.txt
+          exit 0

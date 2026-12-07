@@ -468,6 +468,14 @@ internal fun MainAppContent(
             }
     }
 
+    LaunchedEffect(ownsAppRuntime) {
+        if (!ownsAppRuntime) return@LaunchedEffect
+        NetworkStatusRepository.uiState
+            .map { it.isOnline }
+            .distinctUntilChanged()
+            .collect { online -> if (online) AddonRepository.refreshStale() }
+    }
+
     fun activateTab(tab: AppScreenTab) {
         val destination = if (tab == AppScreenTab.LiveTv && !showLiveTvInNavigation) {
             AppScreenTab.Home
@@ -817,6 +825,7 @@ internal fun MainAppContent(
                         UsenetRepository.onAppForegrounded()
                         com.nuvio.app.features.settings.resumeProfileInsightTitleFacts()
                         NetworkStatusRepository.requestForegroundRefresh()
+                        AddonRepository.refreshStale()
                         DeviceSessionRegistration.registerIfAuthenticated()
                         MemberAccessRepository.refreshIfStale()
                         refreshLibraryReleaseScheduleIfStale()

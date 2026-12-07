@@ -970,11 +970,7 @@ private fun BoxScope.RenderPlaybackOverlays(
             args.onOpenMetaDetails?.invoke(preview)
         },
         onDismissMovieRecommendations = {
-            movieRecommendationDismissedStage = PlayerNextEpisodeRules.movieRecommendationStage(
-                positionMs = playbackSnapshot.positionMs,
-                durationMs = playbackSnapshot.durationMs,
-                isEnded = playbackSnapshot.isEnded,
-            )
+            movieRecommendationDismissedStage = movieRecommendationStage
             showMovieRecommendationCard = false
         },
         stillWatchingCountdown = stillWatchingCountdown,

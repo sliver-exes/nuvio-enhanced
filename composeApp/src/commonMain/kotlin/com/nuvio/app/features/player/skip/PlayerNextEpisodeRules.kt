@@ -126,6 +126,9 @@ object PlayerNextEpisodeRules {
         }
     }
 
+    /** A card dismissed at [dismissedStage] stays hidden until a later stage is reached. */
+    fun movieRecommendationShown(stage: Int, dismissedStage: Int): Boolean = stage > dismissedStage
+
     const val MOVIE_RECOMMENDATION_STAGE_ENDED = 3
     private const val MOVIE_RECOMMENDATION_FIRST_MS = 4L * 60_000L
     private const val MOVIE_RECOMMENDATION_FINAL_MS = 30_000L

@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.collectAfterPlayback
 import com.nuvio.app.core.ui.trimImageMemoryForPlayback
 import com.nuvio.app.features.autosync.AutoSyncMpvCoordinator
@@ -42,6 +43,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_play
+import nuvio.composeapp.generated.resources.player_audio_track_unsupported
 import nuvio.composeapp.generated.resources.player_error_mpv_unavailable
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -632,6 +634,9 @@ actual fun PlatformPlayerSurface(
                 chapters = chapters,
             ).copy(animeEnhancement = animeStatus)
             latestOnSnapshot.value(snapshot)
+            if (bridge.consumeAudioDroppedNotice()) {
+                NuvioToastController.show(getString(Res.string.player_audio_track_unsupported))
+            }
             val errorMessage = bridge.getErrorMessage().ifBlank { null }
             if (errorMessage != lastReportedError) {
                 lastReportedError = errorMessage

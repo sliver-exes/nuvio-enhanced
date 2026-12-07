@@ -278,6 +278,7 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
     func getVideoWidth() -> Int32 { Int32(playerVC?.currentVideoWidth ?? 0) }
     func getVideoHeight() -> Int32 { Int32(playerVC?.currentVideoHeight ?? 0) }
     func getErrorMessage() -> String { playerVC?.currentErrorMessage ?? "" }
+    func consumeAudioDroppedNotice() -> Bool { playerVC?.consumeAudioDroppedNotice() ?? false }
     func getMediaInfoJson() -> String { playerVC?.getMediaInfoJson() ?? "{}" }
     func getProperty(name: String) -> String { playerVC?.getString(name) ?? "" }
 
@@ -507,6 +508,7 @@ final class MPVPlayerViewController: UIViewController {
     private var lastLoadRequest: PendingLoadRequest?
     // Set once a failed load was retried without audio, so a stream that is broken for other reasons only retries once.
     private var audioDropRetryUsed = false
+    private var audioDroppedNoticePending = false
     private var lastVideoOutputSettings: VideoOutputSettings?
     private var lastSubtitleStyle: SubtitleStyleSettings?
     private var lastAudioOutput: String?
@@ -1269,18 +1271,46 @@ final class MPVPlayerViewController: UIViewController {
         hasGivenUpOnDeviceLossRecovery = false
         deviceLossRecoveryAttempts = 0
         audioDropRetryUsed = false
+        errorStateLock.lock()
+        audioDroppedNoticePending = false
+        errorStateLock.unlock()
         startLoad(request)
     }
 
     // An HLS master can advertise an audio rendition that cannot be opened or decoded, and libmpv then
     // rejects the whole stream. Retry once with audio disabled so the video still plays.
+    // Only audio failures qualify: a network or video error would otherwise "succeed" as silent video.
     private func retryLoadWithoutAudio(after errorText: String) {
         guard !audioDropRetryUsed, !isPlayerDestroyed, mpv != nil, let request = lastLoadRequest else { return }
         let position = getDouble("time-pos")
         guard !isFileLoaded || position < 15 else { return }
         audioDropRetryUsed = true
+        errorStateLock.lock()
+        audioDroppedNoticePending = true
+        errorStateLock.unlock()
         InAppLogBridge.shared.warn(tag: "MPV/iOS", message: "Load failed (\(errorText)); retrying with audio disabled")
         startLoad(request, audioDisabled: true)
+    }
+
+    func consumeAudioDroppedNotice() -> Bool {
+        errorStateLock.lock()
+        defer { errorStateLock.unlock() }
+        let pending = audioDroppedNoticePending && isFileLoaded
+        if pending { audioDroppedNoticePending = false }
+        return pending
+    }
+
+    // True when the end-file error or the log lines just before it point at audio: the audio output
+    // failed to start, or the audio decoder/rendition (log prefixes "ad"/"ao", or the word "audio") complained.
+    private func isAudioRelatedFailure(errorCode: Int32) -> Bool {
+        if errorCode == Int32(MPV_ERROR_AO_INIT_FAILED.rawValue) { return true }
+        errorStateLock.lock()
+        let logs = recentPlaybackLogs
+        errorStateLock.unlock()
+        return logs.contains { line in
+            let lower = line.lowercased()
+            return lower.hasPrefix("[ad]") || lower.hasPrefix("[ao]") || lower.contains("audio")
+        }
     }
 
     private func startLoad(_ request: PendingLoadRequest, audioDisabled: Bool = false) {
@@ -2912,9 +2942,10 @@ final class MPVPlayerViewController: UIViewController {
                         let endFile = UnsafePointer<mpv_event_end_file>(OpaquePointer(data)).pointee
                         if endFile.reason == MPV_END_FILE_REASON_ERROR {
                             let errorText = String(cString: mpv_error_string(endFile.error))
+                            let audioRelated = self.isAudioRelatedFailure(errorCode: endFile.error)
                             DispatchQueue.main.async {
                                 self.cancelPendingDeviceLossResume()
-                                self.retryLoadWithoutAudio(after: errorText)
+                                if audioRelated { self.retryLoadWithoutAudio(after: errorText) }
                             }
                             self.setPlaybackError("[mpv] \(errorText)")
                             InAppLogBridge.shared.error(tag: "MPV/iOS", message: "End file error: \(errorText)")

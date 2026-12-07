@@ -76,6 +76,9 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Install the NDK (retry, checksum)
+        run: ./.github/scripts/ci-install-ndk.sh
+
       - name: Tune Gradle network retries
         run: |
           mkdir -p ~/.gradle
@@ -148,6 +151,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+
+      - name: Install the NDK (retry, checksum)
+        run: ./.github/scripts/ci-install-ndk.sh
 
       - name: Tune Gradle network retries
         run: |

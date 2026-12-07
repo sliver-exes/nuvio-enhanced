@@ -1,5 +1,6 @@
 package com.nuvio.app.features.updater
 
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.Test
@@ -46,5 +47,43 @@ class VersionUtilsTest {
     @Test
     fun `current beta naming is recognized as prerelease`() {
         assertTrue(VersionUtils.isPrerelease("0.8.12-beta"))
+    }
+
+    @Test
+    fun `major bump is newer than any 1_x release`() {
+        assertTrue(VersionUtils.isRemoteNewer("2.0.0", "1.3.7"))
+        assertTrue(VersionUtils.isRemoteNewer("v2.0.0", "1.3.1"))
+        assertTrue(VersionUtils.isRemoteNewer("2.0.0", "1.10.0"))
+        assertFalse(VersionUtils.isRemoteNewer("1.10.0", "2.0.0"))
+    }
+
+    @Test
+    fun `minor and patch compare numerically not as text`() {
+        assertTrue(VersionUtils.isRemoteNewer("1.10.0", "1.9.9"))
+        assertTrue(VersionUtils.isRemoteNewer("1.3.10", "1.3.9"))
+    }
+
+    @Test
+    fun `revision suffix is a re-release and not a prerelease`() {
+        assertFalse(VersionUtils.isPrerelease("2.0.0-r2"))
+        assertTrue(VersionUtils.isRemoteNewer("2.0.0-r2", "2.0.0"))
+        assertTrue(VersionUtils.isRemoteNewer("2.0.0-r2", "2.0.0-r1"))
+        assertTrue(VersionUtils.isRemoteNewer("2.0.0-r10", "2.0.0-r9"))
+        assertFalse(VersionUtils.isRemoteNewer("2.0.0", "2.0.0-r2"))
+        assertTrue(VersionUtils.isRemoteNewer("2.0.0-r2", "1.3.7"))
+        assertFalse(VersionUtils.isRemoteNewer("1.3.7-r2", "2.0.0"))
+    }
+
+    @Test
+    fun `release candidate stays below its final and revision tag is not rc`() {
+        assertTrue(VersionUtils.isPrerelease("2.0.0-rc.1"))
+        assertTrue(VersionUtils.isRemoteNewer("2.0.0", "2.0.0-rc.1"))
+        assertTrue(VersionUtils.isRemoteNewer("2.0.0-rc.1", "1.3.7"))
+    }
+
+    @Test
+    fun `build metadata is ignored and bundle versions parse`() {
+        assertFalse(VersionUtils.isRemoteNewer("1.3.7", "1.3.7+180"))
+        assertEquals(VersionUtils.parse("1.3.7")?.compareTo(VersionUtils.parse("1.3.7+180")!!), 0)
     }
 }

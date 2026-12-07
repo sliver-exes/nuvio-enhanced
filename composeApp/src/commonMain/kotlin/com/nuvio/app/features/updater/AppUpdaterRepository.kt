@@ -1,6 +1,6 @@
 package com.nuvio.app.features.updater
 
-import com.nuvio.app.core.build.AppVersionConfig
+import com.nuvio.app.core.build.InstalledVersion
 import com.nuvio.app.features.addons.httpRequestRaw
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -34,8 +34,8 @@ internal data class GitHubAssetDto(
 
 internal open class NoChannelReleaseException : IllegalStateException()
 
-/** A newer stable release exists, but its IPA has not been published yet. */
-internal class IosBuildPendingException(val tag: String) : NoChannelReleaseException()
+/** A newer release on the selected channel exists, but its IPA has not been published yet. */
+internal class IosBuildPendingException(val tag: String, val installed: String = "") : NoChannelReleaseException()
 
 internal const val GITHUB_API_BASE = "https://api.github.com"
 private const val DEFAULT_RELEASE_REPO = "sliver-exes/nuvio-enhanced"
@@ -97,7 +97,7 @@ internal object AppUpdaterRepository {
         supportedAbis: List<String>,
         useApiAssetUrl: Boolean = UpdaterConfig.TOKEN.isNotBlank(),
         ipa: Boolean = AppUpdaterPlatform.installsViaSideloader,
-        installedVersion: String = AppVersionConfig.VERSION_NAME,
+        installedVersion: String = InstalledVersion.name,
     ): AppUpdate? {
         val releases = if (channel == UpdateChannel.STABLE && !ipa) {
             listOf(json.decodeFromString<GitHubReleaseDto>(responseBody))
@@ -124,14 +124,14 @@ internal object AppUpdaterRepository {
                 assetSizeBytes = asset.size,
             )
         }
-        if (ipa && channel == UpdateChannel.STABLE) {
+        if (ipa) {
             val latest = eligible.firstOrNull()
             val latestTag = latest?.tagName?.takeIf { VersionUtils.parse(it) != null } ?: latest?.name
             if (latestTag != null &&
                 VersionUtils.isRemoteNewer(latestTag, installedVersion) &&
                 (update == null || !VersionUtils.isRemoteNewer(update.tag, installedVersion))
             ) {
-                throw IosBuildPendingException(latestTag)
+                throw IosBuildPendingException(latestTag, installedVersion)
             }
         }
         return update

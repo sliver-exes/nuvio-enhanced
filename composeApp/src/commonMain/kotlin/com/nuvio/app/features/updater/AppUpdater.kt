@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import com.nuvio.app.core.build.AppFeaturePolicy
-import com.nuvio.app.core.build.AppVersionConfig
+import com.nuvio.app.core.build.InstalledVersion
 import com.nuvio.app.core.i18n.localizedByteUnit
 import com.nuvio.app.core.ui.NuvioToastController
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +43,9 @@ data class AppUpdaterUiState(
     val showUnknownSourcesDialog: Boolean = false,
     val errorMessage: String? = null,
     val isDebugTest: Boolean = false,
+    val installedVersion: String = InstalledVersion.name,
+    /** iOS only: a newer release exists but its IPA is not published yet. */
+    val iosBuildPendingTag: String? = null,
 )
 
 class AppUpdaterController internal constructor(
@@ -114,7 +117,7 @@ class AppUpdaterController internal constructor(
             if (channel != preferences.channel.value) return@launch
 
             result.onSuccess { update ->
-                val remoteNewer = VersionUtils.isRemoteNewer(update.tag, AppVersionConfig.VERSION_NAME)
+                val remoteNewer = VersionUtils.isRemoteNewer(update.tag, InstalledVersion.name)
                 val ignored = ignoredTag != null && ignoredTag == update.tag
                 val shouldShowDialog = remoteNewer && (force || !ignored)
 
@@ -146,6 +149,7 @@ class AppUpdaterController internal constructor(
                         downloadedApkPath = null,
                         update = null,
                         isUpdateAvailable = false,
+                        iosBuildPendingTag = (error as? IosBuildPendingException)?.tag,
                         showDialog = force && error !is NoChannelReleaseException,
                         showUnknownSourcesDialog = false,
                         errorMessage = if (force && error !is NoChannelReleaseException) {
@@ -159,7 +163,7 @@ class AppUpdaterController internal constructor(
                 if (showNoUpdateFeedback) {
                     NuvioToastController.show(
                         if (error is IosBuildPendingException) {
-                            getString(Res.string.updates_ios_build_pending, error.tag)
+                            getString(Res.string.updates_ios_build_pending, error.tag, InstalledVersion.name)
                         } else if (error is NoChannelReleaseException) noUpdateMessage(channel)
                         else error.message ?: getString(Res.string.updates_check_failed),
                     )
@@ -169,7 +173,7 @@ class AppUpdaterController internal constructor(
     }
 
     private suspend fun noUpdateMessage(channel: UpdateChannel): String = getString(
-        if (channel == UpdateChannel.STABLE && VersionUtils.isPrerelease(AppVersionConfig.VERSION_NAME)) {
+        if (channel == UpdateChannel.STABLE && VersionUtils.isPrerelease(InstalledVersion.name)) {
             Res.string.updates_waiting_for_stable
         } else {
             Res.string.updates_latest_version

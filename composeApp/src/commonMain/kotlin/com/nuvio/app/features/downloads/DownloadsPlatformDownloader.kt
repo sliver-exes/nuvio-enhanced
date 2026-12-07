@@ -19,6 +19,15 @@ internal expect object DownloadsPlatformDownloader {
     /** Whether this platform can fetch a download's file through the P2P engine. */
     val supportsTorrentSource: Boolean
 
+    /**
+     * Fetches a torrent item's metadata before its download starts, so the queue can start whichever
+     * item is ready first. Throws when it cannot be had. A no-op where torrents are not supported.
+     */
+    suspend fun prepareTorrent(item: DownloadItem)
+
+    /** Drops what [prepareTorrent] kept for an item that will not start now. */
+    fun discardTorrent(item: DownloadItem)
+
     fun start(
         request: DownloadPlatformRequest,
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,

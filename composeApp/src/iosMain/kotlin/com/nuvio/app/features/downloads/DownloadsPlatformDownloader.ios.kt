@@ -230,6 +230,10 @@ internal actual object DownloadsPlatformDownloader {
     actual val supportsTorrentSource: Boolean
         get() = false
 
+    actual suspend fun prepareTorrent(item: DownloadItem) = Unit
+
+    actual fun discardTorrent(item: DownloadItem) = Unit
+
     actual fun start(
         request: DownloadPlatformRequest,
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,

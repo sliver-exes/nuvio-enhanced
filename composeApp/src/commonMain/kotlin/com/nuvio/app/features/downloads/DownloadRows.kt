@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,8 @@ import nuvio.composeapp.generated.resources.downloads_speed
 import nuvio.composeapp.generated.resources.downloads_status_downloading
 import nuvio.composeapp.generated.resources.downloads_status_failed
 import nuvio.composeapp.generated.resources.downloads_status_paused
+import nuvio.composeapp.generated.resources.downloads_status_queued
+import nuvio.composeapp.generated.resources.downloads_status_queued_fetching
 import nuvio.composeapp.generated.resources.episodes_cd_watched
 import nuvio.composeapp.generated.resources.home_continue_watching_watched
 import nuvio.composeapp.generated.resources.media_movie
@@ -77,6 +80,7 @@ internal fun ActiveDownloadRow(
 ) {
     val tokens = MaterialTheme.nuvio
     val progress by animateFloatAsState(targetValue = item.progressFraction, label = "downloadProgress")
+    val fetchingInfo = item.id in DownloadsRepository.metadataPending.collectAsState().value
     DownloadRow(
         artwork = {
             DownloadThumbnail(imageUrl = item.landscapeArtwork())
@@ -91,7 +95,7 @@ internal fun ActiveDownloadRow(
             val status = if (failed) {
                 item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
             } else {
-                activeStatusText(item, speedBytesPerSecond)
+                activeStatusText(item, speedBytesPerSecond, fetchingInfo)
             }
             MetaLine(
                 icon = item.statusIcon(),
@@ -407,7 +411,12 @@ private fun StatusText(
 }
 
 @Composable
-private fun activeStatusText(item: DownloadItem, speedBytesPerSecond: Long?): String {
+private fun activeStatusText(item: DownloadItem, speedBytesPerSecond: Long?, fetchingInfo: Boolean): String {
+    if (item.status == DownloadStatus.Queued) {
+        return stringResource(
+            if (fetchingInfo) Res.string.downloads_status_queued_fetching else Res.string.downloads_status_queued,
+        )
+    }
     val total = item.totalBytes?.takeIf { it > 0L }
     val transferred = if (total != null) {
         "${formatBytes(item.downloadedBytes)} / ${formatBytes(total)}"

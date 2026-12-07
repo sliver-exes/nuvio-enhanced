@@ -1,9 +1,15 @@
 package com.nuvio.app.features.p2p
 
 import android.util.Log
+import com.nuvio.app.core.network.DnsProvider
+import com.nuvio.app.core.network.DohClient
+import com.nuvio.app.core.network.DohEndpoint
+import com.nuvio.app.core.network.NuvioDns
 import com.nuvio.app.core.network.SharedOkHttpClient
 import com.nuvio.engine.NuvioEngine
 import java.io.IOException
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -17,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Dns
 import okhttp3.Request
 
 private const val TAG = "P2pMetadata"
@@ -117,17 +124,62 @@ private suspend fun raceOnce(
     id
 }
 
-private val CACHE_URLS = listOf(
+/**
+ * Public `.torrent` caches. Most come and go, so every one is tried at once; a body only counts
+ * when its info hash matches (see [torrentMatchesInfoHash]), so a dead or hostile mirror costs nothing.
+ */
+internal val CACHE_URLS = listOf(
     "https://itorrents.org/torrent/%s.torrent",
     "https://torrage.info/torrent.php?h=%s",
+    "https://btcache.me/torrent/%s",
+    "https://watercache.nanobytes.org/get/%s",
+    "https://thetorrent.org/%s.torrent",
+    "http://reflektor.karmorra.info/torrent/%s.torrent",
+    "https://zoink.ch/torrent/%s.torrent",
+    "http://itorrents.org/torrent/%s.torrent",
 )
+
+/**
+ * System DNS first (the user's own provider choice included); when that fails to resolve a host,
+ * asks Cloudflare, Google and Quad9 over HTTPS in turn. Cache hosts get blocked or poisoned by
+ * some ISPs, which made every cache lookup fail while the swarm was still gathering metadata.
+ */
+internal class DohFallbackDns(
+    private val primary: Dns,
+    private val resolvers: List<(String) -> List<InetAddress>> = DEFAULT_RESOLVERS,
+) : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        val failure = try {
+            return primary.lookup(hostname).ifEmpty { throw UnknownHostException(hostname) }
+        } catch (error: IOException) {
+            error
+        }
+        for (resolve in resolvers) {
+            val found = runCatching { resolve(hostname) }.getOrNull().orEmpty()
+            if (found.isNotEmpty()) return found
+        }
+        throw failure
+    }
+
+    companion object {
+        private val DEFAULT_RESOLVERS: List<(String) -> List<InetAddress>> = listOf(
+            DnsProvider.CLOUDFLARE, DnsProvider.GOOGLE, DnsProvider.QUAD9,
+        ).mapNotNull { DohEndpoint.forProvider(it) }
+            .map { endpoint -> { host: String -> DohClient.resolve(endpoint, host).addresses } }
+    }
+}
+
+private val cacheClient by lazy {
+    SharedOkHttpClient.base.newBuilder()
+        .dns(DohFallbackDns(NuvioDns))
+        .callTimeout(CACHE_FETCH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .build()
+}
 
 /** The first valid `.torrent` any cache has for [infoHash] (v1 hashes only), or null. */
 internal suspend fun fetchCachedTorrent(infoHash: String): ByteArray? {
     if (infoHash.length != 40) return null
-    val client = SharedOkHttpClient.base.newBuilder()
-        .callTimeout(CACHE_FETCH_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        .build()
+    val client = cacheClient
     return coroutineScope {
         val lookups = CACHE_URLS.map { template ->
             async(kotlinx.coroutines.Dispatchers.IO) {

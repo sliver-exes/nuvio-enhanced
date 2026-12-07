@@ -43,6 +43,16 @@ object DownloadsRepository {
     private var isObservingInputs = false
     private var nextDownloadOrdinal = 0L
     private val lastProgressPersistAt = mutableMapOf<String, Long>()
+    private val metadata = TorrentMetadataTracker(
+        scope = scope,
+        resolve = { DownloadsPlatformDownloader.prepareTorrent(it) },
+        discard = { DownloadsPlatformDownloader.discardTorrent(it) },
+        onResolved = { advanceDownloadQueue() },
+        onFailed = { item, message -> failMetadata(item, message) },
+    )
+
+    /** Queued torrents whose metadata is still being fetched; the rows show "fetching info". */
+    val metadataPending: StateFlow<Set<String>> = metadata.pending
 
     fun ensureLoaded() {
         if (hasLoaded) return
@@ -98,6 +108,7 @@ object DownloadsRepository {
         activeHandles.clear()
         lastProgressPersistAt.clear()
         hasLoaded = false
+        metadata.clear()
         _hasUnseenCompleted.value = false
         OfflineMetadataRepository.clear()
         _uiState.value = DownloadsUiState()
@@ -360,20 +371,37 @@ object DownloadsRepository {
         ensureLoaded()
         val policy = DownloadQueuePolicy.current()
         val items = _uiState.value.items.toMutableList()
-        val started = mutableListOf<DownloadItem>()
-        while (true) {
-            val next = policy.nextToStart(items) ?: break
-            val replacement = next.copy(status = DownloadStatus.Downloading, updatedAtEpochMs = DownloadsClock.nowEpochMs(), errorMessage = null)
-            val index = items.indexOfFirst { it.id == next.id }
-            if (index < 0) break
-            items[index] = replacement
-            started += replacement
+        // Every queued torrent gets its metadata looked up, a few at a time; only ready ones start.
+        if (policy.isNetworkAllowed) {
+            metadata.request(items.filter { it.status == DownloadStatus.Queued }.sortedWith(downloadQueueOrder))
+        }
+        val now = DownloadsClock.nowEpochMs()
+        val started = policy.startable(items, metadata::isReady).map { next ->
+            next.copy(status = DownloadStatus.Downloading, updatedAtEpochMs = now, errorMessage = null)
         }
         if (started.isNotEmpty()) {
-            publish(items)
+            val byId = started.associateBy { it.id }
+            publish(items.map { byId[it.id] ?: it })
             persist()
+            started.forEach { metadata.consume(it.id) }
             started.forEach(::startDownload)
         }
+    }
+
+    /** A queued torrent's metadata could not be had: it fails, and the queue moves on. */
+    private fun failMetadata(item: DownloadItem, message: String) {
+        mutateItem(item.id) { current ->
+            if (current.status != DownloadStatus.Queued) {
+                current
+            } else {
+                current.copy(
+                    status = DownloadStatus.Failed,
+                    errorMessage = message,
+                    updatedAtEpochMs = DownloadsClock.nowEpochMs(),
+                )
+            }
+        }
+        advanceDownloadQueue()
     }
 
     fun pauseDownload(downloadId: String) {
@@ -704,6 +732,7 @@ object DownloadsRepository {
     /** Forgets a transfer's handle and its progress-save timestamp. */
     private fun dropHandle(downloadId: String): DownloadsTaskHandle? {
         lastProgressPersistAt.remove(downloadId)
+        metadata.forget(downloadId)
         return activeHandles.remove(downloadId)
     }
 

@@ -55,7 +55,7 @@ enum class DownloadConcurrencyLimit(
     fun clamp(value: Int): Int = value.coerceIn(1, MAX_VALUE)
 
     companion object {
-        const val MAX_VALUE = 5
+        const val MAX_VALUE = DownloadQueuePolicy.MAX_ACTIVE_DOWNLOADS
     }
 }
 

@@ -17,30 +17,49 @@ internal data class DownloadQueuePolicy(
         return downloading.count { it.showKey == showKey } < maxEpisodesPerShow
     }
 
-    /** The oldest queued download that may start now, or null when none can. */
-    fun nextToStart(items: List<DownloadItem>): DownloadItem? {
+    /**
+     * The oldest queued download that may start now, or null when none can. A torrent waits until
+     * [isReady] says its metadata is in; the queue moves on to the next item meanwhile.
+     */
+    fun nextToStart(items: List<DownloadItem>, isReady: (DownloadItem) -> Boolean = { true }): DownloadItem? {
         val downloading = items.filter { it.status == DownloadStatus.Downloading }
         // Torrents share the download engine, which runs a few at a time; the rest wait in the queue.
         val torrentSlotFree = downloading.count { it.isTorrentDownload() } < MAX_PARALLEL_TORRENT_DOWNLOADS
         return items
             .filter { it.status == DownloadStatus.Queued }
-            .sortedWith(queueOrder)
-            .firstOrNull { canStart(it.showKey, downloading) && (torrentSlotFree || !it.isTorrentDownload()) }
+            .sortedWith(downloadQueueOrder)
+            .firstOrNull {
+                canStart(it.showKey, downloading) &&
+                    (torrentSlotFree || !it.isTorrentDownload()) &&
+                    isReady(it)
+            }
+    }
+
+    /** Every queued download that may start now, in start order; each start counts against the limits. */
+    fun startable(items: List<DownloadItem>, isReady: (DownloadItem) -> Boolean = { true }): List<DownloadItem> {
+        val working = items.toMutableList()
+        val started = mutableListOf<DownloadItem>()
+        while (true) {
+            val next = nextToStart(working, isReady) ?: break
+            val index = working.indexOfFirst { it.id == next.id }
+            if (index < 0) break
+            working[index] = next.copy(status = DownloadStatus.Downloading)
+            started += next
+        }
+        return started
     }
 
     companion object {
         const val MAX_PARALLEL_TORRENT_DOWNLOADS = 3
 
-        private val queueOrder = compareBy<DownloadItem> { it.createdAtEpochMs }
-            .thenBy { it.seasonNumber ?: 0 }
-            .thenBy { it.episodeNumber ?: 0 }
-            .thenBy { it.id }
+        /** Most downloads that run at once, whatever the settings say; the rest wait as Queued. */
+        const val MAX_ACTIVE_DOWNLOADS = 3
 
         fun current(): DownloadQueuePolicy {
             DownloadsSettingsRepository.ensureLoaded()
             val limits = DownloadsSettingsRepository.concurrencyLimits.value
             return DownloadQueuePolicy(
-                maxDownloads = limits.getValue(DownloadConcurrencyLimit.TotalDownloads),
+                maxDownloads = limits.getValue(DownloadConcurrencyLimit.TotalDownloads).coerceAtMost(MAX_ACTIVE_DOWNLOADS),
                 maxEpisodesPerShow = limits.getValue(DownloadConcurrencyLimit.EpisodesPerShow),
                 maxShows = limits.getValue(DownloadConcurrencyLimit.ConcurrentShows),
                 isNetworkAllowed = isDownloadNetworkAllowed(),
@@ -58,3 +77,9 @@ internal fun isDownloadNetworkAllowed(): Boolean {
 /** The show an episode download counts against for per-show limits; null for movies. */
 internal val DownloadItem.showKey: String?
     get() = parentMetaId.takeIf { isEpisode && it.isNotBlank() }
+
+/** Oldest first; episodes of one batch keep their order. */
+internal val downloadQueueOrder: Comparator<DownloadItem> = compareBy<DownloadItem> { it.createdAtEpochMs }
+    .thenBy { it.seasonNumber ?: 0 }
+    .thenBy { it.episodeNumber ?: 0 }
+    .thenBy { it.id }

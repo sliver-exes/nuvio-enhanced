@@ -2146,6 +2146,7 @@
     <string name="updates_open_sidestore">Open in SideStore</string>
     <string name="updates_open_livecontainer">Open in LiveContainer</string>
     <string name="updates_download_ipa">Download IPA</string>
+    <string name="updates_ios_build_pending">iPhone build for %1$s is still being prepared</string>
     <string name="updates_title_status">Update status</string>
     <string name="addons_update_existing_title">Update existing addon?</string>
     <string name="addons_update_existing_body">%1$s is already installed with a different link. Replace it with this one? Its position and enabled state stay the same.</string>

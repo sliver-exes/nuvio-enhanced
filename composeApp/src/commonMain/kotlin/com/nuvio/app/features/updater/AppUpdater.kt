@@ -158,7 +158,9 @@ class AppUpdaterController internal constructor(
 
                 if (showNoUpdateFeedback) {
                     NuvioToastController.show(
-                        if (error is NoChannelReleaseException) noUpdateMessage(channel)
+                        if (error is IosBuildPendingException) {
+                            getString(Res.string.updates_ios_build_pending, error.tag)
+                        } else if (error is NoChannelReleaseException) noUpdateMessage(channel)
                         else error.message ?: getString(Res.string.updates_check_failed),
                     )
                 }

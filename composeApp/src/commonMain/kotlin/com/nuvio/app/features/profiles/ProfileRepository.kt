@@ -140,6 +140,9 @@ object ProfileRepository {
         _state.value = ProfileState()
     }
 
+    // True while the last server read failed. An empty list then says nothing about the account.
+    private var lastPullFailed = false
+
     suspend fun pullProfiles() {
         if (AuthRepository.state.value.isAnonymous) {
             if (!_state.value.isLoaded) {
@@ -163,11 +166,13 @@ object ProfileRepository {
                 syncPinCache(profiles.sortedBy { it.profileIndex })
             }
             persist()
+            lastPullFailed = false
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             if (AuthRepository.signOutIfSessionInvalid(e, "Profile pull")) return
             log.e(e) { "Failed to pull profiles" }
+            lastPullFailed = true
             if (!_state.value.isLoaded) {
                 _state.value = _state.value.copy(isLoaded = true)
             }
@@ -262,6 +267,12 @@ object ProfileRepository {
         avatarUrl: String? = null,
         usesPrimaryAddons: Boolean = false,
     ) {
+        // Never pick an index from a list the server did not confirm: an unread account may already
+        // hold a primary profile, and pushing index 1 would overwrite it.
+        if (!AuthRepository.state.value.isAnonymous && (lastPullFailed || _state.value.profiles.isEmpty())) {
+            pullProfiles()
+            if (lastPullFailed) return
+        }
         val existing = _state.value.profiles
         val nextIndex = ((1..MAX_PROFILES).toSet() - existing.map { it.profileIndex }.toSet()).minOrNull() ?: return
 

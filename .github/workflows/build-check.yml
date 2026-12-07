@@ -147,6 +147,7 @@ jobs:
             robolectric-
 
       - name: Run host tests
+        timeout-minutes: 20
         run: |
           .github/scripts/retry-on-network.sh ./gradlew :composeApp:testAndroidHostTest \
             -Pnuvio.android.distribution=full \

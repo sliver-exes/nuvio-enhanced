@@ -5,7 +5,7 @@ set -euo pipefail
 version_file="${VERSION_FILE:-iosApp/Configuration/Version.xcconfig}"
 target_ref="${1:-HEAD}"
 
-if ! git cat-file -e "${target_ref}^{commit}" 2>/dev/null; then
+if ! git cat-file -e "${target_ref}^{commit}"; then
     echo "Unknown release target: ${target_ref}" >&2
     exit 1
 fi
@@ -14,7 +14,7 @@ read_version() {
     local commit="$1"
     git show "${commit}:${version_file}" \
         | sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' \
-        | head -n 1
+        | sed -n 1p
 }
 
 current_version=""

@@ -12,11 +12,15 @@ on:
 permissions:
   contents: write
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     name: Build engine AAR
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 15
     env:
       ENGINE_REPO: https://github.com/NuvioMedia/nuvio-engine.git
       NDK_VERSION: 29.0.14206865
@@ -64,7 +68,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ripgrep
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses < <(yes) > /dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}" "platforms;android-36" "build-tools;36.0.0"
 
@@ -81,7 +85,8 @@ jobs:
         working-directory: ${{ runner.temp }}/nuvio-engine
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
-          aar="$(ls platform/android/engine/build/outputs/aar/*release*.aar | head -n1)"
+          aars=(platform/android/engine/build/outputs/aar/*release*.aar)
+          aar="${aars[0]}"
           scripts/verify-android-aar.sh "$aar"
           cp "$aar" "$GITHUB_WORKSPACE/${{ steps.v.outputs.aar }}"
           unzip -l "$aar" | grep -E 'jni/.*/libnuvio_engine.so'
@@ -93,7 +98,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           notes="Nuvio Engine ${{ steps.v.outputs.upstream }} (NuvioMedia/nuvio-engine, GPL-3.0 upstream, see LICENSE and THIRD_PARTY_NOTICES.md inside the AAR) rebuilt with ci/engine patches: DHT bootstrap nodes, uTP in and out. Not an app release."
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+          # Only "release not found" means the release is absent; any other gh error fails with its raw message.
+          if view_error="$(gh release view "${GITHUB_REF_NAME}" 2>&1 >/dev/null)"; then
+            release_exists=true
+          elif [[ "${view_error}" == *"release not found"* ]]; then
+            release_exists=false
+          else
+            echo "gh release view failed: ${view_error}" >&2
+            exit 1
+          fi
+          if [[ "${release_exists}" == true ]]; then
             gh release upload "${GITHUB_REF_NAME}" "${{ steps.v.outputs.aar }}" --clobber
           else
             gh release create "${GITHUB_REF_NAME}" "${{ steps.v.outputs.aar }}" \
@@ -108,7 +122,7 @@ jobs:
   apple:
     name: Build engine Apple XCFramework
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       ENGINE_REPO: https://github.com/NuvioMedia/nuvio-engine.git
@@ -160,7 +174,7 @@ jobs:
           if ! out="$(scripts/verify-apple-xcframework.sh 2>&1)"; then
             echo "${out}"
             lib=platform/apple/NuvioEngine.xcframework/ios-arm64/libCNuvioEngine.a
-            extra="$(xcrun vtool -show-build "$lib" 2>&1 | head -12; xcrun lipo -archs "$lib" 2>&1; ls platform/apple/NuvioEngine.xcframework 2>&1)"
+            extra="$(xcrun vtool -show-build "$lib" 2>&1 | sed -n 1,12p; xcrun lipo -archs "$lib" 2>&1; ls platform/apple/NuvioEngine.xcframework 2>&1)"
             msg="${out}"$'\n'"${extra}"
             msg="${msg//'%'/'%25'}"; msg="${msg//$'\n'/'%0A'}"
             echo "::error title=verify-apple::${msg}"
@@ -194,7 +208,16 @@ jobs:
         run: |
           asset="${{ steps.v.outputs.package }}.zip"
           notes="Nuvio Engine ${{ steps.v.outputs.upstream }} (NuvioMedia/nuvio-engine, GPL-3.0 upstream, see LICENSE and THIRD_PARTY_NOTICES.md inside the AAR) rebuilt with ci/engine patches: DHT bootstrap nodes, uTP in and out. Not an app release."
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+          # Only "release not found" means the release is absent; any other gh error fails with its raw message.
+          if view_error="$(gh release view "${GITHUB_REF_NAME}" 2>&1 >/dev/null)"; then
+            release_exists=true
+          elif [[ "${view_error}" == *"release not found"* ]]; then
+            release_exists=false
+          else
+            echo "gh release view failed: ${view_error}" >&2
+            exit 1
+          fi
+          if [[ "${release_exists}" == true ]]; then
             gh release upload "${GITHUB_REF_NAME}" "${asset}" --clobber
           else
             gh release create "${GITHUB_REF_NAME}" "${asset}" \

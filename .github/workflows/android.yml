@@ -1,0 +1,631 @@
+name: Android
+run-name: ${{ inputs.description != '' && format('Android - {0}', inputs.description) || format('Android - {0}', github.ref_name) }}
+
+# One pipeline for Android.
+#   every push           compile + host tests, in parallel
+#   v* tag               the same run also builds the signed R8 APK on a spot box (started at the same
+#                        time as the checks), checks the signer, and creates or fills a DRAFT release once all three are
+#                        green. It never publishes: apple.yml attaches the IPA to that draft, checks that it holds
+#                        exactly the armeabi-v7a APK, the arm64-v8a APK and the IPA, and then publishes it.
+#   test/* tag           the same, but the APK is only an artifact (7 days), nothing is published
+#   branch pushes       never start the box, sign or publish: those jobs are skipped
+# The draft is created here (scripts/ci-publish-assets.sh); apple.yml waits for it (scripts/ci-finish-release.sh).
+
+on:
+  push:
+    branches: [main, next, 'wip/**']
+    tags:
+      - 'v*'
+      - 'test/*'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Compile and test only, validate a release, build a test APK, or create a draft or the release
+        required: true
+        type: choice
+        options:
+          - check
+          - dry-run
+          - test-build
+          - draft
+          - publish
+        default: check
+      channel:
+        description: Stable release, or beta published as a pre-release
+        required: true
+        type: choice
+        options:
+          - stable
+          - beta
+        default: stable
+      description:
+        description: Run description
+        required: false
+        type: string
+      exclude_commits:
+        description: Optional comma-separated commit hashes to omit from the notes
+        required: false
+        type: string
+      notes_from:
+        description: Optional commit to start the release notes after (default - the last v* tag before this commit)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # ---- checks: every push -------------------------------------------------------------------------
+  compile:
+    name: Compile Android (arm64, no R8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install the NDK (retry, checksum)
+        run: ./.github/scripts/ci-install-ndk.sh
+
+      - name: Tune Gradle network retries
+        run: |
+          mkdir -p ~/.gradle
+          {
+            echo 'org.gradle.caching=true'
+            echo 'org.gradle.configuration-cache=true'
+            echo 'org.gradle.configuration-cache.problems=warn'
+            echo 'systemProp.org.gradle.internal.repository.max.retries=6'
+            echo 'systemProp.org.gradle.internal.repository.initial.backoff=1000'
+            echo 'systemProp.org.gradle.internal.http.connectionTimeout=60000'
+            echo 'systemProp.org.gradle.internal.http.socketTimeout=120000'
+          } >> ~/.gradle/gradle.properties
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
+
+      - name: Cache build outputs
+        uses: actions/cache@v5
+        with:
+          path: |
+            build
+            androidApp/build
+            composeApp/build
+            .gradle
+            .kotlin
+          key: android-check-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            android-check-${{ github.ref_name }}-
+
+      - name: Prepare runtime properties
+        run: |
+          printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
+          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
+
+      - name: Compile Kotlin
+        run: |
+          .github/scripts/retry-on-network.sh ./gradlew :androidApp:compileFullDebugKotlin \
+            -Pnuvio.android.distribution=full \
+            -Pnuvio.abis=arm64-v8a \
+            -Dorg.gradle.jvmargs="-Xmx5g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            --max-workers=2 \
+            --profile \
+            --stacktrace
+
+      - name: Upload Gradle profile
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gradle-profile
+          path: build/reports/profile/*.html
+          if-no-files-found: ignore
+          retention-days: 7
+
+  test:
+    name: Host tests (Android)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install the NDK (retry, checksum)
+        run: ./.github/scripts/ci-install-ndk.sh
+
+      - name: Tune Gradle network retries
+        run: |
+          mkdir -p ~/.gradle
+          {
+            echo 'org.gradle.caching=true'
+            echo 'org.gradle.configuration-cache=true'
+            echo 'org.gradle.configuration-cache.problems=warn'
+            echo 'systemProp.org.gradle.internal.repository.max.retries=6'
+            echo 'systemProp.org.gradle.internal.repository.initial.backoff=1000'
+            echo 'systemProp.org.gradle.internal.http.connectionTimeout=60000'
+            echo 'systemProp.org.gradle.internal.http.socketTimeout=120000'
+          } >> ~/.gradle/gradle.properties
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
+
+      - name: Cache build outputs
+        uses: actions/cache@v5
+        with:
+          path: |
+            build
+            androidApp/build
+            composeApp/build
+            .gradle
+            .kotlin
+          key: android-test-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            android-test-${{ github.ref_name }}-
+
+      - name: Prepare runtime properties
+        run: |
+          printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
+          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
+
+      - name: Cache Robolectric jars
+        uses: actions/cache@v5
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('composeApp/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-
+
+      - name: Run host tests
+        timeout-minutes: 14
+        run: |
+          .github/scripts/retry-on-network.sh ./gradlew :composeApp:testAndroidHostTest \
+            -Pnuvio.android.distribution=full \
+            -Pnuvio.abis=arm64-v8a \
+            -Dorg.gradle.jvmargs="-Xmx5g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            --max-workers=2 \
+            --stacktrace
+
+      - name: Annotate failed tests
+        if: failure()
+        run: python3 .github/scripts/annotate-test-failures.py composeApp/build/test-results
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: host-test-reports
+          path: |
+            composeApp/build/reports/tests
+            composeApp/build/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ---- release: v* and test/* tags and manual runs only ---------------------------------
+  prepare:
+    name: Prepare ${{ inputs.mode || 'release' }}
+    if: >-
+      (github.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'test/')))
+      || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      mode: ${{ steps.prepare.outputs.mode }}
+      channel: ${{ steps.prepare.outputs.channel }}
+      tag: ${{ steps.prepare.outputs.tag }}
+      version: ${{ steps.prepare.outputs.version }}
+      app_version: ${{ steps.prepare.outputs.app_version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.NUVIO_RELEASE_KEYSTORE_BASE64 }}
+
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Resolve the run, validate the release, write the notes
+        id: prepare
+        env:
+          PLATFORM: android
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          EXCLUDE_COMMITS: ${{ inputs.exclude_commits }}
+          NOTES_FROM: ${{ inputs.notes_from }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: ./scripts/ci-release-prepare.sh
+
+      - name: Upload release notes
+        if: steps.prepare.outputs.mode == 'publish' || steps.prepare.outputs.mode == 'draft'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  box-start:
+    name: Launch build box
+    if: >-
+      (github.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'test/')))
+      || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check' && inputs.mode != 'dry-run')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      instance_id: ${{ steps.launch.outputs.instance_id }}
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.NUVIO_CI_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.NUVIO_CI_AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: us-east-1
+      GH_TOKEN: ${{ secrets.NUVIO_CI_RUNNER_PAT }}
+      BOX_SUBNET: subnet-09b237ea1af7cd114
+      BOX_SG: sg-0da8310e6ffe339c7
+      BOX_TYPES: c7i.4xlarge c7a.4xlarge c6i.4xlarge m7i.4xlarge
+
+    steps:
+      - name: Launch an ephemeral runner box
+        id: launch
+        run: |
+          reg_token="$(gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/runners/registration-token" --jq .token)"
+          echo "::add-mask::${reg_token}"
+          runner_version="$(gh api repos/actions/runner/releases/latest --jq '.tag_name | ltrimstr("v")')"
+          ami="$(aws ssm get-parameter --query Parameter.Value --output text \
+            --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id)"
+
+          cat > user-data.sh <<'EOF'
+          #!/bin/bash
+          set -eux
+          shutdown -h +60
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -y
+          apt-get install -y curl git jq unzip zip build-essential pkg-config libssl-dev
+          useradd -m -s /bin/bash runner
+          echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner
+          mkdir -p /home/runner/actions-runner
+          cd /home/runner/actions-runner
+          curl -fsSL -o runner.tgz "https://github.com/actions/runner/releases/download/v@VERSION@/actions-runner-linux-x64-@VERSION@.tar.gz"
+          tar xzf runner.tgz
+          rm runner.tgz
+          ./bin/installdependencies.sh
+          chown -R runner:runner /home/runner
+          runuser -u runner -- ./config.sh --unattended --ephemeral --url "https://github.com/@REPO@" --token "@TOKEN@" --name "nuvio-ci-$(hostname)" --labels nuvio-ci --work _work
+          # An ephemeral runner exits after one job; the box then terminates itself.
+          (runuser -u runner -- ./run.sh; shutdown -h now) > /var/log/runner.log 2>&1 &
+          EOF
+          sed -i -e "s|@VERSION@|${runner_version}|g" -e "s|@REPO@|${GITHUB_REPOSITORY}|g" -e "s|@TOKEN@|${reg_token}|g" user-data.sh
+
+          common=(
+            --image-id "${ami}"
+            --subnet-id "${BOX_SUBNET}" --security-group-ids "${BOX_SG}" --associate-public-ip-address
+            --instance-initiated-shutdown-behavior terminate
+            --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":100,"VolumeType":"gp3","DeleteOnTermination":true}}]'
+            --metadata-options HttpTokens=required
+            --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=nuvio-ci}]' 'ResourceType=volume,Tags=[{Key=Name,Value=nuvio-ci}]'
+            --user-data file://user-data.sh
+            --query 'Instances[0].InstanceId' --output text
+          )
+          # Spot capacity differs per type, so try a few 16 vCPU types before paying on demand. The account's
+          # 16 vCPU limit rules out an on-demand 4xlarge whenever anything else runs, so the last resort is smaller.
+          id=""
+          for type in ${BOX_TYPES}; do
+            if id="$(aws ec2 run-instances "${common[@]}" --instance-type "${type}" \
+              --instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time","InstanceInterruptionBehavior":"terminate"}}')"; then
+              market="spot ${type}"; break
+            fi
+            echo "::warning::Spot ${type} not available."
+            id=""
+          done
+          if [[ -z "${id}" ]]; then
+            for type in c7i.4xlarge c7i.2xlarge; do
+              if id="$(aws ec2 run-instances "${common[@]}" --instance-type "${type}")"; then
+                market="on-demand ${type}"; break
+              fi
+              id=""
+            done
+          fi
+          [[ -n "${id}" ]] || { echo "Could not launch a build box." >&2; exit 1; }
+          rm -f user-data.sh
+          echo "instance_id=${id}" >> "${GITHUB_OUTPUT}"
+          echo "Launched ${id} (${market})" >> "${GITHUB_STEP_SUMMARY}"
+          aws ec2 wait instance-running --instance-ids "${id}"
+
+  apk:
+    name: Build signed APK (${{ matrix.target }})
+    needs:
+      - prepare
+      - box-start
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.box-start.result == 'success' }}
+    runs-on: [self-hosted, nuvio-ci]
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # TV slot: add { target: tv, task: ':<tv module>:assemble...', apks: '<tv module>/build/outputs/apk/...' }
+          # here and launch a second box in box-start (one ephemeral runner serves one job).
+          - target: mobile
+            task: ':androidApp:assembleFullRelease'
+            # One Gradle run builds one split APK per ABI (R8 and dex run once).
+            abis: arm64-v8a,armeabi-v7a
+            apks: androidApp/build/outputs/apk/full/release
+    env:
+      APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.NUVIO_RELEASE_KEYSTORE_BASE64 }}
+      CONTRIBUTIONS_URL: https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100
+      UPDATER_REPO: ${{ github.repository }}
+      ANDROID_HOME: /home/runner/android-sdk
+      # The release keystore's certificate; every APK must carry it (SHA-256 prefix).
+      EXPECTED_SIGNER: 920ef348
+      MATRIX_ABIS: ${{ matrix.abis }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Cache JDK
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.tool_cache }}/Java_Temurin-Jdk
+          key: jdk-temurin-17-${{ runner.os }}-${{ runner.arch }}
+          restore-keys: |
+            jdk-temurin-17-
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Cache Android SDK
+        uses: actions/cache@v5
+        with:
+          path: /home/runner/android-sdk
+          key: android-sdk-${{ hashFiles('gradle/libs.versions.toml', 'androidApp/build.gradle.kts') }}
+          restore-keys: |
+            android-sdk-
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4.0.4
+
+      - name: Tune Gradle
+        run: |
+          mkdir -p ~/.gradle
+          {
+            echo 'org.gradle.jvmargs=-Xmx8g -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g'
+            echo 'kotlin.daemon.jvmargs=-Xmx4g'
+            echo 'org.gradle.parallel=true'
+            echo 'org.gradle.caching=true'
+            echo 'org.gradle.configuration-cache=true'
+            echo 'org.gradle.configuration-cache.problems=warn'
+            echo 'systemProp.org.gradle.internal.repository.max.retries=6'
+            echo 'systemProp.org.gradle.internal.repository.initial.backoff=1000'
+            echo 'systemProp.org.gradle.internal.http.connectionTimeout=60000'
+            echo 'systemProp.org.gradle.internal.http.socketTimeout=120000'
+          } > ~/.gradle/gradle.properties
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
+
+      - name: Configure release properties
+        run: |
+          keystore_path="${RUNNER_TEMP}/nuvio-release.jks"
+          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${keystore_path}"
+          printf '%s' "${RELEASE_PROPERTIES_BASE64}" | base64 --decode > local.properties
+
+          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
+          printf '\nsdk.dir=%s\n' "${ANDROID_HOME}" >> local.properties
+          printf 'NUVIO_RELEASE_STORE_FILE=%s\n' "${keystore_path}" >> local.properties
+          if [[ -n "${CONTRIBUTIONS_URL}" ]]; then
+            printf 'CONTRIBUTIONS_URL=%s\n' "${CONTRIBUTIONS_URL}" >> local.properties
+          fi
+          sed -i -E '/^[[:space:]]*NUVIO_UPDATER_(REPO|TOKEN)[[:space:]]*=/d' local.properties
+          printf 'NUVIO_UPDATER_REPO=%s\n' "${UPDATER_REPO}" >> local.properties
+
+          required_properties=(
+            NUVIO_RELEASE_STORE_PASSWORD
+            NUVIO_RELEASE_KEY_ALIAS
+            NUVIO_RELEASE_KEY_PASSWORD
+            TRAKT_CLIENT_ID
+            SIMKL_CLIENT_ID
+          )
+          for property_name in "${required_properties[@]}"; do
+            if ! grep -Eq "^${property_name}=.+" local.properties; then
+              echo "Missing required property: ${property_name}" >&2
+              exit 1
+            fi
+          done
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build full release APK
+        run: |
+          .github/scripts/retry-on-network.sh ./gradlew ${{ matrix.task }} \
+            -Pnuvio.app.versionName="${APP_VERSION}" \
+            -Pnuvio.abis=${{ matrix.abis }} \
+            -x lintVitalAnalyzeFullRelease \
+            -x lintVitalReportFullRelease \
+            -x lintVitalFullRelease \
+            --stacktrace
+
+      - name: Check the signer and the ABI split
+        run: |
+          apksigner="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          for abi in ${MATRIX_ABIS//,/ }; do
+            apk="$(find ${{ matrix.apks }} -name "*-${abi}-release.apk" -print -quit)"
+            [[ -n "${apk}" ]] || { echo "No ${abi} APK was built." >&2; exit 1; }
+            certs="$("${apksigner}" verify --print-certs "${apk}")"
+            signer="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+).*/\1/p' <<< "${certs}" | sed -n 1p)"
+            echo "${apk}: signer ${signer}"
+            if [[ "${signer}" != "${EXPECTED_SIGNER}"* ]]; then
+              echo "Signer ${signer} is not ${EXPECTED_SIGNER}." >&2
+              exit 1
+            fi
+            unzip -Z1 "${apk}" | sed -nE "s#^lib/${abi}/(.+\.so)\$#\1#p" | sort > "libs-${abi}.txt"
+            echo "${abi}: $(wc -l < "libs-${abi}.txt") native libraries"
+          done
+          # Every library of the first ABI (arm64-v8a) must exist in the others; a missing one means the dependency has no build for it.
+          first="${MATRIX_ABIS%%,*}"
+          for abi in ${MATRIX_ABIS//,/ }; do
+            missing="$(comm -23 "libs-${first}.txt" "libs-${abi}.txt")"
+            if [[ -n "${missing}" ]]; then
+              echo "${abi} lacks libraries that ${first} has:" >&2
+              echo "${missing}" >&2
+              exit 1
+            fi
+          done
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: nuvio-${{ env.APP_VERSION }}-android-${{ matrix.target }}-release
+          path: ${{ matrix.apks }}/*.apk
+          if-no-files-found: error
+          retention-days: ${{ needs.prepare.outputs.mode == 'test-build' && 7 || 30 }}
+
+      - name: Remove secrets from the box
+        if: always()
+        run: rm -f local.properties "${RUNNER_TEMP}/nuvio-release.jks"
+
+  box-stop:
+    name: Terminate build box
+    if: always() && needs.box-start.outputs.instance_id != ''
+    needs:
+      - box-start
+      - apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.NUVIO_CI_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.NUVIO_CI_AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: us-east-1
+      BOX_INSTANCE_ID: ${{ needs.box-start.outputs.instance_id }}
+
+    steps:
+      - name: Terminate the build box
+        run: aws ec2 terminate-instances --instance-ids "${BOX_INSTANCE_ID}" >/dev/null
+
+  publish:
+    name: Draft release with both APKs
+    needs:
+      - prepare
+      - compile
+      - test
+      - apk
+    if: >-
+      ${{ !cancelled()
+      && (needs.prepare.outputs.mode == 'publish' || needs.prepare.outputs.mode == 'draft')
+      && needs.compile.result == 'success'
+      && needs.test.result == 'success'
+      && needs.apk.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check out scripts
+        uses: actions/checkout@v6
+
+      - name: Download release notes
+        uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: release-assets
+
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nuvio-*-android-*-release
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create or update the GitHub release
+        env:
+          RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_TARGET: ${{ github.ref_type == 'tag' && github.sha || github.ref_name }}
+        run: |
+          mapfile -t apks < <(find release-assets -maxdepth 1 -type f -name '*.apk' -print | sort)
+          for abi in armeabi-v7a arm64-v8a; do
+            matches="$(printf '%s\n' "${apks[@]}" | awk -v abi="${abi}" 'index($0, "-" abi "-release.apk") { n++ } END { print n + 0 }')"
+            if [[ "${matches}" != 1 ]]; then
+              echo "::error::Expected exactly one ${abi} APK, found ${matches}. No release was created or updated."
+              exit 1
+            fi
+          done
+          # Always a draft: the Apple run publishes it once the IPA is attached and all 3 files are there.
+          ./scripts/ci-publish-assets.sh "${RELEASE_TAG}" "${RELEASE_TARGET}" release-assets/release-notes.md \
+            draft "${RELEASE_CHANNEL}" "${apks[@]}"
+
+  # ---- housekeeping --------------------------------------------------------------------------------
+  prune-caches:
+    name: Prune old build-output caches
+    needs: [compile, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Keep the newest 2 per-sha caches per prefix
+        run: |
+          set -euo pipefail
+          for prefix in "android-check-${GITHUB_REF_NAME}-" "android-test-${GITHUB_REF_NAME}-"; do
+            ids="$(gh cache list --key "$prefix" --ref "$GITHUB_REF" --sort created_at --order desc --limit 100 --json id --jq '.[].id')"
+            while read -r id; do
+              [[ -n "${id}" ]] && gh cache delete "${id}"
+            done < <(tail -n +3 <<< "${ids}")
+          done

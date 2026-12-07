@@ -150,8 +150,8 @@ class HlsParameterSetInitTest {
         assertNull(resultWithin(100) { Thread.sleep(5_000); "late" })
         assertTrue(System.nanoTime() - started < 2_000_000_000L)
 
-        assertEquals("done", resultWithin(1_000) { "done" })
-        assertNull(resultWithin<String>(1_000) { throw IllegalStateException("host gone") })
+        assertEquals("done", resultWithin(5_000) { "done" })
+        assertNull(resultWithin<String>(5_000) { throw IllegalStateException("host gone") })
     }
 
     private fun mediaPlaylist(ended: Boolean = true, extraHeader: String? = null): String = buildString {

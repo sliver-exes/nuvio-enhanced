@@ -7,6 +7,8 @@ on:
       - 'v*'
       # ipa/vX.Y.Z (or ipa/vX.Y.Z/2 for a retry) builds only the IPA and attaches it to the existing vX.Y.Z release.
       - 'ipa/**'
+      # ipa-dry/vX.Y.Z builds the release IPA exactly like a release but uploads nothing and leaves store.json alone.
+      - 'ipa-dry/**'
   workflow_dispatch:
     inputs:
       mode:
@@ -95,11 +97,15 @@ jobs:
           INPUT_TARGET: ${{ inputs.target }}
         run: |
           default_target=android-only
+          default_mode=publish
           if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == ipa/* ]]; then
             default_target=ios-only
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == ipa-dry/* ]]; then
+            default_target=ios-only
+            default_mode=ipa-dry
           fi
           {
-            echo "mode=${INPUT_MODE:-publish}"
+            echo "mode=${INPUT_MODE:-${default_mode}}"
             echo "channel=${INPUT_CHANNEL:-stable}"
             echo "target=${INPUT_TARGET:-${default_target}}"
           } >> "${GITHUB_OUTPUT}"
@@ -115,7 +121,8 @@ jobs:
         if: github.ref_type == 'tag'
         run: |
           release_tag="${GITHUB_REF_NAME}"
-          if [[ "${release_tag}" == ipa/* ]]; then
+          if [[ "${release_tag}" == ipa/* || "${release_tag}" == ipa-dry/* ]]; then
+            release_tag="${release_tag#ipa-dry/}"
             release_tag="${release_tag#ipa/}"
             release_tag="${release_tag%%/*}"
           fi
@@ -123,7 +130,7 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} is not a version tag like v1.1.0 or ipa/v1.1.0." >&2
             exit 1
           fi
-          if [[ "${GITHUB_REF_NAME}" == ipa/* && "${release_tag#v}" != "$(grep -E '^version=' <<< "$(./scripts/release-metadata.sh "${GITHUB_SHA}")" | cut -d= -f2)" ]]; then
+          if [[ ( "${GITHUB_REF_NAME}" == ipa/* || "${GITHUB_REF_NAME}" == ipa-dry/* ) && "${release_tag#v}" != "$(grep -E '^version=' <<< "$(./scripts/release-metadata.sh "${GITHUB_SHA}")" | cut -d= -f2)" ]]; then
             echo "Version.xcconfig at this commit does not match ${release_tag}." >&2
             exit 1
           fi
@@ -159,7 +166,7 @@ jobs:
             echo "Mode '${RELEASE_MODE}' on branch '${RELEASE_BRANCH}': no tag or release will be created."
           fi
 
-          if [[ "${RELEASE_MODE}" != "test-build" ]]; then
+          if [[ "${RELEASE_MODE}" != "test-build" && "${RELEASE_MODE}" != "ipa-dry" ]]; then
             if [[ "${RELEASE_REF_TYPE}" == "branch" ]] && git rev-parse --verify --quiet "refs/tags/${RELEASE_TAG}"; then
               echo "Tag ${RELEASE_TAG} already exists." >&2
               exit 1
@@ -182,7 +189,7 @@ jobs:
             fi
           fi
 
-          if [[ "${RELEASE_MODE}" != "dry-run" ]]; then
+          if [[ "${RELEASE_MODE}" != "dry-run" && "${RELEASE_MODE}" != "ipa-dry" ]]; then
             required_secrets=(
               RELEASE_PROPERTIES_BASE64
               RELEASE_KEYSTORE_BASE64
@@ -237,7 +244,7 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload release notes
-        if: steps.options.outputs.mode != 'dry-run'
+        if: steps.options.outputs.mode != 'dry-run' && steps.options.outputs.mode != 'ipa-dry'
         uses: actions/upload-artifact@v7
         with:
           name: release-notes
@@ -473,7 +480,7 @@ jobs:
     if: needs.prepare.outputs.mode != 'dry-run' && (needs.prepare.outputs.target == 'all' || needs.prepare.outputs.target == 'ios-only')
     needs: prepare
     runs-on: xcode-27
-    timeout-minutes: 150
+    timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
@@ -481,6 +488,7 @@ jobs:
       NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
       NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
       NUVIO_IOS_PHASE_PROFILE: ${{ inputs.ios_disable_phases }}
+      IOS_CONFIGURATION: Release
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL }}
 
@@ -494,18 +502,34 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # Tag runs can only read caches saved on the default branch; ios-cache-warm.yml fills these keys from main.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
+          cache-read-only: ${{ github.ref_name != 'main' }}
+
+      - name: Read Kotlin version
+        id: kotlin
+        run: echo "version=$(sed -nE 's/^kotlin = "([^"]+)".*/\1/p' gradle/libs.versions.toml)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Kotlin Native
         uses: actions/cache@v5
         with:
           path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml') }}
           restore-keys: |
-            konan-${{ runner.os }}-${{ runner.arch }}-
+            konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}-
+
+      - name: Cache build state
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            .gradle
+            composeApp/build
+          key: ios-rel-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            ios-rel-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-${{ hashFiles('gradle/libs.versions.toml', 'iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-
+            ios-rel-state-${{ runner.os }}-${{ steps.kotlin.outputs.version }}-
 
       - name: Verify Apple toolchain
         run: |
@@ -531,6 +555,7 @@ jobs:
             echo "org.gradle.parallel=false"
             echo "org.gradle.workers.max=1"
             echo "kotlin.native.disableCompilerDaemon=true"
+            echo "kotlin.incremental.native=true"
             case "${NUVIO_IOS_PHASE_PROFILE:-skip-both}" in
               full) NUVIO_IOS_DISABLE_PHASES="" ;;
               skip-static-init) NUVIO_IOS_DISABLE_PHASES="RemoveRedundantCallsToStaticInitializersPhase" ;;
@@ -546,7 +571,16 @@ jobs:
       - name: Prepare iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
 
+      - name: Compile Kotlin framework
+        run: NUVIO_IOS_DISTRIBUTION=full ./gradlew :composeApp:linkReleaseFrameworkIosArm64 --build-cache
+
+      - name: Report cache sizes
+        if: always()
+        run: du -sh ~/.konan ~/.gradle composeApp/build .gradle 2>/dev/null || true
+
       - name: Build unsigned full IPA
+        env:
+          NUVIO_PREBUILT_FRAMEWORK: '1'
         run: |
           (
             while sleep 60; do
@@ -567,6 +601,7 @@ jobs:
           name: nuvio-${{ needs.prepare.outputs.version }}-ios-full-release
           path: build/ios-ipa/*.ipa
           if-no-files-found: error
+          retention-days: ${{ needs.prepare.outputs.mode == 'ipa-dry' && 1 || 0 }}
 
   # Creates the release with the APKs as soon as Android succeeds — does not wait for iOS.
   release:

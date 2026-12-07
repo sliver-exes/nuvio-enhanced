@@ -537,6 +537,7 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          xcrun swiftc --version
 
       - name: Configure runtime properties
         run: |

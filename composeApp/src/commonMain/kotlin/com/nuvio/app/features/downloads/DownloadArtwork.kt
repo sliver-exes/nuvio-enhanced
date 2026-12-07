@@ -13,6 +13,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +53,7 @@ internal fun DownloadPoster(
 
 @Composable
 internal fun DownloadThumbnail(
-    imageUrl: String?,
+    urls: List<String>,
     modifier: Modifier = Modifier,
     watchProgress: Float = 0f,
 ) {
@@ -65,6 +67,8 @@ internal fun DownloadThumbnail(
             .background(tokens.colors.surfaceCard),
         contentAlignment = Alignment.Center,
     ) {
+        var attempt by remember(urls) { mutableIntStateOf(0) }
+        val imageUrl = urls.getOrNull(attempt)
         if (imageUrl == null) {
             Icon(
                 imageVector = Icons.Rounded.Movie,
@@ -78,6 +82,7 @@ internal fun DownloadThumbnail(
                 contentDescription = null,
                 modifier = Modifier.matchParentSize(),
                 contentScale = ContentScale.Crop,
+                onError = { attempt += 1 },
             )
         }
         if (watchProgress > 0f) {

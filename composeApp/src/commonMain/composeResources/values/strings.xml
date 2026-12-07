@@ -709,6 +709,10 @@
     <string name="downloads_speed">%1$s/s</string>
     <string name="downloads_status_downloading">Downloading • %1$s</string>
     <string name="downloads_status_failed">Failed</string>
+    <string name="downloads_status_connecting">Connecting</string>
+    <string name="downloads_status_downloading_plain">Downloading</string>
+    <string name="downloads_status_paused_plain">Paused</string>
+    <string name="downloads_downloading_chip">%1$d downloading</string>
     <string name="downloads_status_paused">Paused • %1$s</string>
     <string name="downloads_watched_count">%1$d watched</string>
     <plurals name="downloads_episodes">

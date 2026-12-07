@@ -86,7 +86,9 @@ fun BatchDownloadDialog(
     onDismissRequest: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    var overrideTargetItem by remember { mutableStateOf<PlannedEpisodeItem?>(null) }
+    val picking by BatchDownloadCoordinator.picking.collectAsStateWithLifecycle()
+    // The stream screen is open over the details page; the dialog comes back when it closes.
+    if (picking) return
 
     when (val step = plan.step) {
         is BatchDialogStep.EpisodeSelection -> {
@@ -102,33 +104,9 @@ fun BatchDownloadDialog(
                 seasonIndex = step.seasonIndex,
                 onDismissRequest = onDismissRequest,
                 onConfirm = onConfirm,
-                onOverrideClicked = { overrideTargetItem = it },
+                onOverrideClicked = { BatchDownloadCoordinator.requestSourcePick(it) },
             )
         }
-    }
-
-    val overrideItem = overrideTargetItem
-    if (overrideItem != null) {
-        val currentSeason = when (val step = plan.step) {
-            is BatchDialogStep.SourceSelection -> plan.seasonsToSource[step.seasonIndex]
-            else -> plan.visibleSeason
-        }
-        val seasonEpisodes = plan.seasonPlans[currentSeason]?.episodes.orEmpty()
-        StreamOverrideDialog(
-            target = overrideItem,
-            offerMatchRest = seasonEpisodes.size > 1,
-            matchRestByDefault = seasonEpisodes.firstOrNull()?.episode == overrideItem.episode,
-            onSelect = { stream, matchRest ->
-                BatchDownloadCoordinator.overrideEpisodeStream(
-                    season = currentSeason,
-                    episode = overrideItem.episode,
-                    stream = stream,
-                    matchRest = matchRest,
-                )
-                overrideTargetItem = null
-            },
-            onDismiss = { overrideTargetItem = null },
-        )
     }
 }
 
@@ -518,13 +496,21 @@ private fun EpisodeSourcePlanRow(
                         val addon = item.streamCandidate.addonName.takeUnless { it.isNullOrBlank() }
                         val size = item.sizeBytes?.takeIf { it > 0 }?.let { formatBytes(it) }
                         val details = streamSourceSummary(badge, addon, size)
+                        val fullName = item.streamCandidate.streamLabel.ifBlank { item.streamCandidate.name.orEmpty() }
+                        // The whole release name wraps onto as many lines as it needs.
                         Text(
-                            text = details.ifBlank { item.streamCandidate.name ?: stringResource(Res.string.downloads_stream_selected) },
+                            text = listOf(fullName, details).filter { it.isNotBlank() }.joinToString("\n")
+                                .ifBlank { stringResource(Res.string.downloads_stream_selected) },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
+                        if (item.matchMissed) {
+                            Text(
+                                text = stringResource(Res.string.downloads_match_missed),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
                     }
                     else -> {
                         Text(
@@ -554,164 +540,6 @@ private fun EpisodeSourcePlanRow(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun StreamOverrideDialog(
-    target: PlannedEpisodeItem,
-    offerMatchRest: Boolean,
-    matchRestByDefault: Boolean,
-    onSelect: (StreamItem, Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var matchRest by remember { mutableStateOf(matchRestByDefault) }
-    val episodeNumber = target.episode.episode
-    val dialogTitle = if (episodeNumber != null) {
-        stringResource(Res.string.downloads_select_source_dialog_title, episodeNumber)
-    } else {
-        stringResource(Res.string.downloads_select_source_dialog_title_single)
-    }
-    DialogSurface(
-        onDismissRequest = onDismiss,
-        title = dialogTitle,
-    ) {
-        val sourceStreams = remember(target) {
-            StreamSourcePrefillSelector.sortForPicker(target.allAvailableStreams.filter { it.hasDownloadSource() })
-        }
-        var addonFilter by remember(target) { mutableStateOf<String?>(null) }
-        val addonNames = remember(sourceStreams) { sourceStreams.map { it.addonName }.distinct() }
-        val streams = if (addonFilter == null) sourceStreams else sourceStreams.filter { it.addonName == addonFilter }
-        if (sourceStreams.isEmpty()) {
-            Text(
-                text = stringResource(Res.string.season_download_no_source_found),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            if (offerMatchRest) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .toggleable(value = matchRest, role = Role.Checkbox, onValueChange = { matchRest = it }),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = matchRest, onCheckedChange = null)
-                    Text(
-                        text = stringResource(Res.string.downloads_match_rest_toggle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
-            }
-            if (addonNames.size > 1) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FilterChip(
-                        selected = addonFilter == null,
-                        onClick = { addonFilter = null },
-                        label = { Text(stringResource(Res.string.collections_tab_all)) },
-                    )
-                    addonNames.forEach { name ->
-                        FilterChip(
-                            selected = addonFilter == name,
-                            onClick = { addonFilter = name },
-                            label = { Text(name, maxLines = 1) },
-                        )
-                    }
-                }
-            }
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 320.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(streams) { stream ->
-                    val facts = remember(stream) {
-                        DebridStreamMetadata.facts(stream, DebridStreamPreferences())
-                    }
-                    val isCurrentSelection = stream == target.streamCandidate
-
-                    val badge = facts.qualityBadge()
-                    val size = StreamSourcePrefillSelector.sizeBytes(stream)?.let { formatBytes(it) }
-                    val addon = stream.addonName
-
-                    val titleText = stream.streamLabel.ifBlank { stream.name ?: stringResource(Res.string.downloads_stream_fallback_title) }
-                    val subtitleText = streamSourceSummary(badge, addon, size)
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(stream, offerMatchRest && matchRest) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isCurrentSelection) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                        },
-                        border = if (isCurrentSelection) {
-                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                        } else null,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = titleText,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                stream.streamSubtitle?.takeIf { it.isNotBlank() }?.let { details ->
-                                    Text(
-                                        text = details,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                                        maxLines = 5,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (subtitleText.isNotBlank()) {
-                                    Text(
-                                        text = subtitleText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (isCurrentSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            if (isCurrentSelection) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        DialogButtons {
-            DialogButton(
-                text = stringResource(Res.string.action_cancel),
-                onClick = onDismiss,
-                style = DialogButtonStyle.Secondary,
-            )
         }
     }
 }

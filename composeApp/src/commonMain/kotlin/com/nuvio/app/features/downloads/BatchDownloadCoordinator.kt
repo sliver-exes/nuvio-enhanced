@@ -47,6 +47,8 @@ data class PlannedEpisodeItem(
     val allAvailableStreams: List<StreamItem> = emptyList(),
     val resolutionLabel: String? = null,
     val sizeBytes: Long? = null,
+    /** Set when "match other episodes" found no equivalent source here, so the earlier pick stays. */
+    val matchMissed: Boolean = false,
 )
 
 sealed interface BatchDialogStep {
@@ -90,27 +92,33 @@ enum class BatchQueueResult {
     NothingToQueue,
 }
 
-/** Re-picks every episode other than [anchor] that has sources, as the closest match to [reference]. */
+/**
+ * Re-picks the episodes after [anchor] that [isTarget] accepts, as the equivalent of [reference].
+ * Earlier episodes are left alone. An episode with no equivalent keeps its pick and is flagged.
+ */
 internal fun matchSeasonEpisodes(
     items: List<PlannedEpisodeItem>,
     anchor: MetaVideo,
     reference: StreamItem,
     torrentsSupported: Boolean,
+    isTarget: (MetaVideo) -> Boolean = { true },
 ): List<PlannedEpisodeItem> = items.map { item ->
-    if (item.episode == anchor || item.allAvailableStreams.isEmpty() ||
+    if ((item.episode.episode ?: 0) <= (anchor.episode ?: 0) || !isTarget(item.episode) ||
+        item.allAvailableStreams.isEmpty() ||
         item.status == EpisodePlanStatus.AlreadyDownloaded || item.status == EpisodePlanStatus.AlreadyInProgress
     ) {
         item
     } else {
         val match = StreamSourcePrefillSelector.selectMatching(reference, item.allAvailableStreams, torrentsSupported)
         if (match == null) {
-            item
+            item.copy(matchMissed = true)
         } else {
             item.copy(
                 streamCandidate = match.stream,
                 resolutionLabel = match.facts.qualityBadge(),
                 sizeBytes = match.sizeBytes,
                 status = EpisodePlanStatus.Ready,
+                matchMissed = false,
             )
         }
     }
@@ -394,12 +402,16 @@ object BatchDownloadCoordinator {
                                     timeoutMs = SOURCE_LOAD_TIMEOUT_MS,
                                 )
                             }.getOrElse { emptyList() }
-                            val selection = matchReferences[season]?.let { reference ->
-                                StreamSourcePrefillSelector.selectMatching(reference, streams, torrentDownloadsSupported())
-                            } ?: StreamSourcePrefillSelector.selectForBatch(
+                            val reference = matchReferences[season]
+                                ?.takeIf { (episode.episode ?: 0) > (it.anchor.episode ?: 0) }
+                            val matched = reference?.let {
+                                StreamSourcePrefillSelector.selectMatching(it.stream, streams, torrentDownloadsSupported())
+                            }
+                            val selection = matched ?: StreamSourcePrefillSelector.selectForBatch(
                                 streams, preferredResolution, torrentDownloadsSupported(),
                                 preferAddon = AnimePreferredAddonRepository.matcherFor(plan.meta, target.streamVideoId),
                             )
+                            val missed = reference != null && matched == null && selection != null
 
                             updateEpisode(plan.meta.id, season, episode) { item ->
                                 if (item.status == EpisodePlanStatus.AlreadyDownloaded) item
@@ -407,7 +419,7 @@ object BatchDownloadCoordinator {
                                     item.copy(allAvailableStreams = streams, status = EpisodePlanStatus.NoSourceFound)
                                 } else {
                                     item.withSelectedStream(selection.stream, selection.facts, selection.sizeBytes)
-                                        .copy(allAvailableStreams = streams)
+                                        .copy(allAvailableStreams = streams, matchMissed = missed)
                                 }
                             }
                         } finally {
@@ -425,8 +437,9 @@ object BatchDownloadCoordinator {
     }
 
     /**
-     * Sets one episode's source. With [matchRest] the pick becomes the season's reference: every
-     * other episode switches to its closest match, including episodes whose sources are still loading.
+     * Sets one episode's source. With [matchRest] the pick becomes the reference for the selected
+     * episodes after it in the season, including ones whose sources are still loading. Earlier
+     * episodes keep their picks.
      */
     fun overrideEpisodeStream(season: Int, episode: MetaVideo, stream: StreamItem, matchRest: Boolean = false) {
         val plan = _activePlan.value ?: return
@@ -435,22 +448,74 @@ object BatchDownloadCoordinator {
             it.withSelectedStream(stream, facts, StreamSourcePrefillSelector.sizeBytes(stream))
         }
         if (!matchRest) return
-        matchReferences[season] = stream
+        matchReferences[season] = MatchReference(episode, stream)
         updateSeasonPlan(plan.meta.id, season) { seasonPlan ->
             seasonPlan?.copy(
-                episodes = matchSeasonEpisodes(seasonPlan.episodes, episode, stream, torrentDownloadsSupported()),
+                episodes = matchSeasonEpisodes(
+                    seasonPlan.episodes, episode, stream, torrentDownloadsSupported(),
+                    isTarget = { plan.isSingleTitle || it.batchKey(season) in plan.selectedEpisodeKeys },
+                ),
             )
         }
     }
 
-    /** The sources the user picked as the season's reference, keyed by season. */
-    private val matchReferences = mutableMapOf<Int, StreamItem>()
+    private class MatchReference(val anchor: MetaVideo, val stream: StreamItem)
+
+    /** The pick the user chose as a season's reference, keyed by season. */
+    private val matchReferences = mutableMapOf<Int, MatchReference>()
+
+    /** A source pick waiting to open the stream screen; consumed by the navigation host. */
+    class PickRequest(
+        val meta: MetaDetails,
+        val season: Int,
+        val episode: MetaVideo,
+        val offerMatch: Boolean,
+        val matchByDefault: Boolean,
+    )
+
+    private val _pickRequest = MutableStateFlow<PickRequest?>(null)
+    val pickRequest: StateFlow<PickRequest?> = _pickRequest.asStateFlow()
+
+    private val _picking = MutableStateFlow(false)
+    /** True from opening the stream screen until it closes; the batch dialog hides meanwhile. */
+    val picking: StateFlow<Boolean> = _picking.asStateFlow()
+
+    fun requestSourcePick(item: PlannedEpisodeItem) {
+        val plan = _activePlan.value ?: return
+        val season = when (val step = plan.step) {
+            is BatchDialogStep.SourceSelection -> plan.seasonsToSource[step.seasonIndex]
+            else -> plan.visibleSeason
+        }
+        val episodes = plan.seasonPlans[season]?.episodes.orEmpty()
+        val laterSelected = episodes.any { (it.episode.episode ?: 0) > (item.episode.episode ?: 0) }
+        _picking.value = true
+        _pickRequest.value = PickRequest(
+            meta = plan.meta,
+            season = season,
+            episode = item.episode,
+            offerMatch = laterSelected,
+            matchByDefault = episodes.firstOrNull()?.episode == item.episode,
+        )
+    }
+
+    fun consumePickRequest() {
+        _pickRequest.value = null
+    }
+
+    fun onPicked(request: PickRequest, stream: StreamItem, matchRest: Boolean) {
+        overrideEpisodeStream(request.season, request.episode, stream, matchRest && request.offerMatch)
+    }
+
+    fun endPick() {
+        _picking.value = false
+    }
 
     private fun PlannedEpisodeItem.withSelectedStream(stream: StreamItem, facts: DebridStreamFacts, sizeBytes: Long? = null) = copy(
         streamCandidate = stream,
         resolutionLabel = facts.qualityBadge(),
         sizeBytes = sizeBytes ?: StreamSourcePrefillSelector.sizeBytes(stream),
         status = EpisodePlanStatus.Ready,
+        matchMissed = false,
     )
 
     /**
@@ -549,6 +614,8 @@ object BatchDownloadCoordinator {
         planJob?.cancel()
         planJob = null
         _activePlan.value = null
+        _pickRequest.value = null
+        _picking.value = false
         matchReferences.clear()
     }
 

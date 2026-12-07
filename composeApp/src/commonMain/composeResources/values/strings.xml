@@ -943,6 +943,8 @@
     <string name="settings_continue_watching_blur_calendar_title">Blur Unwatched in Calendar</string>
     <string name="settings_continue_watching_calendar_only_description">Poster cards do not show episode thumbnails, so this applies only to the episode calendar.</string>
     <string name="settings_continue_watching_show_unaired_next_up_description">Include upcoming episodes in Continue Watching before they air.</string>
+    <string name="settings_continue_watching_show_premieres_title">Show Premieres in Continue Watching</string>
+    <string name="settings_continue_watching_show_premieres_description">Show the first episode of new series from your library in Continue Watching.</string>
     <string name="settings_continue_watching_show_unaired_next_up_title">Show Unaired Next Up Episodes</string>
     <string name="settings_continue_watching_section_sort_order">SORT ORDER</string>
     <string name="settings_continue_watching_sort_mode_title">Sort Order</string>
@@ -2136,7 +2138,8 @@
     <string name="settings_anime_preferred_addon">Preferred addon for anime</string>
     <string name="settings_anime_preferred_addon_default">Default (AnyScraper if installed)</string>
     <string name="settings_anime_preferred_addon_none">None</string>
-    <string name="downloads_match_rest_toggle">Match every other episode to this pick</string>
+    <string name="downloads_match_rest_toggle">Match later selected episodes to this pick</string>
+    <string name="downloads_match_missed">No equivalent source, kept the earlier pick</string>
     <string name="downloads_copy_season_links">Copy URLs for season</string>
     <string name="downloads_season_links_copied">Copied %1$d links</string>
     <string name="downloads_season_links_copied_skipped">Copied %1$d links, skipped %2$d without a direct link</string>

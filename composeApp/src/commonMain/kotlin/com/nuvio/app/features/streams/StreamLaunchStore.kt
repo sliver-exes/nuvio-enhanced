@@ -20,6 +20,19 @@ data class StreamLaunch(
     val manualSelection: Boolean = false,
     val startFromBeginning: Boolean = false,
     val forceExternalPlayer: Boolean = false,
+    /** When set, the stream screen returns the chosen stream to the caller instead of playing it. */
+    val pick: StreamPick? = null,
+)
+
+/**
+ * Pick mode of the stream screen. [onPicked] gets the stream and the state of the optional
+ * "match other episodes" checkbox; [onClosed] runs when the screen is left either way.
+ */
+class StreamPick(
+    val offerMatch: Boolean,
+    val matchByDefault: Boolean,
+    val onPicked: (StreamItem, Boolean) -> Unit,
+    val onClosed: () -> Unit,
 )
 
 object StreamLaunchStore {

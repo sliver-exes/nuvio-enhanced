@@ -115,6 +115,9 @@ import com.nuvio.app.features.collection.CollectionRepository
 import com.nuvio.app.features.collection.CollectionSyncService
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
+import com.nuvio.app.features.downloads.BatchDownloadCoordinator
+import com.nuvio.app.features.downloads.batchTargetFor
+import com.nuvio.app.features.streams.StreamPick
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.downloads.DownloadSubtitles
@@ -177,6 +180,7 @@ import com.nuvio.app.features.player.MiniPlayerHost
 import com.nuvio.app.features.player.HidePlayerSystemBars
 import com.nuvio.app.features.player.rememberExternalPlayerLauncher
 import com.nuvio.app.features.profiles.ProfileEditScreen
+import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.core.ui.LocalNuvioBottomNavigationOverlayPadding
@@ -337,7 +341,12 @@ internal fun MainAppContent(
         var pickerError by remember { mutableStateOf<String?>(null) }
         var pendingTrackingRemoval by remember { mutableStateOf<PendingTrackingMembershipRemoval?>(null) }
         val trackingListsUpdateFailedMessage = stringResource(Res.string.tracking_lists_update_failed)
-        remember { AddonRepository.initialize() }
+        remember {
+            AddonRepository.initialize()
+            if (AppFeaturePolicy.pluginsEnabled) {
+                PluginRepository.initialize()
+            }
+        }
         val librarySourceMode by remember {
             LibraryRepository.ensureLoaded()
             LibraryRepository.uiState
@@ -1131,6 +1140,41 @@ internal fun MainAppContent(
 
                 else -> false
             }
+        }
+
+        val batchPickRequest by BatchDownloadCoordinator.pickRequest.collectAsStateWithLifecycle()
+        LaunchedEffect(batchPickRequest) {
+            val request = batchPickRequest ?: return@LaunchedEffect
+            BatchDownloadCoordinator.consumePickRequest()
+            val meta = request.meta
+            val episode = request.episode
+            val target = meta.batchTargetFor(episode, request.season)
+            val launchId = StreamLaunchStore.put(
+                StreamLaunch(
+                    profileId = activePlaybackProfileId,
+                    type = meta.type,
+                    videoId = target.streamVideoId,
+                    parentMetaId = meta.id,
+                    parentMetaType = meta.type,
+                    title = meta.name,
+                    logo = meta.logo,
+                    poster = meta.poster,
+                    background = meta.background,
+                    seasonNumber = target.season,
+                    episodeNumber = target.episode,
+                    episodeTitle = episode.title,
+                    episodeThumbnail = episode.thumbnail,
+                    pauseDescription = episode.overview,
+                    manualSelection = true,
+                    pick = StreamPick(
+                        offerMatch = request.offerMatch,
+                        matchByDefault = request.matchByDefault,
+                        onPicked = { stream, match -> BatchDownloadCoordinator.onPicked(request, stream, match) },
+                        onClosed = { BatchDownloadCoordinator.endPick() },
+                    ),
+                ),
+            )
+            navController.navigate(StreamRoute(launchId = launchId, title = meta.name))
         }
 
         fun launchPlaybackWithDownloadPreference(

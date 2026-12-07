@@ -260,6 +260,8 @@ val releaseAppVersionName = providers.gradleProperty("nuvio.app.versionName").or
 val iosReleaseDisabledPhases = providers.gradleProperty("nuvio.ios.releaseDisablePhases").orNull
     ?.trim()
     ?.takeIf { it.isNotEmpty() }
+val iosProfilePhases = providers.gradleProperty("nuvio.ios.profilePhases").orNull == "true"
+val iosSmallBinary = providers.gradleProperty("nuvio.ios.smallBinary").orNull == "true"
 val releaseAppVersionCode = readXcconfigValue(appVersionConfigFile, "CURRENT_PROJECT_VERSION")
     ?.toIntOrNull()
     ?: error("CURRENT_PROJECT_VERSION is missing or invalid in ${appVersionConfigFile.path}")
@@ -480,6 +482,12 @@ kotlin {
             baseName = "ComposeApp"
             isStatic = true
             freeCompilerArgs += listOf("-Xbinary=bundleId=$iosFrameworkBundleId")
+            if (iosSmallBinary) {
+                freeCompilerArgs += listOf("-Xbinary=smallBinary=true")
+            }
+            if (iosProfilePhases) {
+                freeCompilerArgs += listOf("-Xprofile-phases")
+            }
             iosReleaseDisabledPhases?.let { phases ->
                 if (buildType == org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType.RELEASE) {
                     freeCompilerArgs += listOf("-Xdisable-phases=$phases")
@@ -606,7 +614,7 @@ kotlin {
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)
             implementation(libs.compose.materialRipple)
-            implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
+            implementation("org.jetbrains.compose.material:material-icons-core:1.7.3")
             implementation(libs.compose.ui)
             implementation(libs.compose.components.resources)
             implementation(libs.compose.uiToolingPreview)
@@ -653,6 +661,9 @@ configurations.matching { it.name == "iosMainImplementation" }.configureEach {
 }
 
 configurations.all {
+    // The few extended icons the app uses are vendored under src/commonMain/kotlin/androidx/compose/material/icons.
+    exclude(group = "org.jetbrains.compose.material", module = "material-icons-extended")
+    exclude(group = "androidx.compose.material", module = "material-icons-extended")
     exclude(group = "androidx.media3", module = "media3-exoplayer")
     exclude(group = "androidx.media3", module = "media3-exoplayer-hls")
     exclude(group = "androidx.media3", module = "media3-ui")

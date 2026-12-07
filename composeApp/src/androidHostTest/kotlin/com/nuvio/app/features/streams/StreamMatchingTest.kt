@@ -27,32 +27,24 @@ class StreamMatchingTest {
     private val reference = stream("A", "1080p", 2 * gb, "Show.S01E01.1080p.WEB-DL.x265-GRP.mkv")
 
     @Test
-    fun sameAddonBeatsBetterOtherAddonMatch() {
+    fun otherAddonsAreNeverEquivalent() {
         val otherExact = stream("B", "1080p", 2 * gb, "Show.S01E02.1080p.WEB-DL.x265-GRP.mkv")
-        val sameAddon720 = stream("A", "720p", gb, "Show.S01E02.720p.WEB-DL.x265-GRP.mkv")
-        val pick = StreamSourcePrefillSelector.selectMatching(reference, listOf(otherExact, sameAddon720))
-        assertEquals(sameAddon720.addonId, pick?.stream?.addonId)
+        assertNull(StreamSourcePrefillSelector.selectMatching(reference, listOf(otherExact)))
     }
 
     @Test
-    fun sameResolutionBeatsOthersWithinTheAddon() {
+    fun theResolutionMustBeTheSame() {
         val p720 = stream("A", "720p", 2 * gb, "Show.S01E02.720p.WEB-DL.x265-GRP.mkv")
-        val p1080 = stream("A", "1080p", 5 * gb, "Show.S01E02.1080p.WEB-DL.x265-GRP.mkv")
+        val p1080 = stream("A", "1080p", 5 * gb, "Show.S01E02.1080p.BluRay.x264-XYZ.mkv")
         assertEquals(p1080, StreamSourcePrefillSelector.selectMatching(reference, listOf(p720, p1080))?.stream)
+        assertNull(StreamSourcePrefillSelector.selectMatching(reference, listOf(p720)))
     }
 
     @Test
-    fun largestSizeBreaksTiesAtTheSameResolution() {
-        val small = stream("A", "1080p", 2 * gb, "Show.S01E02.1080p.WEB-DL.x265-GRP.mkv")
+    fun closestNameBeatsLargerSizeAtTheSameResolution() {
+        val close = stream("A", "1080p", 2 * gb, "Show.S01E02.1080p.WEB-DL.x265-GRP.mkv")
         val large = stream("A", "1080p", 8 * gb, "Show.S01E02.1080p.BluRay.x264-XYZ.mkv")
-        assertEquals(large, StreamSourcePrefillSelector.selectMatching(reference, listOf(small, large))?.stream)
-    }
-
-    @Test
-    fun fallsBackToHighestResolutionOfTheAddon() {
-        val p720 = stream("A", "720p", gb, "Show.S01E02.720p.mkv")
-        val p480 = stream("A", "480p", gb / 2, "Show.S01E02.480p.mkv")
-        assertEquals(p720, StreamSourcePrefillSelector.selectMatching(reference, listOf(p480, p720))?.stream)
+        assertEquals(close, StreamSourcePrefillSelector.selectMatching(reference, listOf(large, close))?.stream)
     }
 
     @Test
@@ -61,21 +53,30 @@ class StreamMatchingTest {
     }
 
     @Test
-    fun seasonMatchingRepicksOthersAndKeepsTheAnchor() {
+    fun seasonMatchingOnlyTouchesSelectedEpisodesAfterTheAnchor() {
         val e1 = MetaVideo(id = "s:1:1", title = "One", season = 1, episode = 1)
         val e2 = MetaVideo(id = "s:1:2", title = "Two", season = 1, episode = 2)
         val e3 = MetaVideo(id = "s:1:3", title = "Three", season = 1, episode = 3)
-        val p720 = stream("A", "720p", gb, "Show.S01E02.720p.mkv")
-        val p1080 = stream("A", "1080p", 2 * gb, "Show.S01E02.1080p.WEB-DL.x265-GRP.mkv")
+        val e4 = MetaVideo(id = "s:1:4", title = "Four", season = 1, episode = 4)
+        val e5 = MetaVideo(id = "s:1:5", title = "Five", season = 1, episode = 5)
+        val old1 = stream("B", "720p", gb, "Show.S01E01.720p.mkv")
+        val p720 = stream("A", "720p", gb, "Show.S01E03.720p.mkv")
+        val p1080 = stream("A", "1080p", 2 * gb, "Show.S01E03.1080p.WEB-DL.x265-GRP.mkv")
+        val only480 = stream("A", "480p", gb, "Show.S01E04.480p.mkv")
         val items = listOf(
-            PlannedEpisodeItem(e1, EpisodePlanStatus.Ready, streamCandidate = reference, allAvailableStreams = listOf(reference)),
-            PlannedEpisodeItem(e2, EpisodePlanStatus.Ready, streamCandidate = p720, allAvailableStreams = listOf(p720, p1080)),
-            PlannedEpisodeItem(e3, EpisodePlanStatus.NoSourceFound),
+            PlannedEpisodeItem(e1, EpisodePlanStatus.Ready, streamCandidate = old1, allAvailableStreams = listOf(old1, reference)),
+            PlannedEpisodeItem(e2, EpisodePlanStatus.Ready, streamCandidate = reference, allAvailableStreams = listOf(reference)),
+            PlannedEpisodeItem(e3, EpisodePlanStatus.Ready, streamCandidate = p720, allAvailableStreams = listOf(p720, p1080)),
+            PlannedEpisodeItem(e4, EpisodePlanStatus.Ready, streamCandidate = only480, allAvailableStreams = listOf(only480)),
+            PlannedEpisodeItem(e5, EpisodePlanStatus.Ready, streamCandidate = p720, allAvailableStreams = listOf(p720, p1080)),
         )
-        val out = matchSeasonEpisodes(items, e1, reference, torrentsSupported = false)
-        assertEquals(reference, out[0].streamCandidate)
-        assertEquals(p1080, out[1].streamCandidate)
-        assertNull(out[2].streamCandidate)
+        val out = matchSeasonEpisodes(items, e2, reference, torrentsSupported = false, isTarget = { it != e5 })
+        assertEquals(old1, out[0].streamCandidate)
+        assertEquals(reference, out[1].streamCandidate)
+        assertEquals(p1080, out[2].streamCandidate)
+        assertEquals(only480, out[3].streamCandidate)
+        assertEquals(true, out[3].matchMissed)
+        assertEquals(p720, out[4].streamCandidate)
     }
 
     @Test

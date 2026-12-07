@@ -107,37 +107,25 @@ class StreamSourcePrefillSelectorTest {
         )
     }
 
-    @Test fun `match takes the largest of the same addon and resolution`() {
+    @Test fun `match takes the closest name of the same addon and resolution`() {
         assertEquals(
-            "Show.S01E03.1080p.BluRay",
+            "Show.S01E03.1080p.WEB-DL",
             match(
                 picked,
-                release("alpha", "Show.S01E03.1080p.WEB-DL", "1.4 GB"),
                 release("alpha", "Show.S01E03.1080p.BluRay", "3.2 GB"),
+                release("alpha", "Show.S01E03.1080p.WEB-DL", "1.4 GB"),
             ),
         )
     }
 
-    @Test fun `match falls back to the highest resolution of the same addon`() {
+    @Test fun `match finds nothing when the addon lacks the resolution`() {
         assertEquals(
-            "Show.S01E04.2160p.WEB-DL",
+            null,
             match(
                 picked,
                 release("alpha", "Show.S01E04.720p.WEB-DL", "700 MB"),
                 release("alpha", "Show.S01E04.2160p.WEB-DL", "6.1 GB"),
                 release("beta", "Show.S01E04.1080p.WEB-DL", "2.9 GB"),
-            ),
-        )
-    }
-
-    @Test fun `match falls back to any addon with highest resolution then size`() {
-        assertEquals(
-            "Show.S01E05.2160p.REMUX",
-            match(
-                picked,
-                release("beta", "Show.S01E05.1080p.WEB-DL", "2.9 GB"),
-                release("gamma", "Show.S01E05.2160p.WEB-DL", "6.1 GB"),
-                release("beta", "Show.S01E05.2160p.REMUX", "9.8 GB"),
             ),
         )
     }

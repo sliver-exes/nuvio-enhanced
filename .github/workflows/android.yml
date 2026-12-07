@@ -364,6 +364,8 @@ jobs:
           # here and launch a second box in box-start (one ephemeral runner serves one job).
           - target: mobile
             task: ':androidApp:assembleFullRelease'
+            # One Gradle run builds one split APK per ABI (R8 and dex run once).
+            abis: arm64-v8a,armeabi-v7a
             apks: androidApp/build/outputs/apk/full/release
     env:
       APP_VERSION: ${{ needs.prepare.outputs.app_version }}
@@ -374,6 +376,7 @@ jobs:
       ANDROID_HOME: /home/runner/android-sdk
       # The release keystore's certificate; every APK must carry it (SHA-256 prefix).
       EXPECTED_SIGNER: 920ef348
+      MATRIX_ABIS: ${{ matrix.abis }}
 
     steps:
       - name: Check out source
@@ -458,7 +461,7 @@ jobs:
         uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: stable
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -474,26 +477,37 @@ jobs:
         run: |
           .github/scripts/retry-on-network.sh ./gradlew ${{ matrix.task }} \
             -Pnuvio.app.versionName="${APP_VERSION}" \
-            -Pnuvio.abis=arm64-v8a \
+            -Pnuvio.abis=${{ matrix.abis }} \
             -x lintVitalAnalyzeFullRelease \
             -x lintVitalReportFullRelease \
             -x lintVitalFullRelease \
             --stacktrace
 
-      - name: Check the signer
+      - name: Check the signer and the ABI split
         run: |
-          apksigner="$(ls -d "${ANDROID_HOME}"/build-tools/*/apksigner | sort -V | tail -n 1)"
-          count=0
-          for apk in ${{ matrix.apks }}/*.apk; do
+          apksigner="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          for abi in ${MATRIX_ABIS//,/ }; do
+            apk="$(find ${{ matrix.apks }} -name "*-${abi}-release.apk" | head -n 1)"
+            [[ -n "${apk}" ]] || { echo "No ${abi} APK was built." >&2; exit 1; }
             signer="$("${apksigner}" verify --print-certs "${apk}" | sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+).*/\1/p' | head -n 1)"
             echo "${apk}: signer ${signer}"
             if [[ "${signer}" != "${EXPECTED_SIGNER}"* ]]; then
               echo "Signer ${signer} is not ${EXPECTED_SIGNER}." >&2
               exit 1
             fi
-            count=$((count + 1))
+            unzip -Z1 "${apk}" | sed -nE "s#^lib/${abi}/(.+\.so)\$#\1#p" | sort > "libs-${abi}.txt"
+            echo "${abi}: $(wc -l < "libs-${abi}.txt") native libraries"
           done
-          (( count > 0 )) || { echo "No APK to check." >&2; exit 1; }
+          # Every library of the first ABI (arm64-v8a) must exist in the others; a missing one means the dependency has no build for it.
+          first="${MATRIX_ABIS%%,*}"
+          for abi in ${MATRIX_ABIS//,/ }; do
+            missing="$(comm -23 "libs-${first}.txt" "libs-${abi}.txt")"
+            if [[ -n "${missing}" ]]; then
+              echo "${abi} lacks libraries that ${first} has:" >&2
+              echo "${missing}" >&2
+              exit 1
+            fi
+          done
 
       - name: Upload APK
         uses: actions/upload-artifact@v7

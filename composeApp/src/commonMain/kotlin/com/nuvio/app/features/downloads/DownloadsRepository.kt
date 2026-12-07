@@ -9,6 +9,8 @@ import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.streams.StreamItem
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -388,6 +390,16 @@ object DownloadsRepository {
         }
     }
 
+    private var queueRetryJob: Job? = null
+
+    private fun scheduleQueueRetry() {
+        if (queueRetryJob?.isActive == true) return
+        queueRetryJob = scope.launch {
+            delay(QUEUE_RETRY_DELAY_MS)
+            advanceDownloadQueue()
+        }
+    }
+
     /** A queued torrent's metadata could not be had: it fails, and the queue moves on. */
     private fun failMetadata(item: DownloadItem, message: String) {
         mutateItem(item.id) { current ->
@@ -677,6 +689,9 @@ object DownloadsRepository {
                     mutateItem(item.id) { current ->
                         if (current.status == DownloadStatus.Downloading) current.copy(status = DownloadStatus.Queued, errorMessage = null) else current
                     }
+                    // The platform bounced the start (e.g. Android 14 refuses user-initiated jobs from the
+                    // background). Nothing else would wake the queue, so try again after a pause.
+                    scheduleQueueRetry()
                 }
             },
         )
@@ -833,6 +848,7 @@ internal object DownloadsCodec {
         json.encodeToString(StoredDownloadItemsPayload(items = items.toList()))
 }
 
+private const val QUEUE_RETRY_DELAY_MS = 10_000L
 private const val PROGRESS_PERSIST_INTERVAL_MS = 5_000L
 private const val SKIP_INTERVAL_SAVE_TIMEOUT_MS = 15_000L
 

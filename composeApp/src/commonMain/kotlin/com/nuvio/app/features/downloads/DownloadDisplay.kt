@@ -26,6 +26,9 @@ internal fun DownloadItem.posterArtwork(): String? =
 internal fun DownloadItem.landscapeArtwork(): String? =
     listOf(episodeThumbnail, background, poster).firstOrNull { !it.isNullOrBlank() }
 
+internal fun DownloadItem.landscapeArtworkChain(): List<String> =
+    listOf(episodeThumbnail, background, poster).mapNotNull { it?.takeIf(String::isNotBlank) }.distinct()
+
 internal fun DownloadItem.episodeCode(): String? =
     if (isEpisode) localizedSeasonEpisodeCode(seasonNumber, episodeNumber) else null
 

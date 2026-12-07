@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoneAll
@@ -26,6 +28,7 @@ import com.nuvio.app.core.ui.NuvioBottomSheetDivider
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.core.ui.usesNativeNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
 import com.nuvio.app.features.details.MetaVideo
@@ -63,9 +66,27 @@ fun EpisodeWatchedActionSheet(
         },
         sheetState = sheetState,
     ) {
+        // The native iOS sheet opens at a medium detent, which cut the last row off. Put the
+        // source picker right under the header there, and let the list scroll as a fallback.
+        val playManuallyFirst = usesNativeNuvioBottomSheet
+        val playManuallyRow: @Composable () -> Unit = {
+            if (showPlayManually && onPlayManually != null) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Default.PlayArrow,
+                    title = stringResource(Res.string.play_manually),
+                    onClick = {
+                        onPlayManually()
+                        coroutineScope.launch {
+                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
+                        }
+                    },
+                )
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(bottom = nuvioSafeBottomPadding(16.dp)),
         ) {
             EpisodeActionSheetHeader(
@@ -73,6 +94,7 @@ fun EpisodeWatchedActionSheet(
                 seasonLabel = seasonLabel,
             )
             NuvioBottomSheetDivider()
+            if (playManuallyFirst) playManuallyRow()
             NuvioBottomSheetActionRow(
                 icon = Icons.Default.CheckCircle,
                 title = if (isEpisodeWatched) {
@@ -129,18 +151,7 @@ fun EpisodeWatchedActionSheet(
                     },
                 )
             }
-            if (showPlayManually && onPlayManually != null) {
-                NuvioBottomSheetActionRow(
-                    icon = Icons.Default.PlayArrow,
-                    title = stringResource(Res.string.play_manually),
-                    onClick = {
-                        onPlayManually()
-                        coroutineScope.launch {
-                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-                        }
-                    },
-                )
-            }
+            if (!playManuallyFirst) playManuallyRow()
         }
     }
 }

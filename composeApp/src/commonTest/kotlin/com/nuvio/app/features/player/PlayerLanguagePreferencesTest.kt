@@ -9,6 +9,7 @@ import nuvio.composeapp.generated.resources.lang_spanish_latin_america
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class PlayerLanguagePreferencesTest {
 
@@ -49,5 +50,26 @@ class PlayerLanguagePreferencesTest {
     fun breaksTiesBetweenEqualLengthNamesByDeclarationOrder() {
         assertEquals("nl", normalizeLanguageCode("Hindi Dutch"))
         assertEquals("nl", normalizeLanguageCode("Dutch Hindi"))
+    }
+
+    @Test
+    fun norwegianVariantsAllMatch() {
+        listOf("nob", "nno", "nor", "no").forEach { code ->
+            assertEquals("no", normalizeLanguageCode(code), code)
+            assertTrue(languageMatchesPreference(code, "nob"), code)
+        }
+    }
+
+    @Test
+    fun bibliographicAndTerminologicCodesMatch() {
+        listOf(
+            "ger" to "deu", "fre" to "fra", "chi" to "zho", "cze" to "ces", "dut" to "nld",
+            "gre" to "ell", "per" to "fas", "rum" to "ron", "slo" to "slk", "alb" to "sqi",
+            "arm" to "hye", "baq" to "eus", "bur" to "mya", "geo" to "kat", "ice" to "isl",
+            "mac" to "mkd", "may" to "msa", "tib" to "bod", "wel" to "cym",
+        ).forEach { (b, t) ->
+            assertEquals(normalizeLanguageCode(b), normalizeLanguageCode(t), "/")
+            assertTrue(languageMatchesPreference(b, t), "/")
+        }
     }
 }

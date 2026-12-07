@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.nuvio.app.core.ui.AccentStyle
 import com.nuvio.app.core.ui.AppTheme
 import com.nuvio.app.core.ui.NuvioBottomSheetActionRow
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
@@ -49,6 +50,7 @@ import nuvio.composeapp.generated.resources.settings_appearance_app_language_res
 import nuvio.composeapp.generated.resources.settings_appearance_app_language_sheet_title
 import nuvio.composeapp.generated.resources.settings_appearance_section_display
 import nuvio.composeapp.generated.resources.settings_appearance_section_theme
+import nuvio.composeapp.generated.resources.settings_appearance_theme_animation_style
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -86,6 +88,8 @@ internal fun LazyListScope.appearanceSettingsContent(
         var showAppIconPicker by remember { mutableStateOf(false) }
         val liquidGlassEffectsEnabled by ThemeSettingsRepository.liquidGlassEffectsEnabled.collectAsStateWithLifecycle()
         val animatedAccentEnabled by ThemeSettingsRepository.animatedAccentEnabled.collectAsStateWithLifecycle()
+        val accentStyle by ThemeSettingsRepository.animatedAccentStyle.collectAsStateWithLifecycle()
+        var showAccentStyleDialog by remember { mutableStateOf(false) }
         SettingsSection(
             title = stringResource(Res.string.settings_appearance_section_display),
             isTablet = isTablet,
@@ -106,6 +110,15 @@ internal fun LazyListScope.appearanceSettingsContent(
                     isTablet = isTablet,
                     onCheckedChange = ThemeSettingsRepository::setAnimatedAccent,
                 )
+                if (animatedAccentEnabled) {
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.settings_appearance_theme_animation_style),
+                        description = stringResource(accentStyle.labelRes),
+                        isTablet = isTablet,
+                        onClick = { showAccentStyleDialog = true },
+                    )
+                }
                 if (isLiquidGlassAvailable()) {
                     SettingsGroupDivider(isTablet = isTablet)
                     SettingsSwitchRow(
@@ -142,6 +155,20 @@ internal fun LazyListScope.appearanceSettingsContent(
                     onClick = { showLanguageSheet = true },
                 )
             }
+        }
+
+        if (showAccentStyleDialog) {
+            SettingsChoiceDialog(
+                title = stringResource(Res.string.settings_appearance_theme_animation_style),
+                options = AccentStyle.entries,
+                selected = accentStyle,
+                label = { stringResource(it.labelRes) },
+                onSelect = {
+                    ThemeSettingsRepository.setAnimatedAccentStyle(it)
+                    showAccentStyleDialog = false
+                },
+                onDismiss = { showAccentStyleDialog = false },
+            )
         }
 
         if (showLanguageSheet) {

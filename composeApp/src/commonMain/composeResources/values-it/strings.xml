@@ -2597,4 +2597,12 @@
     <string name="subtitle_outline_width">Spessore bordo</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Renderer libmpv moderno con elaborazione di qualità superiore.</string>
     <string name="player_android_libmpv_output_gpu_desc">Renderer di compatibilità per dispositivi con problemi con GPU next.</string>
+    <string name="settings_appearance_theme_animation_style">Stile animazione</string>
+    <string name="theme_animation_flow">Flusso</string>
+    <string name="theme_animation_shimmer">Bagliore</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Ametista</string>
+    <string name="theme_blossom">Fioritura</string>
+    <string name="theme_lagoon">Laguna</string>
+    <string name="theme_sunset">Tramonto</string>
 </resources>

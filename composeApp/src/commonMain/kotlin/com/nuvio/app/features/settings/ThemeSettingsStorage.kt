@@ -21,6 +21,8 @@ internal expect object ThemeSettingsStorage {
     fun saveShowCatalogAccentEnabled(enabled: Boolean)
     fun loadAnimatedAccentEnabled(): Boolean?
     fun saveAnimatedAccentEnabled(enabled: Boolean)
+    fun loadAnimatedAccentStyle(): String?
+    fun saveAnimatedAccentStyle(styleKey: String)
     fun loadSelectedAppLanguage(): String?
     fun saveSelectedAppLanguage(languageCode: String)
     fun applySelectedAppLanguage(languageCode: String)

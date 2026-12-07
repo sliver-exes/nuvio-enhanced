@@ -2615,4 +2615,12 @@
     <string name="subtitle_reset_appearance">Megjelenés visszaállítása</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Modern libmpv renderer jobb minőségű feldolgozással.</string>
     <string name="player_android_libmpv_output_gpu_desc">Kompatibilitási renderer a GPU next-tel problémázó eszközökhöz.</string>
+    <string name="settings_appearance_theme_animation_style">Animáció stílusa</string>
+    <string name="theme_animation_flow">Áramlás</string>
+    <string name="theme_animation_shimmer">Csillogás</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Ametiszt</string>
+    <string name="theme_blossom">Virág</string>
+    <string name="theme_lagoon">Lagúna</string>
+    <string name="theme_sunset">Naplemente</string>
 </resources>

@@ -2568,4 +2568,12 @@ Bu özelliği tamamen kendi sorumluluğunuzda kullanırsınız. P2P istediğiniz
     <string name="subtitle_outline_width">Dış çizgi genişliği</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Daha yüksek kalitede işleme sahip modern libmpv oluşturucu.</string>
     <string name="player_android_libmpv_output_gpu_desc">GPU next ile sorun yaşayan cihazlar için uyumluluk oluşturucu.</string>
+    <string name="settings_appearance_theme_animation_style">Animasyon stili</string>
+    <string name="theme_animation_flow">Akış</string>
+    <string name="theme_animation_shimmer">Parıltı</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Ametist</string>
+    <string name="theme_blossom">Çiçek</string>
+    <string name="theme_lagoon">Lagün</string>
+    <string name="theme_sunset">Gün batımı</string>
 </resources>

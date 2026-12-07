@@ -2599,4 +2599,12 @@
     </plurals>
     <string name="player_android_libmpv_output_gpu_next_desc">Nowoczesny renderer libmpv z przetwarzaniem wyższej jakości.</string>
     <string name="player_android_libmpv_output_gpu_desc">Renderer zgodności dla urządzeń mających problemy z GPU next.</string>
+    <string name="settings_appearance_theme_animation_style">Styl animacji</string>
+    <string name="theme_animation_flow">Przepływ</string>
+    <string name="theme_animation_shimmer">Połysk</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Ametyst</string>
+    <string name="theme_blossom">Kwiat</string>
+    <string name="theme_lagoon">Laguna</string>
+    <string name="theme_sunset">Zachód słońca</string>
 </resources>

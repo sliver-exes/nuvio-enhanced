@@ -2298,4 +2298,12 @@
     <string name="stream_info_player_engine">Engine přehrávače</string>
     <string name="player_android_libmpv_output_gpu_next_desc">Moderní renderer libmpv s kvalitnějším zpracováním.</string>
     <string name="player_android_libmpv_output_gpu_desc">Kompatibilní renderer pro zařízení s problémy s GPU next.</string>
+    <string name="settings_appearance_theme_animation_style">Styl animace</string>
+    <string name="theme_animation_flow">Plynutí</string>
+    <string name="theme_animation_shimmer">Lesk</string>
+    <string name="theme_messenger">Messenger</string>
+    <string name="theme_amethyst">Ametyst</string>
+    <string name="theme_blossom">Květ</string>
+    <string name="theme_lagoon">Laguna</string>
+    <string name="theme_sunset">Západ slunce</string>
 </resources>

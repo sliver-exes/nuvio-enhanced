@@ -22,6 +22,7 @@ actual object ThemeSettingsStorage {
     private const val dynamicArtworkBackgroundEnabledKey = "dynamic_artwork_background_enabled"
     private const val showCatalogAccentEnabledKey = "show_catalog_accent_enabled"
     private const val animatedAccentEnabledKey = "animated_accent_enabled"
+    private const val animatedAccentStyleKey = "animated_accent_style"
     private const val tabBarBehaviorKey = "tab_bar_behavior"
     private const val selectedAppLanguageKey = "selected_app_language"
     private const val NAV_BAR_STYLE_KEY = "nav_bar_style"
@@ -193,6 +194,16 @@ actual object ThemeSettingsStorage {
         preferences
             ?.edit()
             ?.putBoolean(ProfileScopedKey.of(animatedAccentEnabledKey), enabled)
+            ?.apply()
+    }
+
+    actual fun loadAnimatedAccentStyle(): String? =
+        preferences?.getString(ProfileScopedKey.of(animatedAccentStyleKey), null)
+
+    actual fun saveAnimatedAccentStyle(styleKey: String) {
+        preferences
+            ?.edit()
+            ?.putString(ProfileScopedKey.of(animatedAccentStyleKey), styleKey)
             ?.apply()
     }
 

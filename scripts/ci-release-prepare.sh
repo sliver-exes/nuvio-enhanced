@@ -9,7 +9,7 @@
 # Modes: test-build (artifact only), dry-run (validate only), ipa-dry (apple: IPA artifact only,
 # nothing published), prebuild (apple: framework only), draft, publish.
 #   android: v* -> publish; test/* -> test-build
-#   apple:   v* and ipa/* -> publish; ipa-dry/* -> ipa-dry; test-ipa/* -> test-build; next/main -> prebuild
+#   apple:   v* and ipa/* -> publish (attach IPA, publish only when the draft holds all 3 files); ipa-dry/* -> ipa-dry; test-ipa/* -> test-build; next/main -> prebuild
 #   a branch push only prebuilds (apple); android never prepares one.
 set -euo pipefail
 

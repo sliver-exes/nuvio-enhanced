@@ -4,11 +4,12 @@ run-name: ${{ inputs.description != '' && format('Android - {0}', inputs.descrip
 # One pipeline for Android.
 #   every push           compile + host tests, in parallel
 #   v* tag               the same run also builds the signed R8 APK on a spot box (started at the same
-#                        time as the checks), checks the signer, and publishes once all three are green
+#                        time as the checks), checks the signer, and creates or fills a DRAFT release once all three are
+#                        green. It never publishes: apple.yml attaches the IPA to that draft, checks that it holds
+#                        exactly the armeabi-v7a APK, the arm64-v8a APK and the IPA, and then publishes it.
 #   test/* tag           the same, but the APK is only an artifact (7 days), nothing is published
 #   branch pushes       never start the box, sign or publish: those jobs are skipped
-# The release creation is shared with apple.yml (scripts/ci-publish-assets.sh): whichever finishes first
-# creates the release for the tag, the other uploads into it.
+# The draft is created here (scripts/ci-publish-assets.sh); apple.yml waits for it (scripts/ci-finish-release.sh).
 
 on:
   push:
@@ -551,7 +552,7 @@ jobs:
         run: aws ec2 terminate-instances --instance-ids "${BOX_INSTANCE_ID}" >/dev/null
 
   publish:
-    name: Publish ${{ needs.prepare.outputs.mode }} release
+    name: Draft release with both APKs
     needs:
       - prepare
       - compile
@@ -589,18 +590,21 @@ jobs:
 
       - name: Create or update the GitHub release
         env:
-          RELEASE_MODE: ${{ needs.prepare.outputs.mode }}
           RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_TARGET: ${{ github.ref_type == 'tag' && github.sha || github.ref_name }}
         run: |
           mapfile -t apks < <(find release-assets -maxdepth 1 -type f -name '*.apk' -print | sort)
-          if (( ${#apks[@]} == 0 )); then
-            echo "No Android packages were produced." >&2
-            exit 1
-          fi
+          for abi in armeabi-v7a arm64-v8a; do
+            matches="$(printf '%s\n' "${apks[@]}" | awk -v abi="${abi}" 'index($0, "-" abi "-release.apk") { n++ } END { print n + 0 }')"
+            if [[ "${matches}" != 1 ]]; then
+              echo "::error::Expected exactly one ${abi} APK, found ${matches}. No release was created or updated."
+              exit 1
+            fi
+          done
+          # Always a draft: the Apple run publishes it once the IPA is attached and all 3 files are there.
           ./scripts/ci-publish-assets.sh "${RELEASE_TAG}" "${RELEASE_TARGET}" release-assets/release-notes.md \
-            "${RELEASE_MODE}" "${RELEASE_CHANNEL}" "${apks[@]}"
+            draft "${RELEASE_CHANNEL}" "${apks[@]}"
 
   # ---- housekeeping --------------------------------------------------------------------------------
   prune-caches:

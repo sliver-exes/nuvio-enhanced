@@ -5,12 +5,16 @@ run-name: ${{ inputs.description != '' && format('Apple - {0}', inputs.descripti
 #   push to next/main    plan + Swift preflight (selects Xcode like the release job and type-checks the Swift sources
 #                        against that SDK with scripts/ci-swift-preflight.sh, 8 min cap). A push to main also warms the
 #                        ~/.konan and SwiftPM caches (tag runs can read caches of the default branch, not of next).
-#   ipa/vX.Y.Z[-rN]      ONE macOS job ("ipa", macos-26-intel, 14 GB): K/N Release link + unsigned IPA for a release
-#   ipa-dry/vX.Y.Z[-rN]  that exists already; ipa-dry publishes nothing and leaves store.json alone
+#   vX.Y.Z               release: this run and the Android run start together. Android makes the DRAFT release with both
+#                        APKs; this run builds the IPA (ONE macOS job "ipa", macos-26-intel, 14 GB), attaches it, checks
+#                        the draft holds exactly 3 files (armeabi-v7a APK, arm64-v8a APK, IPA) and only then publishes it
+#                        and updates store.json. Anything else leaves a draft and fails.
+#   ipa/vX.Y.Z[-rN]      re-run of the IPA half for an existing draft (same attach, check, publish)
+#   ipa-dry/vX.Y.Z[-rN]  IPA artifact only; publishes nothing and leaves store.json alone
 #   test-ipa/<label>     unsigned test IPA as an artifact (7 days)
 #   workflow_dispatch    ipa-dry, test-build, draft or publish
-# Run budget (user rule, 2026-12-07: IPA run <= 30 min whole run): plan 3 + ipa 24 + publish 2 = 29 min of timeouts,
-# plus the store job (a git commit, ESTIMATE under 1 min). Every other job is capped at 15. "ipa" is the only job over 15.
+# Run budget (user rule, 2026-12-07: IPA run <= 30 min whole run): plan 3 + ipa 23 + publish 4 = 30 min of timeouts
+# (publish includes the <= 3 min wait for the APK draft), plus the store job (a git commit, ESTIMATE under 1 min). Every other job is capped at 15. "ipa" is the only job over 15.
 # Measured basis: notes/ipa30.md (Gradle 26 min on a 14 GB VM, run 47558917075). The release itself is shared with
 # android.yml (scripts/ci-publish-assets.sh).
 
@@ -18,6 +22,7 @@ on:
   push:
     branches: [next, main]
     tags:
+      - 'v*'
       - 'ipa/**'
       - 'ipa-dry/**'
       - 'test-ipa/**'
@@ -118,14 +123,6 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: ./scripts/ci-release-prepare.sh
 
-      - name: Upload release notes
-        if: steps.prepare.outputs.mode == 'publish' || steps.prepare.outputs.mode == 'draft'
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-notes
-          path: release-notes.md
-          if-no-files-found: error
-
   preflight:
     name: Preflight (Xcode and Swift)
     needs: plan
@@ -223,8 +220,8 @@ jobs:
     needs: plan
     if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
     runs-on: ${{ needs.plan.outputs.runner }}
-    # The only job over 15 minutes (user rule 2026-12-07). Run budget: plan 3 + ipa 24 + publish 2 = 29.
-    timeout-minutes: 24
+    # The only job over 15 minutes (user rule 2026-12-07). Run budget: plan 3 + ipa 23 + publish 4 = 30.
+    timeout-minutes: 23
     env:
       GH_TOKEN: ${{ github.token }}
       GRADLE_OPTS: -Dfile.encoding=UTF-8
@@ -320,13 +317,14 @@ jobs:
         run: rm -f local.properties
 
   publish:
-    name: Attach IPA to ${{ needs.plan.outputs.mode }} release
+    name: Attach IPA, verify 3 files, ${{ needs.plan.outputs.mode == 'publish' && 'publish' || 'leave draft' }}
     needs:
       - plan
       - ipa
     if: ${{ !cancelled() && (needs.plan.outputs.mode == 'publish' || needs.plan.outputs.mode == 'draft') && needs.ipa.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    # Includes the bounded wait (180 s) for the Android run's draft.
+    timeout-minutes: 4
     permissions:
       contents: write
     env:
@@ -336,12 +334,6 @@ jobs:
       - name: Check out scripts
         uses: actions/checkout@v6
 
-      - name: Download release notes
-        uses: actions/download-artifact@v8
-        with:
-          name: release-notes
-          path: release-assets
-
       - name: Download iOS artifacts
         uses: actions/download-artifact@v8
         with:
@@ -349,20 +341,17 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Attach the IPA to the GitHub release
+      - name: Attach the IPA, check the draft holds exactly 3 files, publish
         env:
           RELEASE_MODE: ${{ needs.plan.outputs.mode }}
-          RELEASE_CHANNEL: ${{ needs.plan.outputs.channel }}
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
-          RELEASE_TARGET: ${{ github.ref_type == 'tag' && github.sha || github.ref_name }}
         run: |
           mapfile -t ipas < <(find release-assets -maxdepth 1 -type f -name '*.ipa' -print | sort)
-          if (( ${#ipas[@]} == 0 )); then
-            echo "No iOS packages were produced." >&2
+          if (( ${#ipas[@]} != 1 )); then
+            echo "::error::Expected exactly one IPA, found ${#ipas[@]}."
             exit 1
           fi
-          ./scripts/ci-publish-assets.sh "${RELEASE_TAG}" "${RELEASE_TARGET}" release-assets/release-notes.md \
-            "${RELEASE_MODE}" "${RELEASE_CHANNEL}" "${ipas[@]}"
+          ./scripts/ci-finish-release.sh "${RELEASE_TAG}" "${RELEASE_MODE}" "${ipas[0]}"
 
   store:
     name: Update sideload source

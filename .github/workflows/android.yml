@@ -1,5 +1,5 @@
 name: Android
-run-name: ${{ inputs.description != '' && format('Android - {0}', inputs.description) || format('Android - {0}', github.ref_name) }}
+run-name: ${{ github.event_name == 'push' && format('Release {0}: Android APKs (arm64-v8a + armeabi-v7a)', github.ref_name) || format('{0} {1}: Android APKs{2}', inputs.mode, github.ref_name, inputs.description != '' && format(' - {0}', inputs.description) || '') }}
 
 # Android release: ONE job, "apk", independent of apple.yml. Triggers: a v* tag, or a manual run.
 #   prepare step         resolves the mode, validates the release, writes the notes (scripts/ci-release-prepare.sh)
@@ -59,7 +59,7 @@ defaults:
 
 jobs:
   apk:
-    name: Build and release the signed APKs
+    name: Android APKs (arm64-v8a + armeabi-v7a): build, sign, release
     runs-on: ubuntu-latest
     # No time limit in practice (owner order 2026-12-08): 360 minutes.
     timeout-minutes: 360

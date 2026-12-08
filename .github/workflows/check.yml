@@ -1,5 +1,5 @@
 name: Check
-run-name: Check - ${{ github.ref_name }}
+run-name: "Check: ${{ github.event.head_commit.message }}"
 
 # The only workflow that runs on a push (main, next, wip/**). One run, one job, one runner:
 # actionlint and shellcheck, one Gradle call (compile + host tests, --parallel)
@@ -27,7 +27,7 @@ defaults:
 
 jobs:
   check:
-    name: Lint, compile, host tests
+    name: Lint (actionlint, shellcheck), compile, host tests
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -79,7 +79,7 @@ jobs:
           restore-keys: |
             robolectric-
 
-      - name: Lint, compile, host tests
+      - name: Lint (actionlint, shellcheck), compile, host tests
         run: ./.github/scripts/ci-check.sh
 
       - name: Annotate failed tests

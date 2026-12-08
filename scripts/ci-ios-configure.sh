@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared by mobile-release.yml and ios-framework-prebuild.yml so both compile the Release
 # framework with identical runtime properties and Gradle settings.
-# Needs RELEASE_PROPERTIES_BASE64; optional CONTRIBUTIONS_URL, NUVIO_IOS_PHASE_PROFILE and the
+# Needs RELEASE_PROPERTIES_BASE64; optional CONTRIBUTIONS_URL, NUVIO_IOS_PHASE_PROFILE, NUVIO_IOS_SMALL_BINARY (test knob) and the
 # NUVIO_GRADLE_JVMARGS / KOTLIN_DAEMON_JVMARGS / NUVIO_KOTLIN_NATIVE_JVMARGS settings.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -31,6 +31,9 @@ mkdir -p "${gradle_user_home}"
   esac
   if [[ -n "${disable_phases}" ]]; then
     echo "nuvio.ios.releaseDisablePhases=${disable_phases}"
+  fi
+  if [[ "${NUVIO_IOS_SMALL_BINARY:-false}" == "true" ]]; then
+    echo "nuvio.ios.smallBinary=true"
   fi
 } >> "${gradle_user_home}/gradle.properties"
 cat "${gradle_user_home}/gradle.properties"

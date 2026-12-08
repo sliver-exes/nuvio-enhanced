@@ -38,6 +38,11 @@ on:
         description: Release version shown in the run name (for example 3.0.0); the prepare step fails if Version.xcconfig says otherwise
         required: false
         type: string
+      small_binary:
+        description: Test knob, test-build only - link the iOS framework with -Xbinary=smallBinary=true
+        required: false
+        type: boolean
+        default: false
       description:
         description: Run description
         required: false
@@ -168,6 +173,8 @@ jobs:
           key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('iosApp/iosApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
       - name: Configure runtime properties and Gradle memory
+        env:
+          NUVIO_IOS_SMALL_BINARY: ${{ steps.prepare.outputs.mode == 'test-build' && inputs.small_binary }}
         run: ./scripts/ci-ios-configure.sh
 
       - name: Prepare iOS dependencies

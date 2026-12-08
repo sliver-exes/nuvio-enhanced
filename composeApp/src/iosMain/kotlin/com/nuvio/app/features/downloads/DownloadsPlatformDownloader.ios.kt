@@ -72,7 +72,10 @@ import platform.posix.FILE
 import platform.posix.fclose
 import platform.posix.fflush
 import platform.posix.fopen
+import platform.posix.SEEK_SET
 import platform.posix.fread
+import platform.posix.fseek
+import platform.posix.memcpy
 import platform.posix.fwrite
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
@@ -244,6 +247,7 @@ internal actual object DownloadsPlatformDownloader {
     ): DownloadsTaskHandle {
         ensureAppLifecycleObservers()
         prepareDownloadSubtitles(request.item.id, request)
+        request.item.resumeFromFileName?.let { adoptPartialFile(it, request.destinationFileName) }
         lateinit var handle: HybridDownloadsTaskHandle
         val callbacks = DownloadCallbacks(
             onProgress = onProgress,
@@ -618,6 +622,15 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             val tempPath = "${base.path}/${request.destinationFileName}.part"
             val destinationPath = "${base.path}/${request.destinationFileName}"
             val requestedRange = resumeOffset(downloadTask)
+            val contentRange = (downloadTask.response as? NSHTTPURLResponse)?.valueForHTTPHeaderField("Content-Range")
+            val rangeOutcome = classifyRangeResponse(requestedRange, statusCode, contentRange, knownTotal = null)
+
+            if (rangeOutcome == RangeOutcome.AlreadyComplete && fileSizeOrNull(tempPath) == requestedRange) {
+                // The partial file already holds every byte; the 416 only says there is nothing more to send.
+                removePathIfExists(didFinishDownloadingToURL.path.orEmpty())
+                completeDownload(downloadId, tempPath, destinationPath)
+                return
+            }
 
             if (statusCode == 416 && !( active?.retriedWithoutRange ?: false)) {
                 removePathIfExists(tempPath)
@@ -643,6 +656,16 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             }
 
             val isPartialResume = statusCode == 206 && requestedRange > 0L
+            if (isPartialResume && (rangeOutcome != RangeOutcome.Resume || fileSizeOrNull(tempPath) != requestedRange)) {
+                // The bytes do not continue the partial file; appending them would corrupt it.
+                removePathIfExists(didFinishDownloadingToURL.path.orEmpty())
+                removePathIfExists(tempPath)
+                finishWithFailure(
+                    downloadId,
+                    runBlocking { getString(Res.string.downloads_error_finalize_file_failed) },
+                )
+                return
+            }
             if (!isPartialResume) {
                 removePathIfExists(tempPath)
             }
@@ -673,25 +696,30 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
                 }
             }
 
-            removePathIfExists(destinationPath)
-            val moved = moveOrCopy(tempPath, destinationPath)
-            if (!moved) {
-                finishWithFailure(
-                    downloadId,
-                    runBlocking { getString(Res.string.downloads_error_finalize_file_failed) },
-                )
-                return
-            }
-
-            val localFileUri = NSURL.fileURLWithPath(destinationPath).absoluteString ?: "file://$destinationPath"
-            val finalSize = fileSizeOrNull(destinationPath)
-            val callbacks = activeDownloads.remove(downloadId)?.callbacks
-            tasksByDownloadId.remove(downloadId)
-            if (callbacks != null) {
-                callbacks.onSuccess(localFileUri, finalSize)
-            }
+            completeDownload(downloadId, tempPath, destinationPath)
         } finally {
             if (scopedStarted) base.scopedUrl?.stopAccessingSecurityScopedResource()
+        }
+    }
+
+    /** Moves the finished partial file into place and reports success. The caller holds folder access. */
+    private fun completeDownload(downloadId: String, tempPath: String, destinationPath: String) {
+        removePathIfExists(destinationPath)
+        val moved = moveOrCopy(tempPath, destinationPath)
+        if (!moved) {
+            finishWithFailure(
+                downloadId,
+                runBlocking { getString(Res.string.downloads_error_finalize_file_failed) },
+            )
+            return
+        }
+
+        val localFileUri = NSURL.fileURLWithPath(destinationPath).absoluteString ?: "file://$destinationPath"
+        val finalSize = fileSizeOrNull(destinationPath)
+        val callbacks = activeDownloads.remove(downloadId)?.callbacks
+        tasksByDownloadId.remove(downloadId)
+        if (callbacks != null) {
+            callbacks.onSuccess(localFileUri, finalSize)
         }
     }
 
@@ -711,7 +739,9 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             didCompleteWithError.code == NSURLErrorCancelled
         if (active.resumedFromData && !isCancelled) {
             activeDownloads.remove(downloadId)
-            startOrResume(downloadId, active.request, rangeStart = 0L, callbacks = active.callbacks)
+            // The resume data was refused (the server's file changed, or it expired). Fall back to the
+            // partial file, if any, instead of throwing every byte away.
+            startOrResume(downloadId, active.request, rangeStart = null, callbacks = active.callbacks)
             return
         }
         (didCompleteWithError.userInfo[NSURLSessionDownloadTaskResumeData] as? NSData)?.let { data ->
@@ -839,6 +869,66 @@ private fun copyByAppending(fromPath: String, toPath: String): Boolean {
         NSFileManager.defaultManager.removeItemAtPath(fromPath, null)
     }
     return ok
+}
+
+/** Moves another download's partial file to this one's name, and forgets the old one's resume data. */
+private fun adoptPartialFile(fromFileName: String, toFileName: String) {
+    if (fromFileName == toFileName) return
+    IosBackgroundDownloadCoordinator.discardResumeData(fromFileName)
+    resolveDownloadsBaseDirectory().withAccess { directory ->
+        val from = "$directory/$fromFileName.part"
+        val to = "$directory/$toFileName.part"
+        val manager = NSFileManager.defaultManager
+        if (manager.fileExistsAtPath(from) && !manager.fileExistsAtPath(to)) {
+            manager.moveItemAtPath(from, to, null)
+        }
+    }
+}
+
+/** Reads exactly [length] bytes at [offset]; an empty array when the file cannot give them. */
+@OptIn(ExperimentalForeignApi::class)
+private fun readLocalBytes(path: String, offset: Long, length: Int): ByteArray {
+    val file = fopen(path, "rb") ?: return ByteArray(0)
+    try {
+        if (fseek(file, offset, SEEK_SET) != 0) return ByteArray(0)
+        val buffer = ByteArray(length)
+        val read = buffer.usePinned { fread(it.addressOf(0), 1.convert(), length.convert(), file).toInt() }
+        return if (read == length) buffer else ByteArray(0)
+    } finally {
+        fclose(file)
+    }
+}
+
+/** Fetches a small byte range, for comparing a partial file with what a source serves. Null when it fails. */
+@OptIn(ExperimentalForeignApi::class)
+private suspend fun fetchRangeProbe(request: DownloadPlatformRequest, start: Long, endInclusive: Long): RangeProbe? {
+    val nativeRequest = NSMutableURLRequest(
+        uRL = NSURL(string = request.sourceUrl),
+        cachePolicy = NSURLRequestReloadIgnoringLocalCacheData,
+        timeoutInterval = LEGACY_DOWNLOAD_REQUEST_TIMEOUT_SECONDS,
+    )
+    nativeRequest.setHTTPMethod("GET")
+    nativeRequest.setAllowsCellularAccess(mobileDataAllowed())
+    request.sourceHeaders.forEach { (key, value) -> nativeRequest.setValue(value, forHTTPHeaderField = key) }
+    nativeRequest.setValue("bytes=$start-$endInclusive", forHTTPHeaderField = "Range")
+    val answer = CompletableDeferred<RangeProbe?>()
+    val task = NSURLSession.sharedSession.dataTaskWithRequest(nativeRequest) { data, response, error ->
+        val http = response as? NSHTTPURLResponse
+        if (error != null || http == null) {
+            answer.complete(null)
+        } else {
+            val size = data?.length?.toInt() ?: 0
+            val bytes = ByteArray(size)
+            if (size > 0) bytes.usePinned { memcpy(it.addressOf(0), data!!.bytes, data.length) }
+            answer.complete(RangeProbe(http.statusCode.toInt(), http.valueForHTTPHeaderField("Content-Range"), bytes))
+        }
+    }
+    task.resume()
+    return try {
+        answer.await()
+    } finally {
+        if (!answer.isCompleted) task.cancel()
+    }
 }
 
 private data class DownloadsBaseDirectory(val path: String, val scopedUrl: NSURL?)
@@ -983,6 +1073,20 @@ private fun startLegacyDownload(
         try {
             IosBackgroundDownloadCoordinator.discardResumeData(request.destinationFileName)
             var resumeFromBytes = fileSizeOrNull(tempPath)?.coerceAtLeast(0L) ?: 0L
+            if (resumeFromBytes > 0L && request.item.resumeFromFileName != null) {
+                // The partial file came from another source: continue it only if this one serves the same bytes.
+                val verdict = verifyResumeOverlap(
+                    localLength = resumeFromBytes,
+                    expectedTotal = request.item.totalBytes,
+                    readLocal = { offset, length -> readLocalBytes(tempPath, offset, length) },
+                    fetchRemote = { start, end -> fetchRangeProbe(request, start, end) },
+                )
+                if (verdict !is ResumeVerdict.Resume) {
+                    InAppLogger.info("Downloads/iOS", "Other source differs, starting over: ${(verdict as? ResumeVerdict.Restart)?.reason}")
+                    removePathIfExists(tempPath)
+                    resumeFromBytes = 0L
+                }
+            }
             var attemptedRangeRequest = resumeFromBytes > 0L
             var result = performLegacyDownloadRequest(
                 request = request,
@@ -993,7 +1097,13 @@ private fun startLegacyDownload(
                 onProgress = onProgress,
             )
 
-            if (attemptedRangeRequest && result.statusCode == 416) {
+            val alreadyComplete = attemptedRangeRequest && classifyRangeResponse(
+                requestedOffset = resumeFromBytes,
+                statusCode = result.statusCode,
+                contentRange = result.contentRange,
+                knownTotal = null,
+            ) == RangeOutcome.AlreadyComplete
+            if (attemptedRangeRequest && result.statusCode == 416 && !alreadyComplete) {
                 removePathIfExists(tempPath)
                 resumeFromBytes = 0L
                 attemptedRangeRequest = false
@@ -1007,17 +1117,21 @@ private fun startLegacyDownload(
                 )
             }
 
-            if (result.statusCode !in 200..299) {
+            if (!alreadyComplete && result.statusCode !in 200..299) {
                 error(getString(Res.string.network_request_failed_http, result.statusCode))
             }
 
             val isPartialResume = attemptedRangeRequest && result.statusCode == 206 && resumeFromBytes > 0L
-            val totalBytes = resolveTotalBytes(
-                startingBytes = if (isPartialResume) resumeFromBytes else 0L,
-                isPartialResume = isPartialResume,
-                contentRangeHeader = result.contentRange,
-                contentLength = result.contentLength,
-            )
+            val totalBytes = if (alreadyComplete) {
+                resumeFromBytes
+            } else {
+                resolveTotalBytes(
+                    startingBytes = if (isPartialResume) resumeFromBytes else 0L,
+                    isPartialResume = isPartialResume,
+                    contentRangeHeader = result.contentRange,
+                    contentLength = result.contentLength,
+                )
+            }
 
             removePathIfExists(destinationPath)
             if (!moveOrCopy(tempPath, destinationPath)) {
@@ -1114,6 +1228,16 @@ internal class IosDownloadDelegate(
     ) {
         val nextResult = didReceiveResponse.toIosDownloadResult()
         result = nextResult
+
+        if (attemptedRangeRequest && nextResult.statusCode == 206 &&
+            classifyRangeResponse(resumeFromBytes, 206, nextResult.contentRange, knownTotal = null) is RangeOutcome.Restart
+        ) {
+            // These bytes do not continue the partial file; drop it so the retry starts clean.
+            removePathIfExists(tempPath)
+            fileError = IllegalStateException("Server returned an invalid download range")
+            completionHandler(0L)
+            return
+        }
 
         if (nextResult.statusCode in 200..299) {
             val isPartialResume = attemptedRangeRequest && nextResult.statusCode == 206 && resumeFromBytes > 0L

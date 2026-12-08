@@ -868,8 +868,7 @@
     <string name="settings_continue_watching_style_wide_description">Thẻ ngang hiển thị nhiều thông tin hơn</string>
     <string name="settings_continue_watching_up_next_description">Hiển thị tập tiếp theo dựa trên tập xa nhất đã xem. Tắt khi xem lại để dùng tập vừa xem gần nhất.</string>
     <string name="settings_continue_watching_up_next_title">Tiếp theo từ tập xa nhất</string>
-    <string name="settings_continue_watching_use_episode_thumbnails_description">Ưu tiên ảnh thu nhỏ của từng tập khi có sẵn</string>
-    <string name="settings_continue_watching_use_episode_thumbnails_title">Ưu tiên ảnh thu nhỏ trong Tiếp tục xem</string>
+    <string name="settings_continue_watching_use_episode_thumbnails_description">Ưu tiên ảnh thu nhỏ của từng tập phim khi có sẵn</string>    <string name="settings_continue_watching_use_episode_thumbnails_title">Ưu tiên ảnh thu nhỏ trong Tiếp tục xem</string>
     <string name="settings_content_discovery_section_home">TRANG CHỦ</string>
     <string name="settings_content_discovery_section_sources">NGUỒN</string>
     <string name="settings_content_discovery_section_search">TÌM KIẾM</string>
@@ -2626,4 +2625,35 @@
     <string name="settings_continue_watching_show_premieres_title">Hiển thị mục Ra mắt trong Tiếp tục xem</string>
     <string name="settings_continue_watching_show_premieres_description">Hiển thị tập đầu tiên của các loạt phim mới từ thư viện của bạn trong Tiếp tục xem.</string>
     <string name="settings_meta_hero_trailer_playback_description_direct_only">Phát bản xem trước trailer trong khu vực nổi bật khi có sẵn trailer. Yêu cầu tiện ích siêu dữ liệu trả về luồng trailer trực tiếp; phiên bản này chưa hỗ trợ trailer từ YouTube.</string>
+    <string name="settings_continue_watching_blur_calendar_title">Làm mờ Chưa xem trong Lịch</string>
+    <string name="settings_continue_watching_calendar_only_description">Thẻ poster không hiển thị ảnh thu nhỏ của tập phim, nên tùy chọn này chỉ áp dụng cho lịch phát sóng tập phim.</string>
+    <string name="settings_continue_watching_use_episode_thumbnails_calendar_title">Ưu tiên ảnh thu nhỏ tập phim trong Lịch</string>
+    <string name="cw_premiere">Ra mắt</string>
+    <string name="cw_premiere_date">Ra mắt %1$s</string>
+    <string name="cw_premiere_today">Ra mắt hôm nay</string>
+    <string name="cw_premiere_tomorrow">Ra mắt ngày mai</string>
+    <plurals name="cw_premiere_in_days">
+        <item quantity="one">Ra mắt sau %1$d ngày</item>
+        <item quantity="other">Ra mắt sau %1$d ngày</item>
+    </plurals>
+    <string name="calendar_title">Lịch</string>
+    <string name="calendar_today">Hôm nay</string>
+    <string name="calendar_tomorrow">Ngày mai</string>
+    <string name="calendar_yesterday">Hôm qua</string>
+    <string name="calendar_updating">Đang cập nhật…</string>
+    <string name="calendar_empty_title">Không có tập sắp phát sóng</string>
+    <string name="calendar_empty_subtitle">Các tập mới của loạt phim trong thư viện và chương trình bạn đang xem sẽ xuất hiện tại đây</string>
+    <string name="calendar_view_month">Tháng</string>
+    <string name="calendar_view_agenda">Danh sách</string>
+    <string name="calendar_previous_month">Tháng trước</string>
+    <string name="calendar_next_month">Tháng sau</string>
+    <string name="calendar_day_empty">Không có lịch phát sóng</string>
+    <string name="calendar_aired">Đã phát sóng</string>
+    <string name="calendar_upcoming">Sắp phát sóng</string>
+    <string name="calendar_premiere">Ra mắt</string>
+    <string name="calendar_next_airing">Tiếp theo: %1$s</string>
+    <plurals name="calendar_episode_count">
+        <item quantity="one">%1$d tập</item>
+        <item quantity="other">%1$d tập</item>
+    </plurals>
 </resources>

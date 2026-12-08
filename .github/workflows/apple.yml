@@ -1,5 +1,5 @@
 name: Apple
-run-name: ${{ github.event_name == 'push' && format('Release {0}: iPhone IPA', github.ref_name) || format('{0} {1}: iPhone IPA{2}', inputs.mode, github.ref_name, inputs.description != '' && format(' - {0}', inputs.description) || '') }}
+run-name: "${{ github.event_name == 'push' && format('Release {0}: iPhone IPA', github.ref_name) || format('{0} {1}: iPhone IPA{2}', inputs.mode, github.ref_name, inputs.description != '' && format(' - {0}', inputs.description) || '') }}"
 
 # iOS release: ONE macOS job, "ipa", independent of android.yml. Triggers: a v* tag, or a manual run.
 #   v* tag               release: prepare, Swift preflight, build the IPA, attach it to the release. First come,
@@ -71,7 +71,7 @@ defaults:
 
 jobs:
   ipa:
-    name: iPhone IPA: build, sign, release
+    name: "iPhone IPA: build, sign, release"
     runs-on: xcode-27
     outputs:
       mode: ${{ steps.prepare.outputs.mode }}
@@ -219,7 +219,7 @@ jobs:
         run: rm -f local.properties
 
   store:
-    name: iPhone sideload source: update
+    name: "iPhone sideload source: update"
     needs:
       - ipa
     if: ${{ !cancelled() && needs.ipa.outputs.mode == 'publish' && needs.ipa.result == 'success' }}

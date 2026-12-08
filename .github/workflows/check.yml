@@ -27,7 +27,7 @@ defaults:
 
 jobs:
   check:
-    name: Lint (actionlint, shellcheck), compile, host tests
+    name: "Lint (actionlint, shellcheck), compile, host tests"
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:

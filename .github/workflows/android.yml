@@ -142,9 +142,9 @@ jobs:
           mkdir -p ~/.gradle
           {
             # The EC2 box (16 vCPU) used -Xmx8g Gradle and -Xmx4g Kotlin daemon. ubuntu-latest has 16 GB (see the
-            # "Show the runner size" step), so 6g + 3g leaves about 7 GB for the OS, Gradle native memory and R8.
-            echo 'org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g'
-            echo 'kotlin.daemon.jvmargs=-Xmx3g'
+            # "Show the runner size" step). 6g + 3g failed: run 47980820824 "Not enough memory to run compilation ... kotlin.daemon.jvmargs".
+            echo 'org.gradle.jvmargs=-Xmx8g -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g'
+            echo 'kotlin.daemon.jvmargs=-Xmx4g'
             echo 'org.gradle.parallel=true'
             echo 'org.gradle.caching=true'
             echo 'org.gradle.configuration-cache=true'

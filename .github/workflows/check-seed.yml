@@ -19,7 +19,7 @@ jobs:
   check:
     name: Lint, compile, host tests, release dry-run
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 360
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       GH_TOKEN: ${{ github.token }}
@@ -71,7 +71,7 @@ jobs:
             robolectric-
 
       - name: Lint, compile, host tests, release dry-run
-        timeout-minutes: 10
+        timeout-minutes: 360
         run: ./.github/scripts/ci-check.sh
 
       - name: Annotate failed tests

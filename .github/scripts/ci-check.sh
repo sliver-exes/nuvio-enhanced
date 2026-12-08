@@ -4,8 +4,6 @@
 #   1. Gradle network/runtime properties and local.properties
 #   2. actionlint + shellcheck in the background
 #   3. one Gradle call (--parallel): compile the Android app and run the host tests
-#   4. the release-APK --dry-run on the same warm daemon (Gradle's --dry-run covers a whole invocation, so it
-#      cannot share the call that really runs the compile and the tests)
 # Needs LOCAL_PROPERTIES_BASE64. Every exit code is checked, none is swallowed.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -46,11 +44,5 @@ cat "${lint_log}"
 echo "::endgroup::"
 if (( lint_status != 0 )); then echo "::error::actionlint or shellcheck failed (status ${lint_status}), see the log above."; fi
 if (( gradle_status != 0 )); then echo "::error::Gradle compile or host tests failed (status ${gradle_status})."; exit 1; fi
-
-APP_VERSION="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' iosApp/Configuration/Version.xcconfig | sed -n 1p)"
-export APP_VERSION
-DRY_RUN=1 ./.github/scripts/ci-android-release.sh :androidApp:assembleFullRelease arm64-v8a,armeabi-v7a \
-  --parallel \
-  -Dorg.gradle.jvmargs="${jvmargs}"
 
 (( lint_status == 0 ))

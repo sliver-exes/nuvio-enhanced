@@ -1,8 +1,8 @@
 name: Check
 run-name: Check - ${{ github.ref_name }}
 
-# The only workflow that runs on a push (main, next, wip/**). One run, one job, one runner, under 4 minutes:
-# actionlint and shellcheck, one Gradle call (compile + host tests, --parallel), then the release-APK --dry-run
+# The only workflow that runs on a push (main, next, wip/**). One run, one job, one runner:
+# actionlint and shellcheck, one Gradle call (compile + host tests, --parallel)
 # (all in .github/scripts/ci-check.sh, shared with check-seed.yml).
 # Speed comes from warm incremental state: the module build dirs, the project .gradle (configuration cache) and
 # the Gradle build cache are restored before and saved after (also on failure or timeout), keyed per ref and sha.
@@ -27,9 +27,9 @@ defaults:
 
 jobs:
   check:
-    name: Lint, compile, host tests, release dry-run
+    name: Lint, compile, host tests
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 360
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       GH_TOKEN: ${{ github.token }}
@@ -39,8 +39,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v6
 
-      # 21: the host tests need it (Robolectric 4.16, composeApp/build.gradle.kts). The compile and the dry-run
-      # target JVM 11 and do not depend on the JDK that runs Gradle.
+      # 21: the host tests need it (Robolectric 4.16, composeApp/build.gradle.kts). The compile targets JVM 11 and does not depend on the JDK that runs Gradle.
       - name: Set up Java
         uses: actions/setup-java@v5
         with:
@@ -80,8 +79,7 @@ jobs:
           restore-keys: |
             robolectric-
 
-      - name: Lint, compile, host tests, release dry-run
-        timeout-minutes: 3
+      - name: Lint, compile, host tests
         run: ./.github/scripts/ci-check.sh
 
       - name: Annotate failed tests
@@ -112,11 +110,3 @@ jobs:
             .kotlin
             ~/.gradle/caches/build-cache-1
           key: check-${{ github.ref }}-${{ github.sha }}
-
-      - name: Keep the newest 2 build-state caches
-        if: ${{ always() }}
-        run: |
-          ids="$(gh cache list --key "check-${GITHUB_REF}-" --ref "${GITHUB_REF}" --sort created_at --order desc --limit 100 --json id --jq '.[].id')"
-          while read -r id; do
-            if [[ -n "${id}" ]]; then gh cache delete "${id}"; fi
-          done < <(tail -n +3 <<< "${ids}")

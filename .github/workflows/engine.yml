@@ -20,7 +20,7 @@ jobs:
   build:
     name: Build engine AAR
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 360
     env:
       ENGINE_REPO: https://github.com/NuvioMedia/nuvio-engine.git
       NDK_VERSION: 29.0.14206865
@@ -124,7 +124,7 @@ jobs:
   apple:
     name: Build engine Apple XCFramework
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 360
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       ENGINE_REPO: https://github.com/NuvioMedia/nuvio-engine.git

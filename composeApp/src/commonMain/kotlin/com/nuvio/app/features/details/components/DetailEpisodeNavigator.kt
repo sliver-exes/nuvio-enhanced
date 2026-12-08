@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
@@ -111,6 +112,9 @@ internal class EpisodeNavigatorState {
      */
     var initialScrollPending: Boolean = true
     var initialScrollIndex: Int? = null
+
+    /** Measured height of the sticky navigator bar, reported by the bar itself. */
+    var stickyBarHeightPx by mutableIntStateOf(0)
 
     private var groupedSource: List<MetaVideo>? = null
     private var groupedCache: Map<Int, List<MetaVideo>> = emptyMap()
@@ -756,7 +760,10 @@ private fun EpisodeNavigatorStickyBar(
                     ?: Int.MAX_VALUE
                 translationY = (floatingHeaderPx - offset).coerceIn(0f, floatingHeaderPx)
             }
-            .onSizeChanged { barHeightPx = it.height },
+            .onSizeChanged {
+                barHeightPx = it.height
+                navigator.stickyBarHeightPx = it.height
+            },
     ) {
         EpisodeSectionContainer(horizontalPadding, contentMaxWidth, bottom = 0.dp, modifier = Modifier.padding(vertical = 10.dp)) {
             EpisodeNavigatorBar(

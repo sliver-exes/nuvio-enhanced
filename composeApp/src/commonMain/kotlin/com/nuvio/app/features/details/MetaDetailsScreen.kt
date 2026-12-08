@@ -197,6 +197,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -1128,9 +1129,7 @@ fun MetaDetailsScreen(
                 }
                 val listState = rememberLazyListState()
                 if (initialEpisodeNumber != null) {
-                    val episodeFloatingHeaderPx = with(LocalDensity.current) {
-                        (detailFloatingHeaderHeight() + 52.dp).toPx()
-                    }
+                    val floatingHeaderPx = with(LocalDensity.current) { detailFloatingHeaderHeight().toPx() }
                     LaunchedEffect(meta.id, initialSeasonNumber, initialEpisodeNumber) {
                         if (!episodeNavigator.initialScrollPending) return@LaunchedEffect
                         val target = snapshotFlow {
@@ -1138,7 +1137,11 @@ fun MetaDetailsScreen(
                                 ?.takeIf { it < listState.layoutInfo.totalItemsCount }
                         }.filterNotNull().first()
                         listState.scrollToItem(target)
-                        listState.scrollBy(-episodeFloatingHeaderPx)
+                        // The sticky bar reports its real height once it is composed above the target.
+                        val barPx = withTimeoutOrNull(1_000) {
+                            snapshotFlow { episodeNavigator.stickyBarHeightPx }.first { it > 0 }
+                        } ?: 0
+                        listState.scrollBy(-(floatingHeaderPx + barPx))
                         episodeNavigator.initialScrollPending = false
                     }
                 }

@@ -220,11 +220,14 @@ jobs:
         if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         run: |
           apksigner="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          echo "apksigner: ${apksigner}"
           for abi in ${MATRIX_ABIS//,/ }; do
             apk="$(find "${APK_DIR}" -name "*-${abi}-release.apk" -print -quit)"
             [[ -n "${apk}" ]] || { echo "No ${abi} APK was built." >&2; exit 1; }
+            # apksigner decides pass or fail; the digest is read from the signing block, not from apksigner's text.
             certs="$("${apksigner}" verify --print-certs "${apk}")"
-            signer="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+).*/\1/p' <<< "${certs}" | sed -n 1p)"
+            echo "${certs}"
+            signer="$(python3 -I .github/scripts/apk-signer-digest.py "${apk}")"
             echo "${apk}: signer ${signer}"
             if [[ "${signer}" != "${EXPECTED_SIGNER}"* ]]; then
               echo "Signer ${signer} is not ${EXPECTED_SIGNER}." >&2

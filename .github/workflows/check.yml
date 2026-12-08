@@ -12,6 +12,10 @@ run-name: "Check: ${{ github.event.head_commit.message }}"
 on:
   push:
     branches: [main, next, 'wip/**']
+    paths-ignore:
+      - iosApp/Configuration/Version.xcconfig
+      - docs/**
+      - '**/*.md'
 
 permissions:
   actions: write

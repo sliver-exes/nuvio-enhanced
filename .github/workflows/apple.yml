@@ -93,23 +93,15 @@ jobs:
       CONTRIBUTIONS_URL: ${{ secrets.CONTRIBUTIONS_URL || 'https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100' }}
 
     steps:
-      # First step, before anything is downloaded: print the VM, fail if it is the small kind, size the K/N heap.
-      # Heap (ESTIMATE, see notes/ipa30.md): half of RAM, between 4 and 7 GiB. 14 GiB gives 7 GiB; the frontend peak
-      # was 4.7-6.3 GB RSS under -Xmx9216M (run 47558917075), and the clang++ link peak of 8.1 GB needs the rest.
-      - name: Check the VM and size the Kotlin/Native heap
+      # First step, before anything is downloaded: print the VM and set the Kotlin/Native heap. No size limit: a small
+      # VM builds slowly (swaps) instead of failing. -Xmx9216M is what v1.3.1-1.3.6 shipped with on this image; a 14 GB
+      # VM ran Gradle in 25m59s (run 47558917075), 7 GB VMs finished in 1h36-2h03 (runs 47639846230, 47672491495, 47750710235).
+      - name: Check the VM and set the Kotlin/Native heap
         run: |
           sysctl -n hw.memsize hw.ncpu
           sysctl vm.swapusage
-          memsize="$(sysctl -n hw.memsize)"
-          if (( memsize < 13 * 1024 * 1024 * 1024 )); then
-            echo "::error::Runner has $(( memsize / 1048576 )) MiB RAM, need at least 13 GiB. The K/N link peaks at 8.1 GB (run 47558917075); smaller VMs swap-thrashed (runs 47639846230, 47672491495, 47750710235)."
-            exit 1
-          fi
-          heap_mib=$(( memsize / 1048576 / 2 ))
-          if (( heap_mib > 7168 )); then heap_mib=7168; fi
-          if (( heap_mib < 4096 )); then heap_mib=4096; fi
-          echo "Kotlin/Native heap: ${heap_mib} MiB"
-          echo "NUVIO_KOTLIN_NATIVE_JVMARGS=-Xmx${heap_mib}M -XX:+UseG1GC" >> "${GITHUB_ENV}"
+          echo "Kotlin/Native heap: 9216 MiB"
+          echo "NUVIO_KOTLIN_NATIVE_JVMARGS=-Xmx9216M -XX:+UseG1GC" >> "${GITHUB_ENV}"
 
       # Full history: the release notes and the version bump check read it.
       - name: Check out full history

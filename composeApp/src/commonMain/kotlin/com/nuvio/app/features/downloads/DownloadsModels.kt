@@ -132,6 +132,16 @@ data class DownloadItem(
     val errorMessage: String? = null,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
+    /**
+     * The finished download this one re-downloads. It stays playable until this download completes,
+     * then its file is deleted; if this one is cancelled it comes back as the record.
+     */
+    val replaces: DownloadItem? = null,
+    /**
+     * File name of an earlier download of the same content whose partial file this one continues.
+     * The platform adopts that file and checks it overlaps the new source before resuming.
+     */
+    val resumeFromFileName: String? = null,
 ) {
     val contentId: String
         get() = parentMetaId.trim().ifBlank { id }

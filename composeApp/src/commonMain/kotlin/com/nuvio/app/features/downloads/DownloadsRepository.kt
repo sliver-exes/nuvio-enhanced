@@ -127,8 +127,8 @@ object DownloadsRepository {
         ensureLoaded()
         val normalizedVideoId = videoId?.trim().orEmpty()
         if (normalizedVideoId.isBlank()) return null
-        return _uiState.value.items.firstOrNull { item ->
-            item.videoId == normalizedVideoId && item.hasPlayableLocalFile()
+        return _uiState.value.items.firstNotNullOfOrNull { item ->
+            if (item.videoId == normalizedVideoId) item.playableOrReplaced() else null
         }
     }
 
@@ -145,18 +145,18 @@ object DownloadsRepository {
         findPlayableDownloadByVideoId(videoId)?.let { return it }
 
         return if (seasonNumber != null && episodeNumber != null) {
-            items.firstOrNull { item ->
-                item.parentMetaId == normalizedParentMetaId &&
+            items.firstNotNullOfOrNull { item ->
+                if (item.parentMetaId == normalizedParentMetaId &&
                     item.seasonNumber == seasonNumber &&
-                    item.episodeNumber == episodeNumber &&
-                    item.hasPlayableLocalFile()
+                    item.episodeNumber == episodeNumber
+                ) item.playableOrReplaced() else null
             }
         } else {
-            items.firstOrNull { item ->
-                item.parentMetaId == normalizedParentMetaId &&
+            items.firstNotNullOfOrNull { item ->
+                if (item.parentMetaId == normalizedParentMetaId &&
                     item.seasonNumber == null &&
-                    item.episodeNumber == null &&
-                    item.hasPlayableLocalFile()
+                    item.episodeNumber == null
+                ) item.playableOrReplaced() else null
             }
         }
     }
@@ -274,7 +274,13 @@ object DownloadsRepository {
             ?.firstOrNull { it.season == seasonNumber && it.episode == episodeNumber }
             ?.thumbnail
 
-        val replacement = replaceExistingDownload(logicalKey)
+        val existing = _uiState.value.items.firstOrNull { it.logicalContentKey == logicalKey }
+        val replacementKind = planReplacement(
+            existing = existing,
+            existingHasPlayableFile = existing?.hasPlayableLocalFile() == true,
+            newIsTorrent = torrent != null,
+        )
+        val replacement = replaceExistingDownload(existing, replacementKind)
         val replacedExisting = replacement != null
         val currentItems = _uiState.value.items.toMutableList()
         replacement?.let { currentItems.removeAll { item -> item.id == it.id } }
@@ -321,11 +327,15 @@ object DownloadsRepository {
             localFileUri = null,
             fileName = fileName,
             status = DownloadStatus.Queued,
-            downloadedBytes = 0L,
-            totalBytes = null,
+            downloadedBytes = if (replacementKind == ReplacementKind.AdoptPartial) existing?.downloadedBytes ?: 0L else 0L,
+            totalBytes = if (replacementKind == ReplacementKind.AdoptPartial) existing?.totalBytes else null,
             errorMessage = null,
             createdAtEpochMs = now,
             updatedAtEpochMs = now,
+            // A finished file stays until this download completes; an unfinished one hands on what it
+            // keeps for it (a re-download in progress keeps protecting its own old file).
+            replaces = if (replacementKind == ReplacementKind.KeepOldUntilDone) existing else existing?.replaces,
+            resumeFromFileName = if (replacementKind == ReplacementKind.AdoptPartial) existing?.fileName else null,
         )
         currentItems.add(0, queuedItem)
         publish(currentItems)
@@ -361,12 +371,35 @@ object DownloadsRepository {
         }
     }
 
-    private fun replaceExistingDownload(logicalKey: String): DownloadItem? {
-        val existing = _uiState.value.items.firstOrNull { it.logicalContentKey == logicalKey } ?: return null
+    /**
+     * Takes [existing] out of the queue for a new download of the same content. Nothing of a finished
+     * file is deleted here: the new download carries it and removes it only once it has completed.
+     * An unfinished download's partial file is kept when the new source may continue it.
+     */
+    private fun replaceExistingDownload(existing: DownloadItem?, kind: ReplacementKind): DownloadItem? {
+        if (existing == null || kind == ReplacementKind.None) return null
         dropHandle(existing.id)?.cancel()
-        DownloadsPlatformDownloader.removeFile(playableLocalFileUri(existing) ?: existing.localFileUri)
-        DownloadsPlatformDownloader.removePartialFile(existing.fileName)
+        when (kind) {
+            ReplacementKind.KeepOldUntilDone, ReplacementKind.AdoptPartial -> Unit
+            else -> {
+                DownloadsPlatformDownloader.removeFile(playableLocalFileUri(existing) ?: existing.localFileUri)
+                DownloadsPlatformDownloader.removePartialFile(existing.fileName)
+            }
+        }
         return existing
+    }
+
+    /** Deletes the file a finished re-download replaced; the new file is already in place. */
+    private fun deleteReplacedFile(old: DownloadItem, keepUri: String?) {
+        val oldUri = DownloadsPlatformDownloader.resolveLocalFileUri(old.localFileUri, old.fileName) ?: old.localFileUri
+        if (oldUri != null && oldUri != keepUri) DownloadsPlatformDownloader.removeFile(oldUri)
+        DownloadsPlatformDownloader.removePartialFile(old.fileName)
+    }
+
+    private fun DownloadItem.playableOrReplaced(): DownloadItem? = when {
+        hasPlayableLocalFile() -> this
+        replaces?.hasPlayableLocalFile() == true -> replaces
+        else -> null
     }
 
     /** Starts queued downloads until the concurrency limits or network policy stop it. */
@@ -567,7 +600,10 @@ object DownloadsRepository {
             DownloadsPlatformDownloader.removeFile(uri)
             DownloadsPlatformDownloader.removePartialFile(item.fileName)
         }
-        val remainingItems = current.filterNot { it.id in ids }
+        // A cancelled re-download gives its old, still playable file back.
+        val restored = targets.mapNotNull { it.replaces }
+            .filter { old -> current.none { it.id == old.id } }
+        val remainingItems = current.filterNot { it.id in ids } + restored
         targets.map { it.parentMetaId }.distinct().forEach { parentId ->
             if (remainingItems.none { it.parentMetaId == parentId }) OfflineMetadataRepository.remove(parentId)
         }
@@ -661,9 +697,13 @@ object DownloadsRepository {
             onSuccess = { localFileUri, totalBytes ->
                 scope.launch {
                     dropHandle(item.id)
+                    var replacedOld: DownloadItem? = null
                     mutateItem(item.id) { current ->
                         if (current.status != DownloadStatus.Downloading) return@mutateItem current
+                        replacedOld = current.replaces
                         current.copy(
+                            replaces = null,
+                            resumeFromFileName = null,
                             status = DownloadStatus.Completed,
                             localFileUri = localFileUri,
                             downloadedBytes = if (totalBytes != null && totalBytes > 0L) {
@@ -676,6 +716,8 @@ object DownloadsRepository {
                             updatedAtEpochMs = DownloadsClock.nowEpochMs(),
                         )
                     }
+                    // The new file is in place and recorded; only now does the old one go.
+                    replacedOld?.let { deleteReplacedFile(it, keepUri = localFileUri) }
                     advanceDownloadQueue()
                     saveSkipIntervals(item.id)
                 }

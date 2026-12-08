@@ -52,7 +52,14 @@ internal class AndroidDownloadScheduler(val context: Context) {
             ensureLoaded()
             downloadLocationUri.value
         }?.takeIf { it.isNotBlank() }
-        val transfer = store.begin(item, exportTreeUri)
+        val adoptedFrom = item.resumeFromFileName?.takeIf { it != item.fileName }?.let(store::get)
+        val transfer = store.begin(item, exportTreeUri, adoptedFrom)
+        adoptedFrom?.let { old ->
+            // Only the record goes; its partial file is renamed for the new transfer when that starts.
+            cancelScheduled(old)
+            store.remove(old.item.fileName)
+            DownloadsLiveStatusPlatform.removeNotification(old.item.id)
+        }
         previous?.takeIf { it.item.id == item.id }?.partialDocumentUri
             ?.takeIf { it != transfer.partialDocumentUri }
             ?.let { stale -> cleanupScope.launch { AndroidDownloadExport.delete(stale) } }
@@ -232,6 +239,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     if (it == null) Log.w(TAG, "Download location unavailable, keeping $fileName in app storage")
                 }
             }
+            transfer.item.resumeFromFileName?.let { adoptPartialFile(it, fileName) }
             val partialDocument = if (exportFolder != null && !destination.isFile) {
                 directPartial(transfer, exportFolder)
             } else null
@@ -316,6 +324,16 @@ internal class AndroidDownloadScheduler(val context: Context) {
         }
     }
 
+    /** Moves another download's partial file to this one's name, once its transfer has let go of it. */
+    private suspend fun adoptPartialFile(fromFileName: String, toFileName: String) {
+        if (fromFileName == toFileName) return
+        lock(fromFileName).withLock {
+            val from = File(directory, "$fromFileName.part")
+            val to = File(directory, "$toFileName.part")
+            if (from.isFile && !to.exists()) from.renameTo(to)
+        }
+    }
+
     /** Runs the HTTP transfer; a torrent's file is first started in the P2P engine and read from it. */
     private suspend fun transferSource(
         transfer: AndroidDownloadTransfer,
@@ -332,6 +350,9 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 client = client,
                 safeOffset = store.get(transfer.item.fileName)?.safeOffset,
                 onSafeOffset = { offset -> updateActive(transfer) { it.copy(safeOffset = offset) } },
+                onResumeVerified = {
+                    updateActive(transfer) { it.copy(item = it.item.copy(resumeFromFileName = null)) }
+                },
                 onHeaders = onHeaders,
                 onProgress = onProgress,
             )

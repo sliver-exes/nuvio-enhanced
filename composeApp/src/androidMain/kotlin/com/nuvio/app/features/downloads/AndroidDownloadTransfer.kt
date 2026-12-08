@@ -46,6 +46,8 @@ internal suspend fun transferAndroidDownload(
     /** Highest byte of the file known to be contiguous; null when the file length can be trusted. */
     safeOffset: Long? = null,
     onSafeOffset: (Long?) -> Unit = {},
+    /** Called once a partial file adopted from another source has been checked against this one. */
+    onResumeVerified: () -> Unit = {},
     onHeaders: (totalBytes: Long?, validator: String?) -> Unit,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
 ): Unit = coroutineScope {
@@ -59,8 +61,23 @@ internal suspend fun transferAndroidDownload(
                 offset = safeOffset
                 sink.truncate(offset)
             }
-            var restarted = false
             var segmentsTried = false
+            var ignoreValidator = false
+            if (offset > 0L && item.resumeFromFileName != null) {
+                // The partial file came from another source: continue it only if this one serves the same bytes.
+                val verdict = verifyResumeOverlap(
+                    localLength = offset,
+                    expectedTotal = item.totalBytes,
+                    readLocal = sink::readAt,
+                    fetchRemote = { start, end -> fetchRangeProbe(client, item, start, end, activeCall) },
+                )
+                ensureActive()
+                if (verdict !is ResumeVerdict.Resume) {
+                    offset = 0L
+                    sink.truncate(0L)
+                }
+                onResumeVerified()
+            }
 
             while (true) {
                 ensureActive()
@@ -72,7 +89,7 @@ internal suspend fun transferAndroidDownload(
                     header("Accept-Encoding", "identity")
                     if (offset > 0L) {
                         header("Range", "bytes=$offset-")
-                        validator?.let { header("If-Range", it) }
+                        if (!ignoreValidator) validator?.let { header("If-Range", it) }
                     }
                 }.build()
                 val call = client.newCall(request)
@@ -81,18 +98,38 @@ internal suspend fun transferAndroidDownload(
                 var segmentPlan: List<DownloadSegment>? = null
                 var segmentTotal = 0L
                 var segmentValidator: String? = validator
+                var restartFromZero = false
+                var validatorDrifted = false
+                var alreadyComplete = false
                 call.execute().use { response ->
-                    if (response.code == 416 && offset > 0L && !restarted) {
-                        offset = 0L
-                        restarted = true
-                        return@use
+                    val outcome = classifyRangeResponse(
+                        requestedOffset = offset,
+                        statusCode = response.code,
+                        contentRange = response.header("Content-Range"),
+                        knownTotal = item.totalBytes,
+                    )
+                    when {
+                        outcome == RangeOutcome.Failed -> throw DownloadHttpException(response.code)
+                        outcome == RangeOutcome.AlreadyComplete -> {
+                            alreadyComplete = true
+                            return@use
+                        }
+                        // A 200 to a conditional range request may only mean the validator changed
+                        // (CDNs hand out different ETags); the overlap check below can still resume it.
+                        outcome is RangeOutcome.Restart && response.code == 200 && validator != null &&
+                            !ignoreValidator && item.totalBytes != null -> {
+                            validatorDrifted = true
+                            return@use
+                        }
+                        // The 200 body is the whole file, so it is streamed in place of the partial one.
+                        outcome is RangeOutcome.Restart && response.code != 200 -> {
+                            restartFromZero = true
+                            return@use
+                        }
                     }
                     if (!response.isSuccessful) throw DownloadHttpException(response.code)
                     val range = response.header("Content-Range")?.let(::parseDownloadContentRange)
-                    val resumed = response.code == 206
-                    if (resumed && (range == null || range.first != offset)) {
-                        throw IOException("Server returned an invalid download range")
-                    }
+                    val resumed = outcome == RangeOutcome.Resume
                     val startingBytes = if (resumed) offset else 0L
                     val body = response.body ?: throw IOException("Download response is empty")
                     val contentLength = body.contentLength().takeIf { it >= 0L }
@@ -142,6 +179,27 @@ internal suspend fun transferAndroidDownload(
                     }
                     return@async
                 }
+                if (alreadyComplete) {
+                    onProgress(offset, offset)
+                    return@async
+                }
+                if (validatorDrifted) {
+                    val verdict = verifyResumeOverlap(
+                        localLength = offset,
+                        expectedTotal = item.totalBytes,
+                        readLocal = sink::readAt,
+                        fetchRemote = { start, end -> fetchRangeProbe(client, item, start, end, activeCall) },
+                    )
+                    ensureActive()
+                    if (verdict is ResumeVerdict.Resume) ignoreValidator = true else restartFromZero = true
+                    if (!restartFromZero) continue
+                }
+                if (restartFromZero) {
+                    offset = 0L
+                    sink.truncate(0L)
+                    onSafeOffset(null)
+                    continue
+                }
                 val plan = segmentPlan ?: continue
                 val start = plan.first().start
                 if (start == 0L) sink.truncate(0L)
@@ -165,6 +223,43 @@ internal suspend fun transferAndroidDownload(
     } finally {
         activeCall.get()?.cancel()
     }
+}
+
+/** Fetches a small byte range, for comparing a partial file with what a source serves. Null when it fails. */
+private fun fetchRangeProbe(
+    client: OkHttpClient,
+    item: DownloadItem,
+    start: Long,
+    endInclusive: Long,
+    activeCall: AtomicReference<Call?>,
+): RangeProbe? = try {
+    val request = Request.Builder().url(item.sourceUrl).apply {
+        item.sourceHeaders.forEach { (key, value) ->
+            if (!key.equals("Range", true) && !key.equals("If-Range", true) &&
+                !key.equals("Accept-Encoding", true)) header(key, value)
+        }
+        header("Accept-Encoding", "identity")
+        header("Range", "bytes=$start-$endInclusive")
+    }.build()
+    val call = client.newCall(request)
+    activeCall.set(call)
+    call.execute().use { response ->
+        val wanted = (endInclusive - start + 1).toInt()
+        val bytes = if (response.code == 206) {
+            val input = response.body?.byteStream()
+            val buffer = ByteArray(wanted)
+            var read = 0
+            while (input != null && read < wanted) {
+                val size = input.read(buffer, read, wanted - read)
+                if (size < 0) break
+                read += size
+            }
+            buffer.copyOf(read)
+        } else ByteArray(0)
+        RangeProbe(response.code, response.header("Content-Range"), bytes)
+    }
+} catch (_: IOException) {
+    null
 }
 
 internal fun parseDownloadContentRange(value: String): Pair<Long, Long?>? {

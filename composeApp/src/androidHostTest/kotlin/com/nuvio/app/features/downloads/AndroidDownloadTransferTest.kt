@@ -76,17 +76,56 @@ class AndroidDownloadTransferTest {
     }
 
     @Test
-    fun mismatchedRangeDoesNotCorruptThePartialFile(): Unit = runBlocking {
+    fun mismatchedRangeRestartsInsteadOfSplicingBytes(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 2-4/5").setBody("bad"))
+            server.enqueue(MockResponse().setBody("fresh"))
             val directory = temporary.newFolder()
             val partial = File(directory, "video.mkv.part").apply { writeText("hello") }
-            assertFailsWith<IOException> {
-                transferAndroidDownload(downloadItem(server.url("/video").toString()),
-                FileDownloadSink(File(directory, "video.mkv.part")),
-                    null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
-            }
+            transferAndroidDownload(downloadItem(server.url("/video").toString()),
+                FileDownloadSink(partial), null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
+            assertEquals("fresh", partial.readText())
+            assertEquals("bytes=5-", server.takeRequest().getHeader("Range"))
+            assertNull(server.takeRequest().getHeader("Range"))
+        }
+    }
+
+    @Test
+    fun partialThatIsAlreadyTheWholeFileIsNotDownloadedAgain(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(416).setHeader("Content-Range", "bytes */5"))
+            val directory = temporary.newFolder()
+            val partial = File(directory, "video.mkv.part").apply { writeText("hello") }
+            transferAndroidDownload(downloadItem(server.url("/video").toString()),
+                FileDownloadSink(partial), null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
             assertEquals("hello", partial.readText())
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
+    fun otherSourceWithSameBytesResumes(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 0-4/11").setBody("hello"))
+            server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 5-10/11").setBody(" world"))
+            val directory = temporary.newFolder()
+            val partial = File(directory, "video.mkv.part").apply { writeText("hello") }
+            val item = downloadItem(server.url("/video").toString()).copy(resumeFromFileName = "old.mkv", totalBytes = 11L)
+            transferAndroidDownload(item, FileDownloadSink(partial), null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
+            assertEquals("hello world", partial.readText())
+        }
+    }
+
+    @Test
+    fun otherSourceWithDifferentBytesStartsOver(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 0-4/11").setBody("HELLO"))
+            server.enqueue(MockResponse().setBody("HELLO WORLD"))
+            val directory = temporary.newFolder()
+            val partial = File(directory, "video.mkv.part").apply { writeText("hello") }
+            val item = downloadItem(server.url("/video").toString()).copy(resumeFromFileName = "old.mkv", totalBytes = 11L)
+            transferAndroidDownload(item, FileDownloadSink(partial), null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
+            assertEquals("HELLO WORLD", partial.readText())
         }
     }
 

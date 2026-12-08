@@ -32,7 +32,12 @@ internal class AndroidDownloadStore(private val directory: File) {
 
     fun get(fileName: String): AndroidDownloadTransfer? = state.value[fileName]
 
-    fun begin(item: DownloadItem, exportTreeUri: String? = null): AndroidDownloadTransfer = synchronized(lock) {
+    fun begin(
+        item: DownloadItem,
+        exportTreeUri: String? = null,
+        /** An unfinished transfer of the same content whose partial file this one continues. */
+        adoptedFrom: AndroidDownloadTransfer? = null,
+    ): AndroidDownloadTransfer = synchronized(lock) {
         val previous = get(item.fileName)?.takeIf { it.item.id == item.id }
         if (previous?.item?.status == DownloadStatus.Downloading) return@synchronized previous
         val transfer = AndroidDownloadTransfer(
@@ -40,10 +45,10 @@ internal class AndroidDownloadStore(private val directory: File) {
             jobId = previous?.jobId ?: ((state.value.values.maxOfOrNull { it.jobId } ?: 0) + 1),
             generation = UUID.randomUUID().toString(),
             validator = previous?.validator,
-            safeOffset = previous?.safeOffset,
+            safeOffset = (previous ?: adoptedFrom)?.safeOffset,
             exportTreeUri = exportTreeUri,
-            partialDocumentUri = previous?.takeIf { it.exportTreeUri == exportTreeUri }?.partialDocumentUri,
-            directWrite = previous?.takeIf { it.exportTreeUri == exportTreeUri }?.directWrite ?: true,
+            partialDocumentUri = (previous ?: adoptedFrom)?.takeIf { it.exportTreeUri == exportTreeUri }?.partialDocumentUri,
+            directWrite = (previous ?: adoptedFrom)?.takeIf { it.exportTreeUri == exportTreeUri }?.directWrite ?: true,
         )
         save(transfer)
         transfer

@@ -1,36 +1,30 @@
 name: Android
 run-name: ${{ inputs.description != '' && format('Android - {0}', inputs.description) || format('Android - {0}', github.ref_name) }}
 
-# One pipeline for Android.
-#   every push           compile + host tests, in parallel
-#   v* tag               the same run also builds the signed R8 APK on a GitHub-hosted runner (ubuntu-latest,
-#                        alongside the checks, no time limit), checks the signer, and creates or fills a DRAFT release once all three are
-#                        green. First come, first released: this run and apple.yml each add their files to the
-#                        release for the tag; whichever finishes first creates it (published in mode publish),
-#                        the other uploads into it.
-#   test/* tag           the same, but the APK is only an artifact (7 days), nothing is published
-#   branch pushes       never sign or publish: those jobs are skipped
-# Release creation is shared with apple.yml (scripts/ci-publish-assets.sh here, scripts/ci-finish-release.sh there).
+# Android release: ONE job, "apk", independent of apple.yml. Triggers: a v* tag, or a manual run.
+#   prepare step         resolves the mode, validates the release, writes the notes (scripts/ci-release-prepare.sh)
+#   build steps          signed R8 APKs (arm64-v8a, armeabi-v7a), signer and ABI check, artifact
+#   publish step         first come, first released: scripts/ci-publish-assets.sh creates the release for the tag
+#                        (published in mode publish, draft in mode draft) or adds the APKs to the one apple.yml made
+#   mode dry-run         only the prepare step runs
+# Push checks are check.yml.
 
 on:
   push:
-    branches: [main, next, 'wip/**']
     tags:
       - 'v*'
-      - 'test/*'
   workflow_dispatch:
     inputs:
       mode:
-        description: Compile and test only, validate a release, build a test APK, or create a draft or the release
+        description: Validate a release, build a test APK, or create a draft or the release
         required: true
         type: choice
         options:
-          - check
           - dry-run
           - test-build
           - draft
           - publish
-        default: check
+        default: dry-run
       channel:
         description: Stable release, or beta published as a pre-release
         required: true
@@ -57,257 +51,33 @@ permissions:
 
 concurrency:
   group: android-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: false
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  # ---- checks: every push -------------------------------------------------------------------------
-  compile:
-    name: Compile Android (arm64, no R8)
+  apk:
+    name: Build and release the signed APKs
     runs-on: ubuntu-latest
-    # Last 3 green push runs: 4.7, 0.8, 4.8 min (runs 47904029476, 47903624687, 47897100370). Hard push budget: the whole run under 4 min.
-    timeout-minutes: 4
-    env:
-      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v6
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Install the NDK (retry, checksum)
-        run: ./.github/scripts/ci-install-ndk.sh
-
-      - name: Tune Gradle network retries
-        run: |
-          mkdir -p ~/.gradle
-          {
-            echo 'org.gradle.caching=true'
-            echo 'org.gradle.configuration-cache=true'
-            echo 'org.gradle.configuration-cache.problems=warn'
-            echo 'systemProp.org.gradle.internal.repository.max.retries=6'
-            echo 'systemProp.org.gradle.internal.repository.initial.backoff=1000'
-            echo 'systemProp.org.gradle.internal.http.connectionTimeout=60000'
-            echo 'systemProp.org.gradle.internal.http.socketTimeout=120000'
-          } >> ~/.gradle/gradle.properties
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
-
-      - name: Cache build outputs
-        uses: actions/cache@v5
-        with:
-          path: |
-            build
-            androidApp/build
-            composeApp/build
-            .gradle
-            .kotlin
-          key: android-check-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            android-check-${{ github.ref_name }}-
-
-      - name: Prepare runtime properties
-        run: |
-          printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
-          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
-
-      - name: Compile Kotlin
-        run: |
-          .github/scripts/retry-on-network.sh ./gradlew :androidApp:compileFullDebugKotlin \
-            -Pnuvio.android.distribution=full \
-            -Pnuvio.abis=arm64-v8a \
-            -Dorg.gradle.jvmargs="-Xmx5g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
-            -Pkotlin.compiler.execution.strategy=in-process \
-            --max-workers=2 \
-            --profile \
-            --stacktrace
-
-      - name: Upload Gradle profile
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: gradle-profile
-          path: build/reports/profile/*.html
-          if-no-files-found: ignore
-          retention-days: 7
-
-  test:
-    name: Host tests (Android)
-    runs-on: ubuntu-latest
-    # Last 3 green push runs: 1.1, 1.1, 9.9 min (runs 47904029476, 47903624687, 47897100370). Hard push budget: the whole run under 4 min.
-    timeout-minutes: 4
-    env:
-      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v6
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Install the NDK (retry, checksum)
-        run: ./.github/scripts/ci-install-ndk.sh
-
-      - name: Tune Gradle network retries
-        run: |
-          mkdir -p ~/.gradle
-          {
-            echo 'org.gradle.caching=true'
-            echo 'org.gradle.configuration-cache=true'
-            echo 'org.gradle.configuration-cache.problems=warn'
-            echo 'systemProp.org.gradle.internal.repository.max.retries=6'
-            echo 'systemProp.org.gradle.internal.repository.initial.backoff=1000'
-            echo 'systemProp.org.gradle.internal.http.connectionTimeout=60000'
-            echo 'systemProp.org.gradle.internal.http.socketTimeout=120000'
-          } >> ~/.gradle/gradle.properties
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
-
-      - name: Cache build outputs
-        uses: actions/cache@v5
-        with:
-          path: |
-            build
-            androidApp/build
-            composeApp/build
-            .gradle
-            .kotlin
-          key: android-test-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            android-test-${{ github.ref_name }}-
-
-      - name: Prepare runtime properties
-        run: |
-          printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
-          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
-
-      - name: Cache Robolectric jars
-        uses: actions/cache@v5
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ hashFiles('composeApp/build.gradle.kts') }}
-          restore-keys: |
-            robolectric-
-
-      - name: Run host tests
-        timeout-minutes: 4
-        run: |
-          .github/scripts/retry-on-network.sh ./gradlew :composeApp:testAndroidHostTest \
-            -Pnuvio.android.distribution=full \
-            -Pnuvio.abis=arm64-v8a \
-            -Dorg.gradle.jvmargs="-Xmx5g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
-            -Pkotlin.compiler.execution.strategy=in-process \
-            --max-workers=2 \
-            --stacktrace
-
-      - name: Annotate failed tests
-        if: failure()
-        run: python3 .github/scripts/annotate-test-failures.py composeApp/build/test-results
-
-      - name: Upload test reports
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: host-test-reports
-          path: |
-            composeApp/build/reports/tests
-            composeApp/build/test-results
-          if-no-files-found: ignore
-          retention-days: 7
-
-  release-dry-run:
-    name: Dry-run release APK (Gradle, no build)
-    # Runs the exact Gradle command of the apk job (same script and flags) with --dry-run, so a bad task name,
-    # flag or property in the release path fails on every push instead of on the release runner. Nothing is compiled
-    # and no signing secret is read: without NUVIO_RELEASE_STORE_FILE the release signing config stays empty
-    # (androidApp/build.gradle.kts, signingConfigs) and the task graph still resolves.
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
-    env:
-      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
-      DRY_RUN: '1'
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v6
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Install the NDK (retry, checksum)
-        run: ./.github/scripts/ci-install-ndk.sh
-
-      - name: Tune Gradle network retries
-        run: |
-          mkdir -p ~/.gradle
-          {
-            echo 'org.gradle.caching=true'
-            echo 'org.gradle.configuration-cache=true'
-            echo 'org.gradle.configuration-cache.problems=warn'
-            echo 'systemProp.org.gradle.internal.repository.max.retries=6'
-            echo 'systemProp.org.gradle.internal.repository.initial.backoff=1000'
-            echo 'systemProp.org.gradle.internal.http.connectionTimeout=60000'
-            echo 'systemProp.org.gradle.internal.http.socketTimeout=120000'
-          } >> ~/.gradle/gradle.properties
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: true
-
-      - name: Prepare runtime properties
-        run: |
-          printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
-          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
-
-      - name: Dry-run the release APK task
-        run: |
-          APP_VERSION="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' iosApp/Configuration/Version.xcconfig | sed -n 1p)"
-          export APP_VERSION
-          # The task and ABIs are those of the matrix entry in the apk job below.
-          ./.github/scripts/ci-android-release.sh :androidApp:assembleFullRelease arm64-v8a,armeabi-v7a \
-            -Dorg.gradle.jvmargs="-Xmx5g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
-            --max-workers=2
-
-  # ---- release: v* and test/* tags and manual runs only ---------------------------------
-  prepare:
-    name: Prepare ${{ inputs.mode || 'release' }}
-    if: >-
-      (github.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'test/')))
-      || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      mode: ${{ steps.prepare.outputs.mode }}
-      channel: ${{ steps.prepare.outputs.channel }}
-      tag: ${{ steps.prepare.outputs.tag }}
-      version: ${{ steps.prepare.outputs.version }}
-      app_version: ${{ steps.prepare.outputs.app_version }}
+    # No time limit in practice (owner order 2026-12-08): 360 minutes.
+    timeout-minutes: 360
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       RELEASE_KEYSTORE_BASE64: ${{ secrets.NUVIO_RELEASE_KEYSTORE_BASE64 }}
+      CONTRIBUTIONS_URL: https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100
+      UPDATER_REPO: ${{ github.repository }}
+      ANDROID_HOME: /home/runner/android-sdk
+      # The release keystore's certificate; every APK must carry it (SHA-256 prefix).
+      EXPECTED_SIGNER: 920ef348
+      # TV slot: another task/dir pair would go here. One Gradle run builds one split APK per ABI (R8 and dex run once).
+      APK_TASK: ':androidApp:assembleFullRelease'
+      MATRIX_ABIS: arm64-v8a,armeabi-v7a
+      APK_DIR: androidApp/build/outputs/apk/full/release
 
     steps:
       - name: Check out full history
@@ -315,7 +85,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Resolve the run, validate the release, write the notes
+      - name: Prepare - resolve the run, validate the release, write the notes
         id: prepare
         env:
           PLATFORM: android
@@ -326,55 +96,15 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: ./scripts/ci-release-prepare.sh
 
-      - name: Upload release notes
-        if: steps.prepare.outputs.mode == 'publish' || steps.prepare.outputs.mode == 'draft'
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-notes
-          path: release-notes.md
-          if-no-files-found: error
-
-  apk:
-    name: Build signed APK (${{ matrix.target }})
-    needs:
-      - prepare
-    # dry-run only validates the release (the box used to be skipped in that mode too).
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.mode != 'dry-run' }}
-    runs-on: ubuntu-latest
-    # IPA and APK jobs have no time limit (owner order 2026-12-08): 360 minutes.
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # TV slot: add { target: tv, task: ':<tv module>:assemble...', apks: '<tv module>/build/outputs/apk/...' } here.
-          - target: mobile
-            task: ':androidApp:assembleFullRelease'
-            # One Gradle run builds one split APK per ABI (R8 and dex run once).
-            abis: arm64-v8a,armeabi-v7a
-            apks: androidApp/build/outputs/apk/full/release
-    env:
-      APP_VERSION: ${{ needs.prepare.outputs.app_version }}
-      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
-      RELEASE_KEYSTORE_BASE64: ${{ secrets.NUVIO_RELEASE_KEYSTORE_BASE64 }}
-      CONTRIBUTIONS_URL: https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100
-      UPDATER_REPO: ${{ github.repository }}
-      ANDROID_HOME: /home/runner/android-sdk
-      # The release keystore's certificate; every APK must carry it (SHA-256 prefix).
-      EXPECTED_SIGNER: 920ef348
-      MATRIX_ABIS: ${{ matrix.abis }}
-
-    steps:
       - name: Show the runner size
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         run: |
           nproc
           free -g
           df -h
 
-      - name: Check out source
-        uses: actions/checkout@v6
-
       - name: Cache JDK
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         uses: actions/cache@v5
         with:
           path: ${{ runner.tool_cache }}/Java_Temurin-Jdk
@@ -383,12 +113,14 @@ jobs:
             jdk-temurin-17-
 
       - name: Set up Java
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
 
       - name: Cache Android SDK
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         uses: actions/cache@v5
         with:
           path: /home/runner/android-sdk
@@ -397,12 +129,15 @@ jobs:
             android-sdk-
 
       - name: Set up Android SDK
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         uses: android-actions/setup-android@v4.0.4
 
       - name: Install the NDK (retry, checksum)
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         run: ./.github/scripts/ci-install-ndk.sh
 
       - name: Tune Gradle
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         run: |
           mkdir -p ~/.gradle
           {
@@ -421,11 +156,13 @@ jobs:
           } > ~/.gradle/gradle.properties
 
       - name: Set up Gradle
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
 
       - name: Configure release properties
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         run: |
           keystore_path="${RUNNER_TEMP}/nuvio-release.jks"
           printf '%s' "${RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${keystore_path}"
@@ -455,29 +192,36 @@ jobs:
           done
 
       - name: Set up Rust
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: stable
           targets: aarch64-linux-android,armv7-linux-androideabi
 
       - name: Cache cargo
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native
 
       - name: Install cargo-ndk
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
 
       - name: Build full release APK
-        run: ./.github/scripts/ci-android-release.sh "${{ matrix.task }}" "${{ matrix.abis }}"
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
+        env:
+          APP_VERSION: ${{ steps.prepare.outputs.app_version }}
+        run: ./.github/scripts/ci-android-release.sh "${APK_TASK}" "${MATRIX_ABIS}"
 
       - name: Check the signer and the ABI split
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         run: |
           apksigner="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
           for abi in ${MATRIX_ABIS//,/ }; do
-            apk="$(find ${{ matrix.apks }} -name "*-${abi}-release.apk" -print -quit)"
+            apk="$(find "${APK_DIR}" -name "*-${abi}-release.apk" -print -quit)"
             [[ -n "${apk}" ]] || { echo "No ${abi} APK was built." >&2; exit 1; }
             certs="$("${apksigner}" verify --print-certs "${apk}")"
             signer="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+).*/\1/p' <<< "${certs}" | sed -n 1p)"
@@ -501,61 +245,24 @@ jobs:
           done
 
       - name: Upload APK
+        if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         uses: actions/upload-artifact@v7
         with:
-          name: nuvio-${{ env.APP_VERSION }}-android-${{ matrix.target }}-release
-          path: ${{ matrix.apks }}/*.apk
+          name: nuvio-${{ steps.prepare.outputs.app_version }}-android-mobile-release
+          path: androidApp/build/outputs/apk/full/release/*.apk
           if-no-files-found: error
-          retention-days: ${{ needs.prepare.outputs.mode == 'test-build' && 7 || 30 }}
+          retention-days: ${{ steps.prepare.outputs.mode == 'test-build' && 7 || 30 }}
 
-      - name: Remove secrets from the runner
-        if: always()
-        run: rm -f local.properties "${RUNNER_TEMP}/nuvio-release.jks"
-
-  publish:
-    name: Release with both APKs
-    needs:
-      - prepare
-      - compile
-      - test
-      - apk
-    if: >-
-      ${{ !cancelled()
-      && (needs.prepare.outputs.mode == 'publish' || needs.prepare.outputs.mode == 'draft')
-      && needs.compile.result == 'success'
-      && needs.test.result == 'success'
-      && needs.apk.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-
-    steps:
-      - name: Check out scripts
-        uses: actions/checkout@v6
-
-      - name: Download release notes
-        uses: actions/download-artifact@v8
-        with:
-          name: release-notes
-          path: release-assets
-
-      - name: Download Android artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: nuvio-*-android-*-release
-          path: release-assets
-          merge-multiple: true
-
+      # First come, first released: mode publish creates the release published, draft creates a draft. If the
+      # Apple run created it first, the APKs are added to it.
       - name: Create or update the GitHub release
+        if: ${{ steps.prepare.outputs.mode == 'publish' || steps.prepare.outputs.mode == 'draft' }}
         env:
-          RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
-          RELEASE_MODE: ${{ needs.prepare.outputs.mode }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_CHANNEL: ${{ steps.prepare.outputs.channel }}
+          RELEASE_MODE: ${{ steps.prepare.outputs.mode }}
+          RELEASE_TAG: ${{ steps.prepare.outputs.tag }}
         run: |
-          mapfile -t apks < <(find release-assets -maxdepth 1 -type f -name '*.apk' -print | sort)
+          mapfile -t apks < <(find androidApp/build/outputs/apk/full/release -maxdepth 1 -type f -name '*.apk' -print | sort)
           for abi in armeabi-v7a arm64-v8a; do
             matches="$(printf '%s\n' "${apks[@]}" | awk -v abi="${abi}" 'index($0, "-" abi "-release.apk") { n++ } END { print n + 0 }')"
             if [[ "${matches}" != 1 ]]; then
@@ -563,31 +270,9 @@ jobs:
               exit 1
             fi
           done
-          # First come, first released: mode publish creates the release published, draft creates a draft. If the
-          # Apple run created it first, the APKs are added to it.
-          ./scripts/ci-publish-assets.sh "${RELEASE_TAG}" release-assets/release-notes.md \
+          ./scripts/ci-publish-assets.sh "${RELEASE_TAG}" release-notes.md \
             "${RELEASE_MODE}" "${RELEASE_CHANNEL}" "${apks[@]}"
 
-  # ---- housekeeping --------------------------------------------------------------------------------
-  prune-caches:
-    name: Prune old build-output caches
-    needs: [compile, test]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
-    permissions:
-      actions: write
-      contents: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - name: Keep the newest 2 per-sha caches per prefix
-        run: |
-          set -euo pipefail
-          for prefix in "android-check-${GITHUB_REF_NAME}-" "android-test-${GITHUB_REF_NAME}-"; do
-            ids="$(gh cache list --key "$prefix" --ref "$GITHUB_REF" --sort created_at --order desc --limit 100 --json id --jq '.[].id')"
-            while read -r id; do
-              [[ -n "${id}" ]] && gh cache delete "${id}"
-            done < <(tail -n +3 <<< "${ids}")
-          done
+      - name: Remove secrets from the runner
+        if: always()
+        run: rm -f local.properties "${RUNNER_TEMP}/nuvio-release.jks"

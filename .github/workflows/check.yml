@@ -1,0 +1,152 @@
+name: Check
+run-name: Check - ${{ github.ref_name }}
+
+# The only workflow that runs on a push (main, next, wip/**). One run, one job, one runner, under 4 minutes:
+#   - actionlint and shellcheck, in the background of the Gradle step
+#   - one Gradle call (--parallel): compile the Android app and run the host tests
+#   - the release-APK --dry-run, right after it on the same warm daemon (Gradle's --dry-run applies to a whole
+#     invocation, so it cannot share the call that really runs the compile and the tests)
+# Releases are android.yml (APK) and apple.yml (IPA): tags and manual runs only.
+
+on:
+  push:
+    branches: [main, next, 'wip/**']
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Lint, compile, host tests, release dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      # 21: the host tests need it (Robolectric 4.16, composeApp/build.gradle.kts:604; the old test job used 21 from
+      # commit c967f0f26). The compile and the dry-run target JVM 11 and are independent of the JDK that runs Gradle.
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install the NDK (retry, checksum)
+        run: ./.github/scripts/ci-install-ndk.sh
+
+      - name: Tune Gradle
+        run: |
+          mkdir -p ~/.gradle
+          {
+            echo 'org.gradle.caching=true'
+            echo 'org.gradle.configuration-cache=true'
+            echo 'org.gradle.configuration-cache.problems=warn'
+            echo 'systemProp.org.gradle.internal.repository.max.retries=6'
+            echo 'systemProp.org.gradle.internal.repository.initial.backoff=1000'
+            echo 'systemProp.org.gradle.internal.http.connectionTimeout=60000'
+            echo 'systemProp.org.gradle.internal.http.socketTimeout=120000'
+          } >> ~/.gradle/gradle.properties
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref_name != 'main' && github.ref_name != 'next' }}
+
+      - name: Cache build outputs
+        uses: actions/cache@v5
+        with:
+          path: |
+            build
+            androidApp/build
+            composeApp/build
+            .gradle
+            .kotlin
+          key: android-check-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            android-check-${{ github.ref_name }}-
+
+      - name: Cache Robolectric jars
+        uses: actions/cache@v5
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('composeApp/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-
+
+      - name: Prepare runtime properties
+        run: |
+          printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
+          sed -i -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_STORE_FILE)[[:space:]]*=/d' local.properties
+
+      # Lint in the background, Gradle in front; both exit codes are checked, none is swallowed.
+      - name: Lint, compile and host tests (parallel)
+        run: |
+          lint_log="${RUNNER_TEMP}/lint.log"
+          ./.github/scripts/ci-lint.sh > "${lint_log}" 2>&1 &
+          lint_pid=$!
+          gradle_status=0
+          .github/scripts/retry-on-network.sh ./gradlew :androidApp:compileFullDebugKotlin :composeApp:testAndroidHostTest \
+            --parallel \
+            -Pnuvio.android.distribution=full \
+            -Pnuvio.abis=arm64-v8a \
+            -Dorg.gradle.jvmargs="-Xmx5g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            --stacktrace || gradle_status=$?
+          lint_status=0
+          wait "${lint_pid}" || lint_status=$?
+          echo "::group::actionlint and shellcheck"
+          cat "${lint_log}"
+          echo "::endgroup::"
+          if (( lint_status != 0 )); then echo "::error::actionlint or shellcheck failed (status ${lint_status}), see the log above."; fi
+          if (( gradle_status != 0 )); then echo "::error::Gradle compile or host tests failed (status ${gradle_status})."; fi
+          (( lint_status == 0 && gradle_status == 0 ))
+
+      - name: Annotate failed tests
+        if: failure()
+        run: python3 .github/scripts/annotate-test-failures.py composeApp/build/test-results
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: host-test-reports
+          path: |
+            composeApp/build/reports/tests
+            composeApp/build/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # Same script and flags as the apk job in android.yml, so a bad task name or property in the release path
+      # fails here. Nothing is compiled and no signing secret is read.
+      - name: Dry-run the release APK task
+        env:
+          DRY_RUN: '1'
+        run: |
+          APP_VERSION="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' iosApp/Configuration/Version.xcconfig | sed -n 1p)"
+          export APP_VERSION
+          ./.github/scripts/ci-android-release.sh :androidApp:assembleFullRelease arm64-v8a,armeabi-v7a \
+            --parallel \
+            -Dorg.gradle.jvmargs="-Xmx5g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC"
+
+      - name: Keep the newest 2 build-output caches
+        if: ${{ !cancelled() }}
+        run: |
+          ids="$(gh cache list --key "android-check-${GITHUB_REF_NAME}-" --ref "${GITHUB_REF}" --sort created_at --order desc --limit 100 --json id --jq '.[].id')"
+          while read -r id; do
+            if [[ -n "${id}" ]]; then gh cache delete "${id}"; fi
+          done < <(tail -n +3 <<< "${ids}")

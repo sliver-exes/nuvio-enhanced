@@ -6,7 +6,9 @@
 set -euo pipefail
 developer_dir="/Applications/Xcode_27.1.app/Contents/Developer"
 if [[ ! -d "${developer_dir}" ]]; then
-  echo "::error::${developer_dir} not found on this runner. Installed: $(ls -d /Applications/Xcode*.app 2>/dev/null | tr '\n' ' ')"
+  shopt -s nullglob
+  installed=(/Applications/Xcode*.app)
+  echo "::error::${developer_dir} not found on this runner. Installed: ${installed[*]}"
   exit 1
 fi
 echo "DEVELOPER_DIR=${developer_dir}" >> "${GITHUB_ENV}"

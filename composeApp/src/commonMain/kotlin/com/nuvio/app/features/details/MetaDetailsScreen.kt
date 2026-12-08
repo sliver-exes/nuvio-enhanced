@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -132,6 +133,7 @@ import com.nuvio.app.features.details.components.DetailProductionSection
 import com.nuvio.app.features.details.components.DetailSeriesContent
 import com.nuvio.app.features.details.components.EpisodeNavigatorState
 import com.nuvio.app.features.details.components.detailEpisodeListItems
+import com.nuvio.app.features.details.components.detailFloatingHeaderHeight
 import com.nuvio.app.features.details.components.rememberEpisodeNavigatorState
 import com.nuvio.app.features.details.components.rememberEpisodeDownloadLookup
 import com.nuvio.app.features.downloads.DownloadItem
@@ -191,6 +193,8 @@ import com.nuvio.app.core.ui.rememberArtworkAccentColor
 import com.nuvio.app.core.ui.rememberArtworkDominantColor
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
@@ -1122,6 +1126,21 @@ fun MetaDetailsScreen(
                     )
                 }
                 val listState = rememberLazyListState()
+                if (initialEpisodeNumber != null) {
+                    val episodeFloatingHeaderPx = with(LocalDensity.current) {
+                        (detailFloatingHeaderHeight() + 52.dp).toPx()
+                    }
+                    LaunchedEffect(meta.id, initialSeasonNumber, initialEpisodeNumber) {
+                        if (!episodeNavigator.initialScrollPending) return@LaunchedEffect
+                        val target = snapshotFlow {
+                            episodeNavigator.initialScrollIndex
+                                ?.takeIf { it < listState.layoutInfo.totalItemsCount }
+                        }.filterNotNull().first()
+                        listState.scrollToItem(target)
+                        listState.scrollBy(-episodeFloatingHeaderPx)
+                        episodeNavigator.initialScrollPending = false
+                    }
+                }
                 val heroStretchState = rememberHeroStretchState(listState)
                 val density = LocalDensity.current
                 val safeAreaTopPx = with(density) {
@@ -2345,6 +2364,7 @@ private fun LazyListScope.configuredMetaSectionItems(
             contentMaxWidth = contentMaxWidth,
             stickyBackground = stickyBackground,
             preferredSeasonNumber = preferredEpisodeSeasonNumber,
+            preferredEpisodeNumber = preferredEpisodeNumber,
             progressByVideoId = progressByVideoId,
             watchedKeys = watchedKeys,
             episodeRatingsVisibility = settings.episodeRatingsVisibility,

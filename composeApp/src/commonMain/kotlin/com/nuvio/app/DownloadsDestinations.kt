@@ -55,11 +55,14 @@ internal fun DownloadShowDestination(
 }
 
 private fun NuvioNavigator.openDownloadDetails(item: DownloadItem) {
-    navigate(
-        DetailRoute(
-            type = item.parentMetaType,
-            id = item.parentMetaId,
-            title = item.title,
-        ),
-    )
+    navigate(item.toDetailRoute())
 }
+
+/** Details opens on the downloaded episode (season and episode) so its source can be changed. */
+internal fun DownloadItem.toDetailRoute(): DetailRoute = DetailRoute(
+    type = parentMetaType,
+    id = parentMetaId,
+    title = title,
+    initialSeasonNumber = seasonNumber.takeIf { episodeNumber != null },
+    initialEpisodeNumber = episodeNumber.takeIf { seasonNumber != null },
+)

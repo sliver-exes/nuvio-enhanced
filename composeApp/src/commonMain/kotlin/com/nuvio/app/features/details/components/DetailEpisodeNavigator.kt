@@ -81,6 +81,7 @@ import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.features.details.MetaVideo
+import com.nuvio.app.features.details.preferredEpisodeNumberForSeason
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
@@ -102,6 +103,14 @@ internal class EpisodeNavigatorState {
     var highlightedEpisodeKey by mutableStateOf<String?>(null)
     var goToSheetVisible by mutableStateOf(false)
     var sortSheetVisible by mutableStateOf(false)
+
+    /**
+     * Opening on a specific episode (from a download or the calendar): the list builder records the
+     * item index to scroll to, and the screen scrolls there once. Plain fields on purpose, the
+     * builder runs during lazy-list composition and must not write snapshot state.
+     */
+    var initialScrollPending: Boolean = true
+    var initialScrollIndex: Int? = null
 
     private var groupedSource: List<MetaVideo>? = null
     private var groupedCache: Map<Int, List<MetaVideo>> = emptyMap()
@@ -554,6 +563,7 @@ internal fun LazyListScope.detailEpisodeListItems(
     contentMaxWidth: Dp,
     stickyBackground: Color,
     preferredSeasonNumber: Int?,
+    preferredEpisodeNumber: Int? = null,
     progressByVideoId: Map<String, WatchProgressEntry>,
     watchedKeys: Set<String>,
     episodeRatingsVisibility: EpisodeRatingsVisibility,
@@ -593,6 +603,15 @@ internal fun LazyListScope.detailEpisodeListItems(
     emitted += 1
 
     val firstEpisodeIndex = firstItemIndex + emitted + 1
+    if (navigator.initialScrollPending && navigator.selectedSeason == null) {
+        navigator.initialScrollIndex = listScrollIndexForEpisode(
+            shown = shown,
+            displayedSeason = season,
+            preferredSeasonNumber = preferredSeasonNumber,
+            preferredEpisodeNumber = preferredEpisodeNumber,
+            firstEpisodeIndex = firstEpisodeIndex,
+        )
+    }
     run {
         stickyHeader(key = STICKY_BAR_KEY) {
             EpisodeNavigatorStickyBar(
@@ -767,4 +786,18 @@ private fun EpisodeNavigatorStickyBar(
             onDismiss = { navigator.sortSheetVisible = false },
         )
     }
+}
+
+/** List index of the preferred episode inside [shown], or null when it is not in the displayed season. */
+internal fun listScrollIndexForEpisode(
+    shown: List<MetaVideo>,
+    displayedSeason: Int,
+    preferredSeasonNumber: Int?,
+    preferredEpisodeNumber: Int?,
+    firstEpisodeIndex: Int,
+): Int? {
+    val episode = preferredEpisodeNumberForSeason(displayedSeason, preferredSeasonNumber, preferredEpisodeNumber)
+        ?: return null
+    val position = shown.indexOfFirst { it.episode == episode }
+    return if (position < 0) null else firstEpisodeIndex + position
 }

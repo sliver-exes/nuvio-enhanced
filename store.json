@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.0.1",
+          "buildVersion": "188",
+          "date": "2026-12-08T09:17:54Z",
+          "localizedDescription": "## Fixes\n- Details opened from Downloads now opens the season and episode you are downloading, with the episode sitting right below the season bar.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.0.1/nuvio-3.0.1-enhanced-release.ipa",
+          "size": 93086231,
+          "sha256": "150a860f056d3afb4b53f8d80a0ab27469b5c85d2a7a9bc6f0989196b60e77bc",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.0.0",
           "buildVersion": "187",
           "date": "2026-12-08T04:37:10Z",

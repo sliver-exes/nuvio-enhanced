@@ -2,7 +2,7 @@
 # Shared "prepare" step of the Android and Apple workflows: decides what the run is for, reads the
 # version, validates the release state and writes release-notes.md.
 #
-# Env: PLATFORM (android|apple), GH_TOKEN, INPUT_MODE, INPUT_CHANNEL, EXCLUDE_COMMITS, NOTES_FROM,
+# Env: PLATFORM (android|apple), GH_TOKEN, INPUT_MODE, INPUT_CHANNEL, INPUT_VERSION (optional, a label in the run name), EXCLUDE_COMMITS, NOTES_FROM,
 #      RELEASE_PROPERTIES_BASE64, RELEASE_KEYSTORE_BASE64 (android only), DEFAULT_BRANCH,
 #      plus the usual GITHUB_* variables. Writes mode/channel/tag/version/app_version to GITHUB_OUTPUT.
 #
@@ -58,6 +58,10 @@ fi
 
 metadata="$(RELEASE_CHANNEL="${channel}" ./scripts/release-metadata.sh "${sha}")"
 meta() { sed -n "s/^$1=//p" <<< "${metadata}"; }
+if [[ -n "${INPUT_VERSION:-}" && "${INPUT_VERSION}" != "$(meta version)" ]]; then
+  echo "The version input ${INPUT_VERSION} is in the run name but Version.xcconfig at this commit says $(meta version)." >&2
+  exit 1
+fi
 # release-metadata.sh prints the tag without the leading v (2.0.0, 2.0.0-beta); our git tags are v2.0.0 and v2.0.0-beta.
 meta_tag="v$(meta tag)"
 

@@ -56,7 +56,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: ${{ github.ref_name != 'main' && github.ref_name != 'next' }}
+          # Read-only: this job already saves the Gradle build cache inside "Save build state" below. Letting
+          # setup-gradle save too wrote a new gradle-dependencies/transforms/build-cache entry (350-595 MB each) per run
+          # and filled the 10 GB repo cache. check-seed.yml and the release dispatch from main write them.
+          cache-read-only: true
 
       - name: Restore build state
         id: state
@@ -114,3 +117,13 @@ jobs:
             .kotlin
             ~/.gradle/caches/build-cache-1
           key: check-${{ github.ref }}-${{ github.sha }}
+
+      # One current entry per ref: the restore falls back to the newest check-<ref>- key, so older ones are dead weight
+      # (331 MB each, 6 of them on main, measured with GET actions/cache/usage).
+      - name: Keep only the newest build-state cache of this ref
+        if: ${{ always() }}
+        run: |
+          ids="$(gh cache list --key "check-${GITHUB_REF}-" --ref "${GITHUB_REF}" --sort created_at --order desc --limit 100 --json id --jq '.[].id')"
+          while read -r id; do
+            if [[ -n "${id}" ]]; then gh cache delete "${id}"; fi
+          done < <(tail -n +2 <<< "${ids}")

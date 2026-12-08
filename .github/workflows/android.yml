@@ -1,5 +1,5 @@
 name: Android
-run-name: "${{ github.event_name == 'push' && format('Release {0}: Android APKs (arm64-v8a + armeabi-v7a)', github.ref_name) || format('{0} {1}: Android APKs{2}', inputs.mode, github.ref_name, inputs.description != '' && format(' - {0}', inputs.description) || '') }}"
+run-name: "${{ github.event_name == 'push' && format('Release {0}: Android APKs (arm64-v8a + armeabi-v7a)', github.ref_name) || format('{0} {1}: Android APKs{2}', inputs.mode, inputs.version != '' && format('v{0}', inputs.version) || github.ref_name, inputs.description != '' && format(' - {0}', inputs.description) || '') }}"
 
 # Android release: ONE job, "apk", independent of apple.yml. Triggers: a v* tag, or a manual run.
 #   prepare step         resolves the mode, validates the release, writes the notes (scripts/ci-release-prepare.sh)
@@ -33,6 +33,10 @@ on:
           - stable
           - beta
         default: stable
+      version:
+        description: Release version shown in the run name (for example 3.0.0); the prepare step fails if Version.xcconfig says otherwise
+        required: false
+        type: string
       description:
         description: Run description
         required: false
@@ -91,6 +95,7 @@ jobs:
           PLATFORM: android
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_VERSION: ${{ inputs.version }}
           EXCLUDE_COMMITS: ${{ inputs.exclude_commits }}
           NOTES_FROM: ${{ inputs.notes_from }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -159,7 +164,8 @@ jobs:
         if: ${{ steps.prepare.outputs.mode != 'dry-run' }}
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: ${{ github.ref_type != 'tag' && github.ref_name != 'main' && github.ref_name != 'next' }}
+          # Only a run on main or next writes: a cache saved on a tag is visible to that tag alone (it duplicated 1 GB).
+          cache-read-only: ${{ github.ref_type != 'branch' || (github.ref_name != 'main' && github.ref_name != 'next') }}
 
       - name: Configure release properties
         if: ${{ steps.prepare.outputs.mode != 'dry-run' }}

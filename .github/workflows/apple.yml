@@ -5,16 +5,17 @@ run-name: ${{ inputs.description != '' && format('Apple - {0}', inputs.descripti
 #   push to wip/**, next, main   Swift preflight only (selects Xcode like the release job and type-checks the Swift sources
 #                        against that SDK with scripts/ci-swift-preflight.sh, 4 min cap).
 #   vX.Y.Z               release: this run and the Android run start together. This run is ONE macOS job "ipa"
-#                        (macos-26-intel, 14 GB): prepare, build the IPA, attach it to the release. First come, first
+#                        (self-hosted ARM runner, label xcode-27): prepare, build the IPA, attach it to the release. First come, first
 #                        released: whichever run finishes first creates the release (published in mode publish), the
 #                        other uploads into it. Then the store.json workflow (separate, 15 min cap).
 #   ipa/vX.Y.Z[-rN]      re-run of the IPA half for an existing release (same upload)
 #   ipa-dry/vX.Y.Z[-rN]  IPA artifact only; publishes nothing and leaves store.json alone
 #   test-ipa/<label>     unsigned test IPA as an artifact (7 days)
 #   workflow_dispatch    ipa-dry, test-build, draft or publish
-# Run budget (user rule, 2026-12-07: IPA run <= 30 min): the single job "ipa" has timeout-minutes 30; the store job
+# Runner: the IPA and the preflight run ONLY on the runner label xcode-27 (owner order 2026-12-08), Xcode 27.1.
+# Run budget (owner order 2026-12-08): the single job "ipa" has timeout-minutes 360 (no practical limit); the store job
 # (a git commit, ESTIMATE under 1 min, cap 15 in update-store-source.yml) follows. Every other job is capped at 15 or less.
-# Measured basis: the Gradle job took 28 min cold on a 14 GB arm64 VM (run 47558917075); the Intel timings are unmeasured.
+# Measured basis: the Gradle job took 28 min cold on a 14 GB arm64 VM (run 47558917075).
 # The release itself is shared with android.yml (scripts/ci-publish-assets.sh).
 
 on:
@@ -86,12 +87,16 @@ jobs:
     # wip/next/main pushes. The release commit passed this on its way to next/main; the ipa job does not repeat it.
     # The runner label is literal here and in ipa (runs-on cannot read a file).
     if: github.event_name == 'push' && github.ref_type == 'branch'
-    runs-on: macos-26-intel
+    runs-on: xcode-27
     # Fail fast: the Swift sources must compile against the SDK of the selected Xcode before the long Kotlin link.
     # Last 3 green push runs: 1.7, 0.7, 1.2 min (runs 47904029484, 47903624657, 47897100342).
     timeout-minutes: 4
 
     steps:
+      # RAM line for the log; the 13 GiB floor is enforced in the ipa job, the same VM kind.
+      - name: Print the VM size
+        run: echo "RAM $(( $(sysctl -n hw.memsize) / 1048576 )) MiB, $(sysctl -n hw.ncpu) CPUs"
+
       - name: Check out source
         uses: actions/checkout@v6
 
@@ -104,14 +109,14 @@ jobs:
   ipa:
     name: Build and release IPA
     if: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
-    runs-on: macos-26-intel
+    runs-on: xcode-27
     outputs:
       mode: ${{ steps.prepare.outputs.mode }}
       channel: ${{ steps.prepare.outputs.channel }}
       tag: ${{ steps.prepare.outputs.tag }}
       version: ${{ steps.prepare.outputs.version }}
-    # The only job over 15 minutes (user rule 2026-12-07: the whole IPA run <= 30 min). Plan and publish are steps of this job.
-    timeout-minutes: 45
+    # IPA and APK jobs have no time limit (owner order 2026-12-08): 360 minutes. Plan and publish are steps of this job.
+    timeout-minutes: 360
     permissions:
       contents: write
     env:
@@ -134,7 +139,7 @@ jobs:
           sysctl vm.swapusage
           memsize="$(sysctl -n hw.memsize)"
           if (( memsize < 13 * 1024 * 1024 * 1024 )); then
-            echo "::error::Runner has $(( memsize / 1048576 )) MiB RAM, need at least 13 GiB (macos-26-intel has 14 GB). The K/N link peaks at 8.1 GB (run 47558917075); smaller VMs swap-thrashed (runs 47639846230, 47672491495, 47750710235)."
+            echo "::error::Runner has $(( memsize / 1048576 )) MiB RAM, need at least 13 GiB. The K/N link peaks at 8.1 GB (run 47558917075); smaller VMs swap-thrashed (runs 47639846230, 47672491495, 47750710235)."
             exit 1
           fi
           heap_mib=$(( memsize / 1048576 / 2 ))

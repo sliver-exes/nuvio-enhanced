@@ -32,7 +32,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +49,33 @@ import org.jetbrains.compose.resources.painterResource
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private fun jellyTabLabelStyle(compactSize: Boolean, active: Boolean) = TextStyle(
+    fontSize = if (compactSize) 12.sp else 13.sp,
+    lineHeight = if (compactSize) 14.sp else 16.sp,
+    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+    textAlign = TextAlign.Center,
+)
+
+/**
+ * The height a tab label needs at the current font scale. A fixed 14/16 dp box clipped labels once the
+ * system font size grew, as their line height is in sp.
+ */
+@Composable
+internal fun jellyTabLabelHeight(items: List<FloatingNavigationItem>, compactSize: Boolean): Dp {
+    val measurer = rememberTextMeasurer(cacheSize = items.size * 2 + 1)
+    val normalStyle = jellyTabLabelStyle(compactSize, active = false)
+    val boldStyle = jellyTabLabelStyle(compactSize, active = true)
+    // The pill moves over every tab, so either weight can be drawn at any position.
+    val height = items.maxOfOrNull { item ->
+        maxOf(
+            measurer.measure(item.label, normalStyle, maxLines = 1).size.height,
+            measurer.measure(item.label, boldStyle, maxLines = 1).size.height,
+        )
+    } ?: 0
+    val minimum = if (compactSize) 14.dp else 16.dp
+    return maxOf(minimum, with(LocalDensity.current) { height.toDp() })
+}
+
 @Composable
 internal fun JellyTabRow(
     items: List<FloatingNavigationItem>,
@@ -53,6 +83,7 @@ internal fun JellyTabRow(
     motion: JellyMotion,
     active: Boolean,
     compactSize: Boolean,
+    labelHeight: Dp,
     modifier: Modifier,
     inlineLabels: Boolean = false,
     inactiveColorOverride: Color? = null,
@@ -62,7 +93,6 @@ internal fun JellyTabRow(
     // The override applies to both inactive icon glyphs and their labels; selected styling stays themed.
     val color = if (active) tokens.colors.accent else inactiveColorOverride ?: tokens.colors.textMuted
     val iconSize = if (compactSize) 24.dp else 28.dp
-    val labelHeight = if (compactSize) 14.dp else 16.dp
     val iconModifier = Modifier.size(iconSize)
         .then(if (active) Modifier.gradientMask(palette.accentBrush()) else Modifier)
     val iconTint = if (active) Color.White else color
@@ -102,12 +132,7 @@ internal fun JellyTabRow(
                         Text(
                             text = item.label,
                             color = color,
-                            style = TextStyle(
-                                fontSize = if (compactSize) 12.sp else 13.sp,
-                                lineHeight = if (compactSize) 14.sp else 16.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                textAlign = TextAlign.Center,
-                            ),
+                            style = jellyTabLabelStyle(compactSize, active),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -125,6 +150,7 @@ internal fun JellyTabTargets(
     labelFraction: Float,
     motion: JellyMotion,
     compactSize: Boolean,
+    labelHeight: Dp,
     modifier: Modifier,
     inlineLabels: Boolean = false,
     defaultIconColorOverride: Color? = null,
@@ -191,7 +217,7 @@ internal fun JellyTabTargets(
                         ) {
                             item.content(onClick, defaultIconColorOverride)
                         }
-                        Spacer(Modifier.height((if (compactSize) 14.dp else 16.dp) * labelFraction))
+                        Spacer(Modifier.height(labelHeight * labelFraction))
                     }
                 }
             }

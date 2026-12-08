@@ -1,0 +1,112 @@
+name: Check seed
+run-name: Check seed - ${{ github.ref_name }}
+
+# Manual: runs the same steps as check.yml and saves the same cache key, so the next push starts warm.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Lint, compile, host tests, release dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      # 21: the host tests need it (Robolectric 4.16, composeApp/build.gradle.kts). The compile and the dry-run
+      # target JVM 11 and do not depend on the JDK that runs Gradle.
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install the NDK (retry, checksum)
+        run: ./.github/scripts/ci-install-ndk.sh
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref_name != 'main' && github.ref_name != 'next' }}
+
+      - name: Restore build state
+        id: state
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            build
+            androidApp/build
+            composeApp/build
+            baselineprofile/build
+            .gradle
+            .kotlin
+            ~/.gradle/caches/build-cache-1
+          key: check-${{ github.ref }}-${{ github.sha }}
+          restore-keys: |
+            check-${{ github.ref }}-
+            check-refs/heads/main-
+
+      - name: Cache Robolectric jars
+        uses: actions/cache@v5
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('composeApp/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-
+
+      - name: Lint, compile, host tests, release dry-run
+        timeout-minutes: 10
+        run: ./.github/scripts/ci-check.sh
+
+      - name: Annotate failed tests
+        if: failure()
+        run: python3 .github/scripts/annotate-test-failures.py composeApp/build/test-results
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: host-test-reports
+          path: |
+            composeApp/build/reports/tests
+            composeApp/build/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Save build state
+        if: ${{ always() && steps.state.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            build
+            androidApp/build
+            composeApp/build
+            baselineprofile/build
+            .gradle
+            .kotlin
+            ~/.gradle/caches/build-cache-1
+          key: check-${{ github.ref }}-${{ github.sha }}
+
+      - name: Keep the newest 2 build-state caches
+        if: ${{ always() }}
+        run: |
+          ids="$(gh cache list --key "check-${GITHUB_REF}-" --ref "${GITHUB_REF}" --sort created_at --order desc --limit 100 --json id --jq '.[].id')"
+          while read -r id; do
+            if [[ -n "${id}" ]]; then gh cache delete "${id}"; fi
+          done < <(tail -n +3 <<< "${ids}")

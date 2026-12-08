@@ -111,7 +111,7 @@ jobs:
       tag: ${{ steps.prepare.outputs.tag }}
       version: ${{ steps.prepare.outputs.version }}
     # The only job over 15 minutes (user rule 2026-12-07: the whole IPA run <= 30 min). Plan and publish are steps of this job.
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: write
     env:

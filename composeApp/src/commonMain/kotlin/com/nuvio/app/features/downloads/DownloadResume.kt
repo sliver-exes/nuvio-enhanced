@@ -1,6 +1,6 @@
 package com.nuvio.app.features.downloads
 
-/** A parsed `Content-Range` response header. [start] and [end] are null for the `bytes */total` form of a 416. */
+/** A parsed `Content-Range` response header. [start] and [end] are null for the unsatisfied-range form of a 416 (`bytes star-slash-total`). */
 internal data class HttpContentRange(val start: Long?, val end: Long?, val total: Long?)
 
 internal fun parseHttpContentRange(value: String?): HttpContentRange? {

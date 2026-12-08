@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.0.0",
+          "buildVersion": "187",
+          "date": "2026-12-08T04:37:10Z",
+          "localizedDescription": "## Android\n- New armeabi-v7a APK for older 32-bit Android phones, next to the arm64-v8a APK for most phones.\n- The in-app updater picks the APK that matches your phone.\n\n## iPhone\n- The update check reads the installed version at runtime and finds the newest release that has an IPA.\n\n## Also in this release (from 1.3.7, now on iPhone too)\n\n### Downloads\n- Active downloads show their full status, with artwork fallbacks and evenly sized progress bars.\n- The queue now recovers on its own when a download bounces back to Queued, and stalled transfers leave better diagnostics.\n- Batch downloads let you pick a source once and match it across the other episodes.\n\n### Streams & addons\n- Addons that return direct URL trailers now play them, and direct trailers are listed first and named after the matching stream.\n- Trailer settings explain how direct trailer streams are handled (ported from NuvioMedia/NuvioMobile).\n\n### Torrents\n- Updated torrent engine (0.1.7) with uTP and DHT bootstrap nodes for finding more peers, on Android and iPhone.\n\n### Player\n- On iPhone, playback that fails to load retries without audio only when audio is the cause, and tells you when it does.\n- 4 GB iPhones use the lighter player setup to avoid running out of memory.\n\n### iPhone\n- Play manually is no longer cut off at the bottom of the episode sheet.\n- Calendar: landscape and tablet layouts, a compact phone layout, and the view toggle moved into the navigation bar (ported from NuvioMedia/NuvioMobile).\n- Landscape content stays clear of the Dynamic Island.\n\n### Look & feel\n- New themes: Messenger, Amethyst, Blossom, Lagoon and Sunset.\n- New animated accent styles: shimmer, mesh and lines. The animation stops when Reduce Motion is on (animated accent by AKRusso, from yesnt10/NuvioMobile-Enhanced).\n\n### Fixes\n- A profile is never created from an account that could not be read.\n- Updated Vietnamese and Hungarian translations.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.0.0/nuvio-3.0.0-enhanced-release.ipa",
+          "size": 93082682,
+          "sha256": "bdbd4bb352f94e8262ff17268ee34b1f52a5de5578fe95e0fdbbbe8759e8eeb3",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "1.3.6",
           "buildVersion": "179",
           "date": "2026-12-07T07:20:33Z",

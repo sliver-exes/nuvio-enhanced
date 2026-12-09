@@ -107,6 +107,18 @@ object ProfileRepository {
         return _state.value.profiles.isNotEmpty()
     }
 
+    /**
+     * Points [activeProfileId] at the last selected profile without loading the rest of the profile
+     * state, for entry points (a notification action) that run before the app has loaded it.
+     */
+    fun restoreActiveProfileFromCache() {
+        if (_state.value.isLoaded) return
+        val stored = decodeStoredPayload() ?: return
+        activeProfileIndex = stored.profiles.find { it.profileIndex == stored.activeProfileIndex }?.profileIndex
+            ?: stored.profiles.minOfOrNull { it.profileIndex }
+            ?: stored.activeProfileIndex
+    }
+
     suspend fun ensureLoaded(userId: String) {
         if (loadedCacheForUserId == userId && _state.value.isLoaded) return
 

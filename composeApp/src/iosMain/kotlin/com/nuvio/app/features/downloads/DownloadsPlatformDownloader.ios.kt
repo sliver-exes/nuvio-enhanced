@@ -801,14 +801,16 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         }
         val isCancelled = didCompleteWithError.domain == NSURLErrorDomain &&
             didCompleteWithError.code == NSURLErrorCancelled
-        if (active.resumedFromData && !isCancelled) {
+        val newResumeData = didCompleteWithError.userInfo[NSURLSessionDownloadTaskResumeData] as? NSData
+        if (active.resumedFromData && !isCancelled && newResumeData == null) {
             activeDownloads.remove(downloadId)
             // The resume data was refused (the server's file changed, or it expired). Fall back to the
-            // partial file, if any, instead of throwing every byte away.
+            // partial file, if any, instead of throwing every byte away. An error that carries fresh
+            // resume data is an ordinary interruption and takes the path below.
             startOrResume(downloadId, active.request, rangeStart = null, callbacks = active.callbacks)
             return
         }
-        (didCompleteWithError.userInfo[NSURLSessionDownloadTaskResumeData] as? NSData)?.let { data ->
+        newResumeData?.let { data ->
             writeResumeData(active.request.destinationFileName, data, active.allowsCellular)
         }
         finishWithFailure(downloadId, didCompleteWithError.localizedDescription)

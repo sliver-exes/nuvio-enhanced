@@ -38,6 +38,7 @@ import com.nuvio.app.features.discord.DiscordRpcStatus
 import com.nuvio.app.features.downloads.DownloadConcurrencyLimit
 import com.nuvio.app.features.downloads.DownloadPreferredResolution
 import com.nuvio.app.features.downloads.DownloadsSettingsRepository
+import com.nuvio.app.features.home.HomeCatalogRowPlacement
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.HomeCatalogSettingsSyncService
 import com.nuvio.app.features.home.HomeHeroStyle
@@ -430,6 +431,15 @@ internal object SettingsConfigTransfer {
                 },
             )
             put("catalogs", json.encodeToJsonElement(SyncHomeCatalogPayload.serializer(), catalogs))
+            put("follow_addons_order", state.followAddonsOrder)
+            put(
+                "row_placements",
+                rowPlacementsToJson(
+                    snapshot.preferences
+                        .filterKeys { !it.startsWith(COLLECTION_KEY_PREFIX) }
+                        .mapValues { (_, preference) -> preference.rowPlacement },
+                ),
+            )
         }
     }
 
@@ -439,6 +449,12 @@ internal object SettingsConfigTransfer {
             HomeCatalogSettingsRepository.applyFromRemote(
                 catalogs.copy(items = catalogs.items.filterNot { it.isCollection || it.key.startsWith(COLLECTION_KEY_PREFIX) }),
             )
+        }
+        payload.boolean("follow_addons_order")?.let(HomeCatalogSettingsRepository::setFollowAddonsOrder)
+        (payload["row_placements"] as? JsonObject)?.let { placements ->
+            parseRowPlacements(placements).forEach { (key, placement) ->
+                HomeCatalogSettingsRepository.setRowPlacement(key, placement)
+            }
         }
         payload.boolean("hero_enabled")?.let(HomeCatalogSettingsRepository::setHeroEnabled)
         payload.string("hero_style")?.let { HomeCatalogSettingsRepository.setHeroStyle(HomeHeroStyle.fromStorageValue(it)) }
@@ -971,6 +987,8 @@ internal object SettingsConfigTransfer {
         ThemeSettingsStorage.loadTabBarBehavior()?.let { put("tab_bar_behavior", encodeSyncString(it)) }
         ThemeSettingsStorage.loadDynamicArtworkBackgroundEnabled()?.let { put("dynamic_artwork_background_enabled", encodeSyncBoolean(it)) }
         ThemeSettingsStorage.loadShowCatalogAccentEnabled()?.let { put("show_catalog_accent_enabled", encodeSyncBoolean(it)) }
+        ThemeSettingsStorage.loadAnimatedAccentEnabled()?.let { put("animated_accent_enabled", encodeSyncBoolean(it)) }
+        ThemeSettingsStorage.loadAnimatedAccentStyle()?.let { put("animated_accent_style", encodeSyncString(it)) }
         ThemeSettingsStorage.loadSelectedAppLanguage()?.let { put("selected_app_language", encodeSyncString(it)) }
         ThemeSettingsStorage.loadNavBarStyle()?.let { put("nav_bar_style", encodeSyncString(it)) }
         ThemeSettingsStorage.loadNavBarPosition()?.let { put("nav_bar_position", encodeSyncString(it)) }
@@ -991,6 +1009,8 @@ internal object SettingsConfigTransfer {
         payload.decodeSyncString("tab_bar_behavior")?.let { ThemeSettingsStorage.saveTabBarBehavior(it) }
         payload.decodeSyncBoolean("dynamic_artwork_background_enabled")?.let { ThemeSettingsStorage.saveDynamicArtworkBackgroundEnabled(it) }
         payload.decodeSyncBoolean("show_catalog_accent_enabled")?.let { ThemeSettingsStorage.saveShowCatalogAccentEnabled(it) }
+        payload.decodeSyncBoolean("animated_accent_enabled")?.let { ThemeSettingsStorage.saveAnimatedAccentEnabled(it) }
+        payload.decodeSyncString("animated_accent_style")?.let { ThemeSettingsStorage.saveAnimatedAccentStyle(it) }
         payload.decodeSyncString("selected_app_language")?.let { ThemeSettingsStorage.saveSelectedAppLanguage(it) }
         payload.decodeSyncString("nav_bar_style")?.let { ThemeSettingsStorage.saveNavBarStyle(it) }
         payload.decodeSyncString("nav_bar_position")?.let { ThemeSettingsStorage.saveNavBarPosition(it) }
@@ -1129,6 +1149,21 @@ internal object SettingsConfigTransfer {
         payload.decodeSyncBoolean("use_mal")?.let { MdbListSettingsStorage.saveUseMal(it) }
     }
 }
+
+/** Only pinned rows are written; a missing key means NORMAL, which keeps older backups importable. */
+internal fun rowPlacementsToJson(placements: Map<String, HomeCatalogRowPlacement>): JsonObject = buildJsonObject {
+    placements
+        .filterValues { it != HomeCatalogRowPlacement.NORMAL }
+        .entries
+        .sortedBy { it.key }
+        .forEach { (key, placement) -> put(key, placement.storageValue) }
+}
+
+internal fun parseRowPlacements(payload: JsonObject): Map<String, HomeCatalogRowPlacement> =
+    payload.mapNotNull { (key, value) ->
+        val storage = (value as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        key to HomeCatalogRowPlacement.fromStorage(storage)
+    }.toMap()
 
 internal class SettingsConfigImport(
     val settings: JsonObject,

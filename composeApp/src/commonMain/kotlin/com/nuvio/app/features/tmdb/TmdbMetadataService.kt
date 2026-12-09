@@ -50,6 +50,8 @@ object TmdbMetadataService {
     internal fun clearEnrichmentCache() {
         synchronized(enrichmentCacheLock) { enrichmentCache.clear() }
     }
+    // Guards the plain maps below; they are read and written from parallel coroutines.
+    private val cacheLock = SynchronizedObject()
     private val episodeCache = mutableMapOf<String, Map<Pair<Int, Int>, TmdbEpisodeEnrichment>>()
     private val moreLikeThisCache = mutableMapOf<String, MoreLikeThisPage>()
     private val collectionCache = mutableMapOf<String, Pair<String?, List<MetaPreview>>>()
@@ -97,7 +99,7 @@ object TmdbMetadataService {
         if (!settings.enabled) return@withContext null
         val language = normalizeTmdbLanguage(settings.language)
         val cacheKey = "$personId:${preferCrewCredits?.toString() ?: "auto"}:$language"
-        personCache[cacheKey]?.let { return@withContext it }
+        synchronized(cacheLock) { personCache[cacheKey] }?.let { return@withContext it }
 
         try {
             val (person, credits) = coroutineScope {
@@ -238,7 +240,7 @@ object TmdbMetadataService {
                     crewCredits = crewTvCredits,
                 ),
             )
-            personCache[cacheKey] = detail
+            synchronized(cacheLock) { personCache[cacheKey] = detail }
             detail
         } catch (e: Exception) {
             log.w(e) { "Failed to fetch person detail for $personId" }
@@ -423,7 +425,7 @@ object TmdbMetadataService {
         val language = normalizeTmdbLanguage(settings.language)
         val normalizedSourceType = normalizeEntitySourceType(sourceType)
         val cacheKey = "${entityKind.routeValue}:$entityId:$normalizedSourceType:$language"
-        entityBrowseCache[cacheKey]?.let { return@withContext it }
+        synchronized(cacheLock) { entityBrowseCache[cacheKey] }?.let { return@withContext it }
 
         val (header, rails) = coroutineScope {
             val headerDeferred = async {
@@ -477,7 +479,7 @@ object TmdbMetadataService {
             ),
             rails = rails,
         )
-        entityBrowseCache[cacheKey] = data
+        synchronized(cacheLock) { entityBrowseCache[cacheKey] = data }
         data
     }
 
@@ -494,7 +496,7 @@ object TmdbMetadataService {
         }
 
         val cacheKey = "${entityKind.routeValue}:$entityId:${mediaType.value}:${railType.value}:$language:page:$page"
-        entityRailCache[cacheKey]?.let { cached ->
+        synchronized(cacheLock) { entityRailCache[cacheKey] }?.let { cached ->
             return TmdbEntityRailPageResult(items = cached, hasMore = cached.isNotEmpty())
         }
 
@@ -577,7 +579,7 @@ object TmdbMetadataService {
         }
 
         if (result.items.isNotEmpty()) {
-            entityRailCache[cacheKey] = result.items
+            synchronized(cacheLock) { entityRailCache[cacheKey] = result.items }
         }
         return result
     }
@@ -589,7 +591,7 @@ object TmdbMetadataService {
         language: String,
     ): TmdbEntityHeader? {
         val cacheKey = "${entityKind.routeValue}:$entityId:$language:header"
-        entityHeaderCache[cacheKey]?.let { return it }
+        synchronized(cacheLock) { entityHeaderCache[cacheKey] }?.let { return it }
 
         val header = try {
             when (entityKind) {
@@ -642,7 +644,7 @@ object TmdbMetadataService {
         }
 
         if (header != null) {
-            entityHeaderCache[cacheKey] = header
+            synchronized(cacheLock) { entityHeaderCache[cacheKey] = header }
         }
         return header
     }
@@ -1239,7 +1241,7 @@ object TmdbMetadataService {
         if (normalizedSeasons.isEmpty()) return@withContext emptyMap()
 
         val cacheKey = "$numericId:${normalizedSeasons.joinToString(",")}:$normalizedLanguage"
-        episodeCache[cacheKey]?.let { return@withContext it }
+        synchronized(cacheLock) { episodeCache[cacheKey] }?.let { return@withContext it }
 
         val pairs = coroutineScope {
             normalizedSeasons.map { season ->
@@ -1269,7 +1271,7 @@ object TmdbMetadataService {
 
         val merged = pairs.fold(emptyMap<Pair<Int, Int>, TmdbEpisodeEnrichment>()) { acc, value -> acc + value }
         if (merged.isNotEmpty()) {
-            episodeCache[cacheKey] = merged
+            synchronized(cacheLock) { episodeCache[cacheKey] = merged }
         }
         merged
     }
@@ -1312,7 +1314,7 @@ object TmdbMetadataService {
         page: Int = 1,
     ): MoreLikeThisPage {
         val cacheKey = "$tmdbId:$mediaType:$language:recommendations:$page"
-        moreLikeThisCache[cacheKey]?.let { return it }
+        synchronized(cacheLock) { moreLikeThisCache[cacheKey] }?.let { return it }
 
         val response = fetch<TmdbRecommendationResponse>(
             endpoint = "$mediaType/$tmdbId/recommendations",
@@ -1354,7 +1356,7 @@ object TmdbMetadataService {
             items = items,
             hasMore = response.totalPages?.let { page < it } ?: false,
         )
-        moreLikeThisCache[cacheKey] = result
+        synchronized(cacheLock) { moreLikeThisCache[cacheKey] = result }
         return result
     }
 
@@ -1363,7 +1365,7 @@ object TmdbMetadataService {
         language: String,
     ): Pair<String?, List<MetaPreview>> {
         val cacheKey = "$collectionId:$language:collection"
-        collectionCache[cacheKey]?.let { return it }
+        synchronized(cacheLock) { collectionCache[cacheKey] }?.let { return it }
 
         val response = fetch<TmdbCollectionResponse>(
             endpoint = "collection/$collectionId",
@@ -1390,7 +1392,7 @@ object TmdbMetadataService {
             }
 
         val result = response.name?.trim()?.takeIf(String::isNotBlank) to items
-        collectionCache[cacheKey] = result
+        synchronized(cacheLock) { collectionCache[cacheKey] = result }
         return result
     }
 
@@ -1401,7 +1403,7 @@ object TmdbMetadataService {
         seasonCount: suspend () -> Int? = { null },
     ): List<MetaTrailer> {
         val cacheKey = "$tmdbId:$mediaType:$language:trailers"
-        trailerCache[cacheKey]?.let { return it }
+        synchronized(cacheLock) { trailerCache[cacheKey] }?.let { return it }
         val genericTrailerLabel = getString(Res.string.generic_trailer)
 
         val allVideos = mutableListOf<MetaTrailer>()
@@ -1502,7 +1504,7 @@ object TmdbMetadataService {
         )
 
         val result = sortedCategories.flatMap { byCategory[it].orEmpty() }
-        trailerCache[cacheKey] = result
+        synchronized(cacheLock) { trailerCache[cacheKey] = result }
         return result
     }
 

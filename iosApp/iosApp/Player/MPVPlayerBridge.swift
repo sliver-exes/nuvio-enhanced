@@ -1253,6 +1253,8 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func queueLoad(_ request: PendingLoadRequest) {
+        // A subtitle queued for the previous source must not attach to this one.
+        pendingSubtitleUrl = nil
         pendingLoadRequest = request
         attemptStartPendingLoad()
     }
@@ -1277,8 +1279,6 @@ final class MPVPlayerViewController: UIViewController {
         errorStateLock.lock()
         audioDroppedNoticePending = false
         errorStateLock.unlock()
-        // A subtitle queued for the previous source must not attach to this one.
-        pendingSubtitleUrl = nil
         startLoad(request)
     }
 

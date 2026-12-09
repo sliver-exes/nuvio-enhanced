@@ -536,6 +536,8 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             return
         }
 
+        if (rangeStart == null && adoptFinishedOrphan(downloadId, request, callbacks)) return
+
         if (rangeStart == null) {
             val resumed = takeResumeData(request.destinationFileName)
             if (resumed != null) {
@@ -687,7 +689,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         val active = activeFor(downloadTask)?.second
         val request = active?.request
         if (request == null) {
-            runCatching { NSFileManager.defaultManager.removeItemAtPath(didFinishDownloadingToURL.path.orEmpty(), null) }
+            keepFinishedOrphan(downloadId, downloadTask, didFinishDownloadingToURL.path.orEmpty())
             return
         }
 
@@ -775,6 +777,46 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             completeDownload(downloadId, tempPath, destinationPath)
         } finally {
             if (scopedStarted) base.scopedUrl?.stopAccessingSecurityScopedResource()
+        }
+    }
+
+    private fun orphanPath(downloadId: String): String = "${downloadsDirectoryPath()}/$downloadId.orphan"
+
+    /**
+     * A finished transfer whose in-memory record is gone (the app was relaunched for it) is kept under
+     * the app's own folder, instead of deleted, until the item starts again and adopts it.
+     * Only a complete 200 body is kept; a ranged tail cannot stand alone.
+     */
+    private fun keepFinishedOrphan(downloadId: String, downloadTask: NSURLSessionDownloadTask, tempPath: String) {
+        val statusCode = (downloadTask.response as? NSHTTPURLResponse)?.statusCode?.toInt()
+        val complete = statusCode == 200 && resumeOffset(downloadTask) == 0L
+        val target = orphanPath(downloadId)
+        if (!complete || tempPath.isEmpty() || !removePathIfExists(target) || !moveOrCopy(tempPath, target)) {
+            removePathIfExists(tempPath)
+        }
+    }
+
+    /** Finishes [request] from a file [keepFinishedOrphan] saved earlier. Returns false when there is none. */
+    private fun adoptFinishedOrphan(
+        downloadId: String,
+        request: DownloadPlatformRequest,
+        callbacks: DownloadCallbacks?,
+    ): Boolean {
+        val orphan = orphanPath(downloadId)
+        if (!NSFileManager.defaultManager.fileExistsAtPath(orphan)) return false
+        val base = resolveDownloadsBaseDirectory()
+        val started = base.scopedUrl?.startAccessingSecurityScopedResource() ?: false
+        try {
+            val destinationPath = "${base.path}/${request.destinationFileName}"
+            removePathIfExists(destinationPath)
+            if (!moveOrCopy(orphan, destinationPath)) return false
+            removePathIfExists("$destinationPath.part")
+            removeResumeData(request.destinationFileName)
+            val localFileUri = NSURL.fileURLWithPath(destinationPath).absoluteString ?: "file://$destinationPath"
+            callbacks?.onSuccess?.invoke(localFileUri, fileSizeOrNull(destinationPath))
+            return true
+        } finally {
+            if (started) base.scopedUrl?.stopAccessingSecurityScopedResource()
         }
     }
 

@@ -41,6 +41,7 @@ private val platformTraktWatchedHttpEngine = TraktWatchedHttpEngine { url, heade
     )
 }
 
+internal fun isRetryableTraktPushStatus(status: Int): Boolean = status == 429 || status >= 500
 
 object TraktWatchedSyncAdapter : TrackingWatchedProvider {
     override val providerId: TrackingProviderId = TrackingProviderId.TRAKT
@@ -170,7 +171,8 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         items: Collection<WatchedItem>,
     ) {
         if (items.isEmpty()) return
-        val headers = TraktAuthRepository.authorizedHeaders() ?: return
+        val headers = TraktAuthRepository.authorizedHeaders()
+            ?: error("Trakt history push skipped: no authorized session")
 
         val movies = mutableListOf<TraktHistoryMovieRequestDto>()
         val shows = mutableListOf<TraktHistoryShowRequestDto>()
@@ -255,6 +257,7 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
             if (e is CancellationException) throw e
             log.w { "Failed to push watched items to Trakt: ${e.message}" }
         }.getOrNull()
+        var pushFailed = response == null || response.isRetryableFailure()
 
         val responseBody = response?.body?.takeIf { it.isNotBlank() }?.let { payload ->
             runCatching { json.decodeFromString<TraktHistoryAddResponseDto>(payload) }.getOrNull()
@@ -271,18 +274,23 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
                     it.type.trim().lowercase() !in listOf("movie", "film")
             }
             if (episodeItems.isNotEmpty()) {
-                retryWithRemappedEpisodes(headers, episodeItems)
+                val retryResponse = retryWithRemappedEpisodes(headers, episodeItems)
+                if (retryResponse != null && !retryResponse.isRetryableFailure()) pushFailed = false
             }
         }
         if (shows.isNotEmpty()) {
             TraktWatchedShowSnapshotRepository.clear()
         }
+        // Surface transport errors, 429 and 5xx so the caller keeps the keys dirty.
+        if (pushFailed) error("Trakt history push failed: ${response?.status ?: "no response"}")
     }
+
+    private fun RawHttpResponse.isRetryableFailure(): Boolean = isRetryableTraktPushStatus(status)
 
     private suspend fun retryWithRemappedEpisodes(
         headers: Map<String, String>,
         items: Collection<WatchedItem>,
-    ) {
+    ): RawHttpResponse? {
         val remappedShows = mutableListOf<TraktHistoryShowRequestDto>()
 
         for (item in items) {
@@ -341,7 +349,7 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
             }
         }
 
-        if (remappedShows.isEmpty()) return
+        if (remappedShows.isEmpty()) return null
 
         val retryBody = json.encodeToString(
             TraktHistoryAddRequestDto(
@@ -350,7 +358,7 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
             ),
         )
 
-        runCatching {
+        return runCatching {
             httpRequestRaw(
                 method = "POST",
                 url = "$BASE_URL/sync/history",
@@ -360,7 +368,7 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         }.onFailure { e ->
             if (e is CancellationException) throw e
             log.w { "Failed to push remapped episodes to Trakt: ${e.message}" }
-        }
+        }.getOrNull()
     }
 
     // ── delete (remove from history) ────────────────────────────────────

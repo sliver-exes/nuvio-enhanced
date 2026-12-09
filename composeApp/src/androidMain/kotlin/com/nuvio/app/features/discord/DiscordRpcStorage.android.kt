@@ -5,8 +5,10 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.security.InvalidKeyException
 import java.security.KeyStore
 import javax.crypto.Cipher
+import javax.crypto.AEADBadTagException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -54,7 +56,13 @@ internal actual object DiscordRpcStorage {
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, decode(parts[0])))
             cipher.updateAAD("$keyAlias:$tokenKey".toByteArray(Charsets.UTF_8))
             cipher.doFinal(decode(parts[1])).toString(Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            // Only drop the value when it can never decrypt again (corrupt data or a lost key);
+            // a transient Keystore failure reads as signed out but keeps the stored credentials.
+            // InvalidKeyException also covers KeyPermanentlyInvalidatedException.
+            if (error !is AEADBadTagException && error !is InvalidKeyException && error !is IllegalArgumentException) {
+                return@synchronized null
+            }
             prefs.edit().remove(tokenKey).commit()
             null
         }

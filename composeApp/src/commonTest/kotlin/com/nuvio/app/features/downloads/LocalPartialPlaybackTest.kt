@@ -89,4 +89,11 @@ class LocalPartialPlaybackTest {
         assertEquals(0L, assertNotNull(source.growing).safeBytes())
         assertNull(item(downloaded = 10 * mb).localPartialSource(empty, awaitingTransfer = true))
     }
+
+    @Test
+    fun fileCheckBucketChangesOnlyEveryFewMegabytes() {
+        assertEquals(partialPlayBucket(0L), partialPlayBucket(4 * mb - 1))
+        assertEquals(partialPlayBucket(4 * mb) , partialPlayBucket(4 * mb + 1))
+        assertEquals(partialPlayBucket(0L) + 1, partialPlayBucket(4 * mb))
+    }
 }

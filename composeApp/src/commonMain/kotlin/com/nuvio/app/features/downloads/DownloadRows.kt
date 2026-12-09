@@ -123,7 +123,7 @@ internal fun ActiveDownloadRow(
         },
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (item.canPlayPartially()) {
+                if (item.rememberCanPlayPartially()) {
                     IconButton(onClick = onPlay) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,

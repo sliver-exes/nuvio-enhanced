@@ -16,6 +16,7 @@ import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.downloads.BatchDownloadCoordinator
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.SmartDownloadsManager
+import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.HomeRepository
@@ -234,6 +235,7 @@ object ProfileRepository {
         com.nuvio.app.features.watchprogress.ContinueWatchingEnrichmentCache.onProfileChanged()
         EpisodeReleaseNotificationsRepository.onProfileChanged()
         TmdbSettingsRepository.onProfileChanged()
+        MetaDetailsRepository.clear()
         MdbListSettingsRepository.onProfileChanged()
         SearchHistoryRepository.onProfileChanged()
         SearchRepository.reset()

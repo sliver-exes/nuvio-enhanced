@@ -2,9 +2,7 @@ package com.nuvio.app.features.downloads
 
 import kotlin.test.AfterTest
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PartialPlaybackTest {
@@ -45,26 +43,38 @@ class PartialPlaybackTest {
         assertFalse(PartialPlayback.isPlayable(500 * mb, 0L))
     }
 
+    private fun part(safe: Long, size: Long = 300 * mb) =
+        PartialFileLocation("/d/t.mkv.part", "/d/t.mkv", "file:/d/t.mkv", size, { safe })
+
     @Test
-    fun directDownloadPlaysItsSourceWithHeaders() {
-        val source = item().partialPlaySource()
-        assertEquals("https://cdn.example/video.mkv", source?.url)
-        assertEquals(mapOf("Cookie" to "a=b"), source?.headers)
-        assertTrue(item(status = DownloadStatus.Paused).canPlayPartially())
-        assertFalse(item(status = DownloadStatus.Queued).canPlayPartially())
-        assertFalse(item(status = DownloadStatus.Failed).canPlayPartially())
-        assertFalse(item(status = DownloadStatus.Completed).canPlayPartially())
-        assertFalse(item(downloaded = 10 * mb).canPlayPartially())
+    fun playIsOfferedOnlyForASafeLocalPrefix() {
+        val running = item(downloaded = 300 * mb)
+        assertTrue(running.canPlayPartially { part(safe = 60 * mb) })
+        // Holes: 300 MB written but only 10 MB contiguous, so the threshold is not met.
+        assertFalse(running.canPlayPartially { part(safe = 10 * mb) })
+        assertTrue(item(status = DownloadStatus.Paused).canPlayPartially { part(safe = 60 * mb) })
     }
 
     @Test
-    fun torrentNeverFallsBackToItsPeerStream() {
+    fun noLocalPartMeansNoPlayNeverTheSourceUrl() {
+        assertFalse(item().canPlayPartially { null })
+        assertFalse(item(downloaded = 10 * mb).canPlayPartially { part(safe = 60 * mb) })
+        assertFalse(item(total = null).canPlayPartially { part(safe = 60 * mb) })
+    }
+
+    @Test
+    fun onlyRunningOrPausedItemsPlay() {
+        assertFalse(item(status = DownloadStatus.Queued).canPlayPartially { part(safe = 60 * mb) })
+        assertFalse(item(status = DownloadStatus.Failed).canPlayPartially { part(safe = 60 * mb) })
+        assertFalse(item(status = DownloadStatus.Completed).canPlayPartially { part(safe = 60 * mb) })
+    }
+
+    @Test
+    fun torrentPlaysFromItsPartOnly() {
         val torrent = DownloadTorrentSource(infoHash = "abc")
         val running = item(url = "torrent://abc", torrent = torrent)
-        // No source URL: the torrent plays from its own .part file only.
-        assertNull(running.partialPlaySource())
-        assertTrue(running.canPlayPartially())
-        assertFalse(item(url = "torrent://abc", torrent = torrent, status = DownloadStatus.Failed).canPlayPartially())
-        assertFalse(item(url = "torrent://abc", torrent = torrent, downloaded = 10 * mb).canPlayPartially())
+        assertTrue(running.canPlayPartially { part(safe = 60 * mb) })
+        assertFalse(running.canPlayPartially { null })
+        assertFalse(item(url = "torrent://abc", torrent = torrent, status = DownloadStatus.Failed).canPlayPartially { part(safe = 60 * mb) })
     }
 }

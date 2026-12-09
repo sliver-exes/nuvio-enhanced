@@ -7,8 +7,8 @@ import kotlinx.coroutines.flow.update
  * Play while a download is still running, from its own .part file as it grows ([localPartialSource]),
  * like a streaming service buffering ahead: only bytes inside the contiguous safe prefix are read
  * (parallel segments leave zero holes beyond it, so [DownloadItem.downloadedBytes] and the file
- * length overstate it) and the player waits at its end. Only when no readable .part exists does a
- * direct download fall back to its source URL ([partialPlaySource]); a torrent never does.
+ * length overstate it) and the player waits at its end. A running download never plays from its
+ * source URL or the internet: without a readable local prefix Play is simply not offered.
  */
 internal object PartialPlayback {
     const val MIN_BYTES = 20L * 1024 * 1024
@@ -86,17 +86,9 @@ internal object GrowingLocalFiles {
     }
 }
 
-internal fun DownloadItem.partialPlaySource(): PartialPlaySource? {
-    if (status != DownloadStatus.Downloading && status != DownloadStatus.Paused) return null
-    // A torrent plays only from its own .part file ([localPartialSource]): its stream pulls from peers.
-    if (torrent != null) return null
-    if (!isDownloadableDirectUrl(sourceUrl)) return null
-    return PartialPlaySource(sourceUrl.trim(), sourceHeaders)
-}
-
 /**
- * A direct download plays from its own growing .part file when that file holds the contiguous
- * prefix the item reports; null keeps the source URL ([partialPlaySource]), which a torrent has none of.
+ * A running or paused download plays from its own growing .part file when that file holds a safe
+ * prefix that passes [PartialPlayback.isPlayable]; null means Play is not offered (never a URL fallback).
  */
 internal fun DownloadItem.localPartialSource(
     location: PartialFileLocation?,
@@ -121,10 +113,16 @@ internal fun DownloadItem.localPartialSource(
     )
 }
 
-internal fun DownloadItem.canPlayPartially(): Boolean {
+/**
+ * True when the local .part holds a playable safe prefix, the same test [localPartialSource] applies.
+ * [downloadedBytes] counts holes, so it only rules items out cheaply before the file is consulted.
+ */
+internal fun DownloadItem.canPlayPartially(
+    location: () -> PartialFileLocation? = { DownloadsPlatformDownloader.partialFileLocation(fileName) },
+): Boolean {
+    if (status != DownloadStatus.Downloading && status != DownloadStatus.Paused) return false
     if (!PartialPlayback.isPlayable(downloadedBytes, totalBytes)) return false
-    if (torrent != null) return status == DownloadStatus.Downloading || status == DownloadStatus.Paused
-    return partialPlaySource() != null
+    return localPartialSource(location()) != null
 }
 
 internal fun DownloadsRepository.findPartialPlayableDownload(

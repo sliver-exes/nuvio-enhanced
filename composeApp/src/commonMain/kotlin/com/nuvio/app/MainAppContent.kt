@@ -127,7 +127,6 @@ import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.downloads.StreamingPriority
 import com.nuvio.app.features.downloads.findPartialPlayableDownload
 import com.nuvio.app.features.downloads.localPartialSource
-import com.nuvio.app.features.downloads.partialPlaySource
 import com.nuvio.app.features.downloads.offlineProviderName
 import com.nuvio.app.features.downloads.offlineStreamTitle
 import com.nuvio.app.features.home.HomeCatalogSection
@@ -1062,7 +1061,6 @@ internal fun MainAppContent(
                             .firstOrNull { it.id == running.id }?.status == DownloadStatus.Downloading
                     },
                 )?.also { local -> local.growing?.let { GrowingLocalFiles.put(local.url, it) } }
-                    ?: running.partialPlaySource()
             }
             val sourceUrl = partial?.url ?: DownloadsRepository.playableLocalFileUri(item)
             if (sourceUrl == null) {
@@ -1080,9 +1078,9 @@ internal fun MainAppContent(
                 profileId = activePlaybackProfileId,
                 title = item.title,
                 sourceUrl = sourceUrl,
-                sourceHeaders = partial?.headers.orEmpty(),
+                sourceHeaders = emptyMap(),
                 sourceResponseHeaders = emptyMap(),
-                externalSubtitles = if (partial?.growing == null && partial != null) emptyList() else DownloadSubtitles.localSubtitles(sourceUrl),
+                externalSubtitles = DownloadSubtitles.localSubtitles(sourceUrl),
                 streamType = null,
                 logo = item.logo,
                 poster = item.poster,

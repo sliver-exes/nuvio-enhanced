@@ -40,9 +40,9 @@ class LocalPartialPlaybackTest {
     }
 
     @Test
-    fun noPartFileKeepsTheSourceUrl() {
+    fun noPartFileMeansNothingToPlayNotTheSourceUrl() {
         assertNull(item().localPartialSource(null))
-        assertEquals("https://cdn.example/video.mkv", item().partialPlaySource()?.url)
+        assertEquals(false, item().canPlayPartially { null })
     }
 
     @Test

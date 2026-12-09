@@ -312,6 +312,31 @@ internal actual object DownloadsPlatformDownloader {
             removePathIfExists("$destinationPath.part")
         }
 
+    actual fun partialFileLocation(destinationFileName: String): PartialFileLocation? {
+        val base = resolveDownloadsBaseDirectory()
+        val name = destinationFileName.trim().takeIf { it.isNotBlank() } ?: return null
+        val partPath = "${base.path}/$name.part"
+        val finalPath = "${base.path}/$name"
+        // A chosen folder is readable only inside a security-scoped access; each read below opens and
+        // closes its own (balanced), and a reader's open descriptor stays valid after that.
+        // A background-session download has no .part yet; its in-app transfer creates it after Play.
+        val size = base.withAccess { fileSizeOrNull(partPath) } ?: 0L
+        val finalUri = NSURL.fileURLWithPath(finalPath).absoluteString ?: "file://$finalPath"
+        // This downloader writes one stream from byte 0, so the .part length is the contiguous prefix.
+        val safeBytes = { base.withAccess { fileSizeOrNull(partPath) ?: fileSizeOrNull(finalPath) ?: 0L } }
+        return PartialFileLocation(partPath, finalPath, finalUri, size, safeBytes) {
+            base.withAccess { FileGrowingReader(partPath, finalPath) }
+        }
+    }
+
+    actual fun prepareForLocalPlayback(downloadId: String) {
+        val handle = synchronized(hybridHandlesLock) { hybridHandles[downloadId] } ?: return
+        handle.switchToInAppForPlayback()
+    }
+
+    actual fun isBackgroundSessionTransfer(downloadId: String): Boolean =
+        IosBackgroundDownloadCoordinator.isTracking(downloadId)
+
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? =
         resolveDownloadsBaseDirectory().withAccess { downloadsDirectory ->
             localFileUri?.toLocalPath()
@@ -391,6 +416,17 @@ private class HybridDownloadsTaskHandle(
 
     fun startInApp() {
         inApp = startLegacyDownload(request, callbacks.onProgress, callbacks.onSuccess, callbacks.onFailure)
+    }
+
+    /**
+     * A background-session task keeps its bytes in the system's temporary file until it finishes, so
+     * the .part holds only the prefix from before the hand-off. The task is stopped (its resume
+     * data dropped) and the in-app transfer continues from the .part length with a Range request.
+     */
+    fun switchToInAppForPlayback() {
+        if (inApp != null || !IosBackgroundDownloadCoordinator.isTracking(downloadId)) return
+        InAppLogger.info("Downloads/iOS", "Playing $downloadId: moving it from the background session to the in-app transfer")
+        IosBackgroundDownloadCoordinator.stopForInAppTransfer(downloadId) { if (inApp == null) startInApp() }
     }
 
     fun handOffToBackgroundSession() {
@@ -551,6 +587,33 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
                 if (resumeData != null && !pending.discard) {
                     writeResumeData(fileName, resumeData, active?.allowsCellular ?: mobileDataAllowed())
                 }
+                pending.deferredStart?.invoke()
+            }
+        }
+    }
+
+    /**
+     * Stops the session task of [downloadId] without keeping its resume data, then runs [then]
+     * (once the system has finished cancelling it, so the in-app transfer never races its file).
+     */
+    fun stopForInAppTransfer(downloadId: String, then: () -> Unit) {
+        val active = activeDownloads.remove(downloadId)
+        active?.deliberatelyCancelled = true
+        val task = tasksByDownloadId.remove(downloadId)
+        val fileName = active?.request?.destinationFileName
+        if (task == null || fileName == null) {
+            task?.cancel()
+            then()
+            return
+        }
+        val pending = PendingPause(fileName)
+        pending.discard = true
+        pending.deferredStart = then
+        pendingPauses[downloadId] = pending
+        task.cancelByProducingResumeData { _ ->
+            dispatch_async(dispatch_get_main_queue()) {
+                if (pendingPauses[downloadId] === pending) pendingPauses.remove(downloadId)
+                removeResumeData(fileName)
                 pending.deferredStart?.invoke()
             }
         }

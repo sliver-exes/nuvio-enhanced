@@ -47,6 +47,22 @@ internal expect object DownloadsPlatformDownloader {
 
     fun removePartialFile(destinationFileName: String): Boolean
 
+    /**
+     * The download's .part file when it is a plain local file a player can read while it grows;
+     * null for a download in a chosen folder or one that keeps no .part until it is done.
+     */
+    fun partialFileLocation(destinationFileName: String): PartialFileLocation?
+
+    /**
+     * Called when the user plays a running download: a transfer the platform runs outside the app
+     * (iOS background session, whose bytes only reach the .part when it finishes) is moved to the
+     * in-app transfer, which appends to the .part as data arrives and resumes from its size.
+     */
+    fun prepareForLocalPlayback(downloadId: String)
+
+    /** True while [downloadId] runs in a platform background session that keeps its bytes outside the .part (iOS only). */
+    fun isBackgroundSessionTransfer(downloadId: String): Boolean
+
     fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String?
 
     fun openDownloadsDirectory(): Boolean

@@ -121,10 +121,12 @@ import com.nuvio.app.features.streams.StreamPick
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.downloads.DownloadSubtitles
+import com.nuvio.app.features.downloads.DownloadsPlatformDownloader
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.downloads.StreamingPriority
 import com.nuvio.app.features.downloads.findPartialPlayableDownload
-import com.nuvio.app.features.downloads.partialPlaySource
+import com.nuvio.app.features.downloads.localPartialSource
 import com.nuvio.app.features.downloads.offlineProviderName
 import com.nuvio.app.features.downloads.offlineStreamTitle
 import com.nuvio.app.features.home.HomeCatalogSection
@@ -1050,7 +1052,20 @@ internal fun MainAppContent(
         }
 
         fun openDownloadedItem(item: DownloadItem) {
-            val partial = item.takeIf { it.status != DownloadStatus.Completed }?.partialPlaySource()
+            val partial = item.takeIf { it.status != DownloadStatus.Completed }?.let { running ->
+                // Read before the switch: afterwards the download is no longer in the background session.
+                val inBackgroundSession = running.status == DownloadStatus.Downloading &&
+                    DownloadsPlatformDownloader.isBackgroundSessionTransfer(running.id)
+                if (running.status == DownloadStatus.Downloading) DownloadsPlatformDownloader.prepareForLocalPlayback(running.id)
+                running.localPartialSource(
+                    location = DownloadsPlatformDownloader.partialFileLocation(running.fileName),
+                    isRunning = {
+                        DownloadsRepository.uiState.value.items
+                            .firstOrNull { it.id == running.id }?.status == DownloadStatus.Downloading
+                    },
+                    awaitingTransfer = inBackgroundSession,
+                )?.also { local -> local.growing?.let { GrowingLocalFiles.put(local.url, it) } }
+            }
             val sourceUrl = partial?.url ?: DownloadsRepository.playableLocalFileUri(item)
             if (sourceUrl == null) {
                 if (DownloadsRepository.isFolderAccessLost(item)) folderAccessPromptVisible = true
@@ -1067,9 +1082,9 @@ internal fun MainAppContent(
                 profileId = activePlaybackProfileId,
                 title = item.title,
                 sourceUrl = sourceUrl,
-                sourceHeaders = partial?.headers.orEmpty(),
+                sourceHeaders = emptyMap(),
                 sourceResponseHeaders = emptyMap(),
-                externalSubtitles = if (partial == null) DownloadSubtitles.localSubtitles(sourceUrl) else emptyList(),
+                externalSubtitles = DownloadSubtitles.localSubtitles(sourceUrl),
                 streamType = null,
                 logo = item.logo,
                 poster = item.poster,
@@ -1089,7 +1104,8 @@ internal fun MainAppContent(
                 initialPositionMs = resumeEntry?.lastPositionMs?.takeIf { it > 0L } ?: 0L,
                 initialProgressFraction = resumeEntry?.progressFraction?.takeIf { it > 0f },
             )
-            if (playerSettingsUiState.externalPlayerEnabled) {
+            // An external player cannot read the .part, and its final file does not exist yet.
+            if (playerSettingsUiState.externalPlayerEnabled && partial?.growing == null) {
                 coroutineScope.launch { openExternalPlayback(playerLaunch) }
                 return
             }

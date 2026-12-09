@@ -24,6 +24,7 @@ import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.OfflineMetadataRepository
 import com.nuvio.app.features.downloads.SmartDownloadsManager
+import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.downloads.StreamingPriority
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.P2pStreamRequest
@@ -502,6 +503,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
             ServerPlayback.stop(effectSourceUrl)
             // Only the session that still plays this URL is closed; a newer one keeps playing.
             UsenetPlayback.release(effectSourceUrl)
+            // A growing download's loopback server lives as long as its player.
+            GrowingLocalFiles.release(effectSourceUrl)
         }
     }
 

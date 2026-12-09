@@ -105,6 +105,48 @@ internal actual object DownloadsPlatformDownloader {
         return true
     }
 
+    actual fun partialFileLocation(destinationFileName: String): PartialFileLocation? {
+        val context = appContext ?: return null
+        val name = destinationFileName.trim().takeIf { it.isNotBlank() } ?: return null
+        val directory = File(context.filesDir, "downloads")
+        val store = downloadScheduler?.store
+        val final = File(directory, name)
+        val part = File(directory, "$name.part").takeIf { it.isFile }
+            ?: return documentPartialLocation(context, name, final, store)
+        // A segmented run leaves zero holes past store.safeOffset; null means the length is the prefix.
+        val safeBytes = {
+            if (part.isFile) minOf(part.length(), store?.get(name)?.safeOffset ?: Long.MAX_VALUE)
+            else final.takeIf { it.isFile }?.length() ?: 0L
+        }
+        return PartialFileLocation(part.absolutePath, final.absolutePath, final.toURI().toString(), part.length(), safeBytes) {
+            FileGrowingReader(part.absolutePath, final.absolutePath)
+        }
+    }
+
+    /** A `.part` written in place to a document in the chosen folder; the player URL is a stand-in final path. */
+    private fun documentPartialLocation(
+        context: Context,
+        name: String,
+        final: File,
+        store: AndroidDownloadStore?,
+    ): PartialFileLocation? {
+        val partial = store?.get(name)?.partialDocumentUri?.takeIf(AndroidDownloadExport::exists) ?: return null
+        val document = GrowingDocument(context, name, store)
+        return PartialFileLocation(
+            partPath = partial,
+            finalPath = final.absolutePath,
+            finalUri = final.toURI().toString(),
+            partSizeBytes = document.safeBytes(),
+            safeBytes = document::safeBytes,
+            openReader = document::openReader,
+        )
+    }
+
+    // Android transfers always write the .part in place; nothing to move.
+    actual fun prepareForLocalPlayback(downloadId: String) = Unit
+
+    actual fun isBackgroundSessionTransfer(downloadId: String): Boolean = false
+
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {
         if (localFileUri != null && AndroidDownloadExport.isContentUri(localFileUri)) {
             if (appContext != null && AndroidDownloadExport.exists(localFileUri)) return localFileUri

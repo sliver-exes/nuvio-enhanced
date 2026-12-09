@@ -92,6 +92,7 @@ import com.nuvio.app.features.audiosync.AudioSyncFallback
 import com.nuvio.app.features.audiosync.AudioSyncSettings
 import com.nuvio.app.features.audiosync.AudioSyncTaps
 import com.nuvio.app.features.audiosync.MpvAudioSyncHost
+import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.autosync.AutoSyncExtractorsFactory
 import com.nuvio.app.features.autosync.AutoSyncPreferencesRepository
 import com.nuvio.app.features.autosync.LIBMPV_AUTOSYNC_FILE_PREFIX
@@ -515,7 +516,7 @@ private fun ExoPlayerSurface(
                     }
                     .toSet()
             },
-        ).countingNetworkBytes(networkBytesRead)
+        ).countingNetworkBytes(networkBytesRead).withGrowingLocalFiles()
     }
     val bluraySession = remember(playerSourceKey, discPlaybackEnabled) {
         val adaptive = normalizedStreamType in setOf("hls", "m3u8", "dash", "mpd", "smoothstreaming", "ss")
@@ -852,6 +853,8 @@ private fun ExoPlayerSurface(
 
     LaunchedEffect(exoPlayer, playerSourceKey) {
         if (chaptersProbeDone || useYoutubeChunkedPlayback) return@LaunchedEffect
+        // The chapter probe reads the finished file, which a download still running has not made yet.
+        if (GrowingLocalFiles.forUrl(sourceUrl) != null) return@LaunchedEffect
         if (!PlayerSettingsRepository.uiState.value.androidExoChaptersEnabled) return@LaunchedEffect
         if (!isProgressivePlaybackSource(sourceUrl, sanitizedSourceResponseHeaders, normalizedStreamType)) {
             return@LaunchedEffect
@@ -2884,9 +2887,15 @@ private class NuvioLibmpvView(
         setPausedNow(!playWhenReady)
         mpv.setPropertyString("aid", "auto")
         fileLoaded = false
-        if (resumePositionMs > 0L) {
-            val startOption = String.format(Locale.US, "start=+%.3f", resumePositionMs / 1000.0)
-            mpv.command("loadfile", sourceUrl.toMpvSource(), "replace", "-1", startOption)
+        // The loopback server holds a read until the download catches up; libmpv would give up after
+        // its default 60 s and the player would stop instead of buffering (per-file option).
+        val timeoutOption = if (GrowingLocalFiles.forUrl(sourceUrl) != null) {
+            "network-timeout=$GROWING_FILE_NETWORK_TIMEOUT_SECONDS"
+        } else null
+        val startOption = if (resumePositionMs > 0L) String.format(Locale.US, "start=+%.3f", resumePositionMs / 1000.0) else null
+        val fileOptions = listOfNotNull(startOption, timeoutOption).joinToString(",")
+        if (fileOptions.isNotEmpty()) {
+            mpv.command("loadfile", sourceUrl.toMpvSource(), "replace", "-1", fileOptions)
         } else {
             mpv.command("loadfile", sourceUrl.toMpvSource(), "replace")
         }
@@ -2949,12 +2958,15 @@ private class NuvioLibmpvView(
         }
     }
 
-    private fun String.toMpvSource(): String =
-        if (!startsWith("file:", ignoreCase = true)) {
+    private fun String.toMpvSource(): String {
+        // A download still running is played through a loopback server that waits at the end of the downloaded part.
+        GrowingLocalFiles.mpvSource(this)?.let { return it }
+        return if (!startsWith("file:", ignoreCase = true)) {
             this
         } else {
             runCatching { File(URI(this)).absolutePath }.getOrDefault(this)
         }
+    }
 
     fun setPaused(paused: Boolean) {
         executeMpv { setPausedNow(paused) }
@@ -3918,6 +3930,7 @@ internal fun extractMpvUserAgentAndHeaders(
 }
 
 private const val LIBMPV_MAX_VOLUME_PERCENT = 400
+private const val GROWING_FILE_NETWORK_TIMEOUT_SECONDS = 600
 
 private fun libmpvCacheBytes(): Int =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) 64 * 1024 * 1024 else 32 * 1024 * 1024

@@ -34,6 +34,7 @@ import com.nuvio.app.core.ui.trimImageMemoryForPlayback
 import com.nuvio.app.features.autosync.AutoSyncMpvCoordinator
 import com.nuvio.app.features.autosync.AutoSyncMpvEngineController
 import com.nuvio.app.features.audiosync.createIosAudioSyncFallback
+import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.autosync.IosAutoSyncMpvPlatform
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
@@ -544,7 +545,10 @@ actual fun PlatformPlayerSurface(
             }
         }
         bridge.setDemuxerLavfOptions(playbackDrm.mpvDemuxerLavfOptions())
-        val playbackSource = moveUrlCredentialsToHeader(sourceUrl, sourceHeaders)
+        val playbackSource = moveUrlCredentialsToHeader(
+            GrowingLocalFiles.mpvSource(sourceUrl) ?: sourceUrl,
+            sourceHeaders,
+        )
         bridge.loadFileWithAudio(
             videoUrl = playbackSource.url,
             audioUrl = sourceAudioUrl,

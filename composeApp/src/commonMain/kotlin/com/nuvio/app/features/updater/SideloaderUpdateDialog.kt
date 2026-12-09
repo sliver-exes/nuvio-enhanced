@@ -7,8 +7,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.build.InstalledVersion
 import com.nuvio.app.core.ui.DialogButton
@@ -16,10 +22,14 @@ import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.core.ui.DialogSurface
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_later
+import nuvio.composeapp.generated.resources.updates_copy_link
 import nuvio.composeapp.generated.resources.updates_download_ipa
 import nuvio.composeapp.generated.resources.updates_ios_message
 import nuvio.composeapp.generated.resources.updates_ios_versions
+import nuvio.composeapp.generated.resources.updates_livecontainer_copied
+import nuvio.composeapp.generated.resources.updates_livecontainer_will_close
 import nuvio.composeapp.generated.resources.updates_open_livecontainer
+import nuvio.composeapp.generated.resources.updates_open_livecontainer_app
 import nuvio.composeapp.generated.resources.updates_open_sidestore
 import nuvio.composeapp.generated.resources.updates_title_available
 import org.jetbrains.compose.resources.stringResource
@@ -33,6 +43,15 @@ internal fun sideStoreInstallUrl(ipaUrl: String): String = "sidestore://install?
 
 internal fun liveContainerInstallUrl(ipaUrl: String): String =
     "livecontainer://install?url=${percentEncode(ipaUrl)}"
+
+// Classic-mode guests share LiveContainer's process: the guest hook answers livecontainer://install
+// with a "restart" alert and drops the link. launch/ui is handled and returns to the LiveContainer UI.
+internal const val LIVECONTAINER_OPEN_UI_URL = "livecontainer://livecontainer-launch?bundle-name=ui"
+
+// Static page served from main /docs (docs/lc-install.html). Safari opens it, it redirects to
+// livecontainer://install, which a cold-started LiveContainer UI handles.
+internal fun liveContainerPageUrl(ipaUrl: String): String =
+    "https://${GITHUB_OWNER.lowercase()}.github.io/$GITHUB_REPO/lc-install.html#url=${percentEncode(ipaUrl)}"
 
 internal fun percentEncode(value: String): String = buildString {
     for (byte in value.encodeToByteArray()) {
@@ -55,6 +74,9 @@ internal fun SideloaderUpdateDialog(
     onDismiss: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val clipboard = LocalClipboardManager.current
+    val liveContainerClassic = remember { liveContainerMode() == LiveContainerMode.Classic }
+    var linkCopied by remember { mutableStateOf(false) }
     // A missing sideloader makes the scheme fail; the source feed or release page still works.
     fun open(url: String) {
         runCatching { uriHandler.openUri(url) }.onFailure {
@@ -80,6 +102,20 @@ internal fun SideloaderUpdateDialog(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (liveContainerClassic) {
+            Text(
+                text = stringResource(Res.string.updates_livecontainer_will_close),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        if (linkCopied) {
+            Text(
+                text = stringResource(Res.string.updates_livecontainer_copied),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -92,9 +128,33 @@ internal fun SideloaderUpdateDialog(
             )
             DialogButton(
                 text = stringResource(Res.string.updates_open_livecontainer),
-                onClick = { open(liveContainerInstallUrl(update.assetUrl)) },
+                onClick = {
+                    if (liveContainerClassic) {
+                        openUrlAndQuit(liveContainerPageUrl(update.assetUrl))
+                    } else {
+                        open(liveContainerInstallUrl(update.assetUrl))
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (liveContainerClassic) {
+                DialogButton(
+                    text = stringResource(Res.string.updates_copy_link),
+                    onClick = {
+                        clipboard.setText(AnnotatedString(update.assetUrl))
+                        linkCopied = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (liveContainerClassic && linkCopied) {
+                DialogButton(
+                    text = stringResource(Res.string.updates_open_livecontainer_app),
+                    onClick = { open(LIVECONTAINER_OPEN_UI_URL) },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = DialogButtonStyle.Primary,
+                )
+            }
             DialogButton(
                 text = stringResource(Res.string.updates_download_ipa),
                 onClick = { open(update.assetUrl) },

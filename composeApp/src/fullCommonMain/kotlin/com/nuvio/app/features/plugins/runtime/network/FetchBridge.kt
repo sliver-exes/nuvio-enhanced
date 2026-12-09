@@ -20,6 +20,8 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 private const val MAX_FETCH_HEADER_VALUE_CHARS = 8 * 1024
+// Provider indexes can pass the 1 MiB default; larger bodies are still cut at this cap.
+private const val FETCH_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 private const val FETCH_TRUNCATION_SUFFIX = "\n...[truncated]"
 
 internal class FetchBridge(
@@ -91,6 +93,7 @@ internal class FetchBridge(
                     headers = headers,
                     body = if (bodyKind == "text") body else "",
                     followRedirects = followRedirects,
+                    maxResponseBodyBytes = FETCH_MAX_RESPONSE_BYTES,
                     bodyBytes = decodeBinaryBody(bodyKind, body),
                 )
             }

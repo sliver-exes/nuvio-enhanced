@@ -60,6 +60,21 @@ object LiveTvRepository {
         publishNavigationVisibility()
     }
 
+    fun onProfileChanged() {
+        refreshJob?.cancel()
+        refreshJob = null
+        epgJob?.cancel()
+        epgJob = null
+        hasLoaded = false
+        channelsRequested = false
+        channelsSignature = null
+        restoredEpg = null
+        detectedEpgUrls = emptyList()
+        epgGuideCache.clear()
+        _uiState.value = LiveTvUiState()
+        ensureLoaded()
+    }
+
     fun ensureChannelsLoaded() {
         ensureLoaded()
         if (channelsRequested) return

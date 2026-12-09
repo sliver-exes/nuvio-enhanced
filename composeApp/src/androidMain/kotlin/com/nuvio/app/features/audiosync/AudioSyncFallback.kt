@@ -478,7 +478,7 @@ internal class AudioSyncFallback private constructor(
         }
         if (trackId == null) {
             SyncLog.w("mpv did not accept the synced subtitle copy")
-            return stop(restoreOriginalOnMpv = false)
+            return stop(restoreOriginalOnMpv = true)
         }
         current.mpvTrackId = trackId
         current.mpvReplacedUrl = null

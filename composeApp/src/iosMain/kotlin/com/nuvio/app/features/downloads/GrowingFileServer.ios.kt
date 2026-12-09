@@ -2,6 +2,7 @@
 
 package com.nuvio.app.features.downloads
 
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.UIntVar
@@ -20,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlin.concurrent.Volatile
 import platform.posix.AF_INET
+import platform.posix.FILE
 import platform.posix.POLLIN
 import platform.posix.SHUT_RDWR
 import platform.posix.SOCK_STREAM
@@ -149,11 +151,14 @@ private class PosixConnection(private val fd: Int) : GrowingConnection {
 }
 
 /** Reads a download's .part file, or the finished file once the .part has been renamed to it. */
-internal class FileGrowingReader(partPath: String, finalPath: String) : GrowingFileReader {
-    private val file = platform.posix.fopen(partPath, "rb") ?: platform.posix.fopen(finalPath, "rb")
+internal class FileGrowingReader(private val partPath: String, private val finalPath: String) : GrowingFileReader {
+    // Opened on the first read: a download moved out of the background session creates its .part late.
+    private var file: CPointer<FILE>? = null
 
     override fun readAt(offset: Long, buffer: ByteArray, bufferOffset: Int, length: Int): Int {
-        val handle = file ?: return -1
+        val handle = file
+            ?: (platform.posix.fopen(partPath, "rb") ?: platform.posix.fopen(finalPath, "rb"))?.also { file = it }
+            ?: return -1
         if (platform.posix.fseeko(handle, offset, platform.posix.SEEK_SET) != 0) return -1
         val read = buffer.usePinned { platform.posix.fread(it.addressOf(bufferOffset), 1.convert(), length.convert(), handle) }
         return if (read.toLong() > 0L) read.toInt() else -1

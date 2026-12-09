@@ -60,6 +60,9 @@ internal expect object DownloadsPlatformDownloader {
      */
     fun prepareForLocalPlayback(downloadId: String)
 
+    /** True while [downloadId] runs in a platform background session that keeps its bytes outside the .part (iOS only). */
+    fun isBackgroundSessionTransfer(downloadId: String): Boolean
+
     fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String?
 
     fun openDownloadsDirectory(): Boolean

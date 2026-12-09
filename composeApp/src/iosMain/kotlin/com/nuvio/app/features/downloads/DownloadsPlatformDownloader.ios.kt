@@ -319,7 +319,8 @@ internal actual object DownloadsPlatformDownloader {
         val finalPath = "${base.path}/$name"
         // A chosen folder is readable only inside a security-scoped access; each read below opens and
         // closes its own (balanced), and a reader's open descriptor stays valid after that.
-        val size = base.withAccess { fileSizeOrNull(partPath) } ?: return null
+        // A background-session download has no .part yet; its in-app transfer creates it after Play.
+        val size = base.withAccess { fileSizeOrNull(partPath) } ?: 0L
         val finalUri = NSURL.fileURLWithPath(finalPath).absoluteString ?: "file://$finalPath"
         // This downloader writes one stream from byte 0, so the .part length is the contiguous prefix.
         val safeBytes = { base.withAccess { fileSizeOrNull(partPath) ?: fileSizeOrNull(finalPath) ?: 0L } }
@@ -332,6 +333,9 @@ internal actual object DownloadsPlatformDownloader {
         val handle = synchronized(hybridHandlesLock) { hybridHandles[downloadId] } ?: return
         handle.switchToInAppForPlayback()
     }
+
+    actual fun isBackgroundSessionTransfer(downloadId: String): Boolean =
+        IosBackgroundDownloadCoordinator.isTracking(downloadId)
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? =
         resolveDownloadsBaseDirectory().withAccess { downloadsDirectory ->

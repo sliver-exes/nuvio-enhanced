@@ -1053,6 +1053,9 @@ internal fun MainAppContent(
 
         fun openDownloadedItem(item: DownloadItem) {
             val partial = item.takeIf { it.status != DownloadStatus.Completed }?.let { running ->
+                // Read before the switch: afterwards the download is no longer in the background session.
+                val inBackgroundSession = running.status == DownloadStatus.Downloading &&
+                    DownloadsPlatformDownloader.isBackgroundSessionTransfer(running.id)
                 if (running.status == DownloadStatus.Downloading) DownloadsPlatformDownloader.prepareForLocalPlayback(running.id)
                 running.localPartialSource(
                     location = DownloadsPlatformDownloader.partialFileLocation(running.fileName),
@@ -1060,6 +1063,7 @@ internal fun MainAppContent(
                         DownloadsRepository.uiState.value.items
                             .firstOrNull { it.id == running.id }?.status == DownloadStatus.Downloading
                     },
+                    awaitingTransfer = inBackgroundSession,
                 )?.also { local -> local.growing?.let { GrowingLocalFiles.put(local.url, it) } }
             }
             val sourceUrl = partial?.url ?: DownloadsRepository.playableLocalFileUri(item)

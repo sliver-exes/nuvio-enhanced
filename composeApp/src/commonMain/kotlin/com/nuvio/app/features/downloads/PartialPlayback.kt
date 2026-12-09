@@ -93,12 +93,19 @@ internal object GrowingLocalFiles {
 internal fun DownloadItem.localPartialSource(
     location: PartialFileLocation?,
     isRunning: () -> Boolean = { false },
+    awaitingTransfer: Boolean = false,
 ): PartialPlaySource? {
     if (location == null) return null
     if (status != DownloadStatus.Downloading && status != DownloadStatus.Paused) return null
     // downloadedBytes counts every written byte, holes included; only the safe prefix is playable.
-    val safe = location.safeBytes()
-    if (!PartialPlayback.isPlayable(safe, totalBytes)) return null
+    // A background-session download has its bytes outside the .part until it is moved to the in-app
+    // transfer: its reported progress stands in, and the loopback server holds reads until they land.
+    val playable = if (awaitingTransfer) {
+        PartialPlayback.isPlayable(downloadedBytes, totalBytes)
+    } else {
+        PartialPlayback.isPlayable(location.safeBytes(), totalBytes)
+    }
+    if (!playable) return null
     return PartialPlaySource(
         url = location.finalUri,
         headers = emptyMap(),
@@ -116,12 +123,16 @@ internal fun DownloadItem.localPartialSource(
 /**
  * True when the local .part holds a playable safe prefix, the same test [localPartialSource] applies.
  * [downloadedBytes] counts holes, so it only rules items out cheaply before the file is consulted.
+ * A running download the platform keeps in a background session (iOS) has no .part to consult yet:
+ * it is offered once [downloadedBytes] passes the threshold, and Play moves it to the in-app transfer.
  */
 internal fun DownloadItem.canPlayPartially(
+    inBackgroundSession: () -> Boolean = { DownloadsPlatformDownloader.isBackgroundSessionTransfer(id) },
     location: () -> PartialFileLocation? = { DownloadsPlatformDownloader.partialFileLocation(fileName) },
 ): Boolean {
     if (status != DownloadStatus.Downloading && status != DownloadStatus.Paused) return false
     if (!PartialPlayback.isPlayable(downloadedBytes, totalBytes)) return false
+    if (status == DownloadStatus.Downloading && inBackgroundSession()) return true
     return localPartialSource(location()) != null
 }
 

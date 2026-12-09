@@ -42,7 +42,7 @@ class LocalPartialPlaybackTest {
     @Test
     fun noPartFileMeansNothingToPlayNotTheSourceUrl() {
         assertNull(item().localPartialSource(null))
-        assertEquals(false, item().canPlayPartially { null })
+        assertEquals(false, item().canPlayPartially({ false }) { null })
     }
 
     @Test
@@ -69,5 +69,24 @@ class LocalPartialPlaybackTest {
     @Test
     fun pausedItemPlaysItsPrefix() {
         assertNotNull(item(status = DownloadStatus.Paused).localPartialSource(part()))
+    }
+
+    @Test
+    fun backgroundSessionDownloadIsOfferedOnItsReportedBytesWithoutAPart() {
+        // No .part yet, bytes held by the platform's background session.
+        assertEquals(true, item().canPlayPartially({ true }) { null })
+        assertEquals(false, item(downloaded = 10 * mb).canPlayPartially({ true }) { null })
+        assertEquals(false, item(status = DownloadStatus.Paused).canPlayPartially({ true }) { null })
+        assertEquals(false, item().canPlayPartially({ false }) { null })
+    }
+
+    @Test
+    fun awaitingTransferPlaysTheLocalFileAndWaitsForTheBytes() {
+        val empty = part(size = 0, safe = 0)
+        assertNull(item().localPartialSource(empty))
+        val source = assertNotNull(item().localPartialSource(empty, awaitingTransfer = true))
+        assertEquals("file:/d/t.mkv", source.url)
+        assertEquals(0L, assertNotNull(source.growing).safeBytes())
+        assertNull(item(downloaded = 10 * mb).localPartialSource(empty, awaitingTransfer = true))
     }
 }

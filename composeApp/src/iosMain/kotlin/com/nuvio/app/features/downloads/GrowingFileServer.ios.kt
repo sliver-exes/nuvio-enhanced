@@ -26,7 +26,7 @@ import platform.posix.SO_NOSIGPIPE
 import platform.posix.SO_REUSEADDR
 import platform.posix.accept
 import platform.posix.bind
-import platform.posix.close
+import platform.posix.close as posixClose
 import platform.posix.getsockname
 import platform.posix.int32_tVar
 import platform.posix.listen
@@ -75,7 +75,7 @@ internal actual fun startLoopbackListener(onConnection: (GrowingConnection) -> U
         ((network and 0xff) shl 8) or ((network shr 8) and 0xff)
     }
     if (port <= 0) {
-        close(fd)
+        posixClose(fd)
         return null
     }
     val listener = PosixListener(fd, port)
@@ -92,7 +92,7 @@ internal actual fun startLoopbackListener(onConnection: (GrowingConnection) -> U
             }
             launch { onConnection(PosixConnection(client)) }
         }
-        close(fd)
+        posixClose(fd)
     }
     return listener
 }
@@ -144,7 +144,7 @@ private class PosixConnection(private val fd: Int) : GrowingConnection {
 
     override fun close() {
         shutdown(fd, SHUT_RDWR)
-        close(fd)
+        posixClose(fd)
     }
 }
 

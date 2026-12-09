@@ -39,7 +39,7 @@ internal class FetchBridge(
             try {
                 performNativeFetch(url, method, headersJson, bodyKind, body, followRedirects)
             } catch (t: Throwable) {
-                log.e(t) { "Fetch bridge error for $method $url" }
+                log.e(t) { "Fetch bridge error for $method ${InAppLogger.redactUrl(url)}" }
                 InAppLogger.error(
                     "PluginRuntime/Fetch",
                     "$method ${InAppLogger.redactUrl(url)} failed: ${InAppLogger.throwableSummary(t)}",

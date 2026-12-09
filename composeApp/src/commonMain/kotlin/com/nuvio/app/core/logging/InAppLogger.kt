@@ -118,7 +118,7 @@ object InAppLogger {
             val slashIndex = rest.indexOf('/')
             val authority = if (slashIndex >= 0) rest.take(slashIndex) else rest
             val path = if (slashIndex >= 0) rest.drop(slashIndex) else ""
-            prefix + authority.substringAfter('@') + path
+            prefix + authority.substringAfter('@') + redactPathKeys(path)
         } else {
             withoutQuery
         }
@@ -128,6 +128,13 @@ object InAppLogger {
             withoutCredentials.take(maxLength) + "…"
         }
     }
+
+    // Addons such as Torrentio keep credentials in the path (/realdebrid=KEY/manifest.json).
+    private fun redactPathKeys(path: String): String =
+        path.split('/').joinToString("/") { segment ->
+            val eq = segment.indexOf('=')
+            if (eq >= 0) segment.take(eq + 1) + "<redacted>" else segment
+        }
 
     fun headerKeys(headers: Map<String, String>?): String {
         val keys = headers.orEmpty().keys

@@ -245,7 +245,7 @@ internal suspend fun fetchStreamAddonGroup(
         type = targets.type,
         id = targets.videoId,
     )
-    log.d { "Fetching streams from: $url" }
+    log.d { "Fetching streams from: ${InAppLogger.redactUrl(url)}" }
     InAppLogger.info(
         "Streams/AddonFetch",
         "Fetching streams addon=${addon.addonName} addonId=${addon.addonId} url=${InAppLogger.redactUrl(url)}",

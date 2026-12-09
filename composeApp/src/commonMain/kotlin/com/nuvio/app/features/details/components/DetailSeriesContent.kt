@@ -115,7 +115,7 @@ import com.nuvio.app.core.i18n.localizedEpisodeTitle
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.EpisodeDownloadIndex
 import com.nuvio.app.features.downloads.DownloadStatus
-import com.nuvio.app.features.downloads.canPlayPartially
+import com.nuvio.app.features.downloads.rememberCanPlayPartially
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.DownloadProgressSpinner
 import com.nuvio.app.features.downloads.animatedDownloadProgress
@@ -1351,7 +1351,8 @@ internal fun EpisodeDownloadBadge(
     val hasKnownSize = downloadItem.knownProgress != null
     val animatedProgress = animatedDownloadProgress(downloadItem.progressFraction)
     val contentColor = MaterialTheme.colorScheme.onPrimary
-    val canPlay = downloadItem.status != DownloadStatus.Completed && downloadItem.canPlayPartially()
+    val canPlayPartially = downloadItem.rememberCanPlayPartially()
+    val canPlay = downloadItem.status != DownloadStatus.Completed && canPlayPartially
     val label = if (canPlay) {
         "${stringResource(Res.string.action_play)} · ${formatDownloadBadgeProgress(downloadItem.downloadedBytes, downloadItem.totalBytes)}"
     } else when (downloadItem.status) {

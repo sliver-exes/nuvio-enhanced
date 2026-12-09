@@ -34,6 +34,10 @@ internal actual object DownloadsPlatformDownloader {
     @Synchronized
     internal fun scheduler(context: Context): AndroidDownloadScheduler {
         appContext = context.applicationContext
+        // A receiver, job or worker can start the process without MainActivity; the settings would
+        // otherwise latch their defaults (mobile data off, no chosen folder) for its lifetime.
+        DownloadsStorage.initialize(context.applicationContext)
+        DownloadsSettingsStorage.initialize(context.applicationContext)
         return downloadScheduler ?: AndroidDownloadScheduler(context.applicationContext).also { downloadScheduler = it }
     }
 
@@ -52,6 +56,8 @@ internal actual object DownloadsPlatformDownloader {
     actual fun pauseRestoredItem(item: DownloadItem) { downloadScheduler?.pause(item.fileName) }
 
     actual fun clearUnfinishedTransfers() { downloadScheduler?.clearUnfinishedTransfers() }
+
+    actual fun discardStaleTransferFiles(items: List<DownloadItem>) = Unit
 
     actual fun start(
         request: DownloadPlatformRequest,

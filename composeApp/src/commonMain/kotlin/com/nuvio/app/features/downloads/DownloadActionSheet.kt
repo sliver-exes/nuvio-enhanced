@@ -78,9 +78,10 @@ internal fun DownloadActionSheet(
                 .fillMaxWidth()
                 .padding(bottom = nuvioSafeBottomPadding(tokens.spacing.screenHorizontal)),
         ) {
+            val canPlayPartially = item.rememberCanPlayPartially()
             DownloadSheetHeader(item = item, watchStatus = watchStatus)
             NuvioBottomSheetDivider()
-            if (item.status != DownloadStatus.Completed && item.canPlayPartially()) {
+            if (item.status != DownloadStatus.Completed && canPlayPartially) {
                 NuvioBottomSheetActionRow(
                     icon = Icons.Rounded.PlayArrow,
                     title = stringResource(Res.string.action_play),

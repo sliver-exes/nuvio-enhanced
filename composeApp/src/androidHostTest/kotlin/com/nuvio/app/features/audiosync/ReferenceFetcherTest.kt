@@ -96,6 +96,24 @@ class ReferenceFetcherTest {
     }
 
     @Test
+    fun aFailedDownloadIsRetriedOnTheNextRequest() {
+        val executor = ManualExecutor()
+        val parsed = ConcurrentHashMap<String, List<String>>()
+        var attempt = 0
+        val fetcher = fetcher(executor, executor, parsed) { if (attempt++ == 0) emptyList() else listOf("cue") }
+        val received = mutableListOf<List<String>>()
+        fetcher.fetch("english", onReady = { received += it })
+        executor.runAll()
+        assertTrue(received.isEmpty())
+        assertTrue(parsed["english"] == null)
+
+        fetcher.fetch("english", onReady = { received += it })
+        executor.runAll()
+
+        assertEquals(listOf(listOf("cue")), received)
+    }
+
+    @Test
     fun failuresAndThrowingHandlersNeverEscape() {
         val executor = ManualExecutor()
         val fetcher = fetcher(executor, executor) { url ->

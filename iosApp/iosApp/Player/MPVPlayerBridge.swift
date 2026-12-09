@@ -1077,10 +1077,12 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private var hwdecBeforeBackground: String?
+    private var resumeOnForeground = false
 
     @objc private func enterBackground() {
         metalLayer.releasePendingDrawable()
         guard mpv != nil else { return }
+        resumeOnForeground = isPlayerPlaying
         let coreGeneration = mpvGeneration
         mpvQueue.async { [weak self] in
             guard let self, self.mpvGeneration == coreGeneration, self.mpv != nil else { return }
@@ -1131,7 +1133,8 @@ final class MPVPlayerViewController: UIViewController {
         let wasInPictureInPicture = pictureInPictureController?.enteredForeground() == true
         if wasInPictureInPicture { return }
         restoreBackgroundVideo()
-        playPlayback()
+        if resumeOnForeground { playPlayback() }
+        resumeOnForeground = false
     }
 
     @objc private func didBecomeActive() {
@@ -1250,6 +1253,8 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func queueLoad(_ request: PendingLoadRequest) {
+        // A subtitle queued for the previous source must not attach to this one.
+        pendingSubtitleUrl = nil
         pendingLoadRequest = request
         attemptStartPendingLoad()
     }
@@ -2306,7 +2311,13 @@ final class MPVPlayerViewController: UIViewController {
 
         let coreGeneration = mpvGeneration
         mpvQueue.async { [weak self] in
-            guard let self, self.mpvGeneration == coreGeneration else { return }
+            guard let self else { return }
+            guard self.mpvGeneration == coreGeneration else {
+                self.mediaInfoLock.lock()
+                self.isMediaInfoRefreshInFlight = false
+                self.mediaInfoLock.unlock()
+                return
+            }
             let json = self.computeMediaInfoJson()
             let width = self.readCurrentVideoWidth()
             let height = self.readCurrentVideoHeight()
@@ -2464,7 +2475,13 @@ final class MPVPlayerViewController: UIViewController {
         let generation = playbackStateGeneration
         let coreGeneration = mpvGeneration
         mpvQueue.async { [weak self] in
-            guard let self, self.mpvGeneration == coreGeneration else { return }
+            guard let self else { return }
+            guard self.mpvGeneration == coreGeneration else {
+                self.stateRefreshLock.lock()
+                self.isPlaybackStateRefreshInFlight = false
+                self.stateRefreshLock.unlock()
+                return
+            }
             let snapshot = self.readPlaybackStateSnapshot()
 
             self.stateRefreshLock.lock()
@@ -2575,7 +2592,13 @@ final class MPVPlayerViewController: UIViewController {
 
         let coreGeneration = mpvGeneration
         mpvQueue.async { [weak self] in
-            guard let self, self.mpvGeneration == coreGeneration else { return }
+            guard let self else { return }
+            guard self.mpvGeneration == coreGeneration else {
+                self.stateRefreshLock.lock()
+                self.isTrackRefreshInFlight = false
+                self.stateRefreshLock.unlock()
+                return
+            }
             let tracks = self.readTracks()
 
             self.stateRefreshLock.lock()

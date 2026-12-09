@@ -10,7 +10,6 @@ import com.nuvio.app.features.downloads.GrowingFileReader
 import com.nuvio.app.features.downloads.GrowingLocalFile
 import com.nuvio.app.features.downloads.GrowingLocalFiles
 import java.io.EOFException
-import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -52,7 +51,7 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
         var stoppedMs = 0L
         while (true) {
             // Read the flag first: bytes written between the read and the check are picked up by the next read.
-            val running = file.isRunning() && File(file.partPath).isFile
+            val running = file.isRunning()
             val available = file.safeBytes() - position
             var toRead = if (bytesRemaining == C.LENGTH_UNSET.toLong()) length else minOf(bytesRemaining, length.toLong()).toInt()
             toRead = minOf(toRead.toLong(), available.coerceAtLeast(0L)).toInt()

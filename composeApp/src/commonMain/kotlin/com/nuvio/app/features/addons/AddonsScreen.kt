@@ -113,10 +113,38 @@ private fun AddonsPageHeader(
     var formMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var installModalState by remember { mutableStateOf<AddonInstallModalState?>(null) }
     val pendingReplacement by AddonRepository.pendingReplacement.collectAsStateWithLifecycle()
+    val pendingDeepLinkInstall by AddonRepository.pendingDeepLinkInstall.collectAsStateWithLifecycle()
     val enterAddonUrlMessage = stringResource(Res.string.addons_error_enter_url)
     val usePersonalMediaCopy = AppFeaturePolicy.personalMediaAddonCopyEnabled
 
     val overview = remember(uiState.addons) { uiState.addons.toOverview() }
+
+    val submitAddon: (String) -> Unit = { requestedUrl ->
+        installModalState = AddonInstallModalState.Checking
+        coroutineScope.launch {
+            val result = AddonRepository.addAddon(requestedUrl)
+            installModalState = when (result) {
+                is AddAddonResult.Success -> {
+                    addonUrl = ""
+                    AddonInstallModalState.Success(result.manifest.name)
+                }
+
+                is AddAddonResult.TrackingConsentRequired -> {
+                    AddonRepository.requestTrackingConsent(result.manifest)
+                    null
+                }
+
+                is AddAddonResult.UpdateExisting -> {
+                    AddonRepository.requestReplacement(result.manifest)
+                    null
+                }
+
+                is AddAddonResult.Error -> {
+                    AddonInstallModalState.Error(result.message)
+                }
+            }
+        }
+    }
 
     Column(
         modifier = modifier,
@@ -142,30 +170,7 @@ private fun AddonsPageHeader(
                 }
 
                 formMessage = null
-                installModalState = AddonInstallModalState.Checking
-                coroutineScope.launch {
-                    val result = AddonRepository.addAddon(requestedUrl)
-                    installModalState = when (result) {
-                        is AddAddonResult.Success -> {
-                            addonUrl = ""
-                            AddonInstallModalState.Success(result.manifest.name)
-                        }
-
-                        is AddAddonResult.TrackingConsentRequired -> {
-                            AddonRepository.requestTrackingConsent(result.manifest)
-                            null
-                        }
-
-                        is AddAddonResult.UpdateExisting -> {
-                            AddonRepository.requestReplacement(result.manifest)
-                            null
-                        }
-
-                        is AddAddonResult.Error -> {
-                            AddonInstallModalState.Error(result.message)
-                        }
-                    }
-                }
+                submitAddon(requestedUrl)
             },
         )
 
@@ -173,6 +178,17 @@ private fun AddonsPageHeader(
         if (uiState.addons.isEmpty()) {
             EmptyStateCard(usePersonalMediaCopy = usePersonalMediaCopy)
         }
+    }
+
+    pendingDeepLinkInstall?.let { manifestUrl ->
+        DeepLinkAddonInstallDialog(
+            manifestUrl = manifestUrl,
+            onInstall = {
+                AddonRepository.dismissDeepLinkInstall()
+                submitAddon(manifestUrl)
+            },
+            onDismiss = AddonRepository::dismissDeepLinkInstall,
+        )
     }
 
     val trackingConsentManifest = pendingTrackingConsent

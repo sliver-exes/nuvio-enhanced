@@ -1054,6 +1054,7 @@ internal fun MainAppContent(
 
         fun openDownloadedItem(item: DownloadItem) {
             val partial = item.takeIf { it.status != DownloadStatus.Completed }?.let { running ->
+                if (running.status == DownloadStatus.Downloading) DownloadsPlatformDownloader.prepareForLocalPlayback(running.id)
                 running.localPartialSource(
                     location = DownloadsPlatformDownloader.partialFileLocation(running.fileName),
                     isRunning = {

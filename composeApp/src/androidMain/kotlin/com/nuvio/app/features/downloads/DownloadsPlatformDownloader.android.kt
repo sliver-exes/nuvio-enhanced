@@ -122,6 +122,9 @@ internal actual object DownloadsPlatformDownloader {
         }
     }
 
+    // Android transfers always write the .part in place; nothing to move.
+    actual fun prepareForLocalPlayback(downloadId: String) = Unit
+
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {
         if (localFileUri != null && AndroidDownloadExport.isContentUri(localFileUri)) {
             if (appContext != null && AndroidDownloadExport.exists(localFileUri)) return localFileUri

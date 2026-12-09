@@ -53,6 +53,13 @@ internal expect object DownloadsPlatformDownloader {
      */
     fun partialFileLocation(destinationFileName: String): PartialFileLocation?
 
+    /**
+     * Called when the user plays a running download: a transfer the platform runs outside the app
+     * (iOS background session, whose bytes only reach the .part when it finishes) is moved to the
+     * in-app transfer, which appends to the .part as data arrives and resumes from its size.
+     */
+    fun prepareForLocalPlayback(downloadId: String)
+
     fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String?
 
     fun openDownloadsDirectory(): Boolean

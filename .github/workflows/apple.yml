@@ -14,6 +14,8 @@ on:
   push:
     tags:
       - 'v*'
+      # IPA-only re-run of a released version: ipa/v1.2.3-r2 (ci-release-prepare.sh strips ipa/ and -rN).
+      - 'ipa/v*'
   workflow_dispatch:
     inputs:
       mode:

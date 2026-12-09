@@ -45,6 +45,7 @@ import platform.Foundation.NSData
 import platform.Foundation.NSURLErrorCancelled
 import platform.Foundation.NSURLErrorDomain
 import platform.Foundation.NSURLSessionDownloadTaskResumeData
+import platform.Foundation.dataTaskWithRequest
 import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.writeToFile
 import platform.Foundation.NSOperationQueue
@@ -872,6 +873,7 @@ private fun copyByAppending(fromPath: String, toPath: String): Boolean {
 }
 
 /** Moves another download's partial file to this one's name, and forgets the old one's resume data. */
+@OptIn(ExperimentalForeignApi::class)
 private fun adoptPartialFile(fromFileName: String, toFileName: String) {
     if (fromFileName == toFileName) return
     IosBackgroundDownloadCoordinator.discardResumeData(fromFileName)

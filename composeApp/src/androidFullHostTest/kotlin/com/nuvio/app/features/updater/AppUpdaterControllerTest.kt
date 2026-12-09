@@ -69,6 +69,38 @@ class AppUpdaterControllerTest {
     }
 
     @Test
+    fun automaticPromptShowsOnceThenStaysQuietInTheSameProcess() {
+        val session = UpdatePromptSession()
+        val first = controller(session) { Result.success(update("999.0.0")) }
+        first.checkForUpdates(force = false, showNoUpdateFeedback = false)
+        assertTrue(first.uiState.value.showDialog)
+
+        first.dismissDialog()
+        first.checkForUpdates(force = false, showNoUpdateFeedback = false)
+        assertFalse(first.uiState.value.showDialog)
+
+        // Activity recreation builds a new controller inside the same process.
+        val recreated = controller(session) { Result.success(update("999.0.0")) }
+        recreated.checkForUpdates(force = false, showNoUpdateFeedback = false)
+        assertFalse(recreated.uiState.value.showDialog)
+
+        // The explicit "Check for updates" action still shows the result.
+        recreated.checkForUpdates(force = true, showNoUpdateFeedback = true)
+        assertTrue(recreated.uiState.value.showDialog)
+    }
+
+    @Test
+    fun coldStartPromptsAgainWhenUpdateStillExists() {
+        val dismissed = controller(UpdatePromptSession()) { Result.success(update("999.0.0")) }
+        dismissed.checkForUpdates(force = false, showNoUpdateFeedback = false)
+        dismissed.dismissDialog()
+
+        val coldStart = controller(UpdatePromptSession()) { Result.success(update("999.0.0")) }
+        coldStart.checkForUpdates(force = false, showNoUpdateFeedback = false)
+        assertTrue(coldStart.uiState.value.showDialog)
+    }
+
+    @Test
     fun channelChangeDiscardsPendingUpdate() {
         val controller = controller { Result.success(update("999.0.0")) }
         controller.checkForUpdates(force = true, showNoUpdateFeedback = false)
@@ -126,8 +158,10 @@ class AppUpdaterControllerTest {
         assertEquals(AppUpdaterUiState(updateChannel = UpdateChannel.BETA), controller.uiState.value)
     }
 
-    private fun controller(fetch: suspend (UpdateChannel) -> Result<AppUpdate>) =
-        AppUpdaterController(scope, preferences, fetch)
+    private fun controller(
+        session: UpdatePromptSession = UpdatePromptSession(),
+        fetch: suspend (UpdateChannel) -> Result<AppUpdate>,
+    ) = AppUpdaterController(scope, preferences, session, fetch)
 
     private fun update(tag: String) = AppUpdate(
         tag = tag,

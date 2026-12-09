@@ -451,6 +451,17 @@ private class HybridDownloadsTaskHandle(
     }
 }
 
+private class LockedMap<K : Any, V : Any> {
+    private val lock = SynchronizedObject()
+    private val map = mutableMapOf<K, V>()
+
+    operator fun get(key: K): V? = synchronized(lock) { map[key] }
+    operator fun set(key: K, value: V) { synchronized(lock) { map[key] = value } }
+    fun remove(key: K): V? = synchronized(lock) { map.remove(key) }
+    fun containsKey(key: K): Boolean = synchronized(lock) { map.containsKey(key) }
+    val values: List<V> get() = synchronized(lock) { map.values.toList() }
+}
+
 private class DownloadCallbacks(
     val onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     val onSuccess: (localFileUri: String, totalBytes: Long?) -> Unit,
@@ -479,10 +490,11 @@ private val IosBackgroundDownloadCoordinator: IosBackgroundDownloadCoordinatorIm
 @OptIn(ExperimentalForeignApi::class)
 private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDownloadDelegateProtocol {
     private var session: NSURLSession? = null
-    private val activeDownloads = mutableMapOf<String, ActiveDownload>()
-    private val tasksByDownloadId = mutableMapOf<String, NSURLSessionDownloadTask>()
+    // The session delegate queue and the caller's thread both touch these, so every access is locked.
+    private val activeDownloads = LockedMap<String, ActiveDownload>()
+    private val tasksByDownloadId = LockedMap<String, NSURLSessionDownloadTask>()
 
-    private val pendingPauses = mutableMapOf<String, PendingPause>()
+    private val pendingPauses = LockedMap<String, PendingPause>()
 
     private class PendingPause(val fileName: String) {
         var discard: Boolean = false

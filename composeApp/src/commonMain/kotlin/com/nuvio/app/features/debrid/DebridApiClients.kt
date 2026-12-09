@@ -515,6 +515,7 @@ internal object PremiumizeApiClient {
         apiKey: String,
         body: String = "",
         contentType: String? = null,
+        maxResponseBodyBytes: Int = DefaultRawHttpResponseMaxBytes,
     ): DebridApiResponse<T> {
         val headers = authHeaders(apiKey) + listOfNotNull(
             contentType?.let { "Content-Type" to it },
@@ -525,6 +526,7 @@ internal object PremiumizeApiClient {
             url = url,
             headers = headers,
             body = body,
+            maxResponseBodyBytes = maxResponseBodyBytes,
         )
         return DebridApiResponse(
             status = response.status,

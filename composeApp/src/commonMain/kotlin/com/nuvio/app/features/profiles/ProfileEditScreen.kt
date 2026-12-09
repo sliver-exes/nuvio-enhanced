@@ -92,6 +92,8 @@ fun ProfileEditScreen(
     var usesPrimaryAddons by rememberSaveable { mutableStateOf(currentProfile?.usesPrimaryAddons ?: false) }
     var isSaving by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var saveFailed by remember { mutableStateOf(false) }
+    var deleteFailed by remember { mutableStateOf(false) }
     var showPinSetup by remember { mutableStateOf(false) }
     var showPinClear by remember { mutableStateOf(false) }
     // An existing PIN guards editing, deleting, changing and removing: the profile stays hidden
@@ -164,7 +166,7 @@ fun ProfileEditScreen(
         scope.launch {
             try {
                 val avatarColorHex = visibleAvatarItem?.bgColor ?: fallbackColorHex
-                if (isNew) {
+                val saved = if (isNew) {
                     ProfileRepository.createProfile(
                         name = name,
                         avatarColorHex = avatarColorHex,
@@ -184,7 +186,7 @@ fun ProfileEditScreen(
                         usesPrimaryAddons = usesPrimaryAddons,
                     )
                 }
-                onSaved()
+                if (saved) onSaved() else saveFailed = true
             } finally {
                 isSaving = false
             }
@@ -523,8 +525,8 @@ fun ProfileEditScreen(
         onConfirm = {
             showDeleteConfirm = false
             scope.launch {
-                currentProfile?.let { ProfileRepository.deleteProfile(it.profileIndex) }
-                onBack()
+                val deleted = currentProfile?.let { ProfileRepository.deleteProfile(it.profileIndex) } ?: true
+                if (deleted) onBack() else deleteFailed = true
             }
         },
         onDismiss = { showDeleteConfirm = false },
@@ -578,6 +580,28 @@ fun ProfileEditScreen(
                 }
             },
             onDismiss = { showBiometricDisablePin = false },
+        )
+    }
+
+    if (saveFailed) {
+        NuvioStatusModal(
+            title = stringResource(if (isNew) Res.string.profile_edit_add_title else Res.string.profile_edit_edit_title),
+            message = stringResource(Res.string.profile_save_failed),
+            isVisible = true,
+            confirmText = stringResource(Res.string.action_ok),
+            onConfirm = { saveFailed = false },
+            onDismiss = { saveFailed = false },
+        )
+    }
+
+    if (deleteFailed) {
+        NuvioStatusModal(
+            title = stringResource(Res.string.profile_delete_title),
+            message = stringResource(Res.string.profile_delete_failed),
+            isVisible = true,
+            confirmText = stringResource(Res.string.action_ok),
+            onConfirm = { deleteFailed = false },
+            onDismiss = { deleteFailed = false },
         )
     }
 

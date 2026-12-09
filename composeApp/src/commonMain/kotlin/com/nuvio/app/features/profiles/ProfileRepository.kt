@@ -241,10 +241,10 @@ object ProfileRepository {
         ProfileSettingsSync.onProfileChanged()
     }
 
-    suspend fun pushProfiles(profiles: List<ProfilePushPayload>) {
+    suspend fun pushProfiles(profiles: List<ProfilePushPayload>): Boolean {
         if (AuthRepository.state.value.isAnonymous) {
             applyPayloadsLocally(profiles)
-            return
+            return true
         }
         try {
             val params = buildJsonObject {
@@ -254,11 +254,13 @@ object ProfileRepository {
             }
             SupabaseProvider.client.postgrest.rpc("sync_push_profiles", params)
             pullProfiles()
+            return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (AuthRepository.signOutIfSessionInvalid(e, "Profile push")) return
+            if (AuthRepository.signOutIfSessionInvalid(e, "Profile push")) return false
             log.e(e) { "Failed to push profiles" }
+            return false
         }
     }
 
@@ -268,15 +270,15 @@ object ProfileRepository {
         avatarId: String? = null,
         avatarUrl: String? = null,
         usesPrimaryAddons: Boolean = false,
-    ) {
+    ): Boolean {
         // Never pick an index from a list the server did not confirm: an unread account may already
         // hold a primary profile, and pushing index 1 would overwrite it.
         if (!AuthRepository.state.value.isAnonymous && (lastPullFailed || _state.value.profiles.isEmpty())) {
             pullProfiles()
-            if (lastPullFailed) return
+            if (lastPullFailed) return false
         }
         val existing = _state.value.profiles
-        val nextIndex = ((1..MAX_PROFILES).toSet() - existing.map { it.profileIndex }.toSet()).minOrNull() ?: return
+        val nextIndex = ((1..MAX_PROFILES).toSet() - existing.map { it.profileIndex }.toSet()).minOrNull() ?: return false
 
         val allPayloads = existing.map { profile ->
             ProfilePushPayload(
@@ -299,7 +301,7 @@ object ProfileRepository {
             avatarUrl = avatarUrl,
         )
 
-        pushProfiles(allPayloads)
+        return pushProfiles(allPayloads)
     }
 
     suspend fun updateProfile(
@@ -311,7 +313,7 @@ object ProfileRepository {
         profileBackgroundId: String? = null,
         profileBackgroundUrl: String? = null,
         usesPrimaryAddons: Boolean = false,
-    ) {
+    ): Boolean {
         val allPayloads = _state.value.profiles.map { profile ->
             if (profile.profileIndex == profileIndex) {
                 ProfilePushPayload(
@@ -339,10 +341,10 @@ object ProfileRepository {
             }
         }
 
-        pushProfiles(allPayloads)
+        return pushProfiles(allPayloads)
     }
 
-    suspend fun deleteProfile(profileIndex: Int) {
+    suspend fun deleteProfile(profileIndex: Int): Boolean {
         val deletedProfile = _state.value.profiles.firstOrNull { it.profileIndex == profileIndex }
         val userId = deletedProfile?.userId.orEmpty()
 
@@ -374,7 +376,7 @@ object ProfileRepository {
                 activeProfileIndex = _state.value.activeProfile!!.profileIndex
             }
             persist()
-            return
+            return true
         }
         try {
             val params = buildJsonObject {
@@ -399,11 +401,13 @@ object ProfileRepository {
             ensureTrackingProvidersRegistered()
             TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
             pullProfiles()
+            return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return
+            if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return false
             log.e(e) { "Failed to delete profile $profileIndex" }
+            return false
         }
     }
 

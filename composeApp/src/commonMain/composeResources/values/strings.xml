@@ -2224,6 +2224,8 @@
     <string name="profile_pin_clear_requires_internet">Connect to the internet to remove the PIN lock.</string>
     <string name="profile_pin_offline_verification_requires_online">This PIN can't be verified offline on this device yet. Connect once and unlock it online first.</string>
     <string name="profile_pin_mismatch">PINs don\'t match. Try again.</string>
+    <string name="profile_save_failed">Couldn't save the profile. Check your connection and try again.</string>
+    <string name="profile_delete_failed">Couldn't delete the profile. Check your connection and try again.</string>
     <string name="profile_pin_set_failed">Couldn't set PIN. Try again.</string>
     <string name="profile_pin_set_requires_internet">Connect to the internet to set a PIN.</string>
     <string name="profile_primary_addons_required">This profile uses primary addons.</string>

@@ -314,16 +314,18 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun partialFileLocation(destinationFileName: String): PartialFileLocation? {
         val base = resolveDownloadsBaseDirectory()
-        // A chosen folder is only readable inside withAccess, which ends before the player starts.
-        if (base.scopedUrl != null) return null
         val name = destinationFileName.trim().takeIf { it.isNotBlank() } ?: return null
         val partPath = "${base.path}/$name.part"
-        val size = fileSizeOrNull(partPath) ?: return null
         val finalPath = "${base.path}/$name"
+        // A chosen folder is readable only inside a security-scoped access; each read below opens and
+        // closes its own (balanced), and a reader's open descriptor stays valid after that.
+        val size = base.withAccess { fileSizeOrNull(partPath) } ?: return null
         val finalUri = NSURL.fileURLWithPath(finalPath).absoluteString ?: "file://$finalPath"
         // This downloader writes one stream from byte 0, so the .part length is the contiguous prefix.
-        val safeBytes = { fileSizeOrNull(partPath) ?: fileSizeOrNull(finalPath) ?: 0L }
-        return PartialFileLocation(partPath, finalPath, finalUri, size, safeBytes) { FileGrowingReader(partPath, finalPath) }
+        val safeBytes = { base.withAccess { fileSizeOrNull(partPath) ?: fileSizeOrNull(finalPath) ?: 0L } }
+        return PartialFileLocation(partPath, finalPath, finalUri, size, safeBytes) {
+            base.withAccess { FileGrowingReader(partPath, finalPath) }
+        }
     }
 
     actual fun prepareForLocalPlayback(downloadId: String) {

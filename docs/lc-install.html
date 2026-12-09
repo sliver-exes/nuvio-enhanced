@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Nuvio Enhanced</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         background: #0d0d0f; color: #f2f2f4; font: 17px/1.45 -apple-system, system-ui, sans-serif; }
+  main { max-width: 22rem; padding: 2rem; text-align: center; }
+  h1 { font-size: 1.3rem; margin: 0 0 .75rem; }
+  p { margin: 0 0 1.5rem; color: #b8b8c0; }
+  a.btn { display: block; padding: 1rem; border-radius: 14px; background: #fff; color: #000;
+          font-weight: 600; text-decoration: none; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Install Nuvio Enhanced</h1>
+  <div id="ok" hidden>
+    <p>Tap Open, then Replace to keep your data.</p>
+    <a id="go" class="btn" href="#">Open LiveContainer</a>
+  </div>
+  <p id="bad" hidden>This page only installs Nuvio Enhanced releases.</p>
+</main>
+<script>
+(function () {
+  var PREFIX = "https://github.com/sliver-exes/nuvio-enhanced/releases/download/";
+  var url = "";
+  var m = /^#url=(.*)$/.exec(location.hash);
+  if (m) { try { url = decodeURIComponent(m[1]); } catch (e) { url = ""; } }
+  if (url.indexOf(PREFIX) === 0 && /\.ipa$/i.test(url) && url.indexOf("..") < 0) {
+    var target = "livecontainer://install?url=" + encodeURIComponent(url);
+    document.getElementById("go").href = target;
+    document.getElementById("ok").hidden = false;
+    setTimeout(function () { location.href = target; }, 1500);
+  } else {
+    document.getElementById("bad").hidden = false;
+  }
+})();
+</script>
+</body>
+</html>

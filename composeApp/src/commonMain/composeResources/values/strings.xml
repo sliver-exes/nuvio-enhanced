@@ -2147,6 +2147,8 @@
     <string name="updates_open_livecontainer">Open in LiveContainer</string>
     <string name="updates_livecontainer_copied">Link copied. In LiveContainer tap + → Install from URL and paste it.</string>
     <string name="updates_open_livecontainer_app">Open LiveContainer</string>
+    <string name="updates_livecontainer_will_close">Nuvio will close. Safari opens LiveContainer: tap Open, then Replace.</string>
+    <string name="updates_copy_link">Copy link</string>
     <string name="updates_download_ipa">Download IPA</string>
     <string name="updates_ios_build_pending">iPhone build for %1$s is still being prepared. You have %2$s.</string>
     <string name="updates_ios_versions">Installed %1$s, newest %2$s</string>

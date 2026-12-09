@@ -22,10 +22,12 @@ import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.core.ui.DialogSurface
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_later
+import nuvio.composeapp.generated.resources.updates_copy_link
 import nuvio.composeapp.generated.resources.updates_download_ipa
 import nuvio.composeapp.generated.resources.updates_ios_message
 import nuvio.composeapp.generated.resources.updates_ios_versions
 import nuvio.composeapp.generated.resources.updates_livecontainer_copied
+import nuvio.composeapp.generated.resources.updates_livecontainer_will_close
 import nuvio.composeapp.generated.resources.updates_open_livecontainer
 import nuvio.composeapp.generated.resources.updates_open_livecontainer_app
 import nuvio.composeapp.generated.resources.updates_open_sidestore
@@ -45,6 +47,11 @@ internal fun liveContainerInstallUrl(ipaUrl: String): String =
 // Classic-mode guests share LiveContainer's process: the guest hook answers livecontainer://install
 // with a "restart" alert and drops the link. launch/ui is handled and returns to the LiveContainer UI.
 internal const val LIVECONTAINER_OPEN_UI_URL = "livecontainer://livecontainer-launch?bundle-name=ui"
+
+// Static page served from main /docs (docs/lc-install.html). Safari opens it, it redirects to
+// livecontainer://install, which a cold-started LiveContainer UI handles.
+internal fun liveContainerPageUrl(ipaUrl: String): String =
+    "https://${GITHUB_OWNER.lowercase()}.github.io/$GITHUB_REPO/lc-install.html#url=${percentEncode(ipaUrl)}"
 
 internal fun percentEncode(value: String): String = buildString {
     for (byte in value.encodeToByteArray()) {
@@ -95,6 +102,13 @@ internal fun SideloaderUpdateDialog(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (liveContainerClassic) {
+            Text(
+                text = stringResource(Res.string.updates_livecontainer_will_close),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
         if (linkCopied) {
             Text(
                 text = stringResource(Res.string.updates_livecontainer_copied),
@@ -116,14 +130,23 @@ internal fun SideloaderUpdateDialog(
                 text = stringResource(Res.string.updates_open_livecontainer),
                 onClick = {
                     if (liveContainerClassic) {
-                        clipboard.setText(AnnotatedString(update.assetUrl))
-                        linkCopied = true
+                        openUrlAndQuit(liveContainerPageUrl(update.assetUrl))
                     } else {
                         open(liveContainerInstallUrl(update.assetUrl))
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (liveContainerClassic) {
+                DialogButton(
+                    text = stringResource(Res.string.updates_copy_link),
+                    onClick = {
+                        clipboard.setText(AnnotatedString(update.assetUrl))
+                        linkCopied = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             if (liveContainerClassic && linkCopied) {
                 DialogButton(
                     text = stringResource(Res.string.updates_open_livecontainer_app),

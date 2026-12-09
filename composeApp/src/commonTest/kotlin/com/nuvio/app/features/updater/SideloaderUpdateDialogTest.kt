@@ -14,6 +14,15 @@ class SideloaderUpdateDialogTest {
     }
 
     @Test
+    fun liveContainerPageUrlCarriesTheEncodedIpaInTheHash() {
+        val encoded = "https%3A%2F%2Fgithub.com%2Fsliver-exes%2Fnuvio-enhanced%2Freleases%2Fdownload%2Fv1.2.3%2FNuvio%20Enhanced.ipa"
+        assertEquals(
+            "https://sliver-exes.github.io/nuvio-enhanced/lc-install.html#url=$encoded",
+            liveContainerPageUrl(ipa),
+        )
+    }
+
+    @Test
     fun liveContainerLaunchUrlTargetsTheUi() {
         assertEquals("livecontainer://livecontainer-launch?bundle-name=ui", LIVECONTAINER_OPEN_UI_URL)
     }

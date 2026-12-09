@@ -96,6 +96,24 @@ jobs:
       - name: Lint (actionlint, shellcheck), compile, host tests
         run: ./.github/scripts/ci-check.sh
 
+      # PR #3 Check 48221447670 failed with "Plugin ... was not found" and no cause in the log.
+      - name: Show why Gradle failed to resolve a plugin
+        if: failure()
+        shell: bash {0}
+        run: |
+          kotlin=$(sed -nE 's/^kotlin = "([^"]+)".*/\1/p' gradle/libs.versions.toml)
+          echo "Kotlin version: $kotlin"
+          pom="org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/$kotlin/org.jetbrains.kotlin.plugin.compose.gradle.plugin-$kotlin.pom"
+          for url in \
+            "https://repo.maven.apache.org/maven2/$pom" \
+            "https://plugins.gradle.org/m2/$pom" \
+            "https://dl.google.com/dl/android/maven2/master-index.xml"; do
+            curl -sS -o /dev/null --max-time 20 -w '%{http_code} %{time_total}s %{url_effective}\n' "$url"
+          done
+          timeout 300 ./gradlew help --info --stacktrace > "$RUNNER_TEMP/gradle-help.log" 2>&1
+          echo "gradle help exit code: $?"
+          grep -n -i -E 'could not (get|head|resolve)|status code|unknownhost|connect|timed out|ssl|handshake|offline|cached' "$RUNNER_TEMP/gradle-help.log" | head -80
+
       - name: Annotate failed tests
         if: failure()
         run: python3 .github/scripts/annotate-test-failures.py composeApp/build/test-results
@@ -108,6 +126,7 @@ jobs:
           path: |
             composeApp/build/reports/tests
             composeApp/build/test-results
+            build/reports/problems/problems-report.html
           if-no-files-found: ignore
           retention-days: 7
 

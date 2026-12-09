@@ -1,7 +1,7 @@
 name: Check
-run-name: "Check: ${{ github.event.head_commit.message }}"
+run-name: "Check: ${{ github.event_name == 'pull_request' && format('PR #{0} {1}', github.event.pull_request.number, github.event.pull_request.title) || github.event.head_commit.message }}"
 
-# The only workflow that runs on a branch push (main only). One run, one job, one runner:
+# Runs on every pull request into main and again on main after the merge (owner order 2026-12-09: branches + PRs). One run, one job, one runner:
 # actionlint and shellcheck, one Gradle call (compile + host tests, --parallel)
 # (all in .github/scripts/ci-check.sh, shared with check-seed.yml).
 # Speed comes from warm incremental state: the module build dirs, the project .gradle (configuration cache) and
@@ -10,8 +10,13 @@ run-name: "Check: ${{ github.event.head_commit.message }}"
 # Releases are android.yml (APK) and apple.yml (IPA): tags and manual runs only.
 
 on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - iosApp/Configuration/Version.xcconfig
+      - docs/**
+      - '**/*.md'
   push:
-    # Owner order 2026-12-09: pipelines run only on main and on release tags.
     branches: [main]
     paths-ignore:
       - iosApp/Configuration/Version.xcconfig
@@ -77,6 +82,7 @@ jobs:
           key: check-${{ github.ref }}-${{ github.sha }}
           restore-keys: |
             check-${{ github.ref }}-
+            check-refs/heads/main-
             check-refs/heads/main-
 
       - name: Cache Robolectric jars

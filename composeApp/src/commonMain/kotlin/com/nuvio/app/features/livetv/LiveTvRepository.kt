@@ -60,6 +60,21 @@ object LiveTvRepository {
         publishNavigationVisibility()
     }
 
+    fun onProfileChanged() {
+        refreshJob?.cancel()
+        refreshJob = null
+        epgJob?.cancel()
+        epgJob = null
+        hasLoaded = false
+        channelsRequested = false
+        channelsSignature = null
+        restoredEpg = null
+        detectedEpgUrls = emptyList()
+        epgGuideCache.clear()
+        _uiState.value = LiveTvUiState()
+        ensureLoaded()
+    }
+
     fun ensureChannelsLoaded() {
         ensureLoaded()
         if (channelsRequested) return
@@ -205,6 +220,7 @@ object LiveTvRepository {
 
     fun removePlaylist(playlistId: String) {
         ensureLoaded()
+        refreshJob?.cancel()
         val playlists = _uiState.value.playlists.filterNot { it.id == playlistId }
         persistPlaylists(playlists)
         _uiState.value = _uiState.value.copy(
@@ -215,15 +231,14 @@ object LiveTvRepository {
             errorMessage = null,
         )
         publishNavigationVisibility()
-        if (playlists.any { it.isEnabled }) {
-            refresh()
-        }
+        refresh()
     }
 
     fun setPlaylistEnabled(playlistId: String, isEnabled: Boolean) {
         ensureLoaded()
         val current = _uiState.value.playlists
         if (current.none { it.id == playlistId }) return
+        refreshJob?.cancel()
 
         val playlists = current.map { playlist ->
             if (playlist.id == playlistId) {
@@ -241,9 +256,7 @@ object LiveTvRepository {
             errorMessage = null,
         )
         publishNavigationVisibility()
-        if (playlists.any { it.isEnabled }) {
-            refresh()
-        }
+        refresh()
     }
 
     fun setNavigationEnabled(enabled: Boolean) {

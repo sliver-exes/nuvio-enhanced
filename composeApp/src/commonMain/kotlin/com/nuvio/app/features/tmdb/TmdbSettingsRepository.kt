@@ -52,6 +52,7 @@ object TmdbSettingsRepository {
         enabled = value
         publish()
         TmdbSettingsStorage.saveEnabled(value)
+        MetaDetailsRepository.clear()
     }
 
     fun setApiKey(value: String) {
@@ -71,6 +72,7 @@ object TmdbSettingsRepository {
         language = normalized
         publish()
         TmdbSettingsStorage.saveLanguage(normalized)
+        MetaDetailsRepository.clear()
     }
 
     fun setUseTrailers(value: Boolean) = setBoolean(
@@ -180,6 +182,7 @@ object TmdbSettingsRepository {
         update(next)
         publish()
         persist(next)
+        MetaDetailsRepository.clear()
     }
 
     private fun loadFromDisk() {

@@ -12,9 +12,11 @@ import com.nuvio.app.core.tracking.ensureTrackingProvidersRegistered
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.collection.CollectionMobileSettingsRepository
 import com.nuvio.app.features.collection.CollectionRepository
+import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.downloads.BatchDownloadCoordinator
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.SmartDownloadsManager
+import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.HomeRepository
@@ -22,6 +24,7 @@ import com.nuvio.app.core.ui.CardDepthStyleRepository
 import com.nuvio.app.core.ui.PosterCardStyleRepository
 import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.library.LibraryDisplaySettingsRepository
+import com.nuvio.app.features.livetv.LiveTvRepository
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
@@ -136,7 +139,10 @@ object ProfileRepository {
             // overwrite new-account state or remove newly populated cache entries.
             _state.value = ProfileState()
             activeProfileIndex = 1
-            (1..MAX_PROFILES).forEach { ProfilePinCacheStorage.removePayload(it) }
+            (1..MAX_PROFILES).forEach {
+                ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + it)
+                ProfilePinCacheStorage.removePayload(it)
+            }
             withContext(Dispatchers.IO) {
                 ProfileBiometricAuth.disable(1, stored.userId)
             }
@@ -230,6 +236,8 @@ object ProfileRepository {
         PinnedStreamSourcesRepository.onProfileChanged()
         P2pSettingsRepository.onProfileChanged()
         UsenetRepository.onProfileChanged()
+        DebridSettingsRepository.onProfileChanged()
+        LiveTvRepository.onProfileChanged()
         HomeCatalogSettingsRepository.onProfileChanged()
         HomeRepository.clear()
         MetaScreenSettingsRepository.onProfileChanged()
@@ -239,6 +247,7 @@ object ProfileRepository {
         com.nuvio.app.features.watchprogress.ContinueWatchingEnrichmentCache.onProfileChanged()
         EpisodeReleaseNotificationsRepository.onProfileChanged()
         TmdbSettingsRepository.onProfileChanged()
+        MetaDetailsRepository.clear()
         MdbListSettingsRepository.onProfileChanged()
         SearchHistoryRepository.onProfileChanged()
         SearchRepository.reset()
@@ -251,10 +260,10 @@ object ProfileRepository {
         ProfileSettingsSync.onProfileChanged()
     }
 
-    suspend fun pushProfiles(profiles: List<ProfilePushPayload>) {
+    suspend fun pushProfiles(profiles: List<ProfilePushPayload>): Boolean {
         if (AuthRepository.state.value.isAnonymous) {
             applyPayloadsLocally(profiles)
-            return
+            return true
         }
         try {
             val params = buildJsonObject {
@@ -264,11 +273,13 @@ object ProfileRepository {
             }
             SupabaseProvider.client.postgrest.rpc("sync_push_profiles", params)
             pullProfiles()
+            return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (AuthRepository.signOutIfSessionInvalid(e, "Profile push")) return
+            if (AuthRepository.signOutIfSessionInvalid(e, "Profile push")) return false
             log.e(e) { "Failed to push profiles" }
+            return false
         }
     }
 
@@ -278,15 +289,15 @@ object ProfileRepository {
         avatarId: String? = null,
         avatarUrl: String? = null,
         usesPrimaryAddons: Boolean = false,
-    ) {
+    ): Boolean {
         // Never pick an index from a list the server did not confirm: an unread account may already
         // hold a primary profile, and pushing index 1 would overwrite it.
         if (!AuthRepository.state.value.isAnonymous && (lastPullFailed || _state.value.profiles.isEmpty())) {
             pullProfiles()
-            if (lastPullFailed) return
+            if (lastPullFailed) return false
         }
         val existing = _state.value.profiles
-        val nextIndex = ((1..MAX_PROFILES).toSet() - existing.map { it.profileIndex }.toSet()).minOrNull() ?: return
+        val nextIndex = ((1..MAX_PROFILES).toSet() - existing.map { it.profileIndex }.toSet()).minOrNull() ?: return false
 
         val allPayloads = existing.map { profile ->
             ProfilePushPayload(
@@ -309,7 +320,7 @@ object ProfileRepository {
             avatarUrl = avatarUrl,
         )
 
-        pushProfiles(allPayloads)
+        return pushProfiles(allPayloads)
     }
 
     suspend fun updateProfile(
@@ -321,7 +332,7 @@ object ProfileRepository {
         profileBackgroundId: String? = null,
         profileBackgroundUrl: String? = null,
         usesPrimaryAddons: Boolean = false,
-    ) {
+    ): Boolean {
         val allPayloads = _state.value.profiles.map { profile ->
             if (profile.profileIndex == profileIndex) {
                 ProfilePushPayload(
@@ -329,6 +340,7 @@ object ProfileRepository {
                     name = name,
                     avatarColorHex = avatarColorHex,
                     usesPrimaryAddons = usesPrimaryAddons,
+                    usesPrimaryPlugins = profile.usesPrimaryPlugins,
                     avatarId = avatarId,
                     avatarUrl = avatarUrl,
                     profileBackgroundId = profileBackgroundId,
@@ -349,10 +361,10 @@ object ProfileRepository {
             }
         }
 
-        pushProfiles(allPayloads)
+        return pushProfiles(allPayloads)
     }
 
-    suspend fun deleteProfile(profileIndex: Int) {
+    suspend fun deleteProfile(profileIndex: Int): Boolean {
         val deletedProfile = _state.value.profiles.firstOrNull { it.profileIndex == profileIndex }
         val userId = deletedProfile?.userId.orEmpty()
 
@@ -370,6 +382,8 @@ object ProfileRepository {
             ServerRepository.removeProfile(profileIndex)
             SubtitleDevicePreferencesRepository.removeProfile(profileIndex)
             UsenetRepository.removeProfile(profileIndex)
+            ensureTrackingProvidersRegistered()
+            TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
             _state.value = _state.value.copy(
                 profiles = remaining,
                 activeProfile = if (_state.value.activeProfile?.profileIndex == profileIndex) {
@@ -382,7 +396,7 @@ object ProfileRepository {
                 activeProfileIndex = _state.value.activeProfile!!.profileIndex
             }
             persist()
-            return
+            return true
         }
         try {
             val params = buildJsonObject {
@@ -404,12 +418,16 @@ object ProfileRepository {
                 log.w { "Profile $profileIndex was deleted, but local profile-lock cleanup could not be confirmed" }
             }
             UsenetRepository.removeProfile(profileIndex)
+            ensureTrackingProvidersRegistered()
+            TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
             pullProfiles()
+            return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return
+            if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return false
             log.e(e) { "Failed to delete profile $profileIndex" }
+            return false
         }
     }
 

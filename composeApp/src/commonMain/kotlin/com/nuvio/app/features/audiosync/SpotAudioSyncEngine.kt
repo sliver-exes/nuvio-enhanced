@@ -468,7 +468,8 @@ internal class SpotAudioSyncEngine(
             scope.launch(Dispatchers.IO) {
                 val dialogue = downloadDialogue(candidate)
                 val listeners = synchronized(referenceLock) {
-                    parsedReferences[candidate.url] = dialogue
+                    // A failed download is not cached, so the next request retries it.
+                    if (dialogue.isNotEmpty()) parsedReferences[candidate.url] = dialogue
                     pendingReferences.remove(candidate.url).orEmpty()
                 }
                 listeners.forEach { runCatching { it(dialogue) } }

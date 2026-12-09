@@ -37,6 +37,7 @@ import com.nuvio.app.features.profiles.ProfileBiometricAuth
 import com.nuvio.app.features.profiles.ProfilePinCacheStorage
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.profiles.MAX_PROFILES
+import com.nuvio.app.features.profiles.PIN_ATTEMPT_STORAGE_OFFSET
 import com.nuvio.app.features.search.SearchRepository
 import com.nuvio.app.features.servers.ServerRepository
 import com.nuvio.app.features.settings.ThemeSettingsRepository
@@ -63,7 +64,9 @@ internal object LocalAccountDataCleaner {
         var profileAuthenticationCleanupFailed = false
         (1..MAX_PROFILES).forEach { profileIndex ->
             val removed = try {
-                ProfilePinCacheStorage.removePayload(profileIndex)
+                // The throttle state lives at its own offset, so removing only the PIN cache leaves it behind.
+                val attemptsRemoved = ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
+                ProfilePinCacheStorage.removePayload(profileIndex) && attemptsRemoved
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

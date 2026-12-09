@@ -125,7 +125,10 @@ object ProfileRepository {
             // overwrite new-account state or remove newly populated cache entries.
             _state.value = ProfileState()
             activeProfileIndex = 1
-            (1..MAX_PROFILES).forEach { ProfilePinCacheStorage.removePayload(it) }
+            (1..MAX_PROFILES).forEach {
+                ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + it)
+                ProfilePinCacheStorage.removePayload(it)
+            }
             withContext(Dispatchers.IO) {
                 ProfileBiometricAuth.disable(1, stored.userId)
             }

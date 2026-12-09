@@ -37,7 +37,7 @@ object DownloadsSettingsRepository {
     )
     val concurrencyLimits: StateFlow<Map<DownloadConcurrencyLimit, Int>> = _concurrencyLimits.asStateFlow()
 
-    private val _backgroundDownloads = MutableStateFlow(false)
+    private val _backgroundDownloads = MutableStateFlow(true)
     val backgroundDownloads: StateFlow<Boolean> = _backgroundDownloads.asStateFlow()
 
     private val _smartDownloadsPreferences = MutableStateFlow(SmartDownloadsSettings())
@@ -58,7 +58,7 @@ object DownloadsSettingsRepository {
             DownloadsSettingsStorage.loadInt(limit.storageKey)?.let(limit::clamp) ?: limit.defaultValue
         }
         _downloadLocationUri.value = DownloadsStorage.getDownloadLocationUri()
-        _backgroundDownloads.value = DownloadsSettingsStorage.loadString(BACKGROUND_DOWNLOADS_KEY) == "true"
+        _backgroundDownloads.value = DownloadsSettingsStorage.loadString(BACKGROUND_DOWNLOADS_KEY) != "false"
         val autoDeleteWatched = DownloadsSettingsStorage.loadString(SMART_AUTO_DELETE_KEY) == "true"
         val autoDownloadNext = DownloadsSettingsStorage.loadString(SMART_AUTO_NEXT_KEY) == "true"
         val preferences = SmartDownloadsSettings(

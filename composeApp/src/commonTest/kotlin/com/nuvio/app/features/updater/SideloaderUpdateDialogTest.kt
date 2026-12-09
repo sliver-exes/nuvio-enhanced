@@ -14,6 +14,11 @@ class SideloaderUpdateDialogTest {
     }
 
     @Test
+    fun liveContainerLaunchUrlTargetsTheUi() {
+        assertEquals("livecontainer://livecontainer-launch?bundle-name=ui", LIVECONTAINER_OPEN_UI_URL)
+    }
+
+    @Test
     fun encodesNonAsciiAsUtf8() {
         assertEquals("%C3%A9", percentEncode("é"))
     }

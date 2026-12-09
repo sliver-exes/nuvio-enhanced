@@ -43,6 +43,9 @@ internal expect object DownloadsPlatformDownloader {
 
     fun clearUnfinishedTransfers()
 
+    /** Deletes kept finished-transfer files that no queued or downloading item in [items] can adopt. */
+    fun discardStaleTransferFiles(items: List<DownloadItem>)
+
     fun removeFile(localFileUri: String?): Boolean
 
     fun removePartialFile(destinationFileName: String): Boolean

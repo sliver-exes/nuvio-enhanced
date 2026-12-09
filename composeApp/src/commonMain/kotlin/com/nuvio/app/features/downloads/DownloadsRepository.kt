@@ -663,6 +663,7 @@ object DownloadsRepository {
 
         _uiState.value = DownloadsUiState(queuedNormalized)
         OfflineMetadataRepository.setDownloads(queuedNormalized)
+        DownloadsPlatformDownloader.discardStaleTransferFiles(queuedNormalized)
         notifyLiveStatusPlatform()
         if (shouldPersistNormalized) {
             persist()

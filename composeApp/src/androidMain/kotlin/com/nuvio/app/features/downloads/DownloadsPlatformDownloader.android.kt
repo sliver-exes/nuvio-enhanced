@@ -57,6 +57,8 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun clearUnfinishedTransfers() { downloadScheduler?.clearUnfinishedTransfers() }
 
+    actual fun discardStaleTransferFiles(items: List<DownloadItem>) = Unit
+
     actual fun start(
         request: DownloadPlatformRequest,
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,

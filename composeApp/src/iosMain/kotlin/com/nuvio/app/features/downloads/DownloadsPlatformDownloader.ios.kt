@@ -289,6 +289,12 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun clearUnfinishedTransfers() = Unit
 
+    actual fun discardStaleTransferFiles(items: List<DownloadItem>) =
+        IosBackgroundDownloadCoordinator.discardStaleOrphans(
+            items.filter { it.status == DownloadStatus.Queued || it.status == DownloadStatus.Downloading }
+                .mapTo(mutableSetOf()) { it.id },
+        )
+
     actual fun removeFile(localFileUri: String?): Boolean {
         if (localFileUri.isNullOrBlank()) return false
         return resolveDownloadsBaseDirectory().withAccess { downloadsDirectory ->
@@ -796,6 +802,15 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         }
     }
 
+    /** Removes every kept `<id>.orphan` whose id is not in [liveIds], so cancelled items leave no video behind. */
+    fun discardStaleOrphans(liveIds: Set<String>) {
+        val directory = downloadsDirectoryPath()
+        val names = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = null)
+            ?.filterIsInstance<String>() ?: return
+        names.filter { it.endsWith(".orphan") && it.removeSuffix(".orphan") !in liveIds }
+            .forEach { removePathIfExists("$directory/$it") }
+    }
+
     /** Finishes [request] from a file [keepFinishedOrphan] saved earlier. Returns false when there is none. */
     private fun adoptFinishedOrphan(
         downloadId: String,
@@ -809,7 +824,10 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         try {
             val destinationPath = "${base.path}/${request.destinationFileName}"
             removePathIfExists(destinationPath)
-            if (!moveOrCopy(orphan, destinationPath)) return false
+            if (!moveOrCopy(orphan, destinationPath)) {
+                removePathIfExists(orphan)
+                return false
+            }
             removePathIfExists("$destinationPath.part")
             removeResumeData(request.destinationFileName)
             val localFileUri = NSURL.fileURLWithPath(destinationPath).absoluteString ?: "file://$destinationPath"

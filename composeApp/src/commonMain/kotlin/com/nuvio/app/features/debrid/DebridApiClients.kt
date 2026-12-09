@@ -370,6 +370,8 @@ internal object RealDebridApiClient {
 
 internal object PremiumizeApiClient {
     private const val BASE_URL = "https://www.premiumize.me"
+    // item/listall returns the whole file tree in one response.
+    private const val listAllResponseMaxBytes = 16 * 1024 * 1024
 
     suspend fun validateApiKey(apiKey: String): Boolean {
         val response = accountInfo(apiKey.trim())
@@ -414,6 +416,7 @@ internal object PremiumizeApiClient {
             method = "GET",
             url = "$BASE_URL/api/item/listall",
             apiKey = apiKey,
+            maxResponseBodyBytes = listAllResponseMaxBytes,
         )
 
     suspend fun itemDetails(

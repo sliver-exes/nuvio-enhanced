@@ -1,0 +1,41 @@
+name: Pages
+run-name: "Pages: ${{ github.event.head_commit.message || github.event_name }}"
+
+# The legacy Pages builder cannot check out this repo's submodules (libass-android has no URL in .gitmodules),
+# so Pages runs as a workflow. It serves only docs/ (lc-install.html for the LiveContainer update).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/**
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: false
+          sparse-checkout: docs
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs
+      - id: deployment
+        uses: actions/deploy-pages@v5

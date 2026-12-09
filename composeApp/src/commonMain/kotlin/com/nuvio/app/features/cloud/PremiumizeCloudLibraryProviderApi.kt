@@ -14,8 +14,9 @@ internal class PremiumizeCloudLibraryProviderApi : CloudLibraryProviderApi {
             if (!response.isSuccessful || response.body?.status.equals("error", ignoreCase = true)) {
                 throw IllegalStateException(response.body?.message ?: response.body?.code ?: response.rawBody.takeIf { it.isNotBlank() })
             }
+            val body = response.body ?: throw IllegalStateException("Premiumize returned a library list that could not be read")
             premiumizeCloudItemsFromFiles(
-                files = response.body?.files.orEmpty(),
+                files = body.files.orEmpty(),
                 providerId = provider.id,
                 providerName = provider.displayName,
             )

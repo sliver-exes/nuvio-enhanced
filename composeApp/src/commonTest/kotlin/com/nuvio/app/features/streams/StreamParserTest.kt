@@ -319,4 +319,20 @@ class StreamParserTest {
         assertEquals(null, stream.youTubeIdToResolve)
         assertEquals("https://example.com/video.mp4", stream.playableDirectUrl)
     }
+
+    @Test
+    fun `parse skips only the malformed stream`() {
+        val streams = StreamParser.parse(
+            payload = """{"streams":[
+                {"url":"https://example.com/a.mp4","title":{"text":"odd"},"sources":[{"x":1}]},
+                {"url":{"url":"https://example.com/b.mp4"}},
+                {"url":"https://example.com/c.mp4","name":"ok"}
+            ]}""",
+            addonName = "Addon",
+            addonId = "addon.id",
+        )
+
+        assertTrue(streams.any { it.playableDirectUrl == "https://example.com/c.mp4" })
+        assertTrue(streams.none { it.playableDirectUrl == "https://example.com/b.mp4" })
+    }
 }

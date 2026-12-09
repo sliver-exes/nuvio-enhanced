@@ -2,8 +2,11 @@ package com.nuvio.app.features.streams
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.features.addons.ADDON_STREAM_ATTEMPT_TIMEOUT_MS
+import com.nuvio.app.features.addons.ADDON_STREAM_MAX_ATTEMPTS
 import com.nuvio.app.features.addons.buildAddonResourceUrl
 import com.nuvio.app.features.addons.fetchAddonResponseText
+import com.nuvio.app.features.addons.withAddonRequestRetry
 import com.nuvio.app.features.debrid.LocalDebridAvailabilityService
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.plugins.pluginContentId
@@ -245,13 +248,20 @@ internal suspend fun fetchStreamAddonGroup(
         type = targets.type,
         id = targets.videoId,
     )
-    log.d { "Fetching streams from: $url" }
+    log.d { "Fetching streams from: ${InAppLogger.redactUrl(url)}" }
     InAppLogger.info(
         "Streams/AddonFetch",
         "Fetching streams addon=${addon.addonName} addonId=${addon.addonId} url=${InAppLogger.redactUrl(url)}",
     )
     val group = runCatchingUnlessCancelled {
-        val payload = fetchAddonResponseText(url = url, forceRefresh = forceRefresh)
+        val payload = withAddonRequestRetry(
+            "Streams/AddonFetch",
+            url,
+            attemptTimeoutMs = ADDON_STREAM_ATTEMPT_TIMEOUT_MS,
+            maxAttempts = ADDON_STREAM_MAX_ATTEMPTS,
+        ) { attempt ->
+            fetchAddonResponseText(url = url, forceRefresh = forceRefresh || attempt > 1)
+        }
         StreamParser.parse(
             payload = payload,
             addonName = addon.addonName,

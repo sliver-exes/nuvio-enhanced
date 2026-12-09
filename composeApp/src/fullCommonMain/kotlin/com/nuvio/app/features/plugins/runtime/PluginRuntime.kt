@@ -32,7 +32,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import com.nuvio.app.features.streams.toStreamClearKeys
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.generic_unknown
@@ -251,25 +250,25 @@ internal object PluginRuntime {
                 val item = element as? JsonObject ?: return@mapNotNull null
                 val url = when (val urlValue = item["url"]) {
                     is JsonPrimitive -> urlValue.contentOrNull?.takeIf { it.isNotBlank() }
-                    is JsonObject -> urlValue["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    is JsonObject -> (urlValue["url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                     else -> null
                 } ?: return@mapNotNull null
 
                 val headers = (item["headers"] as? JsonObject)
                     ?.mapNotNull { (key, value) ->
-                        value.jsonPrimitive.contentOrNull?.let { key to it }
+                        (value as? JsonPrimitive)?.contentOrNull?.let { key to it }
                     }
                     ?.toMap()
                     ?.takeIf { it.isNotEmpty() }
 
                 val subtitles = (item["subtitles"] as? JsonArray)?.mapNotNull { subElement ->
                     val subObj = subElement as? JsonObject ?: return@mapNotNull null
-                    val subUrl = subObj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    val subLang = subObj["language"]?.jsonPrimitive?.contentOrNull ?: "Unknown"
-                    val subName = subObj["name"]?.jsonPrimitive?.contentOrNull
+                    val subUrl = (subObj["url"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                    val subLang = (subObj["language"] as? JsonPrimitive)?.contentOrNull ?: "Unknown"
+                    val subName = (subObj["name"] as? JsonPrimitive)?.contentOrNull
                     val subHeaders = (subObj["headers"] as? JsonObject)
                         ?.mapNotNull { (key, value) ->
-                            value.jsonPrimitive.contentOrNull?.let { key to it }
+                            (value as? JsonPrimitive)?.contentOrNull?.let { key to it }
                         }
                         ?.toMap()
                         ?.takeIf { it.isNotEmpty() }
@@ -290,8 +289,8 @@ internal object PluginRuntime {
                     language = item.stringOrNull("language"),
                     provider = item.stringOrNull("provider"),
                     type = item.stringOrNull("type"),
-                    seeders = item["seeders"]?.jsonPrimitive?.intOrNull,
-                    peers = item["peers"]?.jsonPrimitive?.intOrNull,
+                    seeders = (item["seeders"] as? JsonPrimitive)?.intOrNull,
+                    peers = (item["peers"] as? JsonPrimitive)?.intOrNull,
                     infoHash = item.stringOrNull("infoHash"),
                     headers = headers,
                     subtitles = subtitles,
@@ -302,7 +301,7 @@ internal object PluginRuntime {
     }
 
     private fun JsonObject.stringOrNull(key: String): String? =
-        this[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && !it.contains("[object") }
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && !it.contains("[object") }
 
     private fun toJsonElement(value: Any?): JsonElement = when (value) {
         null -> JsonNull

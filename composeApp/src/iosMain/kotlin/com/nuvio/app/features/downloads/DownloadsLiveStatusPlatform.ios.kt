@@ -15,8 +15,14 @@ internal actual object DownloadsLiveStatusPlatform {
     }
 
     private var lastPayload: String? = null
+    private var lastStatuses: Map<String, DownloadStatus> = emptyMap()
 
     actual fun onItemsChanged(items: List<DownloadItem>) {
+        val finished = finishedTransitions(lastStatuses, items)
+        lastStatuses = items.associate { it.id to it.status }
+        if (items.any { it.status == DownloadStatus.Downloading }) DownloadFinishNotifier.requestPermissionIfNeeded()
+        if (finished.isNotEmpty()) DownloadFinishNotifier.notify(finished)
+
         val primary = items
             .filter { item ->
                 item.status == DownloadStatus.Downloading ||

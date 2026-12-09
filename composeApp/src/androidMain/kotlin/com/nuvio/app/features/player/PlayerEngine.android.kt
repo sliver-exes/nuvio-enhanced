@@ -92,6 +92,7 @@ import com.nuvio.app.features.audiosync.AudioSyncFallback
 import com.nuvio.app.features.audiosync.AudioSyncSettings
 import com.nuvio.app.features.audiosync.AudioSyncTaps
 import com.nuvio.app.features.audiosync.MpvAudioSyncHost
+import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.autosync.AutoSyncExtractorsFactory
 import com.nuvio.app.features.autosync.AutoSyncPreferencesRepository
 import com.nuvio.app.features.autosync.LIBMPV_AUTOSYNC_FILE_PREFIX
@@ -515,7 +516,7 @@ private fun ExoPlayerSurface(
                     }
                     .toSet()
             },
-        ).countingNetworkBytes(networkBytesRead)
+        ).countingNetworkBytes(networkBytesRead).withGrowingLocalFiles()
     }
     val bluraySession = remember(playerSourceKey, discPlaybackEnabled) {
         val adaptive = normalizedStreamType in setOf("hls", "m3u8", "dash", "mpd", "smoothstreaming", "ss")
@@ -852,6 +853,8 @@ private fun ExoPlayerSurface(
 
     LaunchedEffect(exoPlayer, playerSourceKey) {
         if (chaptersProbeDone || useYoutubeChunkedPlayback) return@LaunchedEffect
+        // The chapter probe reads the finished file, which a download still running has not made yet.
+        if (GrowingLocalFiles.forUrl(sourceUrl) != null) return@LaunchedEffect
         if (!PlayerSettingsRepository.uiState.value.androidExoChaptersEnabled) return@LaunchedEffect
         if (!isProgressivePlaybackSource(sourceUrl, sanitizedSourceResponseHeaders, normalizedStreamType)) {
             return@LaunchedEffect
@@ -2949,12 +2952,15 @@ private class NuvioLibmpvView(
         }
     }
 
-    private fun String.toMpvSource(): String =
-        if (!startsWith("file:", ignoreCase = true)) {
+    private fun String.toMpvSource(): String {
+        // A download still running is followed past its current end by mpv's appending:// protocol.
+        GrowingLocalFiles.mpvAppendingSource(this) { File(it).isFile }?.let { return it }
+        return if (!startsWith("file:", ignoreCase = true)) {
             this
         } else {
             runCatching { File(URI(this)).absolutePath }.getOrDefault(this)
         }
+    }
 
     fun setPaused(paused: Boolean) {
         executeMpv { setPausedNow(paused) }

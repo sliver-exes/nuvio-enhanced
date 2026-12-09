@@ -312,6 +312,18 @@ internal actual object DownloadsPlatformDownloader {
             removePathIfExists("$destinationPath.part")
         }
 
+    actual fun partialFileLocation(destinationFileName: String): PartialFileLocation? {
+        val base = resolveDownloadsBaseDirectory()
+        // A chosen folder is only readable inside withAccess, which ends before the player starts.
+        if (base.scopedUrl != null) return null
+        val name = destinationFileName.trim().takeIf { it.isNotBlank() } ?: return null
+        val partPath = "${base.path}/$name.part"
+        val size = fileSizeOrNull(partPath) ?: return null
+        val finalPath = "${base.path}/$name"
+        val finalUri = NSURL.fileURLWithPath(finalPath).absoluteString ?: "file://$finalPath"
+        return PartialFileLocation(partPath, finalPath, finalUri, size)
+    }
+
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? =
         resolveDownloadsBaseDirectory().withAccess { downloadsDirectory ->
             localFileUri?.toLocalPath()

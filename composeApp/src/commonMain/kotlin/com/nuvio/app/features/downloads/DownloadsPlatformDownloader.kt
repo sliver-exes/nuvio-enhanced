@@ -47,6 +47,12 @@ internal expect object DownloadsPlatformDownloader {
 
     fun removePartialFile(destinationFileName: String): Boolean
 
+    /**
+     * The download's .part file when it is a plain local file a player can read while it grows;
+     * null for a download in a chosen folder or one that keeps no .part until it is done.
+     */
+    fun partialFileLocation(destinationFileName: String): PartialFileLocation?
+
     fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String?
 
     fun openDownloadsDirectory(): Boolean

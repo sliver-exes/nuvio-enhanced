@@ -105,6 +105,15 @@ internal actual object DownloadsPlatformDownloader {
         return true
     }
 
+    actual fun partialFileLocation(destinationFileName: String): PartialFileLocation? {
+        val context = appContext ?: return null
+        val name = destinationFileName.trim().takeIf { it.isNotBlank() } ?: return null
+        val directory = File(context.filesDir, "downloads")
+        val part = File(directory, "$name.part").takeIf { it.isFile } ?: return null
+        val final = File(directory, name)
+        return PartialFileLocation(part.absolutePath, final.absolutePath, final.toURI().toString(), part.length())
+    }
+
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {
         if (localFileUri != null && AndroidDownloadExport.isContentUri(localFileUri)) {
             if (appContext != null && AndroidDownloadExport.exists(localFileUri)) return localFileUri

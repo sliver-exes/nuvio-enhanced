@@ -121,9 +121,12 @@ import com.nuvio.app.features.streams.StreamPick
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.downloads.DownloadSubtitles
+import com.nuvio.app.features.downloads.DownloadsPlatformDownloader
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.downloads.StreamingPriority
 import com.nuvio.app.features.downloads.findPartialPlayableDownload
+import com.nuvio.app.features.downloads.localPartialSource
 import com.nuvio.app.features.downloads.partialPlaySource
 import com.nuvio.app.features.downloads.offlineProviderName
 import com.nuvio.app.features.downloads.offlineStreamTitle
@@ -1050,7 +1053,16 @@ internal fun MainAppContent(
         }
 
         fun openDownloadedItem(item: DownloadItem) {
-            val partial = item.takeIf { it.status != DownloadStatus.Completed }?.partialPlaySource()
+            val partial = item.takeIf { it.status != DownloadStatus.Completed }?.let { running ->
+                running.localPartialSource(
+                    location = DownloadsPlatformDownloader.partialFileLocation(running.fileName),
+                    isRunning = {
+                        DownloadsRepository.uiState.value.items
+                            .firstOrNull { it.id == running.id }?.status == DownloadStatus.Downloading
+                    },
+                )?.also { local -> local.growing?.let { GrowingLocalFiles.put(local.url, it) } }
+                    ?: running.partialPlaySource()
+            }
             val sourceUrl = partial?.url ?: DownloadsRepository.playableLocalFileUri(item)
             if (sourceUrl == null) {
                 if (DownloadsRepository.isFolderAccessLost(item)) folderAccessPromptVisible = true
@@ -1069,7 +1081,7 @@ internal fun MainAppContent(
                 sourceUrl = sourceUrl,
                 sourceHeaders = partial?.headers.orEmpty(),
                 sourceResponseHeaders = emptyMap(),
-                externalSubtitles = if (partial == null) DownloadSubtitles.localSubtitles(sourceUrl) else emptyList(),
+                externalSubtitles = if (partial?.growing == null && partial != null) emptyList() else DownloadSubtitles.localSubtitles(sourceUrl),
                 streamType = null,
                 logo = item.logo,
                 poster = item.poster,

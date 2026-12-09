@@ -323,7 +323,7 @@ internal actual object DownloadsPlatformDownloader {
         val finalUri = NSURL.fileURLWithPath(finalPath).absoluteString ?: "file://$finalPath"
         // This downloader writes one stream from byte 0, so the .part length is the contiguous prefix.
         val safeBytes = { fileSizeOrNull(partPath) ?: fileSizeOrNull(finalPath) ?: 0L }
-        return PartialFileLocation(partPath, finalPath, finalUri, size, safeBytes)
+        return PartialFileLocation(partPath, finalPath, finalUri, size, safeBytes) { FileGrowingReader(partPath, finalPath) }
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? =
@@ -1006,7 +1006,7 @@ private fun removePathIfExists(path: String): Boolean {
 }
 
 @OptIn(ExperimentalForeignApi::class)
-internal fun fileSizeOrNull(path: String): Long? {
+private fun fileSizeOrNull(path: String): Long? {
     val attrs = NSFileManager.defaultManager.attributesOfItemAtPath(path, error = null)
     val value = attrs?.get("NSFileSize")
     return when (value) {

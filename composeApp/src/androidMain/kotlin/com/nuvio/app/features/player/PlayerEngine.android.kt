@@ -2887,9 +2887,15 @@ private class NuvioLibmpvView(
         setPausedNow(!playWhenReady)
         mpv.setPropertyString("aid", "auto")
         fileLoaded = false
-        if (resumePositionMs > 0L) {
-            val startOption = String.format(Locale.US, "start=+%.3f", resumePositionMs / 1000.0)
-            mpv.command("loadfile", sourceUrl.toMpvSource(), "replace", "-1", startOption)
+        // The loopback server holds a read until the download catches up; libmpv would give up after
+        // its default 60 s and the player would stop instead of buffering (per-file option).
+        val timeoutOption = if (GrowingLocalFiles.forUrl(sourceUrl) != null) {
+            "network-timeout=$GROWING_FILE_NETWORK_TIMEOUT_SECONDS"
+        } else null
+        val startOption = if (resumePositionMs > 0L) String.format(Locale.US, "start=+%.3f", resumePositionMs / 1000.0) else null
+        val fileOptions = listOfNotNull(startOption, timeoutOption).joinToString(",")
+        if (fileOptions.isNotEmpty()) {
+            mpv.command("loadfile", sourceUrl.toMpvSource(), "replace", "-1", fileOptions)
         } else {
             mpv.command("loadfile", sourceUrl.toMpvSource(), "replace")
         }
@@ -2953,8 +2959,8 @@ private class NuvioLibmpvView(
     }
 
     private fun String.toMpvSource(): String {
-        // A download still running is followed past its current end by mpv's appending:// protocol.
-        GrowingLocalFiles.mpvAppendingSource(this) { path -> File(path).takeIf { it.isFile }?.length() }?.let { return it }
+        // A download still running is played through a loopback server that waits at the end of the downloaded part.
+        GrowingLocalFiles.mpvSource(this)?.let { return it }
         return if (!startsWith("file:", ignoreCase = true)) {
             this
         } else {
@@ -3924,6 +3930,7 @@ internal fun extractMpvUserAgentAndHeaders(
 }
 
 private const val LIBMPV_MAX_VOLUME_PERCENT = 400
+private const val GROWING_FILE_NETWORK_TIMEOUT_SECONDS = 600
 
 private fun libmpvCacheBytes(): Int =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) 64 * 1024 * 1024 else 32 * 1024 * 1024

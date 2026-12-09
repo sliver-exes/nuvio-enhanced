@@ -3,7 +3,6 @@ package com.nuvio.app.features.downloads
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -70,18 +69,5 @@ class LocalPartialPlaybackTest {
     @Test
     fun pausedItemPlaysItsPrefix() {
         assertNotNull(item(status = DownloadStatus.Paused).localPartialSource(part()))
-    }
-
-    @Test
-    fun mpvFollowsOnlyAStillExistingPart() {
-        val source = assertNotNull(item().localPartialSource(part()))
-        GrowingLocalFiles.put(source.url, assertNotNull(source.growing))
-        assertEquals("appending:///d/t.mkv.part", GrowingLocalFiles.mpvAppendingSource(source.url) { 100 * mb })
-        // mpv reads to the file length, so a file longer than the safe prefix (holes) is refused.
-        assertNull(GrowingLocalFiles.mpvAppendingSource(source.url) { 300 * mb })
-        // After the rename the .part is gone and mpv opens the finished file.
-        assertNull(GrowingLocalFiles.mpvAppendingSource(source.url) { null })
-        assertNull(GrowingLocalFiles.mpvAppendingSource("https://x/y.mkv") { 1L })
-        assertFalse(GrowingLocalFiles.forUrl("file:/other") != null)
     }
 }

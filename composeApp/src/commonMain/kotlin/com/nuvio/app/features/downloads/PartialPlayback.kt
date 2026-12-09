@@ -35,6 +35,8 @@ internal data class PartialFileLocation(
      * a reader must stop at this offset, never at the file length.
      */
     val safeBytes: () -> Long = { partSizeBytes },
+    /** Opens a reader on the file; null when it cannot be read. */
+    val openReader: () -> GrowingFileReader? = { null },
 )
 
 /** A .part file that is still being written; the player follows it past its current end. */
@@ -44,6 +46,8 @@ internal class GrowingLocalFile(
     val totalBytes: Long?,
     /** The contiguous prefix of [partPath] that is on disk, see [PartialFileLocation.safeBytes]. */
     val safeBytes: () -> Long,
+    /** A new positional reader on the .part (or the finished file once it was renamed); null if unreadable. */
+    val openReader: () -> GrowingFileReader?,
     /** True while the download writes to [partPath]; false once it is paused, stopped or done. */
     val isRunning: () -> Boolean,
 )
@@ -60,21 +64,25 @@ internal object GrowingLocalFiles {
 
     fun put(url: String, file: GrowingLocalFile) = files.update { it + (url to file) }
 
-    fun remove(url: String) = files.update { it - url }
+    fun remove(url: String) {
+        files.update { it - url }
+        GrowingFileServers.close(url)
+    }
+
+    /** Stops the loopback server of [url] (its player is gone); a later player starts a new one. */
+    fun release(url: String) = GrowingFileServers.close(url)
 
     fun forUrl(url: String): GrowingLocalFile? = files.value[url]
 
     /**
-     * The libmpv URL for [url] when it is a growing file whose .part still exists: mpv's
-     * `appending://PATH` plays a local file "assuming it's being appended to". mpv reads to the
-     * file length, so this is only safe while the file has no holes: [partLength] is the .part
-     * length (null when it is gone) and must not exceed the contiguous prefix.
+     * The libmpv URL for [url] when it is a growing file: a loopback HTTP server on this device
+     * serves it with Range and the final size, and holds a read at the end of the downloaded
+     * prefix until the download catches up, so libmpv buffers instead of reaching an end of file.
+     * Null when it is not a growing file or the server cannot start.
      */
-    fun mpvAppendingSource(url: String, partLength: (String) -> Long?): String? {
+    fun mpvSource(url: String): String? {
         val file = forUrl(url) ?: return null
-        val length = partLength(file.partPath) ?: return null
-        if (length > file.safeBytes()) return null
-        return "appending://${file.partPath}"
+        return GrowingFileServers.mpvUrl(url, file)
     }
 }
 
@@ -120,6 +128,7 @@ internal fun DownloadItem.localPartialSource(
             finalPath = location.finalPath,
             totalBytes = totalBytes?.takeIf { it > 0L },
             safeBytes = location.safeBytes,
+            openReader = location.openReader,
             isRunning = isRunning,
         ),
     )

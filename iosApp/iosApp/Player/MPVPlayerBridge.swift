@@ -1328,6 +1328,10 @@ final class MPVPlayerViewController: UIViewController {
         // ClearKey keys for FFmpeg's DASH/MP4 demuxers; global like the headers, so set (or cleared) per file.
         checkError(mpv_set_property_string(mpv, "demuxer-lavf-o", request.lavfOptions))
         setStringProperty("aid", audioDisabled ? "no" : "auto")
+        // A download still running is served by a loopback server that holds a read until the data
+        // arrives; libmpv's default 60 s network timeout would stop playback instead of buffering.
+        let servesGrowingFile = request.urlString.hasPrefix("http://127.0.0.1:") && request.urlString.contains("/nuvio-growing/")
+        setStringProperty("network-timeout", servesGrowingFile ? "600" : "60")
         isPlayerLoading = true
         isPlayerEnded = false
         playbackStateGeneration &+= 1

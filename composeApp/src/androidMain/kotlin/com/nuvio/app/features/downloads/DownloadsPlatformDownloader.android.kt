@@ -117,7 +117,9 @@ internal actual object DownloadsPlatformDownloader {
             if (part.isFile) minOf(part.length(), store?.get(name)?.safeOffset ?: Long.MAX_VALUE)
             else final.takeIf { it.isFile }?.length() ?: 0L
         }
-        return PartialFileLocation(part.absolutePath, final.absolutePath, final.toURI().toString(), part.length(), safeBytes)
+        return PartialFileLocation(part.absolutePath, final.absolutePath, final.toURI().toString(), part.length(), safeBytes) {
+            FileGrowingReader(part.absolutePath, final.absolutePath)
+        }
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {

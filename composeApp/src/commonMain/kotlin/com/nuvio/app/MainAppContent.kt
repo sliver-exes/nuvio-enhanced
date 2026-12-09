@@ -1101,7 +1101,8 @@ internal fun MainAppContent(
                 initialPositionMs = resumeEntry?.lastPositionMs?.takeIf { it > 0L } ?: 0L,
                 initialProgressFraction = resumeEntry?.progressFraction?.takeIf { it > 0f },
             )
-            if (playerSettingsUiState.externalPlayerEnabled) {
+            // An external player cannot read the .part, and its final file does not exist yet.
+            if (playerSettingsUiState.externalPlayerEnabled && partial?.growing == null) {
                 coroutineScope.launch { openExternalPlayback(playerLaunch) }
                 return
             }

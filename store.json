@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.2.0",
+          "buildVersion": "191",
+          "date": "2026-12-09T06:10:48Z",
+          "localizedDescription": "## New\n- Play a download while it is still downloading, straight from the device, like a streaming app. Playback waits when it catches up with the download. Works on Android and iPhone, torrents included.\n- iPhone in LiveContainer: Update now opens a Safari page that hands the new version to LiveContainer. Tap Open, then Replace to keep your data.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.2.0/nuvio-3.2.0-enhanced-release.ipa",
+          "size": 83946138,
+          "sha256": "0b265971120b9d077bb94a97076886b7e90b81d2b52b7bf997beb0418cd310ac",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.1.0",
           "buildVersion": "190",
           "date": "2026-12-09T00:20:27Z",

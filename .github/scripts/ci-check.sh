@@ -13,7 +13,7 @@ mkdir -p ~/.gradle
   echo 'org.gradle.caching=true'
   echo 'org.gradle.configuration-cache=true'
   echo 'org.gradle.configuration-cache.problems=warn'
-  echo 'systemProp.org.gradle.internal.repository.max.retries=6'
+  echo 'systemProp.org.gradle.internal.repository.max.tentatives=6'
   echo 'systemProp.org.gradle.internal.repository.initial.backoff=1000'
   echo 'systemProp.org.gradle.internal.http.connectionTimeout=60000'
   echo 'systemProp.org.gradle.internal.http.socketTimeout=120000'

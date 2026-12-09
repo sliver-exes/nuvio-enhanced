@@ -3,6 +3,8 @@
 package com.nuvio.app.features.downloads
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.IntVar
+import kotlinx.cinterop.UIntVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
@@ -28,7 +30,6 @@ import platform.posix.accept
 import platform.posix.bind
 import platform.posix.close as posixClose
 import platform.posix.getsockname
-import platform.posix.int32_tVar
 import platform.posix.listen
 import platform.posix.memset
 import platform.posix.poll
@@ -39,7 +40,6 @@ import platform.posix.setsockopt
 import platform.posix.shutdown
 import platform.posix.sockaddr_in
 import platform.posix.socket
-import platform.posix.socklen_tVar
 import platform.posix.usleep
 
 private const val MAX_HEAD_BYTES = 16 * 1024
@@ -47,7 +47,7 @@ private const val HEAD_READ_TIMEOUT_MS = 10_000
 private const val ACCEPT_POLL_MS = 500
 
 /** 127.0.0.1 in network byte order, read as a little-endian UInt (every iOS device is little-endian). */
-private const val LOOPBACK_NETWORK_ORDER = 0x0100007Fu
+private const val LOOPBACK_NETWORK_ORDER: UInt = 0x0100007Fu
 
 private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -59,8 +59,8 @@ internal actual fun startLoopbackListener(onConnection: (GrowingConnection) -> U
     val fd = socket(AF_INET, SOCK_STREAM, 0)
     if (fd < 0) return null
     val port = memScoped {
-        val one = alloc<int32_tVar>().apply { value = 1 }
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, one.ptr, sizeOf<int32_tVar>().convert())
+        val one = alloc<IntVar>().apply { value = 1 }
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, one.ptr, sizeOf<IntVar>().convert())
         val address = alloc<sockaddr_in>()
         memset(address.ptr, 0, sizeOf<sockaddr_in>().convert())
         address.sin_len = sizeOf<sockaddr_in>().convert()
@@ -69,7 +69,7 @@ internal actual fun startLoopbackListener(onConnection: (GrowingConnection) -> U
         address.sin_addr.s_addr = LOOPBACK_NETWORK_ORDER
         if (bind(fd, address.ptr.reinterpret(), sizeOf<sockaddr_in>().convert()) != 0) return@memScoped -1
         if (listen(fd, 16) != 0) return@memScoped -1
-        val length = alloc<socklen_tVar>().apply { value = sizeOf<sockaddr_in>().convert() }
+        val length = alloc<UIntVar>().apply { value = sizeOf<sockaddr_in>().convert() }
         if (getsockname(fd, address.ptr.reinterpret(), length.ptr) != 0) return@memScoped -1
         val network = address.sin_port.toInt()
         ((network and 0xff) shl 8) or ((network shr 8) and 0xff)
@@ -86,9 +86,9 @@ internal actual fun startLoopbackListener(onConnection: (GrowingConnection) -> U
             val client = accept(fd, null, null)
             if (client < 0) continue
             memScoped {
-                val one = alloc<int32_tVar>().apply { value = 1 }
+                val one = alloc<IntVar>().apply { value = 1 }
                 // A write to a closed peer must be an error, not a SIGPIPE that ends the app.
-                setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, one.ptr, sizeOf<int32_tVar>().convert())
+                setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, one.ptr, sizeOf<IntVar>().convert())
             }
             launch { onConnection(PosixConnection(client)) }
         }

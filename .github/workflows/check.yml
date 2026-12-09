@@ -1,7 +1,7 @@
 name: Check
 run-name: "Check: ${{ github.event.head_commit.message }}"
 
-# The only workflow that runs on a push (main, next, wip/**). One run, one job, one runner:
+# The only workflow that runs on a branch push (main only). One run, one job, one runner:
 # actionlint and shellcheck, one Gradle call (compile + host tests, --parallel)
 # (all in .github/scripts/ci-check.sh, shared with check-seed.yml).
 # Speed comes from warm incremental state: the module build dirs, the project .gradle (configuration cache) and
@@ -11,7 +11,8 @@ run-name: "Check: ${{ github.event.head_commit.message }}"
 
 on:
   push:
-    branches: [main, next, 'wip/**']
+    # Owner order 2026-12-09: pipelines run only on main and on release tags.
+    branches: [main]
     paths-ignore:
       - iosApp/Configuration/Version.xcconfig
       - docs/**

@@ -64,6 +64,8 @@ defaults:
 jobs:
   apk:
     name: "Android APKs (arm64-v8a + armeabi-v7a): build, sign, release"
+    # Owner order 2026-12-09: only release tags and manual runs from main.
+    if: ${{ github.event_name == 'push' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     # No time limit in practice (owner order 2026-12-08): 360 minutes.
     timeout-minutes: 360

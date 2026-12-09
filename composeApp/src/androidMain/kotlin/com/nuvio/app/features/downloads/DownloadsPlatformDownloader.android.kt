@@ -111,7 +111,13 @@ internal actual object DownloadsPlatformDownloader {
         val directory = File(context.filesDir, "downloads")
         val part = File(directory, "$name.part").takeIf { it.isFile } ?: return null
         val final = File(directory, name)
-        return PartialFileLocation(part.absolutePath, final.absolutePath, final.toURI().toString(), part.length())
+        val store = downloadScheduler?.store
+        // A segmented run leaves zero holes past store.safeOffset; null means the length is the prefix.
+        val safeBytes = {
+            if (part.isFile) minOf(part.length(), store?.get(name)?.safeOffset ?: Long.MAX_VALUE)
+            else final.takeIf { it.isFile }?.length() ?: 0L
+        }
+        return PartialFileLocation(part.absolutePath, final.absolutePath, final.toURI().toString(), part.length(), safeBytes)
     }
 
     actual fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String? {

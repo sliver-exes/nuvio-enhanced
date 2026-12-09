@@ -16,8 +16,10 @@ import java.io.InterruptedIOException
 import java.io.RandomAccessFile
 
 /**
- * Reads a download's .part file while the download still writes it: at the current end it waits for
- * more bytes instead of ending, and ends only once the download is no longer running. The
+ * Reads a download's .part file while the download still writes it. It never reads past the
+ * download's contiguous safe prefix (parallel segments leave zero holes beyond it, so the file
+ * length is not the prefix); there it waits for more bytes instead of ending, and ends only once
+ * the download is no longer running. The
  * finished file is read once the .part has been renamed to it, so a reopen after the rename works.
  */
 internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseDataSource(false) {
@@ -58,8 +60,11 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
         while (true) {
             // Read the flag first: bytes written between the read and the check are picked up by the next read.
             val running = file.isRunning() && File(file.partPath).isFile
-            val toRead = if (bytesRemaining == C.LENGTH_UNSET.toLong()) length else minOf(bytesRemaining, length.toLong()).toInt()
-            val read = handle.read(buffer, offset, toRead)
+            val position = handle.filePointer
+            val available = file.safeBytes() - position
+            var toRead = if (bytesRemaining == C.LENGTH_UNSET.toLong()) length else minOf(bytesRemaining, length.toLong()).toInt()
+            toRead = minOf(toRead.toLong(), available.coerceAtLeast(0L)).toInt()
+            val read = if (toRead > 0) handle.read(buffer, offset, toRead) else 0
             if (read > 0) {
                 if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= read
                 bytesTransferred(read)

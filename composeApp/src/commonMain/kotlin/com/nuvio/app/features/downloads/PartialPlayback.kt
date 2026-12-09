@@ -29,6 +29,12 @@ internal data class PartialFileLocation(
     val finalPath: String,
     val finalUri: String,
     val partSizeBytes: Long,
+    /**
+     * Bytes from 0 that are really downloaded, read fresh on every call. Segmented transfers write
+     * parallel ranges in place, so the file can be longer than this and hold zero-filled holes:
+     * a reader must stop at this offset, never at the file length.
+     */
+    val safeBytes: () -> Long = { partSizeBytes },
 )
 
 /** A .part file that is still being written; the player follows it past its current end. */
@@ -36,6 +42,8 @@ internal class GrowingLocalFile(
     val partPath: String,
     val finalPath: String,
     val totalBytes: Long?,
+    /** The contiguous prefix of [partPath] that is on disk, see [PartialFileLocation.safeBytes]. */
+    val safeBytes: () -> Long,
     /** True while the download writes to [partPath]; false once it is paused, stopped or done. */
     val isRunning: () -> Boolean,
 )
@@ -58,11 +66,14 @@ internal object GrowingLocalFiles {
 
     /**
      * The libmpv URL for [url] when it is a growing file whose .part still exists: mpv's
-     * `appending://PATH` plays a local file "assuming it's being appended to".
+     * `appending://PATH` plays a local file "assuming it's being appended to". mpv reads to the
+     * file length, so this is only safe while the file has no holes: [partLength] is the .part
+     * length (null when it is gone) and must not exceed the contiguous prefix.
      */
-    fun mpvAppendingSource(url: String, partExists: (String) -> Boolean): String? {
+    fun mpvAppendingSource(url: String, partLength: (String) -> Long?): String? {
         val file = forUrl(url) ?: return null
-        if (!partExists(file.partPath)) return null
+        val length = partLength(file.partPath) ?: return null
+        if (length > file.safeBytes()) return null
         return "appending://${file.partPath}"
     }
 }
@@ -98,8 +109,9 @@ internal fun DownloadItem.localPartialSource(
 ): PartialPlaySource? {
     if (location == null || torrent != null) return null
     if (status != DownloadStatus.Downloading && status != DownloadStatus.Paused) return null
-    if (location.partSizeBytes < downloadedBytes) return null
-    if (!PartialPlayback.isPlayable(location.partSizeBytes, totalBytes)) return null
+    // downloadedBytes counts every written byte, holes included; only the safe prefix is playable.
+    val safe = location.safeBytes()
+    if (!PartialPlayback.isPlayable(safe, totalBytes)) return null
     return PartialPlaySource(
         url = location.finalUri,
         headers = emptyMap(),
@@ -107,6 +119,7 @@ internal fun DownloadItem.localPartialSource(
             partPath = location.partPath,
             finalPath = location.finalPath,
             totalBytes = totalBytes?.takeIf { it > 0L },
+            safeBytes = location.safeBytes,
             isRunning = isRunning,
         ),
     )

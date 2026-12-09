@@ -35,7 +35,7 @@ import com.nuvio.app.features.autosync.AutoSyncMpvCoordinator
 import com.nuvio.app.features.autosync.AutoSyncMpvEngineController
 import com.nuvio.app.features.audiosync.createIosAudioSyncFallback
 import com.nuvio.app.features.downloads.GrowingLocalFiles
-import platform.Foundation.NSFileManager
+import com.nuvio.app.features.downloads.fileSizeOrNull
 import com.nuvio.app.features.autosync.IosAutoSyncMpvPlatform
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
@@ -547,7 +547,7 @@ actual fun PlatformPlayerSurface(
         }
         bridge.setDemuxerLavfOptions(playbackDrm.mpvDemuxerLavfOptions())
         val playbackSource = moveUrlCredentialsToHeader(
-            GrowingLocalFiles.mpvAppendingSource(sourceUrl) { NSFileManager.defaultManager.fileExistsAtPath(it) } ?: sourceUrl,
+            GrowingLocalFiles.mpvAppendingSource(sourceUrl) { path -> fileSizeOrNull(path) } ?: sourceUrl,
             sourceHeaders,
         )
         bridge.loadFileWithAudio(

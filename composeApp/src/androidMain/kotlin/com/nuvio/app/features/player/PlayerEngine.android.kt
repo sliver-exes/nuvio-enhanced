@@ -2954,7 +2954,7 @@ private class NuvioLibmpvView(
 
     private fun String.toMpvSource(): String {
         // A download still running is followed past its current end by mpv's appending:// protocol.
-        GrowingLocalFiles.mpvAppendingSource(this) { File(it).isFile }?.let { return it }
+        GrowingLocalFiles.mpvAppendingSource(this) { path -> File(path).takeIf { it.isFile }?.length() }?.let { return it }
         return if (!startsWith("file:", ignoreCase = true)) {
             this
         } else {

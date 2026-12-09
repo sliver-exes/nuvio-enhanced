@@ -27,7 +27,8 @@ class LocalPartialPlaybackTest {
         downloadedBytes = downloaded, totalBytes = total, createdAtEpochMs = 0L, updatedAtEpochMs = 0L,
     )
 
-    private fun part(size: Long = 100 * mb) = PartialFileLocation("/d/t.mkv.part", "/d/t.mkv", "file:/d/t.mkv", size)
+    private fun part(size: Long = 100 * mb, safe: Long = size) =
+        PartialFileLocation("/d/t.mkv.part", "/d/t.mkv", "file:/d/t.mkv", size, { safe })
 
     @Test
     fun playableLocalPartPlaysTheLocalFileUnderItsFinalName() {
@@ -54,9 +55,16 @@ class LocalPartialPlaybackTest {
 
     @Test
     fun aPartShorterThanReportedOrTooSmallIsNotPlayed() {
-        assertNull(item().localPartialSource(part(size = 50 * mb)))
         assertNull(item(downloaded = 10 * mb).localPartialSource(part(size = 10 * mb)))
         assertNull(item(total = null).localPartialSource(part()))
+    }
+
+    @Test
+    fun onlyTheSafePrefixCountsNotTheFileLength() {
+        // Segments leave holes: 300 MB written in place, but only 10 MB contiguous.
+        assertNull(item(downloaded = 300 * mb).localPartialSource(part(size = 300 * mb, safe = 10 * mb)))
+        val source = assertNotNull(item(downloaded = 300 * mb).localPartialSource(part(size = 300 * mb, safe = 60 * mb)))
+        assertEquals(60 * mb, assertNotNull(source.growing).safeBytes())
     }
 
     @Test
@@ -68,10 +76,12 @@ class LocalPartialPlaybackTest {
     fun mpvFollowsOnlyAStillExistingPart() {
         val source = assertNotNull(item().localPartialSource(part()))
         GrowingLocalFiles.put(source.url, assertNotNull(source.growing))
-        assertEquals("appending:///d/t.mkv.part", GrowingLocalFiles.mpvAppendingSource(source.url) { true })
+        assertEquals("appending:///d/t.mkv.part", GrowingLocalFiles.mpvAppendingSource(source.url) { 100 * mb })
+        // mpv reads to the file length, so a file longer than the safe prefix (holes) is refused.
+        assertNull(GrowingLocalFiles.mpvAppendingSource(source.url) { 300 * mb })
         // After the rename the .part is gone and mpv opens the finished file.
-        assertNull(GrowingLocalFiles.mpvAppendingSource(source.url) { false })
-        assertNull(GrowingLocalFiles.mpvAppendingSource("https://x/y.mkv") { true })
+        assertNull(GrowingLocalFiles.mpvAppendingSource(source.url) { null })
+        assertNull(GrowingLocalFiles.mpvAppendingSource("https://x/y.mkv") { 1L })
         assertFalse(GrowingLocalFiles.forUrl("file:/other") != null)
     }
 }

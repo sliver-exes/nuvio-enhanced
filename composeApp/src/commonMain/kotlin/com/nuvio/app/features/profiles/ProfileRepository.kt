@@ -360,6 +360,8 @@ object ProfileRepository {
             ServerRepository.removeProfile(profileIndex)
             SubtitleDevicePreferencesRepository.removeProfile(profileIndex)
             UsenetRepository.removeProfile(profileIndex)
+            ensureTrackingProvidersRegistered()
+            TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
             _state.value = _state.value.copy(
                 profiles = remaining,
                 activeProfile = if (_state.value.activeProfile?.profileIndex == profileIndex) {
@@ -394,6 +396,8 @@ object ProfileRepository {
                 log.w { "Profile $profileIndex was deleted, but local profile-lock cleanup could not be confirmed" }
             }
             UsenetRepository.removeProfile(profileIndex)
+            ensureTrackingProvidersRegistered()
+            TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
             pullProfiles()
         } catch (e: CancellationException) {
             throw e

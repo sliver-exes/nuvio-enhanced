@@ -108,6 +108,7 @@ internal fun DownloadItemActions(
     buttonSize: Dp = 36.dp,
     iconSize: Dp = 20.dp,
 ) {
+    val canPlayPartially = item.rememberCanPlayPartially()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -130,7 +131,7 @@ internal fun DownloadItemActions(
             )
             DownloadStatus.Completed -> Triple(Icons.Rounded.PlayArrow, Res.string.action_play, onPlay)
         }
-        if (item.status != DownloadStatus.Completed && item.canPlayPartially()) {
+        if (item.status != DownloadStatus.Completed && canPlayPartially) {
             IconButton(onClick = onPlay, modifier = Modifier.size(buttonSize)) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,

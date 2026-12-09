@@ -172,6 +172,15 @@ class TraktWatchedSyncAdapterTest {
         assertEquals(2, attempts)
     }
 
+    @Test
+    fun `push statuses that must stay dirty are 429 and 5xx only`() {
+        assertTrue(isRetryableTraktPushStatus(429))
+        assertTrue(isRetryableTraktPushStatus(500))
+        assertTrue(isRetryableTraktPushStatus(503))
+        assertFalse(isRetryableTraktPushStatus(201))
+        assertFalse(isRetryableTraktPushStatus(404))
+    }
+
     private fun response(
         status: Int,
         headers: Map<String, String> = emptyMap(),

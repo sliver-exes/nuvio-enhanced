@@ -44,11 +44,16 @@ internal object TorrentDownloadEngine {
     suspend fun prepare(key: String, request: P2pStreamRequest) {
         discard(key)
         val active = acquire()
+        var hash: String? = null
         try {
-            val hash = retain(active, request)
-            lock.withLock { prepared[key] = Prepared(active, hash) }
+            val torrentHash = retain(active, request)
+            hash = torrentHash
+            lock.withLock { prepared[key] = Prepared(active, torrentHash) }
         } catch (error: Throwable) {
-            withContext(NonCancellable) { release(active) }
+            withContext(NonCancellable) {
+                hash?.let { releaseTorrent(active, it) }
+                release(active)
+            }
             throw error
         }
     }

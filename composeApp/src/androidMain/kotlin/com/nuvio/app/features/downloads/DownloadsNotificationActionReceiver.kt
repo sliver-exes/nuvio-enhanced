@@ -3,6 +3,8 @@ package com.nuvio.app.features.downloads
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.profiles.ProfileStorage
 
 class DownloadsNotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -25,6 +27,9 @@ class DownloadsNotificationActionReceiver : BroadcastReceiver() {
             return
         }
 
+        // The download list is stored per profile; a cold process would read profile 1's.
+        ProfileStorage.initialize(context.applicationContext)
+        ProfileRepository.restoreActiveProfileFromCache()
         DownloadsStorage.initialize(context.applicationContext)
         DownloadsPlatformDownloader.initialize(context.applicationContext)
         DownloadsLiveStatusPlatform.initialize(context.applicationContext)

@@ -23,6 +23,7 @@ import com.nuvio.app.features.downloads.SmartDownloadsManager
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.HomeRepository
 import com.nuvio.app.features.calendar.CalendarRepository
+import com.nuvio.app.features.livetv.LiveTvRepository
 import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.membership.MemberAccessRepository
 import com.nuvio.app.features.library.LibraryDisplaySettingsRepository
@@ -37,6 +38,7 @@ import com.nuvio.app.features.profiles.ProfileBiometricAuth
 import com.nuvio.app.features.profiles.ProfilePinCacheStorage
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.profiles.MAX_PROFILES
+import com.nuvio.app.features.profiles.PIN_ATTEMPT_STORAGE_OFFSET
 import com.nuvio.app.features.search.SearchRepository
 import com.nuvio.app.features.servers.ServerRepository
 import com.nuvio.app.features.settings.ThemeSettingsRepository
@@ -63,7 +65,9 @@ internal object LocalAccountDataCleaner {
         var profileAuthenticationCleanupFailed = false
         (1..MAX_PROFILES).forEach { profileIndex ->
             val removed = try {
-                ProfilePinCacheStorage.removePayload(profileIndex)
+                // The throttle state lives at its own offset, so removing only the PIN cache leaves it behind.
+                val attemptsRemoved = ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
+                ProfilePinCacheStorage.removePayload(profileIndex) && attemptsRemoved
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -127,6 +131,7 @@ internal object LocalAccountDataCleaner {
         StreamBadgeSettingsRepository.clearLocalState()
         P2pSettingsRepository.clearLocalState()
         UsenetRepository.clearLocalState()
+        LiveTvRepository.onProfileChanged()
         CatalogRepository.clear()
         StreamsRepository.clear()
         MetaDetailsRepository.clear()

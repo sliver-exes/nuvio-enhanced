@@ -32,6 +32,8 @@ import platform.Security.SecItemDelete
 import platform.Security.SecRandomCopyBytes
 import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
+import platform.Security.kSecAttrAccessible
+import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 import platform.Security.kSecAttrAccount
 import platform.Security.kSecAttrService
 import platform.Security.kSecClass
@@ -127,6 +129,7 @@ internal actual object SimklAuthStorage {
             val data = CFDataCreate(null, bytes.refTo(0), bytes.size.toLong())
                 ?: error("Unable to encode Simkl credential")
             try {
+                CFDictionarySetValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
                 CFDictionarySetValue(query, kSecValueData, data)
                 check(SecItemAdd(query, null) == errSecSuccess) { "Unable to store Simkl credential" }
             } finally {

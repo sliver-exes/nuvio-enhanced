@@ -4,8 +4,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 
 /**
- * Downloads each reference subtitle once, however many ask for it, into [parsed] (an empty list
- * marks a failed file). Urgent requests, the references recognition waits for, run on [urgent]
+ * Downloads each reference subtitle once, however many ask for it, into [parsed] (a failed
+ * file is not stored, so it is retried on the next request). Urgent requests, the references recognition waits for, run on [urgent]
  * workers, also when the same file is still queued on [normal]; whichever download finishes first
  * serves everyone waiting. A failure only counts once no other download of that file is running.
  */
@@ -29,7 +29,7 @@ internal class ReferenceFetcher<T : Any>(
         var cached: List<T>? = null
         var executor: Executor? = null
         pending.compute(url) { _, existing ->
-            val done = parsed[url]
+            val done = parsed[url]?.takeIf { it.isNotEmpty() }
             if (existing == null && done != null) {
                 cached = done
                 return@compute null
@@ -45,7 +45,7 @@ internal class ReferenceFetcher<T : Any>(
         }
         val ready = cached
         if (ready != null) {
-            if (ready.isNotEmpty() && onReady != null) deliver(url, ready, onReady)
+            if (onReady != null) deliver(url, ready, onReady)
             return
         }
         val start = executor ?: return
@@ -73,8 +73,8 @@ internal class ReferenceFetcher<T : Any>(
         pending.compute(url) { _, entry ->
             if (entry != null) entry.running--
             if (result.isEmpty() && entry != null && entry.running > 0) return@compute entry
-            // A failure never replaces a file already parsed.
-            if (result.isNotEmpty()) parsed[url] = result else parsed.putIfAbsent(url, result)
+            // A failure is not remembered, so the next request tries the download again.
+            if (result.isNotEmpty()) parsed[url] = result
             waiters = entry?.waiters?.toList().orEmpty()
             null
         }

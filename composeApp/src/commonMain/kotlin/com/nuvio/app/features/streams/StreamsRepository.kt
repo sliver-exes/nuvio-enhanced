@@ -44,6 +44,8 @@ object StreamsRepository {
 
     private var activeJob: Job? = null
     private var activeRequestKey: String? = null
+    // Set when cancelLoading cut a search short; the next load of the same request must not auto-play again.
+    private var interruptedRequestKey: String? = null
 
     init {
         // A release that just failed for good, or played, is relabelled and moved in the list on screen.
@@ -117,6 +119,8 @@ object StreamsRepository {
             return
         }
 
+        val resumedAfterCancel = interruptedRequestKey == requestKey
+        interruptedRequestKey = null
         activeRequestKey = requestKey
         activeJob?.cancel()
         _uiState.value = StreamsUiState(requestToken = requestToken)
@@ -132,10 +136,10 @@ object StreamsRepository {
         )
         val autoPlayMode = playerSettings.streamAutoPlayMode
         val smartSettings = SmartStreamSettingsRepository.state.value
-        val smartAutoPlay = !manualSelection && smartSettings.autoPlay
+        val smartAutoPlay = !manualSelection && !resumedAfterCancel && smartSettings.autoPlay
         val smartDevice = if (smartAutoPlay) currentSmartDeviceProfile() else null
         val isAutoPlayEnabled = smartAutoPlay || (
-            !manualSelection && autoPlayMode != StreamAutoPlayMode.MANUAL &&
+            !manualSelection && !resumedAfterCancel && autoPlayMode != StreamAutoPlayMode.MANUAL &&
                 !(autoPlayMode == StreamAutoPlayMode.REGEX_MATCH &&
                     !StreamAutoPlayPolicy.isRegexSelectionConfigured(playerSettings.streamAutoPlayRegex))
             )
@@ -156,7 +160,7 @@ object StreamsRepository {
 
         // Enable direct auto-play flow if normal auto-play is enabled,
         // OR if we have a persisted binge group in MANUAL mode
-        val bingeGroupDirectFlow = !manualSelection &&
+        val bingeGroupDirectFlow = !manualSelection && !resumedAfterCancel &&
             persistedBingeGroup != null &&
             autoPlayMode == StreamAutoPlayMode.MANUAL
         val isDirectAutoPlayFlow = isAutoPlayEnabled || bingeGroupDirectFlow
@@ -737,6 +741,9 @@ object StreamsRepository {
             if (!current.isAnyLoading && current.groups.none { it.isLoading }) {
                 current
             } else {
+                // Let the next load() of this request re-join the session for the late groups.
+                interruptedRequestKey = activeRequestKey
+                activeRequestKey = null
                 val updatedGroups = current.groups.map { group ->
                     if (group.isLoading) group.copy(isLoading = false) else group
                 }
@@ -758,6 +765,7 @@ object StreamsRepository {
         activeJob?.cancel()
         activeJob = null
         activeRequestKey = null
+        interruptedRequestKey = null
         _uiState.value = StreamsUiState()
     }
 

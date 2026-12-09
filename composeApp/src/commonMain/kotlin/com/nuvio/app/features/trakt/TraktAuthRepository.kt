@@ -387,6 +387,7 @@ object TraktAuthRepository : TrackingAuthProvider {
     }
 
     private suspend fun pollDeviceToken(deviceCode: String, profileId: Int = currentProfileId): Boolean {
+        val generation = profileGeneration
         val body = json.encodeToString(
             TraktDeviceTokenRequest(
                 code = deviceCode,
@@ -404,6 +405,9 @@ object TraktAuthRepository : TrackingAuthProvider {
         }.onFailure { error ->
             if (error is CancellationException) throw error
         }.getOrNull() ?: return false
+
+        // The profile changed while the request was in flight; stop without touching the new profile's state.
+        if (profileGeneration != generation) return true
 
         val parsed = runCatching {
             json.decodeFromString<TraktTokenResponse>(response)
@@ -487,6 +491,7 @@ object TraktAuthRepository : TrackingAuthProvider {
     }
 
     private suspend fun exchangeAuthorizationCode(code: String, profileId: Int = currentProfileId) {
+        val generation = profileGeneration
         val body = traktAuthorizationCodeBody(
             code = code,
             codeVerifier = authState.pendingCodeVerifier,
@@ -505,6 +510,9 @@ object TraktAuthRepository : TrackingAuthProvider {
             if (error is CancellationException) throw error
             log.w { "Failed to exchange Trakt auth code: ${error.message}" }
         }.getOrNull()
+
+        // The profile changed while the request was in flight; drop the result.
+        if (profileGeneration != generation) return
 
         if (response == null) {
             clearPendingAuthorization()

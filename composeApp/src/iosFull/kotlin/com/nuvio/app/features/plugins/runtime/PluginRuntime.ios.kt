@@ -38,6 +38,7 @@ internal suspend fun <T> withPluginThread(block: suspend () -> T): T {
 
 internal fun QuickJs.configurePluginRuntime() {
     maxStackSize = PLUGIN_JS_MAX_STACK_SIZE_BYTES
+    evaluationTimeoutMillis = PLUGIN_TIMEOUT_MS
 }
 
 private class DedicatedLargeStackThreadDispatcher(

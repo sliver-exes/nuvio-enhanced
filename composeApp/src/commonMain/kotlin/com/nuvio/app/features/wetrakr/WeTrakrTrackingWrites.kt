@@ -64,7 +64,7 @@ class WeTrakrTrackingWrites internal constructor(
         val media = TrackingAnimeIdMapper.toImdbReference(event.media)
         val target = resolve(media) ?: return
         val episode = media.episode
-        if (!target.isMovie && episode == null) return
+        if (!target.isMovie && (episode == null || episode.season == null)) return
         val body = buildJsonObject {
             if (target.isMovie) {
                 put("movie", target.titleObject())

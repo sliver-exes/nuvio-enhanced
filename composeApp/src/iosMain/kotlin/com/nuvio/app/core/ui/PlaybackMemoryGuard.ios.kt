@@ -9,6 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.playback_low_memory_high_resolution
+import nuvio.composeapp.generated.resources.playback_low_memory_high_resolution_critical
 import org.jetbrains.compose.resources.getString
 
 object PlaybackMemoryGuard {
@@ -23,6 +24,15 @@ object PlaybackMemoryGuard {
             runCatching { getString(Res.string.playback_low_memory_high_resolution) }
                 .getOrNull()
                 ?.let { NuvioToastController.show(it, durationMillis = 4000L) }
+        }
+    }
+
+    fun onHighResolutionPlaybackCritical() {
+        InAppLogger.warn("Player/Memory", "High-resolution playback continues with critically low memory")
+        scope.launch {
+            runCatching { getString(Res.string.playback_low_memory_high_resolution_critical) }
+                .getOrNull()
+                ?.let { NuvioToastController.show(it, durationMillis = 6000L) }
         }
     }
 }

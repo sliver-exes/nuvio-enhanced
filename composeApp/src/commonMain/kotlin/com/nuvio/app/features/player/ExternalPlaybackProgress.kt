@@ -61,6 +61,15 @@ internal suspend fun recordExternalPlaybackProgress(
             currentTimeMs = if (result.endedByUser) result.positionMs else durationMs,
             durationMs = durationMs,
         )
+    }
+    // Some players report completion without a duration, so a finished playback still scrobbles at 100%.
+    val progressPercent = when {
+        durationMs != null && durationMs > 0L ->
+            (result.positionMs.toDouble() / durationMs.toDouble() * 100).coerceIn(0.0, 100.0)
+        !result.endedByUser -> 100.0
+        else -> null
+    }
+    if (progressPercent != null) {
         val media = buildTrackingMediaReference(
             contentType = session.parentMetaType,
             parentMetaId = session.parentMetaId,
@@ -77,7 +86,7 @@ internal suspend fun recordExternalPlaybackProgress(
                     action = TrackingScrobbleAction.STOP,
                     event = TrackingScrobbleEvent(
                         media = media,
-                        progressPercent = (result.positionMs.toDouble() / durationMs.toDouble() * 100).coerceIn(0.0, 100.0),
+                        progressPercent = progressPercent,
                     ),
                 )
             }

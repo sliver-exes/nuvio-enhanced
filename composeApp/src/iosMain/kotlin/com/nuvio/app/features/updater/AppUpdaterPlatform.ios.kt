@@ -17,9 +17,12 @@ actual object AppUpdaterPlatform {
 
     actual fun setIgnoredTag(tag: String?) = Unit
 
-    actual fun getUpdateChannel(): String? = null
+    actual fun getUpdateChannel(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey("nuvio_update_channel")
 
-    actual fun setUpdateChannel(channel: String) = Unit
+    actual fun setUpdateChannel(channel: String) {
+        NSUserDefaults.standardUserDefaults.setObject(channel, forKey = "nuvio_update_channel")
+    }
 
     actual fun getWhatsNewCache(): String? =
         NSUserDefaults.standardUserDefaults.stringForKey("nuvio_whats_new_cache")

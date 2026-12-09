@@ -108,8 +108,10 @@ import kotlinx.coroutines.launch
 open class MainActivity : AppCompatActivity() {
     private val startupScope = MainScope()
     private var contentReady = false
+    private var restoredFromState = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        restoredFromState = savedInstanceState != null
         installSplashScreen().setKeepOnScreenCondition { !contentReady }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(
@@ -123,6 +125,7 @@ open class MainActivity : AppCompatActivity() {
         com.nuvio.app.core.ui.background.AppBackgroundStorage.initialize(applicationContext)
         AppIconPlatform.initialize(applicationContext)
         SentrySettingsStorage.initialize(applicationContext)
+        com.nuvio.app.features.plugins.PluginScrapingStorage.initialize(applicationContext)
         SentryInitializer.start(application)
         super.onCreate(savedInstanceState)
         ProfileBiometricAuth.initialize(this)
@@ -223,7 +226,8 @@ open class MainActivity : AppCompatActivity() {
     }
 
     private fun showContent() {
-        handleIncomingAppIntent(intent)
+        // A recreated activity still holds its launch intent; replaying it would reopen the link.
+        if (!restoredFromState) handleIncomingAppIntent(intent)
         setContent {
             val sheetBackdropSource = rememberNuvioBackdrop()
             val sheetBackdrop = remember(sheetBackdropSource) { NuvioSheetBackdrop(sheetBackdropSource) }

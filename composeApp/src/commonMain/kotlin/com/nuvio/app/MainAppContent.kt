@@ -97,7 +97,6 @@ import com.nuvio.app.core.ui.isLiquidGlassNativeTabBarSupported
 import com.nuvio.app.core.ui.localizedContinueWatchingSubtitle
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.platformExitApp
-import com.nuvio.app.features.addons.AddAddonResult
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.isWaitingForFirstEnabledManifest
@@ -944,30 +943,10 @@ internal fun MainAppContent(
                         navController.navigate(AddonsSettingsRoute(addonsSettingsTitle)) {
                             launchSingleTop = true
                         }
-                        NuvioToastController.show(getString(Res.string.addons_modal_checking_title))
                         AddonRepository.initialize()
-                        when (val result = AddonRepository.addAddon(deepLink.manifestUrl)) {
-                            is AddAddonResult.Success -> {
-                                InAppLogger.info("App/DeepLink", "addon install success name=${result.manifest.name}")
-                                NuvioToastController.show(
-                                    getString(Res.string.addons_modal_success_message, result.manifest.name),
-                                )
-                            }
-
-                            is AddAddonResult.TrackingConsentRequired -> {
-                                AddonRepository.requestTrackingConsent(result.manifest)
-                            }
-
-                            is AddAddonResult.UpdateExisting -> {
-                                AddonRepository.requestReplacement(result.manifest)
-                            }
-
-                            is AddAddonResult.Error -> {
-                                InAppLogger.warn("App/DeepLink", "addon install failed message=${result.message}")
-                                NuvioToastController.show(result.message)
-                            }
-                        }
-                        InAppLogger.info("App/DeepLink", "addon install consumed")
+                        // Links can come from any app or web page, so the user confirms before anything installs.
+                        AddonRepository.requestDeepLinkInstall(deepLink.manifestUrl)
+                        InAppLogger.info("App/DeepLink", "addon install awaiting confirmation")
                         AppDeepLinkRepository.markConsumed(deepLink)
                     }
 

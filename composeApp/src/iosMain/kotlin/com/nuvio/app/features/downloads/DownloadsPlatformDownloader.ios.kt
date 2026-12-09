@@ -289,6 +289,12 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun clearUnfinishedTransfers() = Unit
 
+    actual fun discardStaleTransferFiles(items: List<DownloadItem>) =
+        IosBackgroundDownloadCoordinator.discardStaleOrphans(
+            items.filter { it.status == DownloadStatus.Queued || it.status == DownloadStatus.Downloading }
+                .mapTo(mutableSetOf()) { it.id },
+        )
+
     actual fun removeFile(localFileUri: String?): Boolean {
         if (localFileUri.isNullOrBlank()) return false
         return resolveDownloadsBaseDirectory().withAccess { downloadsDirectory ->
@@ -451,6 +457,17 @@ private class HybridDownloadsTaskHandle(
     }
 }
 
+private class LockedMap<K : Any, V : Any> {
+    private val lock = SynchronizedObject()
+    private val map = mutableMapOf<K, V>()
+
+    operator fun get(key: K): V? = synchronized(lock) { map[key] }
+    operator fun set(key: K, value: V) { synchronized(lock) { map[key] = value } }
+    fun remove(key: K): V? = synchronized(lock) { map.remove(key) }
+    fun containsKey(key: K): Boolean = synchronized(lock) { map.containsKey(key) }
+    val values: List<V> get() = synchronized(lock) { map.values.toList() }
+}
+
 private class DownloadCallbacks(
     val onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     val onSuccess: (localFileUri: String, totalBytes: Long?) -> Unit,
@@ -479,10 +496,11 @@ private val IosBackgroundDownloadCoordinator: IosBackgroundDownloadCoordinatorIm
 @OptIn(ExperimentalForeignApi::class)
 private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDownloadDelegateProtocol {
     private var session: NSURLSession? = null
-    private val activeDownloads = mutableMapOf<String, ActiveDownload>()
-    private val tasksByDownloadId = mutableMapOf<String, NSURLSessionDownloadTask>()
+    // The session delegate queue and the caller's thread both touch these, so every access is locked.
+    private val activeDownloads = LockedMap<String, ActiveDownload>()
+    private val tasksByDownloadId = LockedMap<String, NSURLSessionDownloadTask>()
 
-    private val pendingPauses = mutableMapOf<String, PendingPause>()
+    private val pendingPauses = LockedMap<String, PendingPause>()
 
     private class PendingPause(val fileName: String) {
         var discard: Boolean = false
@@ -523,6 +541,8 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             pending.deferredStart = { startOrResume(downloadId, request, rangeStart, callbacks) }
             return
         }
+
+        if (rangeStart == null && adoptFinishedOrphan(downloadId, request, callbacks)) return
 
         if (rangeStart == null) {
             val resumed = takeResumeData(request.destinationFileName)
@@ -675,7 +695,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         val active = activeFor(downloadTask)?.second
         val request = active?.request
         if (request == null) {
-            runCatching { NSFileManager.defaultManager.removeItemAtPath(didFinishDownloadingToURL.path.orEmpty(), null) }
+            keepFinishedOrphan(downloadId, downloadTask, didFinishDownloadingToURL.path.orEmpty())
             return
         }
 
@@ -766,6 +786,58 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         }
     }
 
+    private fun orphanPath(downloadId: String): String = "${downloadsDirectoryPath()}/$downloadId.orphan"
+
+    /**
+     * A finished transfer whose in-memory record is gone (the app was relaunched for it) is kept under
+     * the app's own folder, instead of deleted, until the item starts again and adopts it.
+     * Only a complete 200 body is kept; a ranged tail cannot stand alone.
+     */
+    private fun keepFinishedOrphan(downloadId: String, downloadTask: NSURLSessionDownloadTask, tempPath: String) {
+        val statusCode = (downloadTask.response as? NSHTTPURLResponse)?.statusCode?.toInt()
+        val complete = statusCode == 200 && resumeOffset(downloadTask) == 0L
+        val target = orphanPath(downloadId)
+        if (!complete || tempPath.isEmpty() || !removePathIfExists(target) || !moveOrCopy(tempPath, target)) {
+            removePathIfExists(tempPath)
+        }
+    }
+
+    /** Removes every kept `<id>.orphan` whose id is not in [liveIds], so cancelled items leave no video behind. */
+    fun discardStaleOrphans(liveIds: Set<String>) {
+        val directory = downloadsDirectoryPath()
+        val names = NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = null)
+            ?.filterIsInstance<String>() ?: return
+        names.filter { it.endsWith(".orphan") && it.removeSuffix(".orphan") !in liveIds }
+            .forEach { removePathIfExists("$directory/$it") }
+    }
+
+    /** Finishes [request] from a file [keepFinishedOrphan] saved earlier. Returns false when there is none. */
+    private fun adoptFinishedOrphan(
+        downloadId: String,
+        request: DownloadPlatformRequest,
+        callbacks: DownloadCallbacks?,
+    ): Boolean {
+        val orphan = orphanPath(downloadId)
+        if (!NSFileManager.defaultManager.fileExistsAtPath(orphan)) return false
+        val base = resolveDownloadsBaseDirectory()
+        val started = base.scopedUrl?.startAccessingSecurityScopedResource() ?: false
+        try {
+            val destinationPath = "${base.path}/${request.destinationFileName}"
+            removePathIfExists(destinationPath)
+            if (!moveOrCopy(orphan, destinationPath)) {
+                removePathIfExists(orphan)
+                return false
+            }
+            removePathIfExists("$destinationPath.part")
+            removeResumeData(request.destinationFileName)
+            val localFileUri = NSURL.fileURLWithPath(destinationPath).absoluteString ?: "file://$destinationPath"
+            callbacks?.onSuccess?.invoke(localFileUri, fileSizeOrNull(destinationPath))
+            return true
+        } finally {
+            if (started) base.scopedUrl?.stopAccessingSecurityScopedResource()
+        }
+    }
+
     /** Moves the finished partial file into place and reports success. The caller holds folder access. */
     private fun completeDownload(downloadId: String, tempPath: String, destinationPath: String) {
         removePathIfExists(destinationPath)
@@ -801,14 +873,16 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         }
         val isCancelled = didCompleteWithError.domain == NSURLErrorDomain &&
             didCompleteWithError.code == NSURLErrorCancelled
-        if (active.resumedFromData && !isCancelled) {
+        val newResumeData = didCompleteWithError.userInfo[NSURLSessionDownloadTaskResumeData] as? NSData
+        if (active.resumedFromData && !isCancelled && newResumeData == null) {
             activeDownloads.remove(downloadId)
             // The resume data was refused (the server's file changed, or it expired). Fall back to the
-            // partial file, if any, instead of throwing every byte away.
+            // partial file, if any, instead of throwing every byte away. An error that carries fresh
+            // resume data is an ordinary interruption and takes the path below.
             startOrResume(downloadId, active.request, rangeStart = null, callbacks = active.callbacks)
             return
         }
-        (didCompleteWithError.userInfo[NSURLSessionDownloadTaskResumeData] as? NSData)?.let { data ->
+        newResumeData?.let { data ->
             writeResumeData(active.request.destinationFileName, data, active.allowsCellular)
         }
         finishWithFailure(downloadId, didCompleteWithError.localizedDescription)

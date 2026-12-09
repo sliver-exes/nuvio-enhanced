@@ -160,6 +160,8 @@ private suspend fun fetchSegment(
         while (done.get(index) < segment.length) {
             currentCoroutineContext().ensureActive()
             val position = segment.start + done.get(index)
+            // A failed write can leave the channel ahead of the confirmed bytes.
+            channel.position(position)
             val request = Request.Builder().url(item.sourceUrl).apply {
                 item.sourceHeaders.forEach { (key, value) ->
                     if (!key.equals("Range", true) && !key.equals("If-Range", true) &&

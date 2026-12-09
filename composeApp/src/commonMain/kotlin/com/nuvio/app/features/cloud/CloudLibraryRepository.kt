@@ -139,8 +139,11 @@ object CloudLibraryRepository {
                 restoreCachedState(cachedKeys)
             }
             val previous = _uiState.value
+            // Keys must describe the credentials this refresh actually used; reading them after the
+            // await would label another profile's data as current if the profile switched meanwhile.
+            val refreshKeys = connectedCloudConnectionKeys()
             val refreshed = store.refresh().keepingItemsOnFailure(previous)
-            loadedConnectionKeys = connectedCloudConnectionKeys()
+            loadedConnectionKeys = refreshKeys
             _uiState.value = refreshed
             CloudLibraryCacheStore.save(loadedConnectionKeys.cacheSignature(), refreshed.providers)
         }
@@ -262,8 +265,9 @@ object CloudLibraryRepository {
             )
         }
         val previous = _uiState.value
+        val refreshKeys = connectedCloudConnectionKeys()
         val refreshed = store.refresh().keepingItemsOnFailure(previous)
-        loadedConnectionKeys = connectedCloudConnectionKeys()
+        loadedConnectionKeys = refreshKeys
         _uiState.value = refreshed
         CloudLibraryCacheStore.save(loadedConnectionKeys.cacheSignature(), refreshed.providers)
         return refreshed

@@ -1,7 +1,11 @@
 package com.nuvio.app.features.downloads
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 
 /**
  * Play while a download is still running, from its own .part file as it grows ([localPartialSource]),
@@ -134,6 +138,21 @@ internal fun DownloadItem.canPlayPartially(
     if (!PartialPlayback.isPlayable(downloadedBytes, totalBytes)) return false
     if (status == DownloadStatus.Downloading && inBackgroundSession()) return true
     return localPartialSource(location()) != null
+}
+
+/** Progress bucket that decides when [rememberCanPlayPartially] looks at the file again. */
+internal fun partialPlayBucket(downloadedBytes: Long): Long = downloadedBytes / (4L * 1024 * 1024)
+
+/**
+ * [canPlayPartially] for composition: the file check can hit a document provider, so it runs off the
+ * main thread and only again when the status or the progress bucket changes.
+ */
+@Composable
+internal fun DownloadItem.rememberCanPlayPartially(): Boolean {
+    val item = this
+    return produceState(false, item.id, item.status, item.totalBytes, partialPlayBucket(item.downloadedBytes)) {
+        value = withContext(Dispatchers.Default) { item.canPlayPartially() }
+    }.value
 }
 
 internal fun DownloadsRepository.findPartialPlayableDownload(

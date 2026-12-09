@@ -48,9 +48,27 @@ data class AppUpdaterUiState(
     val iosBuildPendingTag: String? = null,
 )
 
+/**
+ * Remembers, for the lifetime of the process, that the automatic update prompt was already
+ * shown. Controllers are rebuilt on Activity recreation, so this can't live inside one.
+ */
+internal class UpdatePromptSession {
+    var automaticPromptShown = false
+        private set
+
+    fun markShown() {
+        automaticPromptShown = true
+    }
+
+    companion object {
+        val shared = UpdatePromptSession()
+    }
+}
+
 class AppUpdaterController internal constructor(
     private val scope: CoroutineScope,
     private val preferences: UpdatePreferences = UpdatePreferences.shared,
+    private val promptSession: UpdatePromptSession = UpdatePromptSession.shared,
     private val fetchUpdate: suspend (UpdateChannel) -> Result<AppUpdate> = AppUpdaterRepository::getLatestChannelUpdate,
 ) {
     private val _uiState = MutableStateFlow(AppUpdaterUiState(updateChannel = preferences.channel.value))
@@ -119,7 +137,9 @@ class AppUpdaterController internal constructor(
             result.onSuccess { update ->
                 val remoteNewer = VersionUtils.isRemoteNewer(update.tag, InstalledVersion.name)
                 val ignored = ignoredTag != null && ignoredTag == update.tag
-                val shouldShowDialog = remoteNewer && (force || !ignored)
+                val shouldShowDialog = remoteNewer &&
+                    (force || (!ignored && !promptSession.automaticPromptShown))
+                if (shouldShowDialog) promptSession.markShown()
 
                 _uiState.update { state ->
                     state.copy(

@@ -408,6 +408,8 @@ object TraktEpisodeMappingService {
             deferred.completeExceptionally(e)
             emptyList()
         } finally {
+            // No-op when already completed; frees waiters on cancellation.
+            deferred.complete(emptyList())
             cacheMutex.withLock { addonEpisodesInFlight.remove(cacheKey) }
             getAddonTimeMs += startTime.elapsedNow().inWholeMilliseconds
         }
@@ -475,32 +477,30 @@ object TraktEpisodeMappingService {
 
         getTraktMisses++
         val startTime = TimeSource.Monotonic.markNow()
-        val headers = TraktAuthRepository.authorizedHeaders() ?: run {
-            cleanupTraktFlight(showLookupId)
-            return emptyList()
-        }
+        try {
+            val headers = TraktAuthRepository.authorizedHeaders() ?: return emptyList()
 
-        // Trakt API: GET /shows/{id}/seasons?extended=episodes
-        val url = "$BASE_URL/shows/$showLookupId/seasons?extended=episodes"
-        val payload = runCatching {
-            httpGetTextWithHeaders(url = url, headers = headers)
-        }.onFailure { e ->
-            if (e is CancellationException) throw e
-            log.w { "getTraktEpisodes: seasons request failed id=$showLookupId: ${e.message}" }
-        }.getOrNull() ?: run {
+            // Trakt API: GET /shows/{id}/seasons?extended=episodes
+            val url = "$BASE_URL/shows/$showLookupId/seasons?extended=episodes"
+            val payload = runCatching {
+                httpGetTextWithHeaders(url = url, headers = headers)
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                log.w { "getTraktEpisodes: seasons request failed id=$showLookupId: ${e.message}" }
+            }.getOrNull() ?: return emptyList()
+
+            val traktEpisodes = parseTraktSeasonsPayload(payload)
+            cacheMutex.withLock {
+                traktEpisodesCache[showLookupId] = traktEpisodes
+            }
+            deferred.complete(traktEpisodes)
+            return traktEpisodes
+        } finally {
+            // No-op when already completed; frees waiters on failure or cancellation.
+            deferred.complete(emptyList())
+            cleanupTraktFlight(showLookupId)
             getTraktTimeMs += startTime.elapsedNow().inWholeMilliseconds
-            cleanupTraktFlight(showLookupId)
-            return emptyList()
         }
-
-        val traktEpisodes = parseTraktSeasonsPayload(payload)
-        cacheMutex.withLock {
-            traktEpisodesCache[showLookupId] = traktEpisodes
-        }
-        deferred.complete(traktEpisodes)
-        cleanupTraktFlight(showLookupId)
-        getTraktTimeMs += startTime.elapsedNow().inWholeMilliseconds
-        return traktEpisodes
     }
 
     private suspend fun cleanupTraktFlight(showLookupId: String) {

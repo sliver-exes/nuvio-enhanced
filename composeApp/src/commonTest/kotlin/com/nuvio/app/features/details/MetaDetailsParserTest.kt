@@ -447,6 +447,34 @@ class MetaDetailsParserTest {
         assertEquals("https://img/landscape.jpg", result.background)
     }
 
+    @Test
+    fun `fields with an unexpected JSON type are dropped without failing the meta`() {
+        val result = MetaDetailsParser.parse(
+            """
+            {
+              "meta": {
+                "id": "tt1",
+                "type": "movie",
+                "name": "Odd Fields",
+                "poster": {"url": "https://img/p.jpg"},
+                "runtime": ["120 min"],
+                "imdbRating": {"value": 7},
+                "genres": ["Drama", {"name": "Crime"}, "Thriller"],
+                "behaviorHints": {"hasScheduledVideos": "yes", "defaultVideoId": {"id": 1}}
+              }
+            }
+            """.trimIndent(),
+        )
+
+        assertEquals("Odd Fields", result.name)
+        assertNull(result.poster)
+        assertNull(result.runtime)
+        assertNull(result.imdbRating)
+        assertEquals(listOf("Drama", "Thriller"), result.genres)
+        assertFalse(result.hasScheduledVideos)
+        assertNull(result.defaultVideoId)
+    }
+
     private fun parseEpisode(runtime: JsonElement?): MetaVideo {
         val payload = buildJsonObject {
             put("id", "show")

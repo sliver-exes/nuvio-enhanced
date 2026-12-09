@@ -316,6 +316,18 @@ object AddonRepository {
         _pendingReplacement.value = null
     }
 
+    private val _pendingDeepLinkInstall = MutableStateFlow<String?>(null)
+    /** A manifest URL that arrived through an external link, waiting for the user to confirm installing it. */
+    val pendingDeepLinkInstall: StateFlow<String?> = _pendingDeepLinkInstall.asStateFlow()
+
+    fun requestDeepLinkInstall(manifestUrl: String) {
+        _pendingDeepLinkInstall.value = manifestUrl
+    }
+
+    fun dismissDeepLinkInstall() {
+        _pendingDeepLinkInstall.value = null
+    }
+
     private val _pendingTrackingConsent = MutableStateFlow<AddonManifest?>(null)
     val pendingTrackingConsent: StateFlow<AddonManifest?> = _pendingTrackingConsent.asStateFlow()
 

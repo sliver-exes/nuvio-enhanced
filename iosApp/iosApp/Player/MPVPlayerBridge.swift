@@ -1077,10 +1077,12 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private var hwdecBeforeBackground: String?
+    private var resumeOnForeground = false
 
     @objc private func enterBackground() {
         metalLayer.releasePendingDrawable()
         guard mpv != nil else { return }
+        resumeOnForeground = isPlayerPlaying
         let coreGeneration = mpvGeneration
         mpvQueue.async { [weak self] in
             guard let self, self.mpvGeneration == coreGeneration, self.mpv != nil else { return }
@@ -1131,7 +1133,8 @@ final class MPVPlayerViewController: UIViewController {
         let wasInPictureInPicture = pictureInPictureController?.enteredForeground() == true
         if wasInPictureInPicture { return }
         restoreBackgroundVideo()
-        playPlayback()
+        if resumeOnForeground { playPlayback() }
+        resumeOnForeground = false
     }
 
     @objc private func didBecomeActive() {

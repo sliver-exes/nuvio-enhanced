@@ -12,7 +12,7 @@ import nuvio.composeapp.generated.resources.downloads_live_completed_episode
 import nuvio.composeapp.generated.resources.downloads_live_failed
 import org.jetbrains.compose.resources.getString
 import platform.UIKit.UIApplication
-import platform.UIKit.UIApplicationStateActive
+import platform.UIKit.UIApplicationState
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNMutableNotificationContent
 import platform.UserNotifications.UNNotificationRequest
@@ -40,7 +40,7 @@ internal object DownloadFinishNotifier {
                 val title = event.item.notificationTitle()
                 val body = bodyFor(event)
                 dispatch_async(dispatch_get_main_queue()) {
-                    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return@dispatch_async
+                    if (UIApplication.sharedApplication.applicationState == UIApplicationState.UIApplicationStateActive) return@dispatch_async
                     val content = UNMutableNotificationContent().apply {
                         setTitle(title)
                         setBody(body)

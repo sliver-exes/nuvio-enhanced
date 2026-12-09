@@ -4,11 +4,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * Play while a download is still running. A transfer writes one stream from byte 0 onwards (and a
- * resume appends at the file length), so [DownloadItem.downloadedBytes] is also the contiguous
- * prefix on disk. A direct download with a usable local .part plays that file as it grows
- * ([localPartialSource]); otherwise the player reads the download's own source: the source URL for
- * a direct download, the download engine's loopback stream for a torrent.
+ * Play while a download is still running, from its own .part file as it grows ([localPartialSource]),
+ * like a streaming service buffering ahead: only bytes inside the contiguous safe prefix are read
+ * (parallel segments leave zero holes beyond it, so [DownloadItem.downloadedBytes] and the file
+ * length overstate it) and the player waits at its end. Only when no readable .part exists does a
+ * direct download fall back to its source URL ([partialPlaySource]); a torrent never does.
  */
 internal object PartialPlayback {
     const val MIN_BYTES = 20L * 1024 * 1024
@@ -86,36 +86,23 @@ internal object GrowingLocalFiles {
     }
 }
 
-/** Loopback stream URLs of torrent downloads that are running right now, by download id. */
-internal object LiveDownloadSources {
-    private val urls = MutableStateFlow<Map<String, String>>(emptyMap())
-
-    fun put(id: String, url: String) = urls.update { it + (id to url) }
-
-    fun remove(id: String) = urls.update { it - id }
-
-    fun urlFor(id: String): String? = urls.value[id]
-}
-
 internal fun DownloadItem.partialPlaySource(): PartialPlaySource? {
     if (status != DownloadStatus.Downloading && status != DownloadStatus.Paused) return null
-    if (torrent != null) {
-        val url = LiveDownloadSources.urlFor(id) ?: return null
-        return PartialPlaySource(url, emptyMap())
-    }
+    // A torrent plays only from its own .part file ([localPartialSource]): its stream pulls from peers.
+    if (torrent != null) return null
     if (!isDownloadableDirectUrl(sourceUrl)) return null
     return PartialPlaySource(sourceUrl.trim(), sourceHeaders)
 }
 
 /**
  * A direct download plays from its own growing .part file when that file holds the contiguous
- * prefix the item reports; null keeps the source URL ([partialPlaySource]).
+ * prefix the item reports; null keeps the source URL ([partialPlaySource]), which a torrent has none of.
  */
 internal fun DownloadItem.localPartialSource(
     location: PartialFileLocation?,
     isRunning: () -> Boolean = { false },
 ): PartialPlaySource? {
-    if (location == null || torrent != null) return null
+    if (location == null) return null
     if (status != DownloadStatus.Downloading && status != DownloadStatus.Paused) return null
     // downloadedBytes counts every written byte, holes included; only the safe prefix is playable.
     val safe = location.safeBytes()
@@ -134,8 +121,11 @@ internal fun DownloadItem.localPartialSource(
     )
 }
 
-internal fun DownloadItem.canPlayPartially(): Boolean =
-    PartialPlayback.isPlayable(downloadedBytes, totalBytes) && partialPlaySource() != null
+internal fun DownloadItem.canPlayPartially(): Boolean {
+    if (!PartialPlayback.isPlayable(downloadedBytes, totalBytes)) return false
+    if (torrent != null) return status == DownloadStatus.Downloading || status == DownloadStatus.Paused
+    return partialPlaySource() != null
+}
 
 internal fun DownloadsRepository.findPartialPlayableDownload(
     parentMetaId: String,

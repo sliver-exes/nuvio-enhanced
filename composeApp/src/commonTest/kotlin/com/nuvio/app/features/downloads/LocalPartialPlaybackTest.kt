@@ -46,8 +46,8 @@ class LocalPartialPlaybackTest {
     }
 
     @Test
-    fun torrentAndFinishedItemsNeverUseTheLocalFile() {
-        assertNull(item(torrent = DownloadTorrentSource(infoHash = "h")).localPartialSource(part()))
+    fun torrentPlaysItsPartButFinishedItemsDoNot() {
+        assertNotNull(item(torrent = DownloadTorrentSource(infoHash = "h")).localPartialSource(part()))
         assertNull(item(status = DownloadStatus.Completed).localPartialSource(part()))
         assertNull(item(status = DownloadStatus.Failed).localPartialSource(part()))
     }

@@ -43,16 +43,10 @@ internal object AndroidTorrentDownload {
      */
     suspend fun <T> withLocalSource(item: DownloadItem, transfer: suspend (DownloadItem) -> T): T {
         val request = requestFor(item)
+        // The player reads the transfer's .part file, never this stream, so the torrent can be
+        // dropped as soon as the transfer ends.
         return TorrentDownloadEngine.withStream(request, preparedKey = item.id) { localUrl ->
-            LiveDownloadSources.put(item.id, localUrl)
-            try {
-                transfer(item.copy(sourceUrl = localUrl)).also {
-                    // A player reading this stream would fail if it closed now.
-                    StreamingPriority.awaitUnwatched(item.id)
-                }
-            } finally {
-                LiveDownloadSources.remove(item.id)
-            }
+            transfer(item.copy(sourceUrl = localUrl))
         }
     }
 }

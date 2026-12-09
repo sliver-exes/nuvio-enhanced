@@ -12,7 +12,6 @@ class PartialPlaybackTest {
 
     @AfterTest
     fun reset() {
-        LiveDownloadSources.remove("d1")
         StreamingPriority.onPlaybackStopped()
     }
 
@@ -59,14 +58,13 @@ class PartialPlaybackTest {
     }
 
     @Test
-    fun torrentPlaysOnlyWhileItsStreamIsLive() {
+    fun torrentNeverFallsBackToItsPeerStream() {
         val torrent = DownloadTorrentSource(infoHash = "abc")
         val running = item(url = "torrent://abc", torrent = torrent)
+        // No source URL: the torrent plays from its own .part file only.
         assertNull(running.partialPlaySource())
-        LiveDownloadSources.put("d1", "http://127.0.0.1:9000/s/1")
-        assertEquals("http://127.0.0.1:9000/s/1", running.partialPlaySource()?.url)
         assertTrue(running.canPlayPartially())
-        LiveDownloadSources.remove("d1")
-        assertFalse(running.canPlayPartially())
+        assertFalse(item(url = "torrent://abc", torrent = torrent, status = DownloadStatus.Failed).canPlayPartially())
+        assertFalse(item(url = "torrent://abc", torrent = torrent, downloaded = 10 * mb).canPlayPartially())
     }
 }

@@ -83,8 +83,8 @@ defaults:
 jobs:
   ipa:
     name: "iPhone IPA: build, sign, release"
-    # Owner order 2026-12-09: only release tags and manual runs from main.
-    if: ${{ github.event_name == 'push' || github.ref == 'refs/heads/main' }}
+    # Owner order 2026-12-09: releases only from tags or main; test-only manual runs (no release) from any branch, so a PR can get a test build.
+    if: ${{ github.event_name == 'push' || github.ref == 'refs/heads/main' || inputs.mode == 'test-build' || inputs.mode == 'ipa-dry' || inputs.mode == 'dry-run' }}
     runs-on: xcode-27
     outputs:
       mode: ${{ steps.prepare.outputs.mode }}

@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.1.0",
+          "buildVersion": "190",
+          "date": "2026-12-09T00:20:27Z",
+          "localizedDescription": "## Downloads\n- Interrupted downloads continue where they stopped instead of starting over.\n- Switching to another source continues the download when it is the same file (same size, bytes checked).\n- Downloading something you already have keeps the old file until the new download finishes.\n\n## New\n- Plugins: a provider test page, and scrapers stop after 15 seconds.\n- iPhone: swipe from the left edge to go back on screens without a navigation bar.\n\n## Fixes\n- Series with missing episode lists fall back to the next metadata addon.\n- Debrid: no more false \"link expired\" errors.\n- MDBList and Simkl movies resume at the right spot.\n- Addons recognise Nuvio on iPhone.\n- Usenet: dropped connections are replaced; result order and series matching now match the TV app.\n- Android: floating navigation tab labels fit their text.\n- iPhone: brightness changes the screen the player is on.\n- iPhone player: streams that never show a picture are stopped.\n- The play tile fills like the other tiles.\n- Translations updated: French, Slovak, Italian, Greek, Turkish, Vietnamese.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.1.0/nuvio-3.1.0-enhanced-release.ipa",
+          "size": 83923995,
+          "sha256": "99040c50db7f396b7375f54a75222b8c69218b8c80707b11f66b9a78f9a5f819",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.0.1",
           "buildVersion": "188",
           "date": "2026-12-08T09:17:54Z",

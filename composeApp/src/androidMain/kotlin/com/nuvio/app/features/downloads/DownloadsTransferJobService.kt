@@ -11,11 +11,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 @RequiresApi(34)
 class DownloadsTransferJobService : JobService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val runs = mutableMapOf<String, Job>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val runs = ConcurrentHashMap<String, Job>()
 
     override fun onStartJob(params: JobParameters): Boolean = startTransfer(params)
 

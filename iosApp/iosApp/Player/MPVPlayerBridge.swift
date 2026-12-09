@@ -1277,6 +1277,8 @@ final class MPVPlayerViewController: UIViewController {
         errorStateLock.lock()
         audioDroppedNoticePending = false
         errorStateLock.unlock()
+        // A subtitle queued for the previous source must not attach to this one.
+        pendingSubtitleUrl = nil
         startLoad(request)
     }
 

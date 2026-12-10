@@ -23,6 +23,8 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -42,6 +44,7 @@ internal const val PLUGIN_SCRAPE_TIMEOUT_MS = 15_000L
 internal const val MAX_CONCURRENT_PLUGINS = 4
 
 internal object PluginRuntime {
+    private val scrapePermits = Semaphore(MAX_CONCURRENT_PLUGINS)
     private val json = Json { ignoreUnknownKeys = true }
     private val detachedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -67,30 +70,34 @@ internal object PluginRuntime {
                 "settingsKeys=${scraperSettingsMap.keys.sorted().joinToString(",").ifBlank { "none" }}",
         )
 
-        val deadline = TimeSource.Monotonic.markNow() + PLUGIN_SCRAPE_TIMEOUT_MS.milliseconds
-        val run = detachedScope.async {
-            executePluginInternal(
-                code = code,
-                tmdbId = tmdbId,
-                mediaType = mediaType,
-                season = season,
-                episode = episode,
-                scraperId = scraperId,
-                scraperSettings = scraperSettingsMap,
-                deadline = deadline,
-            )
-        }
-        runCatching {
-            try {
-                withTimeout(PLUGIN_SCRAPE_TIMEOUT_MS) { run.await() }
-            } finally {
-                run.cancel()
+        // The 15 s budget starts once a plugin thread is free: a scraper queued behind four
+        // others must not time out without having run.
+        scrapePermits.withPermit {
+            val deadline = TimeSource.Monotonic.markNow() + PLUGIN_SCRAPE_TIMEOUT_MS.milliseconds
+            val run = detachedScope.async {
+                executePluginInternal(
+                    code = code,
+                    tmdbId = tmdbId,
+                    mediaType = mediaType,
+                    season = season,
+                    episode = episode,
+                    scraperId = scraperId,
+                    scraperSettings = scraperSettingsMap,
+                    deadline = deadline,
+                )
             }
-        }.onSuccess { results ->
-            InAppLogger.info("Plugins/Runtime", "Completed scraper=$scraperId results=${results.size}")
-        }.onFailure { error ->
-            InAppLogger.warn("Plugins/Runtime", "Failed scraper=$scraperId error=${InAppLogger.throwableSummary(error)}")
-        }.getOrThrow()
+            runCatching {
+                try {
+                    withTimeout(PLUGIN_SCRAPE_TIMEOUT_MS) { run.await() }
+                } finally {
+                    run.cancel()
+                }
+            }.onSuccess { results ->
+                InAppLogger.info("Plugins/Runtime", "Completed scraper=$scraperId results=${results.size}")
+            }.onFailure { error ->
+                InAppLogger.warn("Plugins/Runtime", "Failed scraper=$scraperId error=${InAppLogger.throwableSummary(error)}")
+            }.getOrThrow()
+        }
     }
 
     suspend fun getPluginSettingsLayout(

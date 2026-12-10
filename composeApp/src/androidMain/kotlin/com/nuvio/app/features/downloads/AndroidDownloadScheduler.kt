@@ -316,7 +316,10 @@ internal class AndroidDownloadScheduler(val context: Context) {
             if (!isActive(transfer)) return@withLock false
             val retry = shouldRetryAndroidDownload(error, transfer.retryCount)
             if (retry) updateActive(transfer) { it.copy(retryCount = it.retryCount + 1) }
-            else fail(transfer, error)
+            else {
+                if (error is DownloadNotMediaException) discardPartial(transfer)
+                fail(transfer, error)
+            }
             retry
         } finally {
             subtitles.cancel()
@@ -359,6 +362,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 onHeaders = onHeaders,
                 onProgress = onProgress,
             )
+            // Last look before the caller completes the file: it must not be a saved web page.
+            verifyNotWebPage(sink)
         }
         if (transfer.item.torrent != null) {
             AndroidTorrentDownload.withLocalSource(transfer.item, run)
@@ -393,6 +398,20 @@ internal class AndroidDownloadScheduler(val context: Context) {
     fun isActive(transfer: AndroidDownloadTransfer): Boolean = store.get(transfer.item.fileName)?.let {
         it.generation == transfer.generation && it.item.status == DownloadStatus.Downloading
     } == true
+
+    /** Deletes the partial file of a download whose body turned out to be a web page. */
+    private fun discardPartial(transfer: AndroidDownloadTransfer) {
+        File(directory, "${transfer.item.fileName}.part").delete()
+        store.get(transfer.item.fileName)?.partialDocumentUri?.let(AndroidDownloadExport::delete)
+        updateActive(transfer, allowPaused = true) {
+            it.copy(
+                partialDocumentUri = null,
+                segmentState = null,
+                safeOffset = null,
+                item = it.item.copy(downloadedBytes = 0L),
+            )
+        }
+    }
 
     fun fail(transfer: AndroidDownloadTransfer, error: Exception) {
         // A segmented run that fell back to one connection cut the file to its prefix; report that, not the old sum.
@@ -434,6 +453,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
 
 internal fun shouldRetryAndroidDownload(error: Exception, retries: Int): Boolean =
     retries < 4 && when (error) {
+        is DownloadNotMediaException -> false
         is DownloadHttpException -> error.statusCode == 408 || error.statusCode == 429 || error.statusCode in 500..599
         is IOException -> true
         else -> false

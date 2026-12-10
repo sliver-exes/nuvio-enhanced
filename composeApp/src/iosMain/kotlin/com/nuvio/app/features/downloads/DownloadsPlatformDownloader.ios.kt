@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.download_failed
+import nuvio.composeapp.generated.resources.download_not_media
 import nuvio.composeapp.generated.resources.downloads_error_finalize_file_failed
 import nuvio.composeapp.generated.resources.downloads_error_open_partial_file_failed
 import nuvio.composeapp.generated.resources.downloads_error_partial_file_not_open
@@ -1044,6 +1045,16 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             }
 
             val isPartialResume = statusCode == 206 && requestedRange > 0L
+            // An expired link often answers 200 with a page; never keep that as the video.
+            val finishedPath = didFinishDownloadingToURL.path.orEmpty()
+            val sniffed = if (isPartialResume) null else readFileHead(finishedPath)
+            val responseType = (downloadTask.response as? NSHTTPURLResponse)?.valueForHTTPHeaderField("Content-Type")
+            if (looksLikeNonMediaResponse(responseType, sniffed)) {
+                removePathIfExists(finishedPath)
+                removePathIfExists(tempPath)
+                finishWithFailure(downloadId, runBlocking { getString(Res.string.download_not_media) })
+                return
+            }
             if (isPartialResume && (rangeOutcome != RangeOutcome.Resume || fileSizeOrNull(tempPath) != requestedRange)) {
                 // The bytes do not continue the partial file; appending them would corrupt it.
                 removePathIfExists(didFinishDownloadingToURL.path.orEmpty())
@@ -1123,6 +1134,10 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
     ): Boolean {
         val orphan = orphanPath(downloadId)
         if (!NSFileManager.defaultManager.fileExistsAtPath(orphan)) return false
+        if (fileLooksLikeWebPage(orphan)) {
+            removePathIfExists(orphan)
+            return false
+        }
         val base = resolveDownloadsBaseDirectory()
         val started = base.scopedUrl?.startAccessingSecurityScopedResource() ?: false
         try {
@@ -1144,6 +1159,11 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
 
     /** Moves the finished partial file into place and reports success. The caller holds folder access. */
     private fun completeDownload(downloadId: String, tempPath: String, destinationPath: String) {
+        if (fileLooksLikeWebPage(tempPath)) {
+            removePathIfExists(tempPath)
+            finishWithFailure(downloadId, runBlocking { getString(Res.string.download_not_media) })
+            return
+        }
         removePathIfExists(destinationPath)
         val moved = moveOrCopy(tempPath, destinationPath)
         if (!moved) {
@@ -1440,6 +1460,22 @@ private fun removePathIfExists(path: String): Boolean {
     return NSFileManager.defaultManager.removeItemAtPath(path, null)
 }
 
+/** Up to [maxBytes] bytes from the start of [path]; empty when it can't be read. */
+@OptIn(ExperimentalForeignApi::class)
+private fun readFileHead(path: String, maxBytes: Int = NON_MEDIA_SNIFF_BYTES): ByteArray {
+    val file = fopen(path, "rb") ?: return ByteArray(0)
+    try {
+        val buffer = ByteArray(maxBytes)
+        val read = buffer.usePinned { fread(it.addressOf(0), 1.convert(), maxBytes.convert(), file).toInt() }
+        return if (read > 0) buffer.copyOf(read) else ByteArray(0)
+    } finally {
+        fclose(file)
+    }
+}
+
+private fun fileLooksLikeWebPage(path: String): Boolean =
+    looksLikeNonMediaResponse(null, readFileHead(path))
+
 @OptIn(ExperimentalForeignApi::class)
 private fun fileSizeOrNull(path: String): Long? {
     val attrs = NSFileManager.defaultManager.attributesOfItemAtPath(path, error = null)
@@ -1587,6 +1623,10 @@ private fun startLegacyDownload(
                 )
             }
 
+            if (fileLooksLikeWebPage(tempPath)) {
+                removePathIfExists(tempPath)
+                error(getString(Res.string.download_not_media))
+            }
             removePathIfExists(destinationPath)
             if (!moveOrCopy(tempPath, destinationPath)) {
                 error(getString(Res.string.downloads_error_finalize_file_failed))
@@ -1647,6 +1687,7 @@ internal data class IosDownloadResult(
     val statusCode: Int,
     val contentRange: String?,
     val contentLength: Long?,
+    val contentType: String? = null,
 )
 
 @OptIn(ExperimentalForeignApi::class)
@@ -1700,6 +1741,14 @@ internal class IosDownloadDelegate(
             // These bytes do not continue the partial file; drop it so the retry starts clean.
             removePathIfExists(tempPath)
             fileError = IllegalStateException("Server returned an invalid download range")
+            completionHandler(0L)
+            return
+        }
+
+        if (nextResult.statusCode in 200..299 && looksLikeNonMediaResponse(nextResult.contentType, null)) {
+            // A page or JSON reply, not the video: drop the partial file and stop before anything is written.
+            removePathIfExists(tempPath)
+            fileError = IllegalStateException(runBlocking { getString(Res.string.download_not_media) })
             completionHandler(0L)
             return
         }
@@ -1782,14 +1831,15 @@ internal class IosDownloadDelegate(
     ) {
         closeOutputFile()
 
-        if (didCompleteWithError != null) {
-            completion.completeExceptionally(IllegalStateException(didCompleteWithError.localizedDescription))
-            return
-        }
-
+        // A refused response cancels its own task, so the file error is the real reason.
         val error = fileError
         if (error != null) {
             completion.completeExceptionally(error)
+            return
+        }
+
+        if (didCompleteWithError != null) {
+            completion.completeExceptionally(IllegalStateException(didCompleteWithError.localizedDescription))
             return
         }
 
@@ -1843,6 +1893,7 @@ private fun NSURLResponse?.toIosDownloadResult(): IosDownloadResult {
     return IosDownloadResult(
         statusCode = httpResponse?.statusCode?.toInt() ?: 200,
         contentRange = httpResponse?.valueForHTTPHeaderField("Content-Range"),
+        contentType = httpResponse?.valueForHTTPHeaderField("Content-Type"),
         contentLength = httpResponse
             ?.valueForHTTPHeaderField("Content-Length")
             ?.toLongOrNull()

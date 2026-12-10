@@ -38,6 +38,17 @@ private val downloadDispatcher = Executors.newCachedThreadPool { runnable ->
 
 internal class DownloadHttpException(val statusCode: Int) : IOException("Download failed: HTTP $statusCode")
 
+/** The source answered with a web page or API reply instead of media; retrying the same link won't help. */
+internal class DownloadNotMediaException : IOException(DOWNLOAD_NOT_MEDIA_MESSAGE)
+
+/** Fails when the start of what was written is a web page, so it is never completed as the video. */
+internal fun verifyNotWebPage(sink: DownloadSink) {
+    val length = sink.length()
+    if (length <= 0L) return
+    val head = sink.readAt(0L, minOf(length, NON_MEDIA_SNIFF_BYTES.toLong()).toInt())
+    if (looksLikeNonMediaResponse(null, head)) throw DownloadNotMediaException()
+}
+
 internal suspend fun transferAndroidDownload(
     item: DownloadItem,
     sink: DownloadSink,
@@ -146,6 +157,11 @@ internal suspend fun transferAndroidDownload(
                     if (!response.isSuccessful) throw DownloadHttpException(response.code)
                     val range = response.header("Content-Range")?.let(::parseDownloadContentRange)
                     val resumed = outcome == RangeOutcome.Resume
+                    // The body of a range reply from mid-file has no header to sniff, so only a reply
+                    // that starts at byte 0 gets its first bytes checked; the type is checked always.
+                    val startsAtZero = !resumed || offset == 0L
+                    val sniffed = if (startsAtZero) response.peekBody(NON_MEDIA_SNIFF_BYTES.toLong()).bytes() else null
+                    if (looksLikeNonMediaResponse(response.header("Content-Type"), sniffed)) throw DownloadNotMediaException()
                     val startingBytes = if (resumed) offset else 0L
                     val body = response.body ?: throw IOException("Download response is empty")
                     val contentLength = body.contentLength().takeIf { it >= 0L }

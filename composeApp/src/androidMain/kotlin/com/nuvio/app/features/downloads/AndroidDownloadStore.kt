@@ -22,6 +22,8 @@ internal data class AndroidDownloadTransfer(
     val directWrite: Boolean = true,
     /** While segments are written in parallel, the contiguous part of the file; null when its length is the resume point. */
     val safeOffset: Long? = null,
+    /** Per-segment progress of a stopped segmented run; null when the file's length (or [safeOffset]) is the resume point. */
+    val segmentState: SegmentState? = null,
 )
 
 internal class AndroidDownloadStore(private val directory: File) {
@@ -46,6 +48,8 @@ internal class AndroidDownloadStore(private val directory: File) {
             generation = UUID.randomUUID().toString(),
             validator = previous?.validator,
             safeOffset = (previous ?: adoptedFrom)?.safeOffset,
+            // An adopted file comes from another source, so only its contiguous prefix is trusted.
+            segmentState = previous?.segmentState,
             exportTreeUri = exportTreeUri,
             partialDocumentUri = (previous ?: adoptedFrom)?.takeIf { it.exportTreeUri == exportTreeUri }?.partialDocumentUri,
             directWrite = (previous ?: adoptedFrom)?.takeIf { it.exportTreeUri == exportTreeUri }?.directWrite ?: true,

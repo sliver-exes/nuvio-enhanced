@@ -164,4 +164,14 @@ class DownloadResumeTest {
         assertEquals(ReplacementKind.None, planReplacement(null, false, false))
         assertTrue(planReplacement(item(DownloadStatus.Paused, 5, 10), false, true) == ReplacementKind.Discard)
     }
+
+    @Test
+    fun adoptedDownloadStartsFromTheSafeLength() {
+        assertEquals(400L, adoptedStartBytes(800L, 400L))
+        assertEquals(800L, adoptedStartBytes(800L, 900L))
+        assertEquals(800L, adoptedStartBytes(800L, null))
+        // Nothing safe on disk yet: keep the old figure so the replacement is still adoptable.
+        assertEquals(800L, adoptedStartBytes(800L, 0L))
+        assertEquals(0L, adoptedStartBytes(-1L, 5L))
+    }
 }

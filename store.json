@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.3.1",
+          "buildVersion": "194",
+          "date": "2026-12-10T04:47:27Z",
+          "localizedDescription": "## Fixes\n- Android: the download speed in the notification now matches the Downloads screen.\n- The downloaded size no longer jumps backward after you replace a download's source, pause, switch networks or retry, and parts already downloaded are no longer fetched again.\n- iPhone: cancelling or replacing a download can no longer damage the part already saved, resumed downloads show the right size, and downloads still running in the background are picked up after you reopen the app instead of starting over.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.3.1/nuvio-3.3.1-enhanced-release.ipa",
+          "size": 83994900,
+          "sha256": "7b07250deb6a7c444b111a9432a338a796664eece66bf9f562266762d999ccd9",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.3.0",
           "buildVersion": "193",
           "date": "2026-12-09T19:56:01Z",

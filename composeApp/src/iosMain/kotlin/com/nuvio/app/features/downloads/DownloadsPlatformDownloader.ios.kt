@@ -60,6 +60,7 @@ import platform.Foundation.NSURLResponse
 import platform.Foundation.NSURLSessionDataDelegateProtocol
 import platform.Foundation.NSURLSessionDataTask
 import platform.Foundation.NSURLSessionTask
+import platform.Foundation.NSURLSessionTaskState
 import platform.Foundation.setHTTPMethod
 import platform.Foundation.setValue
 import platform.Foundation.timeIntervalSince1970
@@ -81,6 +82,11 @@ import platform.posix.fwrite
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.dispatch_semaphore_create
+import platform.darwin.dispatch_semaphore_signal
+import platform.darwin.dispatch_semaphore_wait
+import platform.darwin.dispatch_time
 
 private const val BACKGROUND_SESSION_IDENTIFIER = "com.nuvio.app.downloads"
 private const val DOWNLOAD_RESOURCE_TIMEOUT_SECONDS = 24.0 * 60.0 * 60.0
@@ -248,7 +254,14 @@ internal actual object DownloadsPlatformDownloader {
     ): DownloadsTaskHandle {
         ensureAppLifecycleObservers()
         prepareDownloadSubtitles(request.item.id, request)
-        request.item.resumeFromFileName?.let { adoptPartialFile(it, request.destinationFileName) }
+        request.item.resumeFromFileName?.let {
+            adoptPartialFile(it, request.destinationFileName)
+            // Report the real adopted length at once; a replaced background download can have shown more.
+            val adoptedBytes = resolveDownloadsBaseDirectory().withAccess { directory ->
+                fileSizeOrNull("$directory/${request.destinationFileName}.part")
+            }?.coerceAtLeast(0L) ?: 0L
+            onProgress(adoptedBytes, request.item.totalBytes?.takeIf { total -> total > 0L })
+        }
         lateinit var handle: HybridDownloadsTaskHandle
         val callbacks = DownloadCallbacks(
             onProgress = onProgress,
@@ -582,7 +595,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
                 allowsCellular = nativeRequest.allowsCellularAccess,
             )
             tasksByDownloadId[downloadId] = task
-            callbacks?.onProgress?.invoke(resumeFromBytes, null)
+            callbacks?.onProgress?.invoke(resumeFromBytes, request.item.totalBytes?.takeIf { it > 0L })
             task.resume()
         } finally {
             if (started) base.scopedUrl?.stopAccessingSecurityScopedResource()
@@ -665,8 +678,9 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         val (downloadId, _) = activeFor(downloadTask) ?: return
         reportProgress(
             downloadId = downloadId,
-            downloadedBytes = didResumeAtOffset,
-            totalBytes = expectedTotalBytes.takeIf { it > 0L },
+            downloadedBytes = resumeOffset(downloadTask) + didResumeAtOffset,
+            totalBytes = expectedTotalBytes.takeIf { it > 0L }
+                ?.let { resumeOffset(downloadTask) + it },
         )
     }
 
@@ -678,11 +692,13 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         totalBytesExpectedToWrite: Long,
     ) {
         val (downloadId, _) = activeFor(downloadTask) ?: return
+        // The Range offset only counts when the server answered 206; a 200 body is the whole file.
+        val offset = if (answeredWithFullBody(downloadTask)) 0L else resumeOffset(downloadTask)
         reportProgress(
             downloadId = downloadId,
-            downloadedBytes = resumeOffset(downloadTask) + totalBytesWritten,
+            downloadedBytes = offset + totalBytesWritten,
             totalBytes = totalBytesExpectedToWrite.takeIf { it > 0L }
-                ?.let { resumeOffset(downloadTask) + it },
+                ?.let { offset + it },
         )
     }
 
@@ -922,6 +938,11 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         if (callbacks != null) {
             callbacks.onProgress(downloadedBytes, totalBytes)
         }
+    }
+
+    private fun answeredWithFullBody(downloadTask: NSURLSessionDownloadTask): Boolean {
+        val statusCode = (downloadTask.response as? NSHTTPURLResponse)?.statusCode?.toInt() ?: return false
+        return statusCode != 206
     }
 
     private fun resumeOffset(downloadTask: NSURLSessionDownloadTask): Long {
@@ -1314,6 +1335,8 @@ private class LegacyDownloadsTaskHandle(
 
     override fun cancel() {
         cancelDownloadSubtitles(downloadId)
+        // Apple: a cancelled task may still message its delegate; keep it away from the .part file.
+        delegate?.stopWriting()
         cancelNativeTask()
         job.cancel()
     }
@@ -1365,6 +1388,15 @@ internal class IosDownloadDelegate(
         didReceiveResponse: NSURLResponse,
         completionHandler: (Long) -> Unit,
     ) {
+        writeLock.lock()
+        val stopped = writingStopped
+        writeLock.unlock()
+        if (stopped) {
+            // A late response after cancel/hand-off must not reopen (and truncate) the .part file.
+            completionHandler(0L)
+            return
+        }
+
         val nextResult = didReceiveResponse.toIosDownloadResult()
         result = nextResult
 
@@ -1389,9 +1421,16 @@ internal class IosDownloadDelegate(
                 contentLength = nextResult.contentLength,
             )
 
-            outputFile = fopen(tempPath, if (isPartialResume) "ab" else "wb") ?: run {
-                fileError = IllegalStateException(runBlocking { getString(Res.string.downloads_error_open_partial_file_failed) })
-                null
+            writeLock.lock()
+            try {
+                if (!writingStopped) {
+                    outputFile = fopen(tempPath, if (isPartialResume) "ab" else "wb") ?: run {
+                        fileError = IllegalStateException(runBlocking { getString(Res.string.downloads_error_open_partial_file_failed) })
+                        null
+                    }
+                }
+            } finally {
+                writeLock.unlock()
             }
 
             reportProgress(startingBytesForResponse, totalBytesForResponse)
@@ -1559,7 +1598,7 @@ private suspend fun performLegacyDownloadRequest(
     val task = session.dataTaskWithRequest(nativeRequest)
 
     handle.attach(task, session, delegate)
-    onProgress(resumeFromBytes.coerceAtLeast(0L), null)
+    onProgress(resumeFromBytes.coerceAtLeast(0L), request.item.totalBytes?.takeIf { it > 0L })
     task.resume()
 
     return try {

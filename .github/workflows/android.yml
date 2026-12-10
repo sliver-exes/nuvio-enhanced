@@ -26,12 +26,13 @@ on:
           - publish
         default: dry-run
       channel:
-        description: Stable release, or beta published as a pre-release
+        description: Stable release, beta or nightly published as a pre-release
         required: true
         type: choice
         options:
           - stable
           - beta
+          - nightly
         default: stable
       version:
         description: Release version shown in the run name (for example 3.0.0); the prepare step fails if Version.xcconfig says otherwise

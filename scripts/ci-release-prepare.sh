@@ -6,6 +6,7 @@
 #      RELEASE_PROPERTIES_BASE64, RELEASE_KEYSTORE_BASE64 (android only), DEFAULT_BRANCH,
 #      plus the usual GITHUB_* variables. Writes mode/channel/tag/version/app_version to GITHUB_OUTPUT.
 #
+# Channels: stable, beta (pre-release) and nightly (pre-release, Android only; version <MARKETING>-nightly-<N> by default, see ci-nightly-format.sh).
 # Modes: test-build (artifact only), dry-run (validate only), ipa-dry (apple: IPA artifact only,
 # nothing published), prebuild (apple: framework only), draft, publish.
 #   android: v* -> publish; test/* -> test-build
@@ -28,6 +29,13 @@ if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
   esac
 elif [[ "${platform}" == "apple" ]]; then
   default_mode=prebuild
+fi
+# A pushed nightly tag (v3.4.0-nightly-2) is always the nightly channel.
+# shellcheck source=scripts/ci-nightly-format.sh
+source "$(dirname "${BASH_SOURCE[0]}")/ci-nightly-format.sh"
+nightly_re="^v[0-9]+\\.[0-9]+\\.[0-9]+-${NIGHTLY_WORD}[.-][0-9]+$"
+if [[ "${GITHUB_REF_TYPE}" == "tag" && "${ref}" =~ ${nightly_re} ]]; then
+  channel=nightly
 fi
 mode="${INPUT_MODE:-${default_mode}}"
 if [[ -z "${mode}" ]]; then
@@ -216,6 +224,11 @@ curated="docs/release-notes/v$(meta version).md"
 if [[ -f "${curated}" ]]; then
   echo "Using curated notes from ${curated}."
   cp "${curated}" release-notes.md
+elif [[ "${channel}" == "nightly" ]]; then
+  printf '%s\n' \
+    "Early test build of ${xcconfig_version} for Android. It can contain bugs." \
+    "" \
+    "Install it over the current app. To get the next nightly builds, set the update channel to Nightly in Settings, Updates." > release-notes.md
 else
   exclude="$(printf '%s' "${EXCLUDE_COMMITS:-}" | tr ',' ' ')"
   git log "${range}" --no-merges --format='%h %s' | while read -r hash subject; do

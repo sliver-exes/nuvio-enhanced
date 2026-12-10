@@ -8,6 +8,10 @@ import platform.UIKit.UIBackgroundTaskInvalid
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.atomicfu.locks.SynchronizedObject
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.features.p2p.IosTorrentDownloadEngine
+import com.nuvio.app.features.p2p.P2pSettingsRepository
+import com.nuvio.app.features.p2p.P2pStreamRequest
+import kotlin.concurrent.Volatile
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -150,10 +154,66 @@ private fun unregisterHybridHandle(handle: HybridDownloadsTaskHandle) {
     }
 }
 
+/**
+ * Torrent downloads read from the engine in this process (a loopback URL), so they never go to the
+ * background URLSession: its daemon cannot reach our loopback and would fail every one. They stop
+ * when the app goes to the background and continue from the .part file (Range) when it returns.
+ */
+private val torrentHandlesLock = SynchronizedObject()
+private val torrentHandles = mutableMapOf<String, TorrentDownloadsTaskHandle>()
+
+@Volatile
+private var appInBackground = false
+
+private val torrentScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+private fun registerTorrentHandle(handle: TorrentDownloadsTaskHandle) {
+    synchronized(torrentHandlesLock) { torrentHandles[handle.downloadId] = handle }
+}
+
+private fun unregisterTorrentHandle(handle: TorrentDownloadsTaskHandle) {
+    synchronized(torrentHandlesLock) {
+        if (torrentHandles[handle.downloadId] === handle) torrentHandles.remove(handle.downloadId)
+    }
+}
+
+private fun torrentHandlesSnapshot(): List<TorrentDownloadsTaskHandle> =
+    synchronized(torrentHandlesLock) { torrentHandles.values.toList() }
+
+private fun suspendTorrentDownloadsForBackground() {
+    val handles = torrentHandlesSnapshot()
+    if (handles.isEmpty()) return
+    InAppLogger.info("Downloads/iOS", "App entered background, pausing ${handles.size} torrent download(s) until it returns")
+    handles.forEach { it.suspendForBackground() }
+}
+
+private fun resumeTorrentDownloadsAfterBackground() {
+    val handles = torrentHandlesSnapshot()
+    if (handles.isEmpty()) return
+    InAppLogger.info("Downloads/iOS", "App is active again, resuming ${handles.size} torrent download(s)")
+    handles.forEach { it.resumeAfterBackground() }
+}
+
+private fun torrentStreamRequest(item: DownloadItem): P2pStreamRequest {
+    val torrent = checkNotNull(item.torrent) { "Not a torrent download" }
+    P2pSettingsRepository.ensureLoaded()
+    check(P2pSettingsRepository.uiState.value.p2pEnabled) { "P2P streaming is turned off in Settings" }
+    return P2pStreamRequest(
+        infoHash = torrent.infoHash,
+        fileIdx = torrent.fileIdx,
+        filename = torrent.filename,
+        trackers = torrent.trackers,
+        season = item.seasonNumber,
+        episode = item.episodeNumber,
+    )
+}
+
 private fun handlesRunningInApp(): List<HybridDownloadsTaskHandle> =
     synchronized(hybridHandlesLock) { hybridHandles.values.filter { it.isRunningInApp } }
 
 fun pauseDownloadsForAppBackground() {
+    appInBackground = true
+    suspendTorrentDownloadsForBackground()
     if (handlesRunningInApp().isEmpty()) return
     if (backgroundDownloadsEnabled()) {
         handOffInAppDownloadsNow()
@@ -201,7 +261,9 @@ private fun ensureAppLifecycleObservers() {
 }
 
 fun resumeDownloadsForAppForeground() {
+    appInBackground = false
     endDownloadsBackgroundTask()
+    resumeTorrentDownloadsAfterBackground()
 }
 
 private fun endDownloadsBackgroundTask() {
@@ -238,12 +300,19 @@ internal actual object DownloadsPlatformDownloader {
     actual val restartKeepsProgress: Boolean
         get() = true
 
+    // True only where the native engine is linked (the full flavor); the App Store build has none.
     actual val supportsTorrentSource: Boolean
-        get() = false
+        get() = IosTorrentDownloadEngine.isAvailable
 
-    actual suspend fun prepareTorrent(item: DownloadItem) = Unit
+    actual val maxParallelTorrentDownloads: Int
+        get() = IosTorrentDownloadEngine.maxParallel
 
-    actual fun discardTorrent(item: DownloadItem) = Unit
+    actual suspend fun prepareTorrent(item: DownloadItem) =
+        IosTorrentDownloadEngine.prepare(item.id, torrentStreamRequest(item))
+
+    actual fun discardTorrent(item: DownloadItem) {
+        torrentScope.launch { IosTorrentDownloadEngine.discard(item.id) }
+    }
 
     actual fun start(
         request: DownloadPlatformRequest,
@@ -262,6 +331,9 @@ internal actual object DownloadsPlatformDownloader {
                 fileSizeOrNull("$directory/${request.destinationFileName}.part")
             }?.coerceAtLeast(0L) ?: 0L
             onProgress(adoptedBytes, request.item.totalBytes?.takeIf { total -> total > 0L })
+        }
+        if (request.item.torrent != null) {
+            return startTorrentDownload(request, onProgress, onSuccess, onFailure)
         }
         lateinit var handle: HybridDownloadsTaskHandle
         val callbacks = DownloadCallbacks(
@@ -426,6 +498,131 @@ internal actual object DownloadsPlatformDownloader {
             )
             true
         }
+}
+
+private fun startTorrentDownload(
+    request: DownloadPlatformRequest,
+    onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    onSuccess: (localFileUri: String, totalBytes: Long?) -> Unit,
+    onFailure: (message: String) -> Unit,
+): DownloadsTaskHandle {
+    lateinit var handle: TorrentDownloadsTaskHandle
+    val callbacks = DownloadCallbacks(
+        onProgress = onProgress,
+        onSuccess = { uri, total ->
+            unregisterTorrentHandle(handle)
+            onSuccess(uri, total)
+        },
+        onFailure = { message ->
+            unregisterTorrentHandle(handle)
+            onFailure(message)
+        },
+    )
+    handle = TorrentDownloadsTaskHandle(request, callbacks)
+    registerTorrentHandle(handle)
+    // Started while the app is in the background: it would not get to run, so it waits for the foreground.
+    if (appInBackground) handle.suspendForBackground() else handle.begin()
+    return handle
+}
+
+/**
+ * Runs a torrent download in the app: the file is started in the download engine and the regular
+ * in-app transfer (progress, .part file, Range resume) reads it from the engine's loopback URL.
+ * The torrent is released as soon as the transfer ends, paused or not, so it never keeps seeding.
+ */
+private class TorrentDownloadsTaskHandle(
+    private val request: DownloadPlatformRequest,
+    private val callbacks: DownloadCallbacks,
+) : DownloadsTaskHandle {
+    val downloadId: String get() = request.item.id
+
+    private val lock = SynchronizedObject()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var run: Job? = null
+    private var inner: LegacyDownloadsTaskHandle? = null
+    private var cancelled = false
+    private var suspended = false
+
+    fun begin() {
+        synchronized(lock) {
+            if (cancelled || suspended || run != null) return@synchronized
+            run = scope.launch { transfer() }
+        }
+    }
+
+    /** Stops the transfer and the torrent but keeps the .part file; [resumeAfterBackground] continues it. */
+    fun suspendForBackground() {
+        val (job, local) = synchronized(lock) {
+            suspended = true
+            val job = run
+            val local = inner
+            run = null
+            inner = null
+            job to local
+        }
+        local?.stopForHandoff()
+        job?.cancel()
+    }
+
+    fun resumeAfterBackground() {
+        synchronized(lock) { suspended = false }
+        begin()
+    }
+
+    override fun cancel() {
+        unregisterTorrentHandle(this)
+        cancelDownloadSubtitles(downloadId)
+        val (job, local) = synchronized(lock) {
+            cancelled = true
+            val job = run
+            val local = inner
+            run = null
+            inner = null
+            job to local
+        }
+        local?.cancel()
+        job?.cancel()
+    }
+
+    private suspend fun transfer() {
+        val item = request.item
+        try {
+            IosTorrentDownloadEngine.withStream(torrentStreamRequest(item), item.id) { localUrl ->
+                val finished = CompletableDeferred<Unit>()
+                val local = startLegacyDownload(
+                    DownloadPlatformRequest(item.copy(sourceUrl = localUrl)),
+                    onProgress = callbacks.onProgress,
+                    onSuccess = { uri, total ->
+                        callbacks.onSuccess(uri, total)
+                        finished.complete(Unit)
+                    },
+                    onFailure = { message ->
+                        callbacks.onFailure(message)
+                        finished.complete(Unit)
+                    },
+                )
+                val stopNow = synchronized(lock) {
+                    if (cancelled || suspended) {
+                        true
+                    } else {
+                        inner = local
+                        false
+                    }
+                }
+                if (stopNow) {
+                    local.stopForHandoff()
+                    return@withStream
+                }
+                finished.await()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            InAppLogger.warn("Downloads/iOS", "torrent download failed: ${error.message}")
+            val wanted = synchronized(lock) { !cancelled && !suspended }
+            if (wanted) callbacks.onFailure(error.message ?: getString(Res.string.download_failed))
+        }
+    }
 }
 
 private class HybridDownloadsTaskHandle(

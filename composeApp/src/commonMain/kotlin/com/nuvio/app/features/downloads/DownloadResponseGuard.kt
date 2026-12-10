@@ -31,7 +31,8 @@ private fun startsLikeMediaContainer(bytes: ByteArray): Boolean {
     return boxes.any { ascii(4, it) } ||
         (bytes.size >= 4 && bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() &&
             bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte()) ||
-        bytes[0] == 0x47.toByte() ||
+        // MPEG-TS: sync byte at the start of two consecutive 188-byte packets, so text starting with 'G' is not taken for it.
+        (bytes.size > 188 && bytes[0] == 0x47.toByte() && bytes[188] == 0x47.toByte()) ||
         ascii(0, "RIFF") || ascii(0, "FLV") || ascii(0, "ID3") || ascii(0, "OggS") || ascii(0, "fLaC")
 }
 

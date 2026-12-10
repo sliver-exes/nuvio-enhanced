@@ -118,7 +118,7 @@ fun DownloadsScreen(
     var deleteItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var selection by remember(selectedShowId) { mutableStateOf(DownloadSelection()) }
     var confirmSelectionDelete by remember { mutableStateOf(false) }
-    val speeds = rememberDownloadSpeeds(uiState.items)
+    val speeds = DownloadSpeedStore.tracker.speeds
     val watchStatusOf = remember(watchProgressState, watchedState) {
         { item: DownloadItem -> item.watchStatus(watchProgressState) }
     }

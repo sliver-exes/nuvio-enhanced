@@ -165,7 +165,32 @@ class AndroidDownloadTransferTest {
     }
 
     @Test
+    fun webPageBodyFailsInsteadOfCompleting(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/html; charset=utf-8")
+                .setBody("<!DOCTYPE html><html>link expired</html>"))
+            val directory = temporary.newFolder()
+            val part = File(directory, "video.mkv.part")
+            assertFailsWith<DownloadNotMediaException> {
+                transferAndroidDownload(downloadItem(server.url("/video").toString()),
+                    FileDownloadSink(part), null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
+            }
+            assertFalse(part.exists())
+        }
+    }
+
+    @Test
+    fun octetStreamPageBodyIsCaughtByTheFinalCheck() {
+        val part = File(temporary.newFolder(), "video.mkv.part")
+        part.writeText("  {\"error\":\"expired\"}")
+        assertFailsWith<DownloadNotMediaException> { verifyNotWebPage(FileDownloadSink(part)) }
+        part.writeBytes(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte(), 1, 2, 3))
+        verifyNotWebPage(FileDownloadSink(part))
+    }
+
+    @Test
     fun retryPolicyDistinguishesTransientAndPermanentFailures() {
+        assertFalse(shouldRetryAndroidDownload(DownloadNotMediaException(), 0))
         assertTrue(shouldRetryAndroidDownload(IOException("connection lost"), 0))
         assertTrue(shouldRetryAndroidDownload(DownloadHttpException(503), 0))
         assertTrue(shouldRetryAndroidDownload(DownloadHttpException(429), 0))

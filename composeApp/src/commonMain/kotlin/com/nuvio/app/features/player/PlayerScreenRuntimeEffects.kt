@@ -188,6 +188,9 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     LaunchedEffect(
         activePlaybackKey,
         activeSourceUrl,
+        activeSourceAudioUrl,
+        activeSourceHeaders,
+        activeSourceResponseHeaders,
         activeTorrentInfoHash,
         p2pSettingsUiState.p2pEnabled,
         p2pResolvedSourceUrl,

@@ -1745,7 +1745,7 @@ internal class IosDownloadDelegate(
             return
         }
 
-        if (nextResult.statusCode in 200..299 && looksLikeNonMediaResponse(nextResult.contentType, null)) {
+        if (nextResult.statusCode in 200..299 && looksLikePageContentType(nextResult.contentType)) {
             // A page or JSON reply, not the video: drop the partial file and stop before anything is written.
             removePathIfExists(tempPath)
             fileError = IllegalStateException(runBlocking { getString(Res.string.download_not_media) })

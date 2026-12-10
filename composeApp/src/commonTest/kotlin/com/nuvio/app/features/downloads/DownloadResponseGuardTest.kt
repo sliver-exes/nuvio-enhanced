@@ -58,4 +58,20 @@ class DownloadResponseGuardTest {
     fun pageBodyFailsWhateverItsType() {
         kotlin.test.assertTrue(looksLikeNonMediaResponse("video/mp4", "<!DOCTYPE html><html>".encodeToByteArray()))
     }
+
+    @Test
+    fun pageContentTypeOnlyCountsPagesAndJson() {
+        assertTrue(looksLikePageContentType("text/html; charset=utf-8"))
+        assertTrue(looksLikePageContentType("application/xhtml+xml"))
+        assertTrue(looksLikePageContentType("Application/JSON"))
+        assertTrue(looksLikePageContentType("text/json"))
+        assertTrue(looksLikePageContentType("application/problem+json"))
+        assertFalse(looksLikePageContentType("text/plain"))
+        assertFalse(looksLikePageContentType("text/xml"))
+        assertFalse(looksLikePageContentType("application/xml"))
+        assertFalse(looksLikePageContentType("video/mp4"))
+        assertFalse(looksLikePageContentType("application/octet-stream"))
+        assertFalse(looksLikePageContentType(null))
+        assertFalse(looksLikePageContentType(""))
+    }
 }

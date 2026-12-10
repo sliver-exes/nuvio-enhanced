@@ -228,7 +228,7 @@ private suspend fun fetchSegment(
                     }
                     val range = response.header("Content-Range")?.let(::parseDownloadContentRange)
                     if (range == null || range.first != position) throw IOException("Server returned an invalid download range")
-                    if (looksLikeNonMediaResponse(response.header("Content-Type"), null)) throw DownloadNotMediaException()
+                    if (looksLikePageContentType(response.header("Content-Type"))) throw DownloadNotMediaException()
                     val input = (response.body ?: throw IOException("Download response is empty")).byteStream()
                     while (done.get(index) < segment.length) {
                         currentCoroutineContext().ensureActive()

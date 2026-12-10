@@ -24,6 +24,17 @@ internal fun looksLikeNonMediaResponse(contentType: String?, firstBytes: ByteArr
     return type.isNotEmpty() && isNonMediaContentType(type)
 }
 
+/**
+ * True only for types that are certainly a page or API reply (html, xhtml, json). Used where no body
+ * bytes exist yet: text/plain and xml do not count, because some hosts label real video that way and
+ * the byte sniff at completion still catches those pages.
+ */
+internal fun looksLikePageContentType(contentType: String?): Boolean {
+    val type = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+    return type == "text/html" || type == "application/xhtml+xml" ||
+        type == "application/json" || type == "text/json" || type.endsWith("+json")
+}
+
 private fun startsLikeMediaContainer(bytes: ByteArray): Boolean {
     fun ascii(from: Int, text: String): Boolean =
         bytes.size >= from + text.length && text.indices.all { bytes[from + it] == text[it].code.toByte() }

@@ -259,11 +259,11 @@ private class DownloadEngineHandle(private val handle: CPointer<nuvio_engine>) {
  * one (listen_interfaces "0.0.0.0:0" in libtorrent_backend.cpp) and its loopback HTTP server to
  * its own bound port, and holds no process-wide state; Android already runs two instances.
  */
-internal actual object IosTorrentDownloadEngine {
-    actual val isAvailable: Boolean = true
+internal object IosTorrentDownloadEngine {
+    val isAvailable: Boolean = true
 
     // iOS jetsam limits and the shared memory budget with playback: one transfer at a time.
-    actual val maxParallel: Int = 1
+    val maxParallel: Int = 1
 
     private class Held(val id: String, var refs: Int)
     private class Prepared(val engine: DownloadEngineHandle, val hash: String)
@@ -276,7 +276,7 @@ internal actual object IosTorrentDownloadEngine {
     private val prepared = HashMap<String, Prepared>()
     private var users = 0
 
-    actual suspend fun prepare(key: String, request: P2pStreamRequest) {
+    suspend fun prepare(key: String, request: P2pStreamRequest) {
         discard(key)
         val active = acquire()
         var hash: String? = null
@@ -293,7 +293,7 @@ internal actual object IosTorrentDownloadEngine {
         }
     }
 
-    actual suspend fun discard(key: String) {
+    suspend fun discard(key: String) {
         val hold = lock.withLock { prepared.remove(key) } ?: return
         withContext(NonCancellable) {
             releaseTorrent(hold.engine, hold.hash)
@@ -301,7 +301,7 @@ internal actual object IosTorrentDownloadEngine {
         }
     }
 
-    actual suspend fun <T> withStream(
+    suspend fun <T> withStream(
         request: P2pStreamRequest,
         preparedKey: String?,
         block: suspend (String) -> T,

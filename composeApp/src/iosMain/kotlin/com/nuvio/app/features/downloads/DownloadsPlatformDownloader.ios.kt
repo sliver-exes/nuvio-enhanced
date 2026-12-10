@@ -96,6 +96,9 @@ import platform.darwin.dispatch_time
 private const val BACKGROUND_SESSION_IDENTIFIER = "com.nuvio.app.downloads"
 private const val DOWNLOAD_RESOURCE_TIMEOUT_SECONDS = 24.0 * 60.0 * 60.0
 private const val LEGACY_DOWNLOAD_REQUEST_TIMEOUT_SECONDS = 60.0
+
+/** A torrent has to find peers behind the loopback server before the first byte, so its requests wait longer. */
+private const val TORRENT_DOWNLOAD_REQUEST_TIMEOUT_SECONDS = 300.0
 private const val PROGRESS_MIN_INTERVAL_SECONDS = 0.5
 private const val PROGRESS_MIN_BYTE_DELTA = 512L * 1024L
 
@@ -600,6 +603,7 @@ private class TorrentDownloadsTaskHandle(
                         callbacks.onFailure(message)
                         finished.complete(Unit)
                     },
+                    requestTimeoutSeconds = TORRENT_DOWNLOAD_REQUEST_TIMEOUT_SECONDS,
                 )
                 val stopNow = synchronized(lock) {
                     if (cancelled || suspended) {
@@ -1506,6 +1510,7 @@ private fun startLegacyDownload(
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     onSuccess: (localFileUri: String, totalBytes: Long?) -> Unit,
     onFailure: (message: String) -> Unit,
+    requestTimeoutSeconds: Double = LEGACY_DOWNLOAD_REQUEST_TIMEOUT_SECONDS,
 ): LegacyDownloadsTaskHandle {
     val job = SupervisorJob()
     val scope = CoroutineScope(job + Dispatchers.Default)
@@ -1542,6 +1547,7 @@ private fun startLegacyDownload(
                 tempPath = tempPath,
                 handle = handle,
                 onProgress = onProgress,
+                requestTimeoutSeconds = requestTimeoutSeconds,
             )
 
             val alreadyComplete = attemptedRangeRequest && classifyRangeResponse(
@@ -1561,6 +1567,7 @@ private fun startLegacyDownload(
                     tempPath = tempPath,
                     handle = handle,
                     onProgress = onProgress,
+                    requestTimeoutSeconds = requestTimeoutSeconds,
                 )
             }
 
@@ -1851,11 +1858,12 @@ private suspend fun performLegacyDownloadRequest(
     tempPath: String,
     handle: LegacyDownloadsTaskHandle,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    requestTimeoutSeconds: Double = LEGACY_DOWNLOAD_REQUEST_TIMEOUT_SECONDS,
 ): IosDownloadResult {
     val nativeRequest = NSMutableURLRequest(
         uRL = NSURL(string = request.sourceUrl),
         cachePolicy = NSURLRequestReloadIgnoringLocalCacheData,
-        timeoutInterval = LEGACY_DOWNLOAD_REQUEST_TIMEOUT_SECONDS,
+        timeoutInterval = requestTimeoutSeconds,
     )
     nativeRequest.setHTTPMethod("GET")
     nativeRequest.setAllowsCellularAccess(mobileDataAllowed())
@@ -1873,7 +1881,7 @@ private suspend fun performLegacyDownloadRequest(
         onProgress = onProgress,
     )
     val configuration = NSURLSessionConfiguration.defaultSessionConfiguration().apply {
-        timeoutIntervalForRequest = LEGACY_DOWNLOAD_REQUEST_TIMEOUT_SECONDS
+        timeoutIntervalForRequest = requestTimeoutSeconds
         timeoutIntervalForResource = DOWNLOAD_RESOURCE_TIMEOUT_SECONDS
         waitsForConnectivity = true
     }

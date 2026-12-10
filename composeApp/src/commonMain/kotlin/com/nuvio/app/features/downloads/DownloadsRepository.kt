@@ -792,11 +792,10 @@ object DownloadsRepository {
         if (isOfflineNow()) return
         val pending = _uiState.value.items.filter { it.needsSkipBackfill && it.id !in skipBackfillTried }
         if (pending.isEmpty()) return
+        // Marked before the job starts, so the set is only ever touched on the caller's thread.
+        skipBackfillTried += pending.map { it.id }
         skipBackfillJob = scope.launch {
-            pending.forEach { item ->
-                skipBackfillTried += item.id
-                saveSkipIntervals(item.id)
-            }
+            pending.forEach { item -> saveSkipIntervals(item.id) }
         }
     }
 

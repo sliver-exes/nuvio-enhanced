@@ -16,6 +16,10 @@ internal fun formatBytes(bytes: Long): String {
     }
 }
 
+/** Speed text shared by the Downloads UI and the notification; [template] is the `downloads_speed` string. */
+internal fun formatDownloadSpeed(bytesPerSecond: Long, template: String): String =
+    template.replace("%1\$s", formatBytes(bytesPerSecond))
+
 /** "1.2/3.4 GB" when both sizes share a unit, otherwise "512.0 MB/1.2 GB". */
 internal fun formatDownloadBadgeProgress(downloadedBytes: Long, totalBytes: Long?): String {
     if (totalBytes == null || totalBytes <= 0L) return formatBytes(downloadedBytes)

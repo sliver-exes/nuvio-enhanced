@@ -143,3 +143,14 @@ internal fun planReplacement(
     existing.downloadedBytes > 0L && (existing.totalBytes ?: 0L) > 0L -> ReplacementKind.AdoptPartial
     else -> ReplacementKind.Discard
 }
+
+/**
+ * Bytes to show for an unfinished download whose partial file a new source adopts. The new transfer
+ * keeps only the contiguous part of the file ([safeBytes]), so that is what it starts from; showing
+ * the old, larger sum would make the number fall back once the transfer begins. When the safe length
+ * is unknown or empty the old figure stays, because a replacement needs a positive count to be adopted.
+ */
+internal fun adoptedStartBytes(existingBytes: Long, safeBytes: Long?): Long {
+    val existing = existingBytes.coerceAtLeast(0L)
+    return if (safeBytes == null || safeBytes <= 0L) existing else minOf(existing, safeBytes)
+}

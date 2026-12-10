@@ -327,7 +327,12 @@ object DownloadsRepository {
             localFileUri = null,
             fileName = fileName,
             status = DownloadStatus.Queued,
-            downloadedBytes = if (replacementKind == ReplacementKind.AdoptPartial) existing?.downloadedBytes ?: 0L else 0L,
+            downloadedBytes = if (replacementKind == ReplacementKind.AdoptPartial && existing != null) {
+                adoptedStartBytes(
+                    existing.downloadedBytes,
+                    DownloadsPlatformDownloader.partialFileLocation(existing.fileName)?.safeBytes?.invoke(),
+                )
+            } else 0L,
             totalBytes = if (replacementKind == ReplacementKind.AdoptPartial) existing?.totalBytes else null,
             errorMessage = null,
             createdAtEpochMs = now,
@@ -681,14 +686,16 @@ object DownloadsRepository {
             request = request,
             onProgress = { downloadedBytes, totalBytes ->
                 scope.launch {
+                    val stampMs = DownloadsClock.nowEpochMs()
                     mutateItem(item.id) { current ->
                         if (current.status != DownloadStatus.Downloading) {
                             current
                         } else {
+                            DownloadSpeedStore.tracker.record(item.id, downloadedBytes.coerceAtLeast(0L), stampMs)
                             current.copy(
                                 downloadedBytes = downloadedBytes.coerceAtLeast(0L),
                                 totalBytes = totalBytes?.takeIf { it > 0L },
-                                updatedAtEpochMs = DownloadsClock.nowEpochMs(),
+                                updatedAtEpochMs = stampMs,
                                 errorMessage = null,
                             )
                         }
@@ -814,6 +821,7 @@ object DownloadsRepository {
     /** Forgets a transfer's handle and its progress-save timestamp. */
     private fun dropHandle(downloadId: String): DownloadsTaskHandle? {
         lastProgressPersistAt.remove(downloadId)
+        DownloadSpeedStore.tracker.forget(downloadId)
         metadata.forget(downloadId)
         return activeHandles.remove(downloadId)
     }

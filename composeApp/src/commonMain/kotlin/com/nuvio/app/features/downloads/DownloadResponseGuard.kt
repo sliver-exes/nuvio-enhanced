@@ -15,9 +15,24 @@ internal const val NON_MEDIA_SNIFF_BYTES = 512
  * but a body that starts like a page is still refused, since some hosts label pages as octet-stream.
  */
 internal fun looksLikeNonMediaResponse(contentType: String?, firstBytes: ByteArray?): Boolean {
+    if (firstBytes != null && firstBytes.isNotEmpty()) {
+        if (startsLikeTextDocument(firstBytes)) return true
+        // A known container start wins over the header: some hosts label real video text/plain or html.
+        if (startsLikeMediaContainer(firstBytes)) return false
+    }
     val type = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-    if (type.isNotEmpty() && isNonMediaContentType(type)) return true
-    return firstBytes != null && startsLikeTextDocument(firstBytes)
+    return type.isNotEmpty() && isNonMediaContentType(type)
+}
+
+private fun startsLikeMediaContainer(bytes: ByteArray): Boolean {
+    fun ascii(from: Int, text: String): Boolean =
+        bytes.size >= from + text.length && text.indices.all { bytes[from + it] == text[it].code.toByte() }
+    val boxes = listOf("ftyp", "moov", "mdat", "free", "skip", "wide", "styp", "sidx", "moof")
+    return boxes.any { ascii(4, it) } ||
+        (bytes.size >= 4 && bytes[0] == 0x1A.toByte() && bytes[1] == 0x45.toByte() &&
+            bytes[2] == 0xDF.toByte() && bytes[3] == 0xA3.toByte()) ||
+        bytes[0] == 0x47.toByte() ||
+        ascii(0, "RIFF") || ascii(0, "FLV") || ascii(0, "ID3") || ascii(0, "OggS") || ascii(0, "fLaC")
 }
 
 private fun isNonMediaContentType(type: String): Boolean =

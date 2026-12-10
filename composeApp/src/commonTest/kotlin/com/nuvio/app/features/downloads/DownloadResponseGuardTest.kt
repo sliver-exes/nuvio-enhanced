@@ -45,4 +45,17 @@ class DownloadResponseGuardTest {
         assertFalse(looksLikeNonMediaResponse(null, ts))
         assertFalse(looksLikeNonMediaResponse(null, ByteArray(0)))
     }
+
+    @Test
+    fun mislabelledMediaBodyPasses() {
+        val mp4 = byteArrayOf(0, 0, 0, 0x20) + "ftypisom".encodeToByteArray()
+        val mkv = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte(), 0x01)
+        kotlin.test.assertFalse(looksLikeNonMediaResponse("text/plain", mp4))
+        kotlin.test.assertFalse(looksLikeNonMediaResponse("text/html; charset=utf-8", mkv))
+    }
+
+    @Test
+    fun pageBodyFailsWhateverItsType() {
+        kotlin.test.assertTrue(looksLikeNonMediaResponse("video/mp4", "<!DOCTYPE html><html>".encodeToByteArray()))
+    }
 }

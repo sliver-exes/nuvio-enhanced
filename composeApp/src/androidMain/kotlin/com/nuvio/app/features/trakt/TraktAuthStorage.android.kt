@@ -55,7 +55,10 @@ internal actual object TraktAuthStorage {
         synchronized(lock) {
             val prefs = preferences ?: return
             val key = ProfileScopedKey.of(payloadKey, profileId)
-            runCatching { prefs.edit().putString(key, encrypt(key, payload)).commit() }
+            // If the Keystore cannot encrypt, keep the plain payload as before rather than losing the
+            // sign-in; the next read re-saves it encrypted.
+            val stored = runCatching { encrypt(key, payload) }.getOrElse { payload }
+            prefs.edit().putString(key, stored).commit()
         }
     }
 

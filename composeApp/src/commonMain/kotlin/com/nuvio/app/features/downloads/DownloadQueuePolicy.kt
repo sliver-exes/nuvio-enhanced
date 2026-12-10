@@ -6,6 +6,8 @@ internal data class DownloadQueuePolicy(
     val maxEpisodesPerShow: Int,
     val maxShows: Int,
     val isNetworkAllowed: Boolean,
+    /** Torrents that may transfer at once; the platform's engine decides how many it can carry. */
+    val maxTorrentDownloads: Int = MAX_PARALLEL_TORRENT_DOWNLOADS,
 ) {
     /** Whether a download for [showKey] can start next to [downloading] without exceeding the limits. */
     fun canStart(showKey: String?, downloading: List<DownloadItem>): Boolean {
@@ -24,7 +26,7 @@ internal data class DownloadQueuePolicy(
     fun nextToStart(items: List<DownloadItem>, isReady: (DownloadItem) -> Boolean = { true }): DownloadItem? {
         val downloading = items.filter { it.status == DownloadStatus.Downloading }
         // Torrents share the download engine, which runs a few at a time; the rest wait in the queue.
-        val torrentSlotFree = downloading.count { it.isTorrentDownload() } < MAX_PARALLEL_TORRENT_DOWNLOADS
+        val torrentSlotFree = downloading.count { it.isTorrentDownload() } < maxTorrentDownloads
         return items
             .filter { it.status == DownloadStatus.Queued }
             .sortedWith(downloadQueueOrder)
@@ -42,7 +44,7 @@ internal data class DownloadQueuePolicy(
             !isNetworkAllowed -> "network not allowed"
             downloading.size >= maxDownloads -> "total limit"
             item.showKey != null && !canStart(item.showKey, downloading) -> "show limit"
-            item.isTorrentDownload() && downloading.count { it.isTorrentDownload() } >= MAX_PARALLEL_TORRENT_DOWNLOADS -> "torrent limit"
+            item.isTorrentDownload() && downloading.count { it.isTorrentDownload() } >= maxTorrentDownloads -> "torrent limit"
             !isReady(item) -> "metadata pending"
             else -> "startable"
         }
@@ -76,6 +78,7 @@ internal data class DownloadQueuePolicy(
                 maxEpisodesPerShow = limits.getValue(DownloadConcurrencyLimit.EpisodesPerShow),
                 maxShows = limits.getValue(DownloadConcurrencyLimit.ConcurrentShows),
                 isNetworkAllowed = isDownloadNetworkAllowed(),
+                maxTorrentDownloads = DownloadsPlatformDownloader.maxParallelTorrentDownloads,
             )
         }
     }

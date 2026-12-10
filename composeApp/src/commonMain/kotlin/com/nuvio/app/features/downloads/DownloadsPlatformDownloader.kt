@@ -19,6 +19,9 @@ internal expect object DownloadsPlatformDownloader {
     /** Whether this platform can fetch a download's file through the P2P engine. */
     val supportsTorrentSource: Boolean
 
+    /** Most torrent downloads that transfer at once on this platform. */
+    val maxParallelTorrentDownloads: Int
+
     /**
      * Fetches a torrent item's metadata before its download starts, so the queue can start whichever
      * item is ready first. Throws when it cannot be had. A no-op where torrents are not supported.

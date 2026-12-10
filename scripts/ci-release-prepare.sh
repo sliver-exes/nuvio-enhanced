@@ -82,8 +82,8 @@ if [[ "${GITHUB_REF_TYPE}" == "tag" && "${ref}" != test-ipa/* ]]; then
     release_tag="${release_tag%%/*}"
     release_tag="${release_tag%-r[0-9]*}"
   fi
-  if [[ ! "${release_tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-    echo "Tag ${ref} is not a version tag like v1.1.0 or ipa/v1.1.0." >&2
+  if [[ ! "${release_tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ && ! "${release_tag}" =~ ${nightly_re} ]]; then
+    echo "Tag ${ref} is not a version tag like v1.1.0, v1.1.0-nightly-1 or ipa/v1.1.0." >&2
     exit 1
   fi
   if [[ ( "${ref}" == ipa/* || "${ref}" == ipa-dry/* ) && "${release_tag#v}" != "$(meta version)" ]]; then

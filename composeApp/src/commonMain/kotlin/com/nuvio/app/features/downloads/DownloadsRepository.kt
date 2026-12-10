@@ -609,6 +609,7 @@ object DownloadsRepository {
         targets.forEach { item ->
             dropHandle(item.id)?.cancel()
             val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) ?: item.localFileUri
+            DownloadsPlatformDownloader.partialFileLocation(item.fileName)?.let { GrowingLocalFiles.remove(it.finalUri) }
             DownloadsPlatformDownloader.removeFile(uri)
             DownloadsPlatformDownloader.removePartialFile(item.fileName)
         }
@@ -731,6 +732,8 @@ object DownloadsRepository {
                             updatedAtEpochMs = DownloadsClock.nowEpochMs(),
                         )
                     }
+                    // The file is whole: nothing grows behind this URL any more.
+                    GrowingLocalFiles.forget(localFileUri)
                     // The new file is in place and recorded; only now does the old one go.
                     replacedOld?.let { deleteReplacedFile(it, keepUri = localFileUri) }
                     advanceDownloadQueue()

@@ -73,6 +73,9 @@ internal object GrowingLocalFiles {
         GrowingFileServers.close(url)
     }
 
+    /** Drops the entry of [url] once its download is done; a player already on it keeps its reader and server. */
+    fun forget(url: String) = files.update { it - url }
+
     /** Stops the loopback server of [url] (its player is gone); a later player starts a new one. */
     fun release(url: String) = GrowingFileServers.close(url)
 

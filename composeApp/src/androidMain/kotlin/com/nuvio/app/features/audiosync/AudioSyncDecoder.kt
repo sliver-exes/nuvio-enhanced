@@ -234,6 +234,9 @@ internal class AudioSyncDecoder(
         } finally {
             workerState = "stopped"
             releaseCodec()
+            // A loop that died on an error must not leave a dead thread that ensureThread() trusts;
+            // the next offered sample starts a new one.
+            synchronized(lock) { thread = null }
         }
     }
 

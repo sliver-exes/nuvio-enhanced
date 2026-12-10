@@ -616,6 +616,11 @@ object TraktAuthRepository : TrackingAuthProvider {
         }.getOrNull() ?: return@withLock false
 
         if (ProfileRepository.activeProfileId != profileId || authState.refreshToken != refreshToken) {
+            // The answer to a used refresh token is not thrown away when the user switched profile
+            // meanwhile: Trakt hands out a new refresh token and the old one stops working.
+            if (ProfileRepository.activeProfileId != profileId) {
+                persistRefreshForInactiveProfile(profileId, refreshToken, response.status, response.body)
+            }
             return@withLock false
         }
 
@@ -648,6 +653,34 @@ object TraktAuthRepository : TrackingAuthProvider {
         persist(profileId)
         publish()
         true
+    }
+
+    private fun persistRefreshForInactiveProfile(
+        profileId: Int,
+        usedRefreshToken: String,
+        status: Int,
+        body: String,
+    ) {
+        if (traktTokenRefreshResponseAction(status) != TraktTokenRefreshResponseAction.ACCEPT) return
+        val parsed = runCatching { json.decodeFromString<TraktTokenResponse>(body) }.getOrNull() ?: return
+        val payload = TraktAuthStorage.loadPayload(profileId).orEmpty().trim()
+        if (payload.isBlank()) return
+        val stored = runCatching { json.decodeFromString<TraktAuthState>(payload) }.getOrNull() ?: return
+        if (stored.refreshToken != usedRefreshToken) return
+        val updated = stored.copy(
+            accessToken = parsed.accessToken,
+            refreshToken = parsed.refreshToken,
+            tokenType = parsed.tokenType,
+            createdAt = parsed.createdAt,
+            expiresIn = parsed.expiresIn,
+        )
+        val merged = runCatching {
+            buildJsonObject {
+                json.parseToJsonElement(json.encodeToString(updated)).jsonObject.forEach { (key, value) -> put(key, value) }
+                put(AUTH_METHOD_PAYLOAD_KEY, JsonPrimitive(readAuthenticationMethod(payload).storageValue))
+            }.toString()
+        }.getOrNull() ?: return
+        TraktAuthStorage.savePayload(profileId, merged)
     }
 
     private fun invalidateCredentials(profileId: Int) {

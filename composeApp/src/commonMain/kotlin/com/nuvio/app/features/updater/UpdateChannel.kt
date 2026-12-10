@@ -9,7 +9,8 @@ enum class UpdateChannel(val storedValue: String) {
             it.storedValue.equals(value, ignoreCase = true)
         }
 
-        fun defaultForVersion(versionName: String): UpdateChannel =
-            if (VersionUtils.isPrerelease(versionName)) BETA else STABLE
+        /** Nightly (BETA) is opt-in: only a stored "beta" selects it, whatever version is installed. */
+        @Suppress("UNUSED_PARAMETER")
+        fun defaultForVersion(versionName: String): UpdateChannel = STABLE
     }
 }

@@ -2835,7 +2835,7 @@
     <string name="updates_channel_title">Update channel</string>
     <string name="updates_channel_description">Choose the type of app updates to receive</string>
     <string name="updates_channel_stable">Stable</string>
-    <string name="updates_channel_beta">Beta</string>
+    <string name="updates_channel_beta">Nightly</string>
     <string name="updates_channel_stable_description">Intended for everyday use.</string>
     <string name="updates_channel_beta_description">Early updates that may contain bugs, break features, or behave unexpectedly.</string>
     <string name="updates_waiting_for_stable">You’ll receive the next stable release when it becomes available</string>

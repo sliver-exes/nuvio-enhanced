@@ -86,4 +86,37 @@ class VersionUtilsTest {
         assertFalse(VersionUtils.isRemoteNewer("1.3.7", "1.3.7+180"))
         assertEquals(VersionUtils.parse("1.3.7")?.compareTo(VersionUtils.parse("1.3.7+180")!!), 0)
     }
+
+    @Test
+    fun `nightly versions sort between stable releases`() {
+        val order = listOf("3.3.1", "3.4.0-nightly-1", "3.4.0-nightly-2", "3.4.0-nightly-10", "3.4.0")
+        for (low in order.indices) {
+            for (high in order.indices) {
+                assertEquals(
+                    low < high,
+                    VersionUtils.isRemoteNewer(order[high], order[low]),
+                    "${order[high]} newer than ${order[low]}",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `nightly counts as a prerelease`() {
+        assertTrue(VersionUtils.isPrerelease("3.4.0-nightly-1"))
+        assertTrue(VersionUtils.isPrerelease("v3.4.0-nightly-12"))
+        assertFalse(VersionUtils.isPrerelease("3.4.0"))
+    }
+
+    @Test
+    fun `trailing prerelease number compares numerically for dot and hyphen`() {
+        listOf("nightly", "rc").forEach { word ->
+            assertTrue(VersionUtils.isRemoteNewer("3.4.0-$word.10", "3.4.0-$word.2"))
+            assertTrue(VersionUtils.isRemoteNewer("3.4.0-$word-10", "3.4.0-$word-2"))
+            assertFalse(VersionUtils.isRemoteNewer("3.4.0-$word-2", "3.4.0-$word-10"))
+            assertTrue(VersionUtils.isRemoteNewer("3.4.0-$word-2", "3.3.1"))
+            assertTrue(VersionUtils.isRemoteNewer("3.4.0", "3.4.0-$word-10"))
+            assertTrue(VersionUtils.isPrerelease("3.4.0-$word-1"))
+        }
+    }
 }

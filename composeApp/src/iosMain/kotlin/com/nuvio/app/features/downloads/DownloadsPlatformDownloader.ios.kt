@@ -60,7 +60,8 @@ import platform.Foundation.NSURLResponse
 import platform.Foundation.NSURLSessionDataDelegateProtocol
 import platform.Foundation.NSURLSessionDataTask
 import platform.Foundation.NSURLSessionTask
-import platform.Foundation.NSURLSessionTaskState
+import platform.Foundation.NSURLSessionTaskStateRunning
+import platform.Foundation.NSURLSessionTaskStateSuspended
 import platform.Foundation.setHTTPMethod
 import platform.Foundation.setValue
 import platform.Foundation.timeIntervalSince1970
@@ -557,8 +558,8 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
                 val id = task.taskDescription
                 val state = task.state
                 if (id != null && (
-                        state == NSURLSessionTaskState.NSURLSessionTaskStateRunning ||
-                            state == NSURLSessionTaskState.NSURLSessionTaskStateSuspended
+                        state == NSURLSessionTaskStateRunning ||
+                            state == NSURLSessionTaskStateSuspended
                         )
                 ) {
                     liveTasks[id] = task
@@ -609,7 +610,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             downloadedBytes = offset + task.countOfBytesReceived,
             totalBytes = task.countOfBytesExpectedToReceive.takeIf { it > 0L }?.let { offset + it },
         )
-        if (task.state == NSURLSessionTaskState.NSURLSessionTaskStateSuspended) task.resume()
+        if (task.state == NSURLSessionTaskStateSuspended) task.resume()
     }
 
     fun startOrResume(
@@ -632,8 +633,8 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         if (rangeStart == null) {
             val live = liveTasks.remove(downloadId)
             if (live != null && (
-                    live.state == NSURLSessionTaskState.NSURLSessionTaskStateRunning ||
-                        live.state == NSURLSessionTaskState.NSURLSessionTaskStateSuspended
+                    live.state == NSURLSessionTaskStateRunning ||
+                        live.state == NSURLSessionTaskStateSuspended
                     )
             ) {
                 adoptLiveTask(downloadId, live, request, callbacks)

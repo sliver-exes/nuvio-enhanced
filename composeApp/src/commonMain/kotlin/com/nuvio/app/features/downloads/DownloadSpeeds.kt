@@ -1,6 +1,8 @@
 package com.nuvio.app.features.downloads
 
 import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 
 /** Process-wide speed tracker: fed once from the repository, read by the UI and the notification. */
 internal object DownloadSpeedStore {
@@ -10,11 +12,15 @@ internal object DownloadSpeedStore {
 private const val MIN_SAMPLE_INTERVAL_MS = 500L
 
 internal class DownloadSpeedTracker {
+    private val lock = SynchronizedObject()
     private val samples = mutableMapOf<String, Sample>()
     val speeds = mutableStateMapOf<String, Long>()
 
-    @Synchronized
     fun record(id: String, downloadedBytes: Long, atEpochMs: Long) {
+        synchronized(lock) { recordLocked(id, downloadedBytes, atEpochMs) }
+    }
+
+    private fun recordLocked(id: String, downloadedBytes: Long, atEpochMs: Long) {
         val previous = samples[id]
         if (previous == null) {
             samples[id] = Sample(downloadedBytes, atEpochMs)
@@ -33,10 +39,11 @@ internal class DownloadSpeedTracker {
         speeds[id] = if (current == null) bytesPerSecond else (current * 7L + bytesPerSecond * 3L) / 10L
     }
 
-    @Synchronized
     fun forget(id: String) {
-        samples.remove(id)
-        speeds.remove(id)
+        synchronized(lock) {
+            samples.remove(id)
+            speeds.remove(id)
+        }
     }
 
     private data class Sample(val bytes: Long, val atEpochMs: Long)

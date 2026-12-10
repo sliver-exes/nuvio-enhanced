@@ -110,6 +110,8 @@ else
 fi
 out tag "${tag:-${meta_tag}}"
 out version "${version}"
+if [[ "${channel}" == "stable" ]]; then prerelease=false; make_latest=true; else prerelease=true; make_latest=false; fi
+echo "Resolved: channel=${channel} mode=${mode} version=${version} tag=${tag:-${meta_tag}} prerelease=${prerelease} make_latest=${make_latest}"
 out app_version "${app_version}"
 
 # For a test-build or branch dry-run the IPA keeps the project version (build-ios-ipa.sh checks it).

@@ -358,7 +358,12 @@ internal class AsrSyncEngine(
                 words.forEach { (offsetSec, text) -> heard += HeardWord(startSec + offsetSec, text, id) }
                 heard.sortBy { it.timeSec }
             }
-            evaluate()
+            // An error here would end the worker thread for good (it is started once).
+            try {
+                evaluate()
+            } catch (error: Throwable) {
+                log("evaluation failed: ${error.message}")
+            }
         }
     }
 

@@ -60,6 +60,7 @@ import platform.Foundation.NSURLResponse
 import platform.Foundation.NSURLSessionDataDelegateProtocol
 import platform.Foundation.NSURLSessionDataTask
 import platform.Foundation.NSURLSessionTask
+import platform.Foundation.NSURLSessionTaskState
 import platform.Foundation.setHTTPMethod
 import platform.Foundation.setValue
 import platform.Foundation.timeIntervalSince1970
@@ -81,6 +82,11 @@ import platform.posix.fwrite
 import platform.darwin.NSObject
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.dispatch_semaphore_create
+import platform.darwin.dispatch_semaphore_signal
+import platform.darwin.dispatch_semaphore_wait
+import platform.darwin.dispatch_time
 
 private const val BACKGROUND_SESSION_IDENTIFIER = "com.nuvio.app.downloads"
 private const val DOWNLOAD_RESOURCE_TIMEOUT_SECONDS = 24.0 * 60.0 * 60.0
@@ -248,7 +254,14 @@ internal actual object DownloadsPlatformDownloader {
     ): DownloadsTaskHandle {
         ensureAppLifecycleObservers()
         prepareDownloadSubtitles(request.item.id, request)
-        request.item.resumeFromFileName?.let { adoptPartialFile(it, request.destinationFileName) }
+        request.item.resumeFromFileName?.let {
+            adoptPartialFile(it, request.destinationFileName)
+            // Report the real adopted length at once; a replaced background download can have shown more.
+            val adoptedBytes = resolveDownloadsBaseDirectory().withAccess { directory ->
+                fileSizeOrNull("$directory/${request.destinationFileName}.part")
+            }?.coerceAtLeast(0L) ?: 0L
+            onProgress(adoptedBytes, request.item.totalBytes?.takeIf { total -> total > 0L })
+        }
         lateinit var handle: HybridDownloadsTaskHandle
         val callbacks = DownloadCallbacks(
             onProgress = onProgress,
@@ -263,7 +276,10 @@ internal actual object DownloadsPlatformDownloader {
         )
         handle = HybridDownloadsTaskHandle(request.item.id, request, callbacks)
         registerHybridHandle(handle)
+        // A background task may have outlived the last launch; adopt it instead of restarting in-app.
+        IosBackgroundDownloadCoordinator.awaitLiveTaskScan()
         val continueInBackgroundSession = IosBackgroundDownloadCoordinator.isTracking(request.item.id) ||
+            IosBackgroundDownloadCoordinator.hasLiveTask(request.item.id) ||
             hasResumeData(request.destinationFileName)
         if (continueInBackgroundSession) {
             IosBackgroundDownloadCoordinator.startOrResume(
@@ -289,11 +305,12 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun clearUnfinishedTransfers() = Unit
 
-    actual fun discardStaleTransferFiles(items: List<DownloadItem>) =
-        IosBackgroundDownloadCoordinator.discardStaleOrphans(
-            items.filter { it.status == DownloadStatus.Queued || it.status == DownloadStatus.Downloading }
-                .mapTo(mutableSetOf()) { it.id },
-        )
+    actual fun discardStaleTransferFiles(items: List<DownloadItem>) {
+        val liveIds = items.filter { it.status == DownloadStatus.Queued || it.status == DownloadStatus.Downloading }
+            .mapTo(mutableSetOf()) { it.id }
+        IosBackgroundDownloadCoordinator.discardStaleOrphans(liveIds)
+        IosBackgroundDownloadCoordinator.cancelStaleLiveTasks(liveIds)
+    }
 
     actual fun removeFile(localFileUri: String?): Boolean {
         if (localFileUri.isNullOrBlank()) return false
@@ -466,6 +483,7 @@ private class LockedMap<K : Any, V : Any> {
     fun remove(key: K): V? = synchronized(lock) { map.remove(key) }
     fun containsKey(key: K): Boolean = synchronized(lock) { map.containsKey(key) }
     val values: List<V> get() = synchronized(lock) { map.values.toList() }
+    val keys: List<K> get() = synchronized(lock) { map.keys.toList() }
 }
 
 private class DownloadCallbacks(
@@ -502,6 +520,12 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
 
     private val pendingPauses = LockedMap<String, PendingPause>()
 
+    // Background tasks that outlived the previous process, keyed by their taskDescription (the download id).
+    private val liveTasks = LockedMap<String, NSURLSessionDownloadTask>()
+    private val liveScanLock = SynchronizedObject()
+    private var liveScanFinished = false
+    private val liveScanSignal = dispatch_semaphore_create(0)
+
     private class PendingPause(val fileName: String) {
         var discard: Boolean = false
         var deferredStart: (() -> Unit)? = null
@@ -522,7 +546,70 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             delegateQueue = NSOperationQueue().apply { maxConcurrentOperationCount = 1 },
         )
         session = created
+        scanLiveTasks(created)
         return created
+    }
+
+    /** Collects the tasks the system kept running for us; the handler runs on the delegate queue. */
+    private fun scanLiveTasks(created: NSURLSession) {
+        created.getTasksWithCompletionHandler { _, _, downloadTasks ->
+            downloadTasks.orEmpty().filterIsInstance<NSURLSessionDownloadTask>().forEach { task ->
+                val id = task.taskDescription
+                val state = task.state
+                if (id != null && (
+                        state == NSURLSessionTaskState.NSURLSessionTaskStateRunning ||
+                            state == NSURLSessionTaskState.NSURLSessionTaskStateSuspended
+                        )
+                ) {
+                    liveTasks[id] = task
+                }
+            }
+            synchronized(liveScanLock) { liveScanFinished = true }
+            dispatch_semaphore_signal(liveScanSignal)
+        }
+    }
+
+    /** Waits (at most 2 s) for the one-time live task scan; on timeout callers behave as before. */
+    fun awaitLiveTaskScan() {
+        ensureSessionCreated()
+        if (synchronized(liveScanLock) { liveScanFinished }) return
+        val timedOut = dispatch_semaphore_wait(
+            liveScanSignal,
+            dispatch_time(DISPATCH_TIME_NOW, 2_000_000_000L),
+        ) != 0L
+        if (!timedOut) dispatch_semaphore_signal(liveScanSignal) // let any other waiter through too
+    }
+
+    fun hasLiveTask(downloadId: String): Boolean = liveTasks.containsKey(downloadId)
+
+    /** Cancels surviving tasks whose download is no longer queued, so deleted items stop downloading. */
+    fun cancelStaleLiveTasks(liveIds: Set<String>) {
+        awaitLiveTaskScan()
+        liveTasks.keys.filter { it !in liveIds }.forEach { id ->
+            liveTasks.remove(id)?.cancel()
+        }
+    }
+
+    private fun adoptLiveTask(
+        downloadId: String,
+        task: NSURLSessionDownloadTask,
+        request: DownloadPlatformRequest,
+        callbacks: DownloadCallbacks?,
+    ) {
+        activeDownloads[downloadId] = ActiveDownload(
+            request = request,
+            taskIdentifier = task.taskIdentifier,
+            callbacks = callbacks,
+            allowsCellular = task.originalRequest?.allowsCellularAccess ?: mobileDataAllowed(),
+        )
+        tasksByDownloadId[downloadId] = task
+        val offset = effectiveOffset(task)
+        reportProgress(
+            downloadId = downloadId,
+            downloadedBytes = offset + task.countOfBytesReceived,
+            totalBytes = task.countOfBytesExpectedToReceive.takeIf { it > 0L }?.let { offset + it },
+        )
+        if (task.state == NSURLSessionTaskState.NSURLSessionTaskStateSuspended) task.resume()
     }
 
     fun startOrResume(
@@ -540,6 +627,18 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         pendingPauses[downloadId]?.let { pending ->
             pending.deferredStart = { startOrResume(downloadId, request, rangeStart, callbacks) }
             return
+        }
+
+        if (rangeStart == null) {
+            val live = liveTasks.remove(downloadId)
+            if (live != null && (
+                    live.state == NSURLSessionTaskState.NSURLSessionTaskStateRunning ||
+                        live.state == NSURLSessionTaskState.NSURLSessionTaskStateSuspended
+                    )
+            ) {
+                adoptLiveTask(downloadId, live, request, callbacks)
+                return
+            }
         }
 
         if (rangeStart == null && adoptFinishedOrphan(downloadId, request, callbacks)) return
@@ -582,7 +681,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
                 allowsCellular = nativeRequest.allowsCellularAccess,
             )
             tasksByDownloadId[downloadId] = task
-            callbacks?.onProgress?.invoke(resumeFromBytes, null)
+            callbacks?.onProgress?.invoke(resumeFromBytes, request.item.totalBytes?.takeIf { it > 0L })
             task.resume()
         } finally {
             if (started) base.scopedUrl?.stopAccessingSecurityScopedResource()
@@ -665,8 +764,9 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         val (downloadId, _) = activeFor(downloadTask) ?: return
         reportProgress(
             downloadId = downloadId,
-            downloadedBytes = didResumeAtOffset,
-            totalBytes = expectedTotalBytes.takeIf { it > 0L },
+            downloadedBytes = resumeOffset(downloadTask) + didResumeAtOffset,
+            totalBytes = expectedTotalBytes.takeIf { it > 0L }
+                ?.let { resumeOffset(downloadTask) + it },
         )
     }
 
@@ -678,11 +778,13 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         totalBytesExpectedToWrite: Long,
     ) {
         val (downloadId, _) = activeFor(downloadTask) ?: return
+        // The Range offset only counts when the server answered 206; a 200 body is the whole file.
+        val offset = effectiveOffset(downloadTask)
         reportProgress(
             downloadId = downloadId,
-            downloadedBytes = resumeOffset(downloadTask) + totalBytesWritten,
+            downloadedBytes = offset + totalBytesWritten,
             totalBytes = totalBytesExpectedToWrite.takeIf { it > 0L }
-                ?.let { resumeOffset(downloadTask) + it },
+                ?.let { offset + it },
         )
     }
 
@@ -923,6 +1025,14 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             callbacks.onProgress(downloadedBytes, totalBytes)
         }
     }
+
+    private fun answeredWithFullBody(downloadTask: NSURLSessionDownloadTask): Boolean {
+        val statusCode = (downloadTask.response as? NSHTTPURLResponse)?.statusCode?.toInt() ?: return false
+        return statusCode != 206
+    }
+
+    private fun effectiveOffset(downloadTask: NSURLSessionDownloadTask): Long =
+        if (answeredWithFullBody(downloadTask)) 0L else resumeOffset(downloadTask)
 
     private fun resumeOffset(downloadTask: NSURLSessionDownloadTask): Long {
         val rangeHeader = downloadTask.originalRequest?.valueForHTTPHeaderField("Range") ?: return 0L
@@ -1314,6 +1424,8 @@ private class LegacyDownloadsTaskHandle(
 
     override fun cancel() {
         cancelDownloadSubtitles(downloadId)
+        // Apple: a cancelled task may still message its delegate; keep it away from the .part file.
+        delegate?.stopWriting()
         cancelNativeTask()
         job.cancel()
     }
@@ -1365,6 +1477,15 @@ internal class IosDownloadDelegate(
         didReceiveResponse: NSURLResponse,
         completionHandler: (Long) -> Unit,
     ) {
+        writeLock.lock()
+        val stopped = writingStopped
+        writeLock.unlock()
+        if (stopped) {
+            // A late response after cancel/hand-off must not reopen (and truncate) the .part file.
+            completionHandler(0L)
+            return
+        }
+
         val nextResult = didReceiveResponse.toIosDownloadResult()
         result = nextResult
 
@@ -1389,9 +1510,16 @@ internal class IosDownloadDelegate(
                 contentLength = nextResult.contentLength,
             )
 
-            outputFile = fopen(tempPath, if (isPartialResume) "ab" else "wb") ?: run {
-                fileError = IllegalStateException(runBlocking { getString(Res.string.downloads_error_open_partial_file_failed) })
-                null
+            writeLock.lock()
+            try {
+                if (!writingStopped) {
+                    outputFile = fopen(tempPath, if (isPartialResume) "ab" else "wb") ?: run {
+                        fileError = IllegalStateException(runBlocking { getString(Res.string.downloads_error_open_partial_file_failed) })
+                        null
+                    }
+                }
+            } finally {
+                writeLock.unlock()
             }
 
             reportProgress(startingBytesForResponse, totalBytesForResponse)
@@ -1559,7 +1687,7 @@ private suspend fun performLegacyDownloadRequest(
     val task = session.dataTaskWithRequest(nativeRequest)
 
     handle.attach(task, session, delegate)
-    onProgress(resumeFromBytes.coerceAtLeast(0L), null)
+    onProgress(resumeFromBytes.coerceAtLeast(0L), request.item.totalBytes?.takeIf { it > 0L })
     task.resume()
 
     return try {

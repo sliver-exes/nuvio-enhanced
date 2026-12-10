@@ -746,6 +746,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         if (!playerSettingsUiState.skipIntroEnabled) return@LaunchedEffect
         if ((contentType ?: parentMetaType).equals("movie", ignoreCase = true)) {
             val api = SkipIntroRepository.getMovieSkipIntervals(parentMetaId, vid)
+            DownloadsRepository.rememberSkipIntervals(vid, api)
             apiSkipIntervals = api.ifEmpty { savedDownloadSkipIntervals(vid) }
             recomputeMergedSkipIntervals()
             return@LaunchedEffect
@@ -788,6 +789,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                     durationSec = skipLookupDurationSec,
                 )
             }
+            if (!intervals.isNullOrEmpty()) DownloadsRepository.rememberSkipIntervals(vid, intervals)
             apiSkipIntervals = intervals?.ifEmpty { savedDownloadSkipIntervals(vid) }
                 ?: savedDownloadSkipIntervals(vid).ifEmpty { return@launch }
             recomputeMergedSkipIntervals()

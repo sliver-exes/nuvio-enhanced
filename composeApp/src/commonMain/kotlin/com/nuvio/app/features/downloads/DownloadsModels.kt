@@ -159,6 +159,10 @@ data class DownloadItem(
     val isPlayable: Boolean
         get() = status == DownloadStatus.Completed && !localFileUri.isNullOrBlank()
 
+    /** A finished download whose skip segments were never saved (lookup failed or ran offline). */
+    val needsSkipBackfill: Boolean
+        get() = isPlayable && skipIntervals.isEmpty()
+
     val displaySubtitle: String
         get() = episodeTitle.orEmpty()
 

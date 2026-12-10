@@ -61,6 +61,7 @@ object DownloadsRepository {
         if (hasLoaded) return
         loadFromDisk()
         observeInputs()
+        backfillSkipIntervals()
     }
 
     /** Restarts queued downloads when limits or network transport allow them again. */
@@ -89,7 +90,12 @@ object DownloadsRepository {
             }
             .launchIn(scope)
         AppForegroundMonitor.events()
-            .onEach { visibility -> if (visibility == AppVisibility.Foreground && hasLoaded) advanceDownloadQueue() }
+            .onEach { visibility ->
+                if (visibility == AppVisibility.Foreground && hasLoaded) {
+                    advanceDownloadQueue()
+                    backfillSkipIntervals()
+                }
+            }
             .launchIn(scope)
     }
 
@@ -771,6 +777,43 @@ object DownloadsRepository {
         )
 
         activeHandles[item.id] = handle
+    }
+
+    private var skipBackfillJob: Job? = null
+    private val skipBackfillTried = mutableSetOf<String>()
+
+    /**
+     * Saves skip segments for finished downloads that have none. On iOS a background transfer can
+     * finish while the app is suspended, so the lookup in the completion path has no network and
+     * the download would stay without segments for good. Each item is tried once per launch.
+     */
+    private fun backfillSkipIntervals() {
+        if (skipBackfillJob?.isActive == true) return
+        if (isOfflineNow()) return
+        val pending = _uiState.value.items.filter { it.needsSkipBackfill && it.id !in skipBackfillTried }
+        if (pending.isEmpty()) return
+        skipBackfillJob = scope.launch {
+            pending.forEach { item ->
+                skipBackfillTried += item.id
+                saveSkipIntervals(item.id)
+            }
+        }
+    }
+
+    private fun isOfflineNow(): Boolean =
+        com.nuvio.app.core.network.NetworkStatusRepository.uiState.value.condition ==
+            com.nuvio.app.core.network.NetworkCondition.NoInternet
+
+    /**
+     * Keeps segments found while playing a download online. AniSkip needs the file's length, which
+     * the lookup at download time does not have, so this is the only way anime gets them saved.
+     */
+    fun rememberSkipIntervals(videoId: String?, intervals: List<com.nuvio.app.features.player.skip.SkipInterval>) {
+        if (intervals.isEmpty()) return
+        val item = findPlayableDownloadByVideoId(videoId) ?: return
+        val saved = intervals.map { DownloadSkipInterval(it.startTime, it.endTime, it.type, it.provider) }
+        if (saved == item.skipIntervals) return
+        mutateItem(item.id) { current -> current.copy(skipIntervals = saved) }
     }
 
     private suspend fun saveSkipIntervals(downloadId: String) {

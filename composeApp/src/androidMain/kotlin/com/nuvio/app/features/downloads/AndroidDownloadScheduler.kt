@@ -349,7 +349,10 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 validator = transfer.validator,
                 client = client,
                 safeOffset = store.get(transfer.item.fileName)?.safeOffset,
-                onSafeOffset = { offset -> updateActive(transfer) { it.copy(safeOffset = offset) } },
+                // Written through while paused: a pause cancels the run, whose last report is the one that counts.
+                onSafeOffset = { offset -> updateActive(transfer, allowPaused = true) { it.copy(safeOffset = offset) } },
+                segmentState = store.get(transfer.item.fileName)?.segmentState,
+                onSegmentState = { state -> updateActive(transfer, allowPaused = true) { it.copy(segmentState = state) } },
                 onResumeVerified = {
                     updateActive(transfer) { it.copy(item = it.item.copy(resumeFromFileName = null)) }
                 },
@@ -392,8 +395,15 @@ internal class AndroidDownloadScheduler(val context: Context) {
     } == true
 
     fun fail(transfer: AndroidDownloadTransfer, error: Exception) {
+        // A segmented run that fell back to one connection cut the file to its prefix; report that, not the old sum.
+        val onDisk = File(directory, "${transfer.item.fileName}.part").takeIf { it.isFile }?.length()
         updateActive(transfer) {
-            it.copy(item = it.item.copy(status = DownloadStatus.Failed, errorMessage = error.message ?: "Download failed"))
+            val shown = if (it.segmentState == null && onDisk != null) minOf(it.item.downloadedBytes, onDisk) else it.item.downloadedBytes
+            it.copy(item = it.item.copy(
+                status = DownloadStatus.Failed,
+                errorMessage = error.message ?: "Download failed",
+                downloadedBytes = shown,
+            ))
         }
     }
 
@@ -403,9 +413,10 @@ internal class AndroidDownloadScheduler(val context: Context) {
 
     private fun updateActive(
         transfer: AndroidDownloadTransfer,
+        allowPaused: Boolean = false,
         update: (AndroidDownloadTransfer) -> AndroidDownloadTransfer,
     ): AndroidDownloadTransfer? = store.update(transfer.item.fileName, transfer.generation) {
-        if (it.item.status == DownloadStatus.Downloading) {
+        if (it.item.status == DownloadStatus.Downloading || (allowPaused && it.item.status == DownloadStatus.Paused)) {
             update(it).let { changed -> changed.copy(item = changed.item.copy(updatedAtEpochMs = System.currentTimeMillis())) }
         } else it
     }

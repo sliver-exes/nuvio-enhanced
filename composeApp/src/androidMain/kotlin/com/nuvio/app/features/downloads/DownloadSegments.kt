@@ -12,6 +12,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,6 +35,7 @@ internal fun torrentSegmentCount(activeTorrents: Int): Int =
     (ENGINE_HTTP_WORKERS / activeTorrents.coerceAtLeast(1)).coerceIn(2, TORRENT_MAX_SEGMENTS)
 
 /** Bytes `[start, endInclusive]` of the file, fetched by one connection. */
+@Serializable
 internal data class DownloadSegment(val start: Long, val endInclusive: Long) {
     val length: Long get() = endInclusive - start + 1
 }
@@ -71,12 +73,51 @@ internal fun contiguousSegmentPrefix(segments: List<DownloadSegment>, done: Long
     return prefix
 }
 
+/**
+ * What a stopped segmented run leaves on disk: the plan and how many bytes of each segment are written.
+ * The persisted [done] never runs ahead of the file, so a resume only ever re-fetches, never skips.
+ */
+@Serializable
+internal data class SegmentState(
+    val segments: List<DownloadSegment>,
+    val done: List<Long>,
+    val total: Long,
+    val validator: String? = null,
+) {
+    val from: Long get() = segments.firstOrNull()?.start ?: 0L
+
+    /** The contiguous part of the file that is on disk. */
+    val prefix: Long get() = contiguousSegmentPrefix(segments, done.toLongArray(), from)
+
+    /** Every byte already received, whether or not it sits behind a gap. */
+    val receivedBytes: Long get() = from + done.sum()
+
+    /**
+     * True when this state describes [fileLength] bytes of a file of [totalBytes] well enough to
+     * continue from it: same size, a sane plan that covers the file, and nothing claimed past the file's end.
+     */
+    fun isResumable(totalBytes: Long?, fileLength: Long): Boolean {
+        if (totalBytes == null || totalBytes != total || segments.isEmpty() || done.size != segments.size) return false
+        if (segments.first().start < 0L || segments.last().endInclusive != total - 1L) return false
+        for (index in segments.indices) {
+            val segment = segments[index]
+            if (segment.endInclusive < segment.start) return false
+            if (index > 0 && segment.start != segments[index - 1].endInclusive + 1L) return false
+            if (done[index] < 0L || done[index] > segment.length) return false
+        }
+        val furthest = segments.indices.filter { done[it] > 0L }.maxOfOrNull { segments[it].start + done[it] } ?: from
+        return fileLength >= furthest
+    }
+}
+
 internal class SegmentedOutcome(val prefix: Long, val error: Exception?)
 
 /**
- * Downloads `[from, total)` in parallel segments written in place. Returns the contiguous prefix
- * that is on disk (the file is cut back to it) and the error that stopped it, if any, so the caller
- * can carry on with one connection from there. Cancellation is rethrown after the same cut.
+ * Downloads `[from, total)` in parallel segments written in place, continuing each segment from
+ * [initialDone] when given. Returns the contiguous prefix that is on disk and the error that stopped
+ * it, if any; after an error the file is cut back to that prefix so the caller can carry on with one
+ * connection from there. A cancellation is rethrown with every segment's progress kept and handed to
+ * [onSegmentState], so the next run can continue each segment where it stopped.
  */
 internal suspend fun downloadSegments(
     item: DownloadItem,
@@ -88,11 +129,18 @@ internal suspend fun downloadSegments(
     total: Long,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     onSafeOffset: (Long?) -> Unit,
+    onSegmentState: (SegmentState?) -> Unit = {},
+    initialDone: List<Long>? = null,
 ): SegmentedOutcome {
     val done = AtomicLongArray(segments.size)
+    initialDone?.forEachIndexed { index, bytes -> done.set(index, bytes) }
     val calls = ConcurrentHashMap.newKeySet<Call>()
     fun snapshot() = LongArray(segments.size) { done.get(it) }
-    onSafeOffset(from)
+    fun stateOf(progress: LongArray) = SegmentState(segments, progress.toList(), total, validator)
+    val resumedState = snapshot()
+    onSegmentState(stateOf(resumedState))
+    onSafeOffset(contiguousSegmentPrefix(segments, resumedState, from))
+    if (initialDone != null) onProgress(from + resumedState.sum(), total)
     var failure: Exception? = null
     try {
         coroutineScope {
@@ -101,6 +149,7 @@ internal suspend fun downloadSegments(
                     delay(1_000L)
                     val state = snapshot()
                     onProgress(from + state.sum(), total)
+                    onSegmentState(stateOf(state))
                     onSafeOffset(contiguousSegmentPrefix(segments, state, from))
                 }
             }
@@ -117,31 +166,29 @@ internal suspend fun downloadSegments(
             reporter.cancel()
         }
     } catch (cancelled: CancellationException) {
-        settle(sink, segments, snapshot(), from, onSafeOffset)
+        val kept = snapshot()
+        runCatching { onSegmentState(stateOf(kept)) }
+        runCatching { onSafeOffset(contiguousSegmentPrefix(segments, kept, from)) }
         throw cancelled
     } catch (error: Exception) {
         failure = error
     } finally {
         calls.forEach(Call::cancel)
     }
-    val prefix = settle(sink, segments, snapshot(), from, onSafeOffset)
-    if (failure == null) onProgress(total, total)
+    val finished = snapshot()
+    val prefix = contiguousSegmentPrefix(segments, finished, from)
+    if (failure == null) {
+        runCatching { onSegmentState(null) }
+        runCatching { onSafeOffset(null) }
+        onProgress(total, total)
+    } else {
+        // The caller carries on with one connection that appends, so the file must end at the prefix.
+        runCatching { sink.truncate(prefix) }
+        runCatching { onSegmentState(null) }
+        runCatching { onSafeOffset(prefix) }
+        runCatching { onProgress(prefix, total) }
+    }
     return SegmentedOutcome(prefix, failure)
-}
-
-/** Cuts the file back to the contiguous prefix so its length is again a truthful resume point. */
-private fun settle(
-    sink: DownloadSink,
-    segments: List<DownloadSegment>,
-    done: LongArray,
-    from: Long,
-    onSafeOffset: (Long?) -> Unit,
-): Long {
-    val prefix = contiguousSegmentPrefix(segments, done, from)
-    val complete = segments.indices.all { done[it] >= segments[it].length }
-    if (!complete) runCatching { sink.truncate(prefix) }
-    runCatching { onSafeOffset(if (complete) null else prefix) }
-    return prefix
 }
 
 private suspend fun fetchSegment(

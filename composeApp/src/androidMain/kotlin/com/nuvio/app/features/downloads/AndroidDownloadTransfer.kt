@@ -46,6 +46,11 @@ internal suspend fun transferAndroidDownload(
     /** Highest byte of the file known to be contiguous; null when the file length can be trusted. */
     safeOffset: Long? = null,
     onSafeOffset: (Long?) -> Unit = {},
+    /** Progress of each segment of a stopped segmented run; lets a resume continue them in place. */
+    segmentState: SegmentState? = null,
+    onSegmentState: (SegmentState?) -> Unit = {},
+    segmentedMinTotalBytes: Long = SEGMENTED_MIN_TOTAL_BYTES,
+    minSegmentBytes: Long = MIN_SEGMENT_BYTES,
     /** Called once a partial file adopted from another source has been checked against this one. */
     onResumeVerified: () -> Unit = {},
     onHeaders: (totalBytes: Long?, validator: String?) -> Unit,
@@ -56,12 +61,21 @@ internal suspend fun transferAndroidDownload(
         try {
             require(File(item.fileName).name == item.fileName && item.fileName.isNotBlank())
             var offset = sink.length()
-            if (safeOffset != null && safeOffset < offset) {
-                // A segmented run was cut off; only the contiguous part of the file is real.
-                offset = safeOffset
-                sink.truncate(offset)
+            // Segments of the same source are continued in place; an adopted file never is, because
+            // only its head and tail are checked against the new source.
+            var resumeState = segmentState?.takeIf { item.resumeFromFileName == null && it.isResumable(item.totalBytes, offset) }
+            if (resumeState != null) {
+                offset = resumeState.prefix
+            } else {
+                val safe = safeOffset ?: segmentState?.prefix
+                if (safe != null && safe < offset) {
+                    // A segmented run was cut off; only the contiguous part of the file is real.
+                    offset = safe
+                    sink.truncate(offset)
+                }
+                if (segmentState != null) onSegmentState(null)
             }
-            var segmentsTried = false
+            var segmentsTried = resumeState != null
             var ignoreValidator = false
             if (offset > 0L && item.resumeFromFileName != null) {
                 // The partial file came from another source: continue it only if this one serves the same bytes.
@@ -96,6 +110,8 @@ internal suspend fun transferAndroidDownload(
                 activeCall.set(call)
                 ensureActive()
                 var segmentPlan: List<DownloadSegment>? = null
+                var segmentDone: List<Long>? = null
+                var stateMismatch = false
                 var segmentTotal = 0L
                 var segmentValidator: String? = validator
                 var restartFromZero = false
@@ -137,12 +153,25 @@ internal suspend fun transferAndroidDownload(
                     val responseValidator = response.header("ETag")?.takeUnless { it.startsWith("W/") }
                         ?: response.header("Last-Modified")
                     onHeaders(totalBytes, responseValidator)
-                    if (!segmentsTried && totalBytes != null && totalBytes >= SEGMENTED_MIN_TOTAL_BYTES &&
+                    val kept = resumeState
+                    if (kept != null) {
+                        if (resumed && totalBytes == kept.total && (responseValidator ?: validator) == kept.validator) {
+                            segmentPlan = kept.segments
+                            segmentDone = kept.done
+                            segmentTotal = kept.total
+                            segmentValidator = responseValidator ?: validator
+                        } else {
+                            stateMismatch = true
+                        }
+                        return@use
+                    }
+                    if (!segmentsTried && totalBytes != null && totalBytes >= segmentedMinTotalBytes &&
                         (resumed || response.header("Accept-Ranges").equals("bytes", ignoreCase = true))) {
                         segmentsTried = true
                         val plan = planDownloadSegments(
                             startingBytes,
                             totalBytes,
+                            minSegmentBytes = minSegmentBytes,
                             maxParts = if (item.torrent != null) {
                                 torrentSegmentCount(TorrentDownloadEngine.activeTorrents)
                             } else {
@@ -179,7 +208,17 @@ internal suspend fun transferAndroidDownload(
                     }
                     return@async
                 }
+                if (stateMismatch) {
+                    // The source no longer matches the saved segments: keep only what is contiguous.
+                    resumeState = null
+                    segmentsTried = false
+                    sink.truncate(offset)
+                    onSegmentState(null)
+                    onSafeOffset(null)
+                    continue
+                }
                 if (alreadyComplete) {
+                    onSegmentState(null)
                     onProgress(offset, offset)
                     return@async
                 }
@@ -191,22 +230,39 @@ internal suspend fun transferAndroidDownload(
                         fetchRemote = { start, end -> fetchRangeProbe(client, item, start, end, activeCall) },
                     )
                     ensureActive()
-                    if (verdict is ResumeVerdict.Resume) ignoreValidator = true else restartFromZero = true
+                    if (verdict is ResumeVerdict.Resume) {
+                        ignoreValidator = true
+                        if (resumeState != null) {
+                            // Only the prefix was compared with this source, so nothing past it can be kept.
+                            resumeState = null
+                            segmentsTried = false
+                            sink.truncate(offset)
+                            onSegmentState(null)
+                            onSafeOffset(null)
+                        }
+                    } else restartFromZero = true
                     if (!restartFromZero) continue
                 }
                 if (restartFromZero) {
                     offset = 0L
                     sink.truncate(0L)
+                    resumeState = null
+                    segmentsTried = false
+                    onSegmentState(null)
                     onSafeOffset(null)
                     continue
                 }
                 val plan = segmentPlan ?: continue
+                // A failed segmented run falls back to one connection; the saved state is spent either way.
+                resumeState = null
+                segmentsTried = true
                 val start = plan.first().start
-                if (start == 0L) sink.truncate(0L)
+                if (start == 0L && segmentDone == null) sink.truncate(0L)
                 val outcome = downloadSegments(
                     item = item, sink = sink, client = client, validator = segmentValidator,
                     segments = plan, from = start, total = segmentTotal,
                     onProgress = onProgress, onSafeOffset = onSafeOffset,
+                    onSegmentState = onSegmentState, initialDone = segmentDone,
                 )
                 if (outcome.error == null) return@async
                 // One connection takes over from the contiguous part that is on disk.

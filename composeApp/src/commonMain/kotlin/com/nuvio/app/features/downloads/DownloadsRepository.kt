@@ -327,7 +327,12 @@ object DownloadsRepository {
             localFileUri = null,
             fileName = fileName,
             status = DownloadStatus.Queued,
-            downloadedBytes = if (replacementKind == ReplacementKind.AdoptPartial) existing?.downloadedBytes ?: 0L else 0L,
+            downloadedBytes = if (replacementKind == ReplacementKind.AdoptPartial && existing != null) {
+                adoptedStartBytes(
+                    existing.downloadedBytes,
+                    DownloadsPlatformDownloader.partialFileLocation(existing.fileName)?.safeBytes?.invoke(),
+                )
+            } else 0L,
             totalBytes = if (replacementKind == ReplacementKind.AdoptPartial) existing?.totalBytes else null,
             errorMessage = null,
             createdAtEpochMs = now,

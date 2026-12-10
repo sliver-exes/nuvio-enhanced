@@ -32,7 +32,6 @@ internal actual object DownloadsLiveStatusPlatform {
 
     private var appContext: Context? = null
     private val lastRenderStateById = mutableMapOf<String, RenderState>()
-    private val speedTracker = DownloadSpeedTracker()
     private val startedAtById = ConcurrentHashMap<String, Long>()
     private val lastPostById = ConcurrentHashMap<String, Pair<DownloadStatus, Long>>()
     private val iconById = ConcurrentHashMap<String, Bitmap>()
@@ -95,7 +94,6 @@ internal actual object DownloadsLiveStatusPlatform {
                 return@forEach
             }
 
-            recordSpeed(item)
             manager.notify(notificationId(item.id), buildNotification(context, item))
             lastRenderStateById[item.id] = renderState
             trackedNow += item.id
@@ -105,7 +103,6 @@ internal actual object DownloadsLiveStatusPlatform {
         staleIds.forEach { downloadId ->
             manager.cancel(notificationId(downloadId))
             lastRenderStateById.remove(downloadId)
-            forgetSpeed(downloadId)
         }
 
         preferences(context)
@@ -122,7 +119,6 @@ internal actual object DownloadsLiveStatusPlatform {
         val last = lastPostById[item.id]
         if (item.status == DownloadStatus.Downloading && last != null && last.first == item.status && now - last.second < 1_000L) return
         lastPostById[item.id] = item.status to now
-        if (item.status == DownloadStatus.Downloading) recordSpeed(item) else forgetSpeed(item.id)
         if (item.status == DownloadStatus.Completed) {
             // build first: removeNotification drops the cached icon this notification reuses
             val done = buildNotification(context, item)
@@ -164,7 +160,6 @@ internal actual object DownloadsLiveStatusPlatform {
     }
 
     internal fun removeNotification(downloadId: String) {
-        forgetSpeed(downloadId)
         startedAtById.remove(downloadId)
         lastPostById.remove(downloadId)
         iconById.remove(downloadId)
@@ -319,9 +314,9 @@ internal actual object DownloadsLiveStatusPlatform {
     }
 
     private fun speedAndTimeLeft(item: DownloadItem): List<String> {
-        val speed = synchronized(speedTracker) { speedTracker.speeds[item.id] }?.takeIf { it > 0L }
+        val speed = DownloadSpeedStore.tracker.speeds[item.id]?.takeIf { it > 0L }
             ?: return emptyList()
-        val speedText = runBlocking { getString(Res.string.downloads_speed, formatBytes(speed)) }
+        val speedText = runBlocking { formatDownloadSpeed(speed, getString(Res.string.downloads_speed)) }
         val total = item.totalBytes?.takeIf { it > 0L } ?: return listOf(speedText)
         val remainingMs = (total - item.downloadedBytes).coerceAtLeast(0L) * 1_000L / speed
         val totalMinutes = (remainingMs / 60_000L).coerceAtLeast(1L)
@@ -333,14 +328,6 @@ internal actual object DownloadsLiveStatusPlatform {
             }
         }
         return listOf(speedText, timeLeft)
-    }
-
-    private fun recordSpeed(item: DownloadItem) {
-        synchronized(speedTracker) { speedTracker.record(item) }
-    }
-
-    private fun forgetSpeed(downloadId: String) {
-        synchronized(speedTracker) { speedTracker.forget(downloadId) }
     }
 
     private fun formatBytes(bytes: Long): String {

@@ -462,7 +462,7 @@ private fun activeDetailParts(item: DownloadItem, speedBytesPerSecond: Long?): L
     } else {
         null
     }
-    val speedText = speed?.let { stringResource(Res.string.downloads_speed, formatBytes(it)) }
+    val speedText = speed?.let { formatDownloadSpeed(it, stringResource(Res.string.downloads_speed)) }
     val timeLeft = if (total != null && speed != null) {
         formatTimeLeft((total - item.downloadedBytes).coerceAtLeast(0L) * 1_000L / speed)
     } else {

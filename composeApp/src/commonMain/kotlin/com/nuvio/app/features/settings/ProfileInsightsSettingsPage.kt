@@ -14,7 +14,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
-import com.nuvio.app.navigation.LocalUseNativeNavigation
 import co.touchlab.kermit.Logger
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.text.TextAutoSize
@@ -106,7 +105,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.format.resolveReleaseInfoForDisplay
-import com.nuvio.app.core.ui.platformPhysicalTopInset
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioSurfaceCard
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
@@ -621,7 +619,6 @@ private fun ProfileInsightsHeroCinematic(
         profile?.let { profileAvatarImageUrl(it, avatarItem) }
     }
 
-    val bleedsUnderNativeNavBar = LocalUseNativeNavigation.current
     val floatingChromeTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 8.dp
 
     Box(
@@ -640,14 +637,12 @@ private fun ProfileInsightsHeroCinematic(
             val leftInset = tokens.spacing.screenHorizontal + 40.dp
             val rightInset = tokens.spacing.screenHorizontal + 160.dp
             val bleedWidth = maxWidth + leftInset + rightInset
-            val topExtension = if (bleedsUnderNativeNavBar) 56.dp else 0.dp
-            val extendedHeight = maxHeight + topExtension
 
             Box(
                 modifier = Modifier
                     .requiredWidth(bleedWidth)
-                    .requiredHeight(extendedHeight)
-                    .offset(x = -leftInset, y = -topExtension),
+                    .requiredHeight(maxHeight)
+                    .offset(x = -leftInset),
             ) {
                 if (profile != null) {
                 } else {

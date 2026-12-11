@@ -99,7 +99,6 @@ internal fun settingsSearchEntries(
     supportersContributorsPageEnabled: Boolean,
     accountDeletionEnabled: Boolean,
     personalMediaAddonCopyEnabled: Boolean,
-    liquidGlassNativeTabBarSupported: Boolean,
     switchProfileAvailable: Boolean,
     checkForUpdatesAvailable: Boolean,
 ): List<SettingsSearchEntry> {
@@ -482,16 +481,6 @@ internal fun settingsSearchEntries(
         pageLabel = layoutPage,
         section = stringResource(Res.string.settings_appearance_section_home),
     )
-    if (liquidGlassNativeTabBarSupported) {
-        addRow(
-            page = SettingsPage.Layout,
-            key = "liquid-glass",
-            title = stringResource(Res.string.settings_appearance_tab_bar_behavior),
-            description = stringResource(NuvioTabBarBehavior.Default.descriptionRes),
-            pageLabel = layoutPage,
-            section = stringResource(Res.string.settings_appearance_nav_bar_style),
-        )
-    }
     addRow(
         page = SettingsPage.Appearance,
         key = "app-icon",
@@ -499,15 +488,13 @@ internal fun settingsSearchEntries(
         pageLabel = appearancePage,
         section = stringResource(Res.string.settings_appearance_section_display),
     )
-    if (!isIos) {
-        addRow(
-            page = SettingsPage.Layout,
-            key = "navigation-bar",
-            title = stringResource(Res.string.settings_appearance_nav_bar_style),
-            pageLabel = layoutPage,
-            section = stringResource(Res.string.settings_appearance_nav_bar_style),
-        )
-    }
+    addRow(
+        page = SettingsPage.Layout,
+        key = "navigation-bar",
+        title = stringResource(Res.string.settings_appearance_nav_bar_style),
+        pageLabel = layoutPage,
+        section = stringResource(Res.string.settings_appearance_nav_bar_style),
+    )
     addRow(
         page = SettingsPage.Appearance,
         key = "app-language",

@@ -72,14 +72,12 @@ import com.nuvio.app.core.network.NetworkStatusRepository
 import com.nuvio.app.core.poster.playbackBackground
 import com.nuvio.app.core.sync.AppForegroundMonitor
 import com.nuvio.app.core.sync.AppVisibility
-import com.nuvio.app.core.sync.ProfileSettingsSync
 import com.nuvio.app.core.sync.SyncManager
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.core.ui.DialogButtons
 import com.nuvio.app.core.ui.DialogSurface
 import com.nuvio.app.core.ui.DisintegrationRequestController
-import com.nuvio.app.core.ui.NativeTabBridge
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.NuvioCardDepthSurface
 import com.nuvio.app.core.ui.NuvioContinueWatchingActionSheet
@@ -93,7 +91,6 @@ import com.nuvio.app.core.ui.PosterZoomAnchorHolder
 import com.nuvio.app.core.ui.PosterZoomOverlayAction
 import com.nuvio.app.core.ui.PosterZoomOverlayExitAnimation
 import com.nuvio.app.core.ui.TrackingListPickerDialog
-import com.nuvio.app.core.ui.isLiquidGlassNativeTabBarSupported
 import com.nuvio.app.core.ui.localizedContinueWatchingSubtitle
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.platformExitApp
@@ -111,7 +108,6 @@ import com.nuvio.app.features.cloud.cloudLibraryDisplayArtworkUrl
 import com.nuvio.app.features.cloud.playbackVideoId
 import com.nuvio.app.features.cloud.providerPosterUrl
 import com.nuvio.app.features.collection.CollectionRepository
-import com.nuvio.app.features.collection.CollectionSyncService
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.downloads.BatchDownloadCoordinator
@@ -245,19 +241,8 @@ import org.jetbrains.compose.resources.stringResource
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun MainAppContent(
-    initialTab: AppScreenTab = AppScreenTab.Home,
     initialRoute: AppRoute = TabsRoute,
-    useNativeNavigation: Boolean = false,
-    useNativeTabBar: Boolean = false,
-    useTabletFloatingTabBar: Boolean = false,
-    ownsAppRuntime: Boolean = true,
     showLaunchOverlay: Boolean = true,
-    onNavigate: ((AppRoute, launchSingleTop: Boolean) -> Unit)? = null,
-    onGoBack: (() -> Unit)? = null,
-    onReplace: ((AppRoute) -> Unit)? = null,
-    onActivate: ((AppScreenTab) -> Unit)? = null,
-    onTabTitles: ((home: String, search: String, library: String, profile: String, switchProfile: String, addProfile: String) -> Unit)? = null,
-    appGateController: AppGateController? = null,
     onRootContentReady: ((Boolean) -> Unit)? = null,
     onSwitchProfile: () -> Unit = {},
 ) {
@@ -267,40 +252,25 @@ internal fun MainAppContent(
             MetaScreenSettingsRepository.ensureLoaded()
             MetaScreenSettingsRepository.uiState
         }.collectMappedAsState { it.posterTransitionEnabled }
-        val posterNavigationEnabled = supportsPosterNavigationMotion &&
-            posterTransitionEnabled && onNavigate == null
+        val posterNavigationEnabled = supportsPosterNavigationMotion && posterTransitionEnabled
         val routeDisposalDecorator = remember {
             RouteDisposalNavEntryDecorator<NavKey> { key ->
-                if (key is AppRoute) disposeRoute(key)
+                if (key is AppRoute) disposeRouteResources(key)
             }
         }
-        val navController = remember(navBackStack, onNavigate, onGoBack, onReplace, posterNavigationEnabled) {
+        val navController = remember(navBackStack, posterNavigationEnabled) {
             NuvioNavigator(
                 backStack = navBackStack,
-                onExternalNavigate = onNavigate,
-                onExternalBack = onGoBack,
-                onExternalReplace = onReplace,
                 onLocalNavigate = if (posterNavigationEnabled) posterNavigation::navigate else null,
                 onLocalPop = if (posterNavigationEnabled) posterNavigation::clear else null,
             )
         }
         val appUpdaterController = rememberAppUpdaterController()
-        if (ownsAppRuntime) {
-            remember {
-                EpisodeReleaseNotificationsRepository.ensureLoaded()
-            }
-            remember {
-                CollectionSyncService.startObserving()
-            }
-            remember {
-                ProfileSettingsSync.startObserving()
-            }
-        }
         val hapticFeedback = LocalHapticFeedback.current
         val focusManager = LocalFocusManager.current
         val uriHandler = LocalUriHandler.current
         val coroutineScope = rememberCoroutineScope()
-        var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
+        var selectedTab by rememberSaveable { mutableStateOf(AppScreenTab.Home) }
         var searchFocusRequestCount by remember { mutableStateOf(0) }
         val homeScrollToTopRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
         val searchScrollToTopRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
@@ -321,10 +291,6 @@ internal fun MainAppContent(
         DisposableEffect(posterNavigation) {
             onDispose { posterNavigation.clear() }
         }
-        val liquidGlassNativeTabBarEnabled by remember {
-            ThemeSettingsRepository.liquidGlassNativeTabBarEnabled
-        }.collectAsStateWithLifecycle()
-        val liquidGlassNativeTabBarSupported = remember { isLiquidGlassNativeTabBarSupported() }
         var showExitConfirmation by rememberSaveable { mutableStateOf(false) }
         var selectedPosterActionTarget by remember { mutableStateOf<PosterActionTarget?>(null) }
         var selectedPosterAnchor by remember { mutableStateOf<PosterZoomAnchor?>(null) }
@@ -419,12 +385,6 @@ internal fun MainAppContent(
     val cloudLibraryPlayFailedText = stringResource(Res.string.cloud_library_play_failed)
     val cloudLibraryPlayDisabledText = stringResource(Res.string.cloud_library_play_disabled)
     val cloudLibraryPlayNotConnectedText = stringResource(Res.string.cloud_library_play_not_connected)
-    val nativeTabHomeTitle = stringResource(Res.string.compose_nav_home)
-    val nativeTabSearchTitle = stringResource(Res.string.compose_nav_search)
-    val nativeTabLibraryTitle = stringResource(Res.string.compose_nav_library)
-    val nativeTabProfileTitle = stringResource(Res.string.compose_nav_profile)
-    val nativeSwitchProfileTitle = stringResource(Res.string.compose_settings_root_switch_profile_title)
-    val nativeAddProfileTitle = stringResource(Res.string.compose_profile_add_profile)
     val homescreenSettingsTitle = stringResource(Res.string.compose_settings_page_homescreen)
     val metaScreenSettingsTitle = stringResource(Res.string.compose_settings_page_meta_screen)
     val continueWatchingSettingsTitle = stringResource(Res.string.compose_settings_page_continue_watching)
@@ -454,15 +414,7 @@ internal fun MainAppContent(
     val detailsFallbackTitle = stringResource(Res.string.meta_section_details_title)
     val watchPartyTitle = stringResource(Res.string.party_title)
     val isRemoteLibrarySource = librarySourceMode != LibrarySourceMode.LOCAL
-    val appContentGeneration = if (ownsAppRuntime && appGateController != null) {
-        val generation by appGateController.contentGeneration.collectAsStateWithLifecycle()
-        generation
-    } else {
-        0
-    }
-    var initialHomeReady by rememberSaveable(ownsAppRuntime, appContentGeneration) {
-        mutableStateOf(!ownsAppRuntime)
-    }
+    var initialHomeReady by rememberSaveable { mutableStateOf(false) }
     var offlineLaunchRouteHandled by rememberSaveable { mutableStateOf(false) }
     var networkToastBaselineReady by rememberSaveable { mutableStateOf(false) }
     var lastNetworkToastCondition by rememberSaveable { mutableStateOf(NetworkCondition.Unknown.name) }
@@ -472,8 +424,7 @@ internal fun MainAppContent(
         ServerRepository.uiState
     }.collectMappedAsState { it.revision }
 
-    LaunchedEffect(appContentGeneration, serversRevision) {
-        if (!ownsAppRuntime) return@LaunchedEffect
+    LaunchedEffect(serversRevision) {
         AddonRepository.uiState
             .map { state -> buildAddonCatalogRefreshSignature(state.addons) }
             .distinctUntilChanged()
@@ -488,8 +439,7 @@ internal fun MainAppContent(
             }
     }
 
-    LaunchedEffect(ownsAppRuntime) {
-        if (!ownsAppRuntime) return@LaunchedEffect
+    LaunchedEffect(Unit) {
         NetworkStatusRepository.uiState
             .map { it.isOnline }
             .distinctUntilChanged()
@@ -502,19 +452,7 @@ internal fun MainAppContent(
         } else {
             tab
         }
-        if (useNativeNavigation && onActivate != null) {
-            onActivate(destination)
-        } else {
-            selectedTab = destination
-        }
-    }
-
-    val isSettingsPageRequestOwner = !useNativeNavigation || initialTab == AppScreenTab.Settings
-    LaunchedEffect(appGateController, isSettingsPageRequestOwner) {
-        if (!isSettingsPageRequestOwner) return@LaunchedEffect
-        appGateController?.settingsPageRequests?.collect { pageName ->
-            requestedSettingsPageName = pageName
-        }
+        selectedTab = destination
     }
 
     fun handleRootTabClick(tab: AppScreenTab) {
@@ -541,75 +479,16 @@ internal fun MainAppContent(
         }
     }
 
-    LaunchedEffect(
-        liquidGlassNativeTabBarSupported,
-        liquidGlassNativeTabBarEnabled,
-        useNativeNavigation,
-        onActivate,
-        initialTab,
-        currentRoute,
-        selectedTab,
-        showLiveTvInNavigation,
-    ) {
-        NativeTabBridge.requestedTabs.collectLatest { requestedTab ->
-            val requestedAppTab = requestedTab.toAppScreenTab()
-            if (requestedAppTab == AppScreenTab.LiveTv && !showLiveTvInNavigation) {
-                return@collectLatest
-            }
-            if (
-                useNativeNavigation &&
-                currentRoute is TabsRoute &&
-                requestedAppTab == selectedTab
-            ) {
-                handleRootTabClick(requestedAppTab)
-            } else if (
-                !useNativeNavigation &&
-                liquidGlassNativeTabBarSupported &&
-                liquidGlassNativeTabBarEnabled
-            ) {
-                handleRootTabClick(requestedAppTab)
-            }
-        }
-    }
-
-    LaunchedEffect(
-        nativeTabHomeTitle,
-        nativeTabSearchTitle,
-        nativeTabLibraryTitle,
-        nativeTabProfileTitle,
-        nativeSwitchProfileTitle,
-        nativeAddProfileTitle,
-        onTabTitles,
-    ) {
-        NativeTabBridge.publishTabTitles(
-            home = nativeTabHomeTitle,
-            search = nativeTabSearchTitle,
-            library = nativeTabLibraryTitle,
-            profile = nativeTabProfileTitle,
-        )
-        onTabTitles?.invoke(
-            nativeTabHomeTitle,
-            nativeTabSearchTitle,
-            nativeTabLibraryTitle,
-            nativeTabProfileTitle,
-            nativeSwitchProfileTitle,
-            nativeAddProfileTitle,
-        )
-    }
-
-    LaunchedEffect(initialTab) {
-        snapshotFlow { selectedTab }.collectLatest { tab ->
-            NativeTabBridge.publishSelectedTab(tab.toNativeNavigationTab())
-            if (tab != AppScreenTab.Search) {
-                searchFocusRequestCount = 0
-            }
-        }
-    }
-
     // Home can stay composed underneath other screens/tabs for state preservation, so it isn't a
     // reliable place to detect "the user navigated away" — it may not even be recomposing while
     // hidden. This effect lives at the app-shell root, which is always active, and stops the hero
     // trailer the instant Home is no longer the visible tab/route, regardless of Home's own state.
+    LaunchedEffect(selectedTab) {
+        if (selectedTab != AppScreenTab.Search) {
+            searchFocusRequestCount = 0
+        }
+    }
+
     LaunchedEffect(selectedTab, currentRoute) {
         if (selectedTab != AppScreenTab.Home || currentRoute !is TabsRoute) {
             HomeHeroTrailerPlaybackController.forceStop()
@@ -621,7 +500,6 @@ internal fun MainAppContent(
     val onNavigationProfileSelected: (NuvioProfile) -> Unit = { profile ->
         if (profile.profileIndex != ProfileRepository.state.value.activeProfile?.profileIndex) {
             profileSwitchLoading = true
-            NativeTabBridge.publishTabBarVisible(false)
             activateTab(AppScreenTab.Home)
             ProfileRepository.selectProfile(profile.profileIndex)
             SyncManager.pullAllForProfile(profile.profileIndex)
@@ -629,67 +507,25 @@ internal fun MainAppContent(
     }
 
     fun selectTabFromSettingsRoute(tab: AppScreenTab) {
-        if (useNativeNavigation) {
-            if (tab == AppScreenTab.Settings) {
-                NativeTabBridge.requestPopToRoot(AppScreenTab.Settings.name)
-            } else {
-                activateTab(tab)
-            }
-            return
-        }
         while (navController.currentRoute !is TabsRoute && navController.popBackStack()) Unit
         activateTab(tab)
     }
 
 
-    val rootContentReady = !ownsAppRuntime || (initialHomeReady && !profileSwitchLoading)
-    val launchOverlayVisible = ownsAppRuntime && showLaunchOverlay && !rootContentReady
-    val launchOverlayState = remember(ownsAppRuntime, showLaunchOverlay) {
+    val rootContentReady = initialHomeReady && !profileSwitchLoading
+    val launchOverlayVisible = showLaunchOverlay && !rootContentReady
+    val launchOverlayState = remember(showLaunchOverlay) {
         MutableTransitionState(
             launchOverlayVisible,
         )
     }
     launchOverlayState.targetState = launchOverlayVisible
 
-    LaunchedEffect(
-        rootContentReady,
-        ownsAppRuntime,
-        onRootContentReady,
-    ) {
-        if (ownsAppRuntime) {
-            onRootContentReady?.invoke(rootContentReady)
-        }
+    LaunchedEffect(rootContentReady, onRootContentReady) {
+        onRootContentReady?.invoke(rootContentReady)
     }
 
-    LaunchedEffect(
-        currentRoute,
-        liquidGlassNativeTabBarSupported,
-        liquidGlassNativeTabBarEnabled,
-        initialHomeReady,
-        profileSwitchLoading,
-        useNativeNavigation,
-        ownsAppRuntime,
-    ) {
-        if (useNativeNavigation && !ownsAppRuntime) return@LaunchedEffect
-
-        val visible = liquidGlassNativeTabBarSupported &&
-            liquidGlassNativeTabBarEnabled &&
-            initialHomeReady &&
-            !profileSwitchLoading &&
-            currentRoute is TabsRoute
-        NativeTabBridge.publishTabBarVisible(visible)
-    }
-
-    DisposableEffect(useNativeNavigation) {
-        onDispose {
-            if (!useNativeNavigation) {
-                NativeTabBridge.publishTabBarVisible(false)
-            }
-        }
-    }
-
-    LaunchedEffect(appContentGeneration) {
-        if (!ownsAppRuntime) return@LaunchedEffect
+    LaunchedEffect(Unit) {
         InAppLogger.info("App/Runtime", "Starting main app runtime services")
         NetworkStatusRepository.ensureStarted()
         EpisodeReleaseNotificationsRepository.refreshAsync()
@@ -705,7 +541,6 @@ internal fun MainAppContent(
     }
 
     LaunchedEffect(networkCondition) {
-        if (!ownsAppRuntime) return@LaunchedEffect
         val condition = networkCondition
         if (!networkToastBaselineReady) {
             networkToastBaselineReady = true
@@ -749,7 +584,6 @@ internal fun MainAppContent(
         (authState as? AuthState.Authenticated)?.userId,
         activeProfileIndex,
     ) {
-        if (!ownsAppRuntime) return@LaunchedEffect
         when (networkCondition) {
             NetworkCondition.NoInternet,
             NetworkCondition.ServersUnreachable,
@@ -797,7 +631,6 @@ internal fun MainAppContent(
         networkCondition,
         completedDownloads,
     ) {
-        if (!ownsAppRuntime) return@LaunchedEffect
         if (!initialHomeReady || offlineLaunchRouteHandled) return@LaunchedEffect
 
         when (networkCondition) {
@@ -827,7 +660,6 @@ internal fun MainAppContent(
     }
 
     LaunchedEffect(authState, activeProfileIndex) {
-        if (!ownsAppRuntime) return@LaunchedEffect
         val authenticatedState = authState as? AuthState.Authenticated
         val activeProfileId = activeProfileIndex
         val syncProfileId = activeProfileId?.takeIf {
@@ -896,7 +728,6 @@ internal fun MainAppContent(
         activeProfileIndex,
         showResumePromptOnLaunch,
     ) {
-        if (!ownsAppRuntime) return@LaunchedEffect
         if (!initialHomeReady || profileSwitchLoading) return@LaunchedEffect
         if (resumePromptItem != null) return@LaunchedEffect
         if (currentRoute is StreamRoute || currentRoute is PlayerRoute || currentRoute is PartyRoute) return@LaunchedEffect
@@ -913,7 +744,6 @@ internal fun MainAppContent(
     }
 
         LaunchedEffect(navController) {
-            if (!ownsAppRuntime) return@LaunchedEffect
             AppDeepLinkRepository.pendingDeepLink.collectLatest { deepLink ->
                 when (deepLink) {
                     is AppDeepLink.Meta -> {
@@ -959,7 +789,6 @@ internal fun MainAppContent(
                     }
 
                     is AppDeepLink.Party -> {
-                        appGateController?.appReady?.first { it }
                         navController.navigate(PartyRoute(code = deepLink.code, title = watchPartyTitle)) {
                             launchSingleTop = true
                         }
@@ -1419,7 +1248,6 @@ internal fun MainAppContent(
                 )
             }
         LaunchedEffect(Unit) {
-            if (!ownsAppRuntime) return@LaunchedEffect
             PartyRepository.events.collect { event ->
                 val message = when (event) {
                     is PartyEvent.MemberJoined -> getString(Res.string.party_member_joined, event.name)
@@ -1679,13 +1507,11 @@ internal fun MainAppContent(
             controller = appUpdaterController,
             modifier = Modifier.fillMaxSize(),
         ) {
-            val nativeTabBarOwnsChrome = useNativeNavigation && useNativeTabBar
-            val settingsRouteBarVisible = currentRoute is SettingsDestinationRoute && !nativeTabBarOwnsChrome
+            val settingsRouteBarVisible = currentRoute is SettingsDestinationRoute
             val settingsRouteBarBackdrop = rememberNuvioBackdrop()
             var settingsRouteBarOverlay by remember { mutableStateOf(0.dp) }
             val settingsRouteBottomOverlay = when {
                 currentRoute !is SettingsDestinationRoute -> 0.dp
-                nativeTabBarOwnsChrome -> 49.dp
                 else -> settingsRouteBarOverlay
             }
             Box(
@@ -1711,8 +1537,6 @@ internal fun MainAppContent(
                 CompositionLocalProvider(
                     LocalNuvioBottomNavigationOverlayPadding provides settingsRouteBottomOverlay,
                     LocalPosterClickAnchor provides if (posterNavigationEnabled) posterNavigation::prepare else null,
-                    LocalUseNativeNavigation provides useNativeNavigation,
-                    LocalNativeNavigationBarHidden provides (currentRoute?.hidesNavigationBar == true),
                     LocalVerticalBarPadding provides if (drawsUnderVerticalBar) verticalBarPadding else PaddingValues(),
                 ) {
                 NavDisplay(
@@ -1733,11 +1557,6 @@ internal fun MainAppContent(
                         selectedTab = selectedTab,
                         initialHomeReady = initialHomeReady,
                         rootRouteActive = currentRoute is TabsRoute,
-                        useTabletFloatingTabBar = useTabletFloatingTabBar,
-                        useNativeNavigation = useNativeNavigation,
-                        useNativeTabBar = useNativeTabBar,
-                        liquidGlassNativeTabBarSupported = liquidGlassNativeTabBarSupported,
-                        liquidGlassNativeTabBarEnabled = liquidGlassNativeTabBarEnabled,
                         showLiveTvInNavigation = showLiveTvInNavigation,
                         requests = remember(
                             homeScrollToTopRequests,
@@ -1756,7 +1575,6 @@ internal fun MainAppContent(
                         },
                         state = remember(
                             searchListState,
-                            appContentGeneration,
                             activeProfileIndex,
                             searchFocusRequestCount,
                             currentRoute is TabsRoute,
@@ -1766,7 +1584,6 @@ internal fun MainAppContent(
                         ) {
                             AppTabState(
                                 searchListState = searchListState,
-                                homeContentGeneration = appContentGeneration,
                                 profileId = activeProfileIndex,
                                 searchFocusRequestCount = searchFocusRequestCount,
                                 rootActionsEnabled = currentRoute is TabsRoute,
@@ -1816,18 +1633,8 @@ internal fun MainAppContent(
                                     }
                                 },
                                 onConnectCloudClick = {
-                                    if (useNativeNavigation && !isTabletLayout) {
-                                        activateTab(AppScreenTab.Settings)
-                                        navController.navigate(
-                                            SettingsPageRoute(
-                                                pageName = "Debrid",
-                                                title = debridSettingsTitle,
-                                            )
-                                        )
-                                    } else {
-                                        requestedSettingsPageName = "Debrid"
-                                        activateTab(AppScreenTab.Settings)
-                                    }
+                                    requestedSettingsPageName = "Debrid"
+                                    activateTab(AppScreenTab.Settings)
                                 },
                                 onDownloadsClick = { navController.navigate(DownloadsRoute(downloadsTitle)) },
                                 onOpenDownload = ::openDownloadedItem,
@@ -1838,13 +1645,6 @@ internal fun MainAppContent(
                                 onLiveTvVodClick = onLiveTvVodClick,
                                 onSwitchProfile = onSwitchProfile,
                                 onEditProfile = pushEditProfile,
-                                onSettingsPageClick = if (useNativeNavigation && !isTabletLayout) {
-                                    { pageName, title ->
-                                        navController.navigate(SettingsPageRoute(pageName, title))
-                                    }
-                                } else {
-                                    null
-                                },
                                 onHomescreenSettingsClick = { navController.navigate(HomescreenSettingsRoute(homescreenSettingsTitle)) },
                                 onMetaScreenSettingsClick = { navController.navigate(MetaScreenSettingsRoute(metaScreenSettingsTitle)) },
                                 onContinueWatchingSettingsClick = { navController.navigate(ContinueWatchingSettingsRoute(continueWatchingSettingsTitle)) },
@@ -1960,16 +1760,12 @@ internal fun MainAppContent(
                     }
                 }
                 entry<PlayerRoute>(
-                    metadata = if (isIos) {
-                        NavDisplay.transitionSpec {
-                            fadeIn(animationSpec = tween(220)) togetherWith
-                                fadeOut(animationSpec = tween(220))
-                        } + NavDisplay.popTransitionSpec {
-                            fadeIn(animationSpec = tween(220)) togetherWith
-                                fadeOut(animationSpec = tween(220))
-                        }
-                    } else {
-                        emptyMap()
+                    metadata = NavDisplay.transitionSpec {
+                        fadeIn(animationSpec = tween(220)) togetherWith
+                            fadeOut(animationSpec = tween(220))
+                    } + NavDisplay.popTransitionSpec {
+                        fadeIn(animationSpec = tween(220)) togetherWith
+                            fadeOut(animationSpec = tween(220))
                     },
                 ) { route ->
                     DisposableEffect(route) {
@@ -2026,22 +1822,6 @@ internal fun MainAppContent(
                         ContinueWatchingSettingsScreen(onBack = onBack)
                     }
                 }
-                entry<SettingsPageRoute> { route ->
-                    SettingsRootDestination(
-                        route = route,
-                        navController = navController,
-                        useNativeNavigation = useNativeNavigation,
-                        collectionsTitle = collectionsTitle,
-                        onCheckForUpdates = if (AppFeaturePolicy.inAppUpdaterEnabled) {
-                            { appUpdaterController.checkForUpdates(force = true, showNoUpdateFeedback = true) }
-                        } else null,
-                        onTestUpdateBanner = if (
-                            AppFeaturePolicy.inAppUpdaterEnabled && AppUpdaterPlatform.isDebugBuild
-                        ) appUpdaterController::showDebugTestUpdate else null,
-                        onSwitchProfile = onSwitchProfile,
-                        onEditProfile = pushEditProfile,
-                    )
-                }
                 entry<ProfileEditRoute> { route ->
                     SettingsDestination(route, navController) { onBack ->
                         ProfileEditScreen(
@@ -2055,7 +1835,6 @@ internal fun MainAppContent(
                     DownloadsDestination(
                         route = route,
                         navController = navController,
-                        useNativeNavigation = useNativeNavigation,
                         onOpenDownload = ::openDownloadedItem,
                     )
                 }
@@ -2066,13 +1845,6 @@ internal fun MainAppContent(
                 }
                 entry<CalendarRoute> { route ->
                     CalendarDestination(route = route, navController = navController)
-                }
-                entry<DownloadShowRoute> { route ->
-                    DownloadShowDestination(
-                        route = route,
-                        navController = navController,
-                        onOpenDownload = ::openDownloadedItem,
-                    )
                 }
                 entry<AddonsSettingsRoute> { route ->
                     SettingsDestination(route, navController) { onBack ->
@@ -2135,13 +1907,6 @@ internal fun MainAppContent(
                     CollectionEditorDestination(
                         route = route,
                         navController = navController,
-                        useNativeNavigation = useNativeNavigation,
-                    )
-                }
-                entry<CollectionEditorPageRoute> { route ->
-                    CollectionEditorPageDestination(
-                        route = route,
-                        navController = navController,
                     )
                 }
                 entry<FolderDetailRoute> { route ->
@@ -2169,7 +1934,7 @@ internal fun MainAppContent(
             if (settingsRouteBarVisible) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     SettingsRouteNavigationBar(
-                        isTabletLayout = useTabletFloatingTabBar || maxWidth >= 768.dp,
+                        isTabletLayout = maxWidth >= 768.dp,
                         showLiveTv = showLiveTvInNavigation,
                         backdrop = settingsRouteBarBackdrop,
                         onTabSelected = ::selectTabFromSettingsRoute,

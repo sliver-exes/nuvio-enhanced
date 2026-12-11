@@ -28,7 +28,6 @@ import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioConsumePointerEvents
-import com.nuvio.app.navigation.nativeNavigationBarVisible
 import kotlinx.coroutines.flow.collectLatest
 
 @Composable
@@ -49,11 +48,6 @@ internal fun CalendarPhoneLayout(
     val collapse = remember { MonthCollapse() }
     var headerHeight by remember { mutableIntStateOf(0) }
     val showMonth = viewMode == CalendarViewMode.MONTH && state.daysByDate.isNotEmpty()
-    val nativeBarTop = if (nativeNavigationBarVisible()) {
-        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    } else {
-        null
-    }
 
     LaunchedEffect(viewMode, state.days.isNotEmpty()) {
         when {
@@ -87,16 +81,7 @@ internal fun CalendarPhoneLayout(
 
     NuvioScreen(
         listState = listState,
-        topPadding = if (nativeBarTop != null) 0.dp else null,
-        modifier = Modifier
-            .then(
-                if (nativeBarTop != null) {
-                    Modifier.background(tokens.colors.background).padding(top = nativeBarTop)
-                } else {
-                    Modifier
-                },
-            )
-            .then(if (showMonth) Modifier.nestedScroll(collapse.connection) else Modifier),
+        modifier = if (showMonth) Modifier.nestedScroll(collapse.connection) else Modifier,
     ) {
         stickyHeader(key = CALENDAR_HEADER_KEY) {
             Box(modifier = Modifier.fillMaxWidth()) {

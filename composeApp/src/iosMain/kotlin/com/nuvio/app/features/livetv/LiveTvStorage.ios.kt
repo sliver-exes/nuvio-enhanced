@@ -1,7 +1,6 @@
 package com.nuvio.app.features.livetv
 
 import com.nuvio.app.core.storage.ProfileScopedKey
-import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSUserDefaults
 
 actual object LiveTvStorage {
@@ -16,8 +15,6 @@ actual object LiveTvStorage {
     private const val xtreamSettingsKey = "xtream_settings"
     private const val epgSourcesBlobKey = "epg_sources_blob"
     private const val epgAutoDetectEnabledKey = "epg_auto_detect_enabled"
-    private const val nativeNavigationVisibleKey = "NuvioLiveTvNavigationVisible"
-    private const val nativeNavigationDidChangeNotification = "NuvioLiveTvNavigationVisibilityDidChange"
 
     actual fun loadPlaylistUrl(): String? =
         NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(playlistUrlKey))
@@ -92,14 +89,6 @@ actual object LiveTvStorage {
 
     actual fun saveXtreamSettings(settings: LiveTvXtreamSettings) {
         NSUserDefaults.standardUserDefaults.setObject(listOf(settings.serverUrl, settings.username, settings.password, settings.isEnabled).joinToString("\u001F"), forKey = ProfileScopedKey.of(xtreamSettingsKey))
-    }
-
-    actual fun publishNavigationVisibility(visible: Boolean) {
-        NSUserDefaults.standardUserDefaults.setBool(visible, forKey = nativeNavigationVisibleKey)
-        NSNotificationCenter.defaultCenter.postNotificationName(
-            nativeNavigationDidChangeNotification,
-            null,
-        )
     }
 
     actual fun loadEpgSourcesBlob(): String? =

@@ -24,8 +24,6 @@ import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.cd_selected
-import nuvio.composeapp.generated.resources.settings_appearance_tab_bar_behavior
-import nuvio.composeapp.generated.resources.settings_appearance_tab_bar_behavior_sheet_title
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,7 +59,6 @@ import org.jetbrains.compose.resources.stringResource
 
 internal fun LazyListScope.layoutSettingsContent(
     isTablet: Boolean,
-    liquidGlassNativeTabBarSupported: Boolean,
     onHomescreenClick: () -> Unit,
     onMetaScreenClick: () -> Unit,
     onStreamsClick: () -> Unit,
@@ -157,10 +154,8 @@ internal fun LazyListScope.layoutSettingsContent(
     }
     item {
         var showNavBarStyleSheet by remember { mutableStateOf(false) }
-        var showTabBarBehaviorSheet by remember { mutableStateOf(false) }
         val selectedNavBarStyle by ThemeSettingsRepository.navBarStyle.collectAsStateWithLifecycle()
         val glowEnabled by ThemeSettingsRepository.navBarGlowEnabled.collectAsStateWithLifecycle()
-        val tabBarBehavior by ThemeSettingsRepository.tabBarBehavior.collectAsStateWithLifecycle()
         val navBarPosition by ThemeSettingsRepository.navBarPosition.collectAsStateWithLifecycle()
         val navBarGlass by ThemeSettingsRepository.navBarGlass.collectAsStateWithLifecycle()
         val navBarDefaultIconColorEnabled by ThemeSettingsRepository.navBarDefaultIconColorEnabled.collectAsStateWithLifecycle()
@@ -168,48 +163,26 @@ internal fun LazyListScope.layoutSettingsContent(
         // Upstream pins tablets to COMPACT because there the bar is a top rail. This fork puts
         // the floating pill at the bottom on every size, so the chosen style still applies.
         val effectiveNavBarStyle = selectedNavBarStyle
-        val navBarStyleAvailable = !liquidGlassNativeTabBarSupported || !tabBarBehavior.isEnabled
         SettingsSection(
             title = stringResource(Res.string.settings_appearance_nav_bar_style),
             isTablet = isTablet,
         ) {
             SettingsGroup(isTablet = isTablet) {
-                if (liquidGlassNativeTabBarSupported) {
-                    SettingsNavigationRow(
-                        title = stringResource(Res.string.settings_appearance_tab_bar_behavior),
-                        description = stringResource(tabBarBehavior.labelRes),
-                        isTablet = isTablet,
-                        onClick = { showTabBarBehaviorSheet = true },
-                    )
-                }
-                if (navBarStyleAvailable) {
-                    if (liquidGlassNativeTabBarSupported) SettingsGroupDivider(isTablet = isTablet)
-                    SettingsNavigationRow(
-                        title = stringResource(Res.string.settings_appearance_nav_bar_style),
-                        description = if (floatingNavigationGlowSupported && effectiveNavBarStyle != NavBarStyle.CLASSIC) {
-                            stringResource(
-                                Res.string.settings_nav_bar_summary,
-                                stringResource(effectiveNavBarStyle.labelRes),
-                                stringResource(if (glowEnabled) Res.string.settings_nav_bar_glow_on else Res.string.settings_nav_bar_glow_off),
-                            )
-                        } else {
-                            stringResource(effectiveNavBarStyle.labelRes)
-                        },
-                        isTablet = isTablet,
-                        onClick = { showNavBarStyleSheet = true },
-                    )
-                }
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.settings_appearance_nav_bar_style),
+                    description = if (floatingNavigationGlowSupported && effectiveNavBarStyle != NavBarStyle.CLASSIC) {
+                        stringResource(
+                            Res.string.settings_nav_bar_summary,
+                            stringResource(effectiveNavBarStyle.labelRes),
+                            stringResource(if (glowEnabled) Res.string.settings_nav_bar_glow_on else Res.string.settings_nav_bar_glow_off),
+                        )
+                    } else {
+                        stringResource(effectiveNavBarStyle.labelRes)
+                    },
+                    isTablet = isTablet,
+                    onClick = { showNavBarStyleSheet = true },
+                )
             }
-        }
-        if (showTabBarBehaviorSheet) {
-            TabBarBehaviorBottomSheet(
-                selectedBehavior = tabBarBehavior,
-                onBehaviorSelected = {
-                    ThemeSettingsRepository.setTabBarBehavior(it)
-                    showTabBarBehaviorSheet = false
-                },
-                onDismiss = { showTabBarBehaviorSheet = false },
-            )
         }
         if (showNavBarStyleSheet) {
             NavigationBarLiquidGlassEffectDrafts { barEffects, selectionEffects ->
@@ -237,66 +210,6 @@ internal fun LazyListScope.layoutSettingsContent(
                     onSelectionLensEffectsChanged = ThemeSettingsRepository::updateNavBarLiquidGlassSelectionEffects,
                     onSaveLiquidGlassEffectSettings = ThemeSettingsRepository::saveNavBarLiquidGlassEffectSettings,
                     onDismiss = { showNavBarStyleSheet = false },
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TabBarBehaviorBottomSheet(
-    selectedBehavior: NuvioTabBarBehavior,
-    onBehaviorSelected: (NuvioTabBarBehavior) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val coroutineScope = rememberCoroutineScope()
-
-    NuvioModalBottomSheet(
-        onDismissRequest = {
-            coroutineScope.launch {
-                dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-            }
-        },
-        sheetState = sheetState,
-    ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
-        ) {
-            item {
-                Text(
-                    text = stringResource(Res.string.settings_appearance_tab_bar_behavior_sheet_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                )
-            }
-
-            itemsIndexed(NuvioTabBarBehavior.entries.toList()) { index, behavior ->
-                if (index > 0) {
-                    NuvioBottomSheetDivider()
-                }
-                NuvioBottomSheetActionRow(
-                    title = stringResource(behavior.labelRes),
-                    onClick = {
-                        onBehaviorSelected(behavior)
-                        coroutineScope.launch {
-                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-                        }
-                    },
-                    trailingContent = {
-                        if (behavior == selectedBehavior) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = stringResource(Res.string.cd_selected),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    },
                 )
             }
         }

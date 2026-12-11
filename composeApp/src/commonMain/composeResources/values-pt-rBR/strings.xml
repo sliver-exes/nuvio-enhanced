@@ -730,16 +730,6 @@
     <string name="settings_tracking_device_code_copied">Código copiado</string>
     <string name="settings_tracking_device_code_open_page">Abrir página</string>
     <string name="settings_tracking_device_code_cancel">Cancelar</string>
-    <string name="settings_appearance_tab_bar_behavior">Barra de abas Liquid Glass</string>
-    <string name="settings_appearance_tab_bar_behavior_sheet_title">Barra de abas Liquid Glass</string>
-    <string name="settings_tab_bar_behavior_off">Desativada</string>
-    <string name="settings_tab_bar_behavior_off_description">Usa a barra de navegação padrão do aplicativo.</string>
-    <string name="settings_tab_bar_behavior_static">Estática</string>
-    <string name="settings_tab_bar_behavior_static_description">Permanece sempre visível durante a navegação.</string>
-    <string name="settings_tab_bar_behavior_auto_hide">Ocultar automaticamente</string>
-    <string name="settings_tab_bar_behavior_auto_hide_description">Desaparece ao rolar para baixo e volta ao rolar para cima.</string>
-    <string name="settings_tab_bar_behavior_morphed">Adaptável</string>
-    <string name="settings_tab_bar_behavior_morphed_description">Encolhe para uma pílula compacta ao rolar para baixo e se expande ao rolar para cima.</string>
     <string name="settings_appearance_dynamic_artwork_background_description">Aplica à tela inicial um gradiente suave com as cores da arte em destaque.</string>
     <string name="settings_appearance_app_icon">Ícone do app</string>
     <string name="settings_appearance_app_icon_arctic_blue">Azul ártico</string>

@@ -652,16 +652,12 @@ final class MPVPlayerViewController: UIViewController {
         let others = Self.livePlayers.compactMap(\.value).filter { other in
             other !== self &&
                 !other.isEmbeddedPreviewMode &&
-                !other.isPlayerDestroyed &&
-                !PlayerPictureInPictureParking.shared.isParked(player: other)
+                !other.isPlayerDestroyed
         }
         Self.livePlayers.removeAll { $0.value == nil }
         Self.livePlayers.append(WeakPlayer(self))
         for other in others {
             other.destroyPlayer()
-        }
-        if PlayerPictureInPictureParking.shared.hasParkedPlayer {
-            PlayerPictureInPictureParking.shared.closeParked()
         }
     }
 
@@ -1268,16 +1264,6 @@ final class MPVPlayerViewController: UIViewController {
 
     func isPictureInPictureActive() -> Bool {
         pictureInPictureController?.isActive ?? false
-    }
-
-    func setParkedInPictureInPicture(_ parked: Bool) {
-        guard !isEmbeddedPreviewMode else { return }
-        publishImmersiveSystemUIVisibility(isVisible: !parked)
-        if parked {
-            resignFirstResponder()
-        } else {
-            becomeFirstResponder()
-        }
     }
 
     func endPictureInPictureSession() {
@@ -3567,13 +3553,6 @@ final class PlayerHostViewController: UIViewController {
 final class MPVPlayerBridgeCreator: NSObject, NuvioPlayerBridgeCreator {
     func createBridge() -> any NuvioPlayerBridge {
         return MPVPlayerBridgeImpl()
-    }
-
-    func closeParkedPictureInPicture() {
-        DispatchQueue.main.async {
-            guard PlayerPictureInPictureParking.shared.hasParkedPlayer else { return }
-            PlayerPictureInPictureParking.shared.closeParked()
-        }
     }
 }
 

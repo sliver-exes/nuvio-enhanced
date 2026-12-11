@@ -7,7 +7,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.RectangleShape
 import com.nuvio.app.core.ui.background.appGlassBackdrop
 import com.nuvio.app.features.whatsnew.WhatsNewSettingsScreen
-import com.nuvio.app.navigation.LocalUseNativeNavigation
 import com.nuvio.app.core.build.AppFeaturePolicy
 
 import androidx.compose.foundation.layout.Arrangement
@@ -61,7 +60,6 @@ import com.nuvio.app.core.ui.NuvioReorderableLazyColumn
 import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.PlatformBackHandler
-import com.nuvio.app.core.ui.isLiquidGlassNativeTabBarSupported
 import com.nuvio.app.features.addons.AddonListRow
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
@@ -133,26 +131,13 @@ private fun SettingsPage.isEnabledByPolicy(): Boolean =
     }
 
 @Composable
-private fun settingsPageTitles(): Map<SettingsPage, String> {
-    val titles = mutableMapOf<SettingsPage, String>()
-    for (page in SettingsPage.entries) {
-        titles[page] = stringResource(page.titleRes)
-    }
-    return titles
-}
-
-@Composable
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     rootActionRequests: Flow<Unit> = emptyFlow(),
-    initialPageName: String = SettingsPage.Root.name,
     requestedPageName: String? = null,
     onRequestedPageConsumed: () -> Unit = {},
     rootActionsEnabled: Boolean = true,
     isSelectedTab: Boolean = true,
-    onNavigatePage: ((pageName: String, title: String) -> Unit)? = null,
-    onExternalBack: (() -> Unit)? = null,
-    showInternalHeader: Boolean = true,
     onSwitchProfile: (() -> Unit)? = null,
     onEditProfile: (() -> Unit)? = null,
     onPosterClick: ((MetaPreview) -> Unit)? = null,
@@ -181,9 +166,6 @@ fun SettingsScreen(
             ThemeSettingsRepository.selectedTheme
         }.collectAsStateWithLifecycle()
         val amoledEnabled by remember { ThemeSettingsRepository.amoledEnabled }.collectAsStateWithLifecycle()
-        val liquidGlassNativeTabBarSupported = remember {
-            isLiquidGlassNativeTabBarSupported()
-        }
         val selectedAppLanguage by remember { ThemeSettingsRepository.selectedAppLanguage }.collectAsStateWithLifecycle()
         val appIconState by remember {
             AppIconRepository.ensureLoaded()
@@ -283,15 +265,8 @@ fun SettingsScreen(
             HomeCatalogSettingsRepository.syncCollections(collections)
         }
 
-        val initialPage = remember(initialPageName) {
-            runCatching { SettingsPage.valueOf(initialPageName) }
-                .getOrDefault(SettingsPage.Root)
-                .takeIf { it.isEnabledByPolicy() }
-                ?: SettingsPage.Root
-        }
-        var currentPage by rememberSaveable(initialPageName) { mutableStateOf(initialPage.name) }
+        var currentPage by rememberSaveable { mutableStateOf(SettingsPage.Root.name) }
         val scrollToTopRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
-        val pageTitles = if (onNavigatePage != null) settingsPageTitles() else emptyMap()
         val page = remember(currentPage) {
             runCatching { SettingsPage.valueOf(currentPage) }
                 .getOrDefault(SettingsPage.Root)
@@ -302,75 +277,14 @@ fun SettingsScreen(
 
         fun openPage(targetPage: SettingsPage) {
             if (!targetPage.isEnabledByPolicy()) return
-            val externalNavigator = onNavigatePage
-            if (externalNavigator == null) {
-                currentPage = targetPage.name
-                return
-            }
-            if (targetPage == SettingsPage.Root && onExternalBack != null) {
-                onExternalBack()
-                return
-            }
-            externalNavigator(
-                targetPage.name,
-                pageTitles.getValue(targetPage),
-            )
+            currentPage = targetPage.name
         }
 
         fun navigateBack() {
             val parentPage = previousPage ?: return
-            if (onNavigatePage != null && onExternalBack != null) {
-                onExternalBack()
-            } else {
-                currentPage = parentPage.name
-            }
+            currentPage = parentPage.name
         }
 
-        val openHomescreen = if (onNavigatePage != null) {
-            { openPage(SettingsPage.Homescreen) }
-        } else {
-            onHomescreenClick
-        }
-        val openMetaScreen = if (onNavigatePage != null) {
-            { openPage(SettingsPage.MetaScreen) }
-        } else {
-            onMetaScreenClick
-        }
-        val openContinueWatching = if (onNavigatePage != null) {
-            { openPage(SettingsPage.ContinueWatching) }
-        } else {
-            onContinueWatchingClick
-        }
-        val openAddons = if (onNavigatePage != null) {
-            { openPage(SettingsPage.Addons) }
-        } else {
-            onAddonsClick
-        }
-        val openPlugins = if (onNavigatePage != null) {
-            { openPage(SettingsPage.Plugins) }
-        } else {
-            onPluginsClick
-        }
-        val openAccount = if (onNavigatePage != null) {
-            { openPage(SettingsPage.Account) }
-        } else {
-            onAccountClick
-        }
-        val openSupportersContributors = if (onNavigatePage != null) {
-            { openPage(SettingsPage.SupportersContributors) }
-        } else {
-            onSupportersContributorsClick
-        }
-        val openLicensesAttributions = if (onNavigatePage != null) {
-            { openPage(SettingsPage.LicensesAttributions) }
-        } else {
-            onLicensesAttributionsClick
-        }
-        val openWhatsNew = if (onNavigatePage != null) {
-            { openPage(SettingsPage.WhatsNew) }
-        } else {
-            onWhatsNewClick
-        }
 
         LaunchedEffect(page, currentPage) {
             if (page.name != currentPage) {
@@ -403,7 +317,7 @@ fun SettingsScreen(
         }
 
         PlatformBackHandler(
-            enabled = screenActive && previousPage != null && (rootActionsEnabled || onExternalBack != null),
+            enabled = screenActive && previousPage != null && rootActionsEnabled,
             onBack = ::navigateBack,
         )
 
@@ -415,13 +329,11 @@ fun SettingsScreen(
                         scrollToTopRequests = scrollToTopRequests,
                         onPageChange = ::openPage,
                         onNavigateBack = ::navigateBack,
-                        showInternalHeader = showInternalHeader,
                         rememberLastProfileEnabled = profileSettingsState.rememberLastProfileEnabled,
                         selectedTheme = selectedTheme,
                         onThemeSelected = ThemeSettingsRepository::setTheme,
                         amoledEnabled = amoledEnabled,
                         onAmoledToggle = ThemeSettingsRepository::setAmoled,
-                        liquidGlassNativeTabBarSupported = liquidGlassNativeTabBarSupported,
                         appIconState = appIconState,
                         onAppIconSelected = onAppIconSelected,
                         onAppIconFailureDismissed = AppIconRepository::clearFailure,
@@ -455,9 +367,9 @@ fun SettingsScreen(
                         onSwitchProfile = onSwitchProfile,
                         onEditProfile = onEditProfile,
                         onPosterClick = onPosterClick,
-                        onSupportersContributorsClick = openSupportersContributors,
-                        onLicensesAttributionsClick = openLicensesAttributions,
-                        onWhatsNewClick = openWhatsNew,
+                        onSupportersContributorsClick = onSupportersContributorsClick,
+                        onLicensesAttributionsClick = onLicensesAttributionsClick,
+                        onWhatsNewClick = onWhatsNewClick,
                         onCheckForUpdatesClick = onCheckForUpdatesClick,
                         onTestUpdateBannerClick = onTestUpdateBannerClick,
                         onCollectionsClick = onCollectionsClick,
@@ -469,13 +381,11 @@ fun SettingsScreen(
                         scrollToTopRequests = scrollToTopRequests,
                         onPageChange = ::openPage,
                         onNavigateBack = ::navigateBack,
-                        showInternalHeader = showInternalHeader,
                         rememberLastProfileEnabled = profileSettingsState.rememberLastProfileEnabled,
                         selectedTheme = selectedTheme,
                         onThemeSelected = ThemeSettingsRepository::setTheme,
                         amoledEnabled = amoledEnabled,
                         onAmoledToggle = ThemeSettingsRepository::setAmoled,
-                        liquidGlassNativeTabBarSupported = liquidGlassNativeTabBarSupported,
                         appIconState = appIconState,
                         onAppIconSelected = onAppIconSelected,
                         onAppIconFailureDismissed = AppIconRepository::clearFailure,
@@ -509,15 +419,15 @@ fun SettingsScreen(
                         onSwitchProfile = onSwitchProfile,
                         onEditProfile = onEditProfile,
                         onPosterClick = onPosterClick,
-                        onHomescreenClick = openHomescreen,
-                        onMetaScreenClick = openMetaScreen,
-                        onContinueWatchingClick = openContinueWatching,
-                        onAddonsClick = openAddons,
-                        onPluginsClick = openPlugins,
-                        onAccountClick = openAccount,
-                        onSupportersContributorsClick = openSupportersContributors,
-                        onLicensesAttributionsClick = openLicensesAttributions,
-                        onWhatsNewClick = openWhatsNew,
+                        onHomescreenClick = onHomescreenClick,
+                        onMetaScreenClick = onMetaScreenClick,
+                        onContinueWatchingClick = onContinueWatchingClick,
+                        onAddonsClick = onAddonsClick,
+                        onPluginsClick = onPluginsClick,
+                        onAccountClick = onAccountClick,
+                        onSupportersContributorsClick = onSupportersContributorsClick,
+                        onLicensesAttributionsClick = onLicensesAttributionsClick,
+                        onWhatsNewClick = onWhatsNewClick,
                         onCheckForUpdatesClick = onCheckForUpdatesClick,
                         onTestUpdateBannerClick = onTestUpdateBannerClick,
                         onCollectionsClick = onCollectionsClick,
@@ -535,13 +445,11 @@ private fun MobileSettingsScreen(
     scrollToTopRequests: Flow<Unit>,
     onPageChange: (SettingsPage) -> Unit,
     onNavigateBack: () -> Unit,
-    showInternalHeader: Boolean,
     rememberLastProfileEnabled: Boolean,
     selectedTheme: AppTheme,
     onThemeSelected: (AppTheme) -> Unit,
     amoledEnabled: Boolean,
     onAmoledToggle: (Boolean) -> Unit,
-    liquidGlassNativeTabBarSupported: Boolean,
     appIconState: AppIconSettingsState,
     onAppIconSelected: (AppIconOption) -> Unit,
     onAppIconFailureDismissed: () -> Unit,
@@ -659,17 +567,15 @@ private fun MobileSettingsScreen(
         }
 
         val watchPartyRowClick = watchPartyRow(onWatchPartyClick)
-        val profileDrawsOwnChrome = page == SettingsPage.Profile && showInternalHeader && !LocalUseNativeNavigation.current
+        val profileDrawsOwnChrome = page == SettingsPage.Profile
         ProfileInsightsPullToRefresh(enabled = page == SettingsPage.Profile) {
         NuvioScreen(
             modifier = Modifier.nestedScroll(rootSearchRevealConnection),
             listState = listState,
-            autoHidesNativeTabBar = true,
             topPadding = if (page == SettingsPage.Profile) 0.dp else null,
             onReorder = ::moveSettingsListRow,
         ) {
-            if (profileDrawsOwnChrome) {
-            } else if (showInternalHeader) {
+            if (!profileDrawsOwnChrome) {
                 stickyHeader {
                     val previousPage = page.previousPage()
                     NuvioScreenHeader(
@@ -677,8 +583,6 @@ private fun MobileSettingsScreen(
                         onBack = previousPage?.let { { onNavigateBack() } },
                     )
                 }
-            } else {
-                item { Spacer(modifier = Modifier.height(44.dp)) }
             }
 
             when (page) {
@@ -692,7 +596,6 @@ private fun MobileSettingsScreen(
                                 supportersContributorsPageEnabled = AppFeaturePolicy.supportersContributorsPageEnabled,
                                 accountDeletionEnabled = AppFeaturePolicy.accountDeletionEnabled,
                                 personalMediaAddonCopyEnabled = AppFeaturePolicy.personalMediaAddonCopyEnabled,
-                                liquidGlassNativeTabBarSupported = liquidGlassNativeTabBarSupported,
                                 switchProfileAvailable = onSwitchProfile != null,
                                 checkForUpdatesAvailable = onCheckForUpdatesClick != null,
                             )
@@ -767,7 +670,6 @@ private fun MobileSettingsScreen(
                 )
                 SettingsPage.Layout -> layoutSettingsContent(
                     isTablet = false,
-                    liquidGlassNativeTabBarSupported = liquidGlassNativeTabBarSupported,
                     onHomescreenClick = onHomescreenClick,
                     onMetaScreenClick = onMetaScreenClick,
                     onStreamsClick = { onPageChange(SettingsPage.Streams) },
@@ -956,13 +858,11 @@ private fun TabletSettingsScreen(
     scrollToTopRequests: Flow<Unit>,
     onPageChange: (SettingsPage) -> Unit,
     onNavigateBack: () -> Unit,
-    showInternalHeader: Boolean,
     rememberLastProfileEnabled: Boolean,
     selectedTheme: AppTheme,
     onThemeSelected: (AppTheme) -> Unit,
     amoledEnabled: Boolean,
     onAmoledToggle: (Boolean) -> Unit,
-    liquidGlassNativeTabBarSupported: Boolean,
     appIconState: AppIconSettingsState,
     onAppIconSelected: (AppIconOption) -> Unit,
     onAppIconFailureDismissed: () -> Unit,
@@ -1138,23 +1038,21 @@ private fun TabletSettingsScreen(
                 ),
                 scrollThresholdPadding = PaddingValues(top = topOffset, bottom = bottomOverlayPadding),
             ) {
-                if (showInternalHeader) {
-                    item {
-                        val previousPage = page.previousPage()
-                        TabletPageHeader(
-                            title = if (page == SettingsPage.Root) {
-                                if (settingsSearchQuery.isBlank()) {
-                                    stringResource(activeCategory.labelRes)
-                                } else {
-                                    stringResource(Res.string.compose_settings_page_root)
-                                }
+                item {
+                    val previousPage = page.previousPage()
+                    TabletPageHeader(
+                        title = if (page == SettingsPage.Root) {
+                            if (settingsSearchQuery.isBlank()) {
+                                stringResource(activeCategory.labelRes)
                             } else {
-                                stringResource(page.titleRes)
-                            },
-                            showBack = previousPage != null,
-                            onBack = onNavigateBack,
-                        )
-                    }
+                                stringResource(Res.string.compose_settings_page_root)
+                            }
+                        } else {
+                            stringResource(page.titleRes)
+                        },
+                        showBack = previousPage != null,
+                        onBack = onNavigateBack,
+                    )
                 }
                 when (page) {
                     SettingsPage.Root -> {
@@ -1167,7 +1065,6 @@ private fun TabletSettingsScreen(
                                     supportersContributorsPageEnabled = AppFeaturePolicy.supportersContributorsPageEnabled,
                                     accountDeletionEnabled = AppFeaturePolicy.accountDeletionEnabled,
                                     personalMediaAddonCopyEnabled = AppFeaturePolicy.personalMediaAddonCopyEnabled,
-                                    liquidGlassNativeTabBarSupported = liquidGlassNativeTabBarSupported,
                                     switchProfileAvailable = onSwitchProfile != null,
                                     checkForUpdatesAvailable = onCheckForUpdatesClick != null,
                                 )
@@ -1242,7 +1139,6 @@ private fun TabletSettingsScreen(
                     )
                     SettingsPage.Layout -> layoutSettingsContent(
                         isTablet = true,
-                        liquidGlassNativeTabBarSupported = liquidGlassNativeTabBarSupported,
                         onHomescreenClick = { openInlinePage(SettingsPage.Homescreen) },
                         onMetaScreenClick = { openInlinePage(SettingsPage.MetaScreen) },
                         onStreamsClick = { openInlinePage(SettingsPage.Streams) },

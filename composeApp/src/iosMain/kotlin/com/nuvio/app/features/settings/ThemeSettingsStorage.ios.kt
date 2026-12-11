@@ -16,12 +16,10 @@ actual object ThemeSettingsStorage {
     private const val selectedThemeKey = "selected_theme"
     private const val customThemeColorsKey = "custom_theme_colors"
     private const val amoledEnabledKey = "amoled_enabled"
-    private const val liquidGlassNativeTabBarEnabledKey = "liquid_glass_native_tab_bar_enabled"
     private const val dynamicArtworkBackgroundEnabledKey = "dynamic_artwork_background_enabled"
     private const val showCatalogAccentEnabledKey = "show_catalog_accent_enabled"
     private const val animatedAccentEnabledKey = "animated_accent_enabled"
     private const val animatedAccentStyleKey = "animated_accent_style"
-    private const val tabBarBehaviorKey = "tab_bar_behavior"
     private const val selectedAppLanguageKey = "selected_app_language"
     private const val navBarStyleKey = "nav_bar_style"
     private const val navBarPositionKey = "nav_bar_position"
@@ -30,8 +28,6 @@ actual object ThemeSettingsStorage {
     private const val localNavBarPositionKey = "enhanced_local_nav_bar_position"
     private const val localNavBarGlassKey = "enhanced_local_nav_bar_glass"
     private const val localLiquidGlassEffectsKey = "enhanced_local_liquid_glass_effects"
-    private const val localTabletTabBarBehaviorKey = "enhanced_local_tablet_tab_bar_behavior"
-    private const val tabletTabBarBehaviorDefault = "off"
     private const val navBarGlowEnabledKey = "nav_bar_glow_enabled"
     private const val navBarDefaultIconColorEnabledKey = "enhanced_local_nav_bar_default_icon_color_enabled"
     private const val navBarDefaultIconColorKey = "enhanced_local_nav_bar_default_icon_color"
@@ -42,7 +38,6 @@ actual object ThemeSettingsStorage {
         customThemeColorsKey,
         amoledEnabledKey,
         navBarGlowEnabledKey,
-        liquidGlassNativeTabBarEnabledKey,
         navBarStyleKey,
         navBarPositionKey,
     )
@@ -124,44 +119,6 @@ actual object ThemeSettingsStorage {
 
     actual fun saveNavBarLiquidGlassSelectionEffects(settings: String) {
         saveRawString(navBarLiquidGlassSelectionEffectsKey, settings)
-    }
-
-    actual fun loadLiquidGlassNativeTabBarEnabled(): Boolean? {
-        val defaults = NSUserDefaults.standardUserDefaults
-        val key = ProfileScopedKey.of(liquidGlassNativeTabBarEnabledKey)
-        return if (defaults.objectForKey(key) != null) {
-            defaults.boolForKey(key)
-        } else {
-            null
-        }
-    }
-
-    actual fun saveLiquidGlassNativeTabBarEnabled(enabled: Boolean) {
-        NSUserDefaults.standardUserDefaults.setBool(
-            enabled,
-            forKey = ProfileScopedKey.of(liquidGlassNativeTabBarEnabledKey),
-        )
-    }
-
-    actual fun isTabBarBehaviorDeviceLocal(): Boolean =
-        UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
-
-    actual fun loadTabBarBehavior(): String? {
-        if (isTabBarBehaviorDeviceLocal()) {
-            return loadRawString(localTabletTabBarBehaviorKey) ?: tabletTabBarBehaviorDefault
-        }
-        return NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(tabBarBehaviorKey))
-    }
-
-    actual fun saveTabBarBehavior(behaviorKey: String) {
-        if (isTabBarBehaviorDeviceLocal()) {
-            saveRawString(localTabletTabBarBehaviorKey, behaviorKey)
-            return
-        }
-        NSUserDefaults.standardUserDefaults.setObject(
-            behaviorKey,
-            forKey = ProfileScopedKey.of(tabBarBehaviorKey),
-        )
     }
 
     actual fun loadDynamicArtworkBackgroundEnabled(): Boolean? {
@@ -301,7 +258,6 @@ actual object ThemeSettingsStorage {
         loadCustomThemeColors()?.let { put(customThemeColorsKey, encodeSyncString(it)) }
         loadNavBarGlowEnabled()?.let { put(navBarGlowEnabledKey, encodeSyncBoolean(it)) }
         loadAmoledEnabled()?.let { put(amoledEnabledKey, encodeSyncBoolean(it)) }
-        loadLiquidGlassNativeTabBarEnabled()?.let { put(liquidGlassNativeTabBarEnabledKey, encodeSyncBoolean(it)) }
         loadRawString(navBarStyleKey)?.let { put(navBarStyleKey, encodeSyncString(it)) }
         loadRawString(navBarPositionKey)?.let { put(navBarPositionKey, encodeSyncString(it)) }
     }
@@ -315,7 +271,6 @@ actual object ThemeSettingsStorage {
         payload.decodeSyncString(customThemeColorsKey)?.let(::saveCustomThemeColors)
         payload.decodeSyncBoolean(navBarGlowEnabledKey)?.let(::saveNavBarGlowEnabled)
         payload.decodeSyncBoolean(amoledEnabledKey)?.let(::saveAmoledEnabled)
-        payload.decodeSyncBoolean(liquidGlassNativeTabBarEnabledKey)?.let(::saveLiquidGlassNativeTabBarEnabled)
         payload.decodeSyncString(navBarStyleKey)?.let { saveRawString(navBarStyleKey, it) }
         payload.decodeSyncString(navBarPositionKey)?.let { saveRawString(navBarPositionKey, it) }
         applySelectedAppLanguage(loadSelectedAppLanguage() ?: AppLanguage.DEVICE.code)

@@ -1,7 +1,5 @@
 package com.nuvio.app.features.downloads
 
-import com.nuvio.app.core.ui.NativeToolbarActionsEffect
-import com.nuvio.app.core.ui.NativeToolbarAction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -91,11 +89,7 @@ fun DownloadsScreen(
     onBack: () -> Unit,
     onOpenDownload: (DownloadItem) -> Unit,
     onOpenDetails: (DownloadItem) -> Unit,
-    initialShowId: String? = null,
-    onNavigateToShow: ((showId: String, title: String) -> Unit)? = null,
-    onBackFromShow: (() -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
-    nativeToolbarOwner: Any? = null,
 ) {
     val uiState by remember {
         DownloadsRepository.ensureLoaded()
@@ -113,7 +107,7 @@ fun DownloadsScreen(
         DownloadsRepository.markCompletedSeen()
     }
 
-    var selectedShowId by rememberSaveable(initialShowId) { mutableStateOf(initialShowId) }
+    var selectedShowId by rememberSaveable { mutableStateOf<String?>(null) }
     var actionsItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var selection by remember(selectedShowId) { mutableStateOf(DownloadSelection()) }
@@ -143,27 +137,7 @@ fun DownloadsScreen(
     val shareNothingText = stringResource(Res.string.downloads_share_nothing)
     val shareFailedText = stringResource(Res.string.downloads_share_failed)
 
-    val openFolderLabel = stringResource(Res.string.downloads_open_directory)
-    val openFolderFailedText = stringResource(Res.string.downloads_open_directory_failed)
-    val settingsLabel = stringResource(Res.string.compose_settings_page_root)
-    val showsSettingsAction = selectedShowId == null && onOpenSettings != null
-    NativeToolbarActionsEffect(
-        owner = nativeToolbarOwner,
-        actions = buildList {
-            add(NativeToolbarAction(id = "folder", systemImage = "folder", label = openFolderLabel))
-            if (showsSettingsAction) {
-                add(NativeToolbarAction(id = "settings", systemImage = "gearshape", label = settingsLabel))
-            }
-        },
-        onAction = { actionId ->
-            when (actionId) {
-                "folder" -> if (!DownloadsPlatformDownloader.openDownloadsDirectory()) NuvioToastController.show(openFolderFailedText)
-                "settings" -> onOpenSettings?.invoke()
-            }
-        },
-    )
-
-    PlatformBackHandler(enabled = selectedShowId != null && onBackFromShow == null) {
+    PlatformBackHandler(enabled = selectedShowId != null) {
         selectedShowId = null
     }
     PlatformBackHandler(enabled = selection.active) {
@@ -184,7 +158,7 @@ fun DownloadsScreen(
                     if (selection.active) {
                         selection = selection.exit()
                     } else if (selectedShowId != null) {
-                        onBackFromShow?.invoke() ?: run { selectedShowId = null }
+                        selectedShowId = null
                     } else {
                         onBack()
                     }
@@ -227,8 +201,7 @@ fun DownloadsScreen(
                             onClick = { selection = selection.start() },
                         )
                     }
-                    if (nativeToolbarOwner != null) return@NuvioScreenHeader
-                    OpenDownloadsFolderButton(tint = MaterialTheme.nuvio.colors.textPrimary)
+                                    OpenDownloadsFolderButton(tint = MaterialTheme.nuvio.colors.textPrimary)
                     if (selectedShowId == null && onOpenSettings != null) {
                         IconButton(onClick = onOpenSettings) {
                             Icon(
@@ -250,7 +223,7 @@ fun DownloadsScreen(
                 watchStatusOf = watchStatusOf,
                 onPlay = onOpenDownload,
                 onOpenShow = { item ->
-                    onNavigateToShow?.invoke(item.parentMetaId, item.title) ?: run { selectedShowId = item.parentMetaId }
+                    selectedShowId = item.parentMetaId
                 },
                 onOpenActions = onOpenActions,
                 selection = selection,

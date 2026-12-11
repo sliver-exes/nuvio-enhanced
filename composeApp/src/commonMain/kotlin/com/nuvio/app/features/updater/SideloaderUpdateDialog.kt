@@ -33,6 +33,7 @@ import nuvio.composeapp.generated.resources.updates_livecontainer_will_close
 import nuvio.composeapp.generated.resources.updates_open_livecontainer
 import nuvio.composeapp.generated.resources.updates_open_livecontainer_app
 import nuvio.composeapp.generated.resources.updates_open_sidestore
+import nuvio.composeapp.generated.resources.updates_skip_version
 import nuvio.composeapp.generated.resources.updates_title_available
 import org.jetbrains.compose.resources.stringResource
 
@@ -75,6 +76,7 @@ internal fun SideloaderUpdateDialog(
     update: AppUpdate,
     onShareIpa: () -> Unit,
     onLater: () -> Unit,
+    onSkipVersion: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -166,6 +168,12 @@ internal fun SideloaderUpdateDialog(
                     IosInstallOption.Later -> DialogButton(
                         text = stringResource(Res.string.action_later),
                         onClick = onLater,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = style,
+                    )
+                    IosInstallOption.SkipVersion -> DialogButton(
+                        text = stringResource(Res.string.updates_skip_version),
+                        onClick = onSkipVersion,
                         modifier = Modifier.fillMaxWidth(),
                         style = style,
                     )

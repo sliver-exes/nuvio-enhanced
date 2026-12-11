@@ -7,6 +7,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,7 @@ import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.action_continue
 import nuvio.composeapp.generated.resources.action_install
 import nuvio.composeapp.generated.resources.action_later
+import nuvio.composeapp.generated.resources.updates_skip_version
 import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.action_update
 import nuvio.composeapp.generated.resources.updates_debug_test_complete
@@ -127,6 +129,7 @@ fun AppUpdaterHost(
                     onInstall = if (sideloaded) ({ showInstallOptions = true }) else controller::installDownloadedUpdate,
                     onShowReleaseNotes = { showReleaseNotes = true },
                     onDismiss = controller::dismissDialog,
+                    onSkipVersion = controller::ignoreThisVersion,
                 )
             }
         }
@@ -159,6 +162,10 @@ fun AppUpdaterHost(
                 showInstallOptions = false
                 controller.dismissDialog()
             },
+            onSkipVersion = {
+                showInstallOptions = false
+                controller.ignoreThisVersion()
+            },
             onDismiss = { showInstallOptions = false },
         )
     }
@@ -186,6 +193,7 @@ private fun AppUpdateBanner(
     onInstall: () -> Unit,
     onShowReleaseNotes: () -> Unit,
     onDismiss: () -> Unit,
+    onSkipVersion: () -> Unit,
 ) {
     val tokens = MaterialTheme.nuvio
     val targetProgress = when {
@@ -278,6 +286,14 @@ private fun AppUpdateBanner(
                     },
                     maxLines = 2,
                 )
+                if (!state.isDownloading && !debugTestComplete && !state.isDebugTest) {
+                    Text(
+                        text = stringResource(Res.string.updates_skip_version),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable(onClick = onSkipVersion).padding(vertical = 4.dp),
+                    )
+                }
             }
 
             IconButton(

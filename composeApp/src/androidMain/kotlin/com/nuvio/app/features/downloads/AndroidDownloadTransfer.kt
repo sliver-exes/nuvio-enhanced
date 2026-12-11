@@ -158,10 +158,12 @@ internal suspend fun transferAndroidDownload(
                     val range = response.header("Content-Range")?.let(::parseDownloadContentRange)
                     val resumed = outcome == RangeOutcome.Resume
                     // The body of a range reply from mid-file has no header to sniff, so only a reply
-                    // that starts at byte 0 gets its first bytes checked; the type is checked always.
+                    // that starts at byte 0 gets its first chunk checked, once it has been read below
+                    // (peeking would block on a slow body); the type alone is checked up front.
                     val startsAtZero = !resumed || offset == 0L
-                    val sniffed = if (startsAtZero) response.peekBody(NON_MEDIA_SNIFF_BYTES.toLong()).bytes() else null
-                    if (looksLikeNonMediaResponse(response.header("Content-Type"), sniffed)) throw DownloadNotMediaException()
+                    val contentType = response.header("Content-Type")
+                    val typeIsPage = if (startsAtZero) looksLikePageContentType(contentType) else looksLikeNonMediaResponse(contentType, null)
+                    if (typeIsPage) throw DownloadNotMediaException()
                     val startingBytes = if (resumed) offset else 0L
                     val body = response.body ?: throw IOException("Download response is empty")
                     val contentLength = body.contentLength().takeIf { it >= 0L }
@@ -205,15 +207,21 @@ internal suspend fun transferAndroidDownload(
                     var downloaded = startingBytes
                     onProgress(downloaded, totalBytes)
                     body.byteStream().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        ensureActive()
+                        var size = input.read(buffer)
+                        // The first chunk is checked before anything is written, so a page never reaches the file.
+                        if (startsAtZero && size > 0 &&
+                            looksLikeNonMediaResponse(contentType, buffer.copyOf(minOf(size, NON_MEDIA_SNIFF_BYTES)))) {
+                            throw DownloadNotMediaException()
+                        }
                         sink.open(append = resumed && offset > 0L).use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                ensureActive()
-                                val size = input.read(buffer)
-                                if (size == -1) break
+                            while (size != -1) {
                                 output.write(buffer, 0, size)
                                 downloaded += size
                                 onProgress(downloaded, totalBytes)
+                                ensureActive()
+                                size = input.read(buffer)
                             }
                             output.fd.sync()
                         }

@@ -1,18 +1,18 @@
 package com.nuvio.app.features.p2p
 
 /** The App Store build ships no torrent engine, so there is nothing to download with. */
-internal object IosTorrentDownloadEngine {
-    val isAvailable: Boolean = false
+internal actual object IosTorrentDownloadEngine {
+    actual val isAvailable: Boolean = false
 
-    val maxParallel: Int = 1
+    actual val maxParallel: Int = 1
 
-    suspend fun prepare(key: String, request: P2pStreamRequest) {
+    actual suspend fun prepare(key: String, request: P2pStreamRequest) {
         throw P2pStreamingException(UNAVAILABLE)
     }
 
-    suspend fun discard(key: String) = Unit
+    actual suspend fun discard(key: String) = Unit
 
-    suspend fun <T> withStream(
+    actual suspend fun <T> withStream(
         request: P2pStreamRequest,
         preparedKey: String?,
         block: suspend (String) -> T,

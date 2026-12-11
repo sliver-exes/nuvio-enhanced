@@ -11,7 +11,7 @@ internal const val NON_MEDIA_SNIFF_BYTES = 512
  * True when a response is a web page, JSON, plain text or XML rather than media. An expired debrid or
  * host link usually answers 200 with one of these, which would otherwise be saved as the video.
  * [firstBytes] is the start of the body (or of the finished file); empty means "not known".
- * Media types (video/*, audio/*, application/octet-stream, mpegurl, ...) pass on their type alone,
+ * Media types (any video or audio type, application/octet-stream, mpegurl, ...) pass on their type alone,
  * but a body that starts like a page is still refused, since some hosts label pages as octet-stream.
  */
 internal fun looksLikeNonMediaResponse(contentType: String?, firstBytes: ByteArray?): Boolean {

@@ -18,7 +18,7 @@ private fun SkipInterval.isIntroLike(): Boolean =
 internal fun SkipInterval.buttonShowMs(offsetSeconds: Int): Long {
     val startMs = secondsToMs(startTime)
     if (!isIntroLike() || offsetSeconds == 0) return startMs
-    val latestMs = maxOf(startMs, secondsToMs(endTime) - 1_000L)
+    val latestMs = maxOf(startMs, secondsToMs(endTime) - SKIP_BUTTON_END_GUARD_MS)
     return (startMs + offsetSeconds * 1_000L).coerceIn(0L, latestMs)
 }
 
@@ -28,3 +28,10 @@ internal fun SkipInterval.buttonHideMs(): Long =
 
 internal fun SkipInterval.isSkipButtonWindow(positionMs: Long, offsetSeconds: Int): Boolean =
     positionMs >= buttonShowMs(offsetSeconds) && positionMs < buttonHideMs()
+
+/**
+ * Where a tapped or automatic skip lands: [SKIP_BUTTON_END_GUARD_MS] before [endMs], so the scene
+ * that follows is not clipped. Never before the segment start, and never behind [currentMs].
+ */
+internal fun skipSeekTargetMs(endMs: Long, startMs: Long, currentMs: Long): Long =
+    maxOf(endMs - SKIP_BUTTON_END_GUARD_MS, startMs, currentMs)

@@ -43,9 +43,27 @@ class SkipButtonTimingTest {
         assertTrue(open.isSkipButtonWindow(2_000_000L, offsetSeconds = 0))
     }
 
+    private fun seekFrom(interval: SkipInterval, currentMs: Long, durationMs: Long = 1_400_000L, all: List<SkipInterval> = listOf(interval)) =
+        interval.internalSkipAction(all, durationMs)?.seekTargetMs(currentMs, durationMs)
+
     @Test
-    fun skipSeeksToTheSegmentEndNotPastIt() {
+    fun skipLandsOneSecondBeforeTheSegmentEnd() {
         assertEquals(180_000L, intro.internalSkipAction(listOf(intro), 1_400_000L)?.targetMs)
+        assertEquals(179_000L, seekFrom(intro, currentMs = 100_000L))
+        assertEquals(179_000L, skipSeekTargetMs(endMs = 180_000L, startMs = 90_000L, currentMs = 100_000L))
+    }
+
+    @Test
+    fun skipNeverSeeksBackwardsOrBeforeTheSegmentStart() {
+        assertEquals(179_500L, skipSeekTargetMs(180_000L, 90_000L, currentMs = 179_500L))
+        assertEquals(10_000L, skipSeekTargetMs(endMs = 10_800L, startMs = 10_000L, currentMs = 10_000L))
+        assertEquals(10_400L, skipSeekTargetMs(endMs = 10_800L, startMs = 10_000L, currentMs = 10_400L))
+    }
+
+    @Test
+    fun skipToTheEndOfTheFileStaysInsideTheMedia() {
+        val credits = SkipInterval(1_300.0, 1_400.0, "movie-credits", "introdb")
+        assertEquals(1_399_999L, seekFrom(credits, currentMs = 1_310_000L))
     }
 
     @Test
@@ -63,6 +81,7 @@ class SkipButtonTimingTest {
         val scene = SkipInterval(1_390.0, 1_400.0, "post-credits", "introdb")
         val action = assertNotNull(outro.internalSkipAction(listOf(outro, scene), 1_400_000L))
         assertEquals(1_390_000L, action.targetMs)
+        assertEquals(1_389_000L, action.seekTargetMs(currentMs = 1_320_000L, durationMs = 1_400_000L))
         assertTrue(action.skipsToPostCredits)
     }
 }

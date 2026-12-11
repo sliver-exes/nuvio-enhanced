@@ -890,8 +890,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         }
         if (controller != null && autoSkip != null) {
             val (interval, action) = autoSkip
-            val rawMs = action.targetMs
-            val seekPositionMs = if (durationMs > 0L) rawMs.coerceAtMost(durationMs - 1) else rawMs
+            val seekPositionMs = action.seekTargetMs(positionMs, durationMs)
             val notification = interval.autoSkipNotificationMessage(seekPositionMs)
             autoSkippedIntervals.add(interval)
             controller.seekTo(seekPositionMs)

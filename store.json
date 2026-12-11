@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.4.0-nightly-3",
+          "buildVersion": "198",
+          "date": "2026-12-11T05:24:24Z",
+          "localizedDescription": "Early test build of 3.4.0 for Android. It can contain bugs.\n\nInstall it over the current app. To get the next nightly builds, set the update channel to Nightly in Settings, Updates.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.4.0-nightly-3/nuvio-3.4.0-nightly-3-enhanced-release.ipa",
+          "size": 84102550,
+          "sha256": "15e291c30e1e1575aeda7d2bfbf8def8878bb214612ed6bd3a732ec1a23f6c39",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.3.1",
           "buildVersion": "194",
           "date": "2026-12-10T04:47:27Z",

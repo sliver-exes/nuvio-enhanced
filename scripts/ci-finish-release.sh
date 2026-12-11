@@ -6,7 +6,7 @@
 #   release does not exist               create it with the IPA (published in mode publish, draft in mode draft);
 #                                        if the other run created it meanwhile ("already exists"), upload instead
 # Env: GH_TOKEN, GITHUB_REPOSITORY. Usage:
-#   ci-finish-release.sh <tag> <mode: draft|publish> <ipa-file> <notes-file> <channel: stable|beta>
+#   ci-finish-release.sh <tag> <mode: draft|publish> <ipa-file> <notes-file> <channel: stable|beta|nightly>
 set -euo pipefail
 
 tag="${1:?tag}"; mode="${2:?mode}"; ipa="${3:?ipa file}"; notes="${4:?notes file}"; channel="${5:?channel}"
@@ -31,7 +31,12 @@ release_state() {
 create_release() {
   local args=("${tag}" --repo "${repo}" --verify-tag --title "${tag}" --notes-file "${notes}")
   [[ "${mode}" == "draft" ]] && args+=(--draft)
-  [[ "${channel}" == "beta" ]] && args+=(--prerelease)
+  if [[ "${channel}" == "beta" || "${channel}" == "nightly" ]]; then
+    # A pre-release is never "latest": stable users of /releases/latest must not see it.
+    args+=(--prerelease --latest=false)
+  fi
+  # Same title as ci-publish-assets.sh, so the release looks the same whichever run creates it.
+  [[ "${channel}" == "nightly" ]] && args[5]="Nightly ${tag#v}"
   gh release create "${args[@]}" "${ipa}"
 }
 

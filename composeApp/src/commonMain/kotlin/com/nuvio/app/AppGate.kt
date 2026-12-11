@@ -53,6 +53,9 @@ import com.nuvio.app.features.profiles.profileAvatarImageUrl
 import com.nuvio.app.navigation.AppRoute
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import com.nuvio.app.core.sync.ProfileSettingsSync
+import com.nuvio.app.features.collection.CollectionSyncService
+import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
 
 private enum class AppGateScreen {
     Loading,
@@ -71,6 +74,20 @@ private enum class AppGateScreen {
 // off — shortening it regressed into exactly that cut-off-mid-bounce glitch once before.
 private const val ProfileTransitionMinDurationWithOriginMs = 650L
 private const val ProfileTransitionMinDurationMs = 1000L
+
+/**
+ * Starts the repositories and sync observers that live as long as the app. They belong to the
+ * app shell, not to the screens under [MainAppContent], so UI tests that mount the content
+ * alone do not leave background observers running in the test JVM.
+ */
+@Composable
+private fun StartAppRuntime() {
+    remember {
+        EpisodeReleaseNotificationsRepository.ensureLoaded()
+        CollectionSyncService.startObserving()
+        ProfileSettingsSync.startObserving()
+    }
+}
 
 @Composable
 internal fun AppGate() {
@@ -428,6 +445,7 @@ internal fun AppGate() {
                     )
                 }
                 AppGateScreen.Main.name -> {
+                    StartAppRuntime()
                     MainAppContent(
                         showLaunchOverlay = !profileSelectionLoading,
                         onRootContentReady = { ready ->

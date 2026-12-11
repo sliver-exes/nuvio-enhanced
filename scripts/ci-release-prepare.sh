@@ -181,7 +181,7 @@ if [[ "${mode}" == "draft" || "${mode}" == "publish" || "${mode}" == "dry-run" ]
   changed_files="$(git diff --name-only "$(meta current_bump)..$(meta release_commit)")"
   # grep -v exits 1 when every file is allowed; any other status is a real failure.
   unexpected_changes="$(
-    grep -Ev '^(\.github/(workflows|scripts)/.*|\.github/ios-runner\.txt|store(-beta)?\.json|scripts/(build-ios-ipa|generate-release-notes|prepare-ios-dependencies|release-metadata|ci-[a-z-]+|ios-framework-fingerprint)\.sh|scripts/update-store-source\.py)$' <<< "${changed_files}" \
+    grep -Ev '^(\.github/(workflows|scripts)/.*|\.github/ios-runner\.txt|store(-beta|-nightly)?\.json|scripts/(build-ios-ipa|generate-release-notes|prepare-ios-dependencies|release-metadata|ci-[a-z-]+|ios-framework-fingerprint)\.sh|scripts/update-store-source\.py)$' <<< "${changed_files}" \
       || test $? -eq 1
   )"
   if [[ -n "${unexpected_changes}" ]]; then

@@ -16,11 +16,6 @@ on:
         required: false
         type: boolean
         default: false
-      channel:
-        description: stable, beta or nightly; a nightly goes to store-nightly.json
-        required: false
-        type: string
-        default: ''
 
 permissions:
   contents: write
@@ -31,7 +26,7 @@ concurrency:
 
 jobs:
   update:
-    name: Update ${{ inputs.channel == 'nightly' && 'store-nightly.json' || (inputs.prerelease || github.event.release.prerelease) && 'store-beta.json' || 'store.json' }}
+    name: Update ${{ (inputs.prerelease || github.event.release.prerelease) && 'store-beta.json' || 'store.json' }}
     # A nightly reaches the sideload source only through apple.yml (workflow_call, which knows the IPA is there); a
     # release-published event for a nightly tag (the word is NIGHTLY_WORD in scripts/ci-nightly-format.sh) is not ours.
     if: ${{ github.event_name != 'release' || !contains(github.event.release.tag_name, '-nightly-') }}
@@ -42,8 +37,7 @@ jobs:
       RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
       RELEASE_VERSION: ${{ inputs.version || github.event.release.tag_name }}
       RELEASE_BRANCH: ${{ github.event.repository.default_branch }}
-      SOURCE_FILE: ${{ inputs.channel == 'nightly' && 'store-nightly.json' || (inputs.prerelease || github.event.release.prerelease) && 'store-beta.json' || 'store.json' }}
-      RELEASE_CHANNEL: ${{ inputs.channel }}
+      SOURCE_FILE: ${{ (inputs.prerelease || github.event.release.prerelease) && 'store-beta.json' || 'store.json' }}
 
     steps:
       - name: Check out default branch
@@ -53,7 +47,7 @@ jobs:
           fetch-depth: 0
 
       # The commit is made on the default branch, but the script is the one at the release commit (the caller's sha for
-      # workflow_call), so a nightly run works before main has the nightly options.
+      # workflow_call), so a nightly run works before main has the nightly logic.
       - name: Check out the release commit's scripts
         uses: actions/checkout@v6
         with:
@@ -113,13 +107,9 @@ jobs:
           fi
 
           jq -rj '.body // ""' "${release_json}" > "${release_notes}"
-          # store-nightly.json lists the newest nightly plus every stable release (copied from store.json).
-          extra=()
-          if [[ "${SOURCE_FILE}" == "store-nightly.json" ]]; then
-            extra=(--nightly --stable-source store.json)
-          fi
+          # A nightly (prerelease=false, so store.json) goes on top and replaces the older nightly; a stable release
+          # removes the nightlies of its version (update-store-source.py).
           python3 release-src/scripts/update-store-source.py \
-            "${extra[@]}" \
             --source "${SOURCE_FILE}" \
             --ipa "source-assets/${ipa_name}" \
             --release-notes "${release_notes}" \
@@ -139,8 +129,6 @@ jobs:
           git add "${SOURCE_FILE}"
           if [[ "${SOURCE_FILE}" == "store-beta.json" ]]; then
             git commit -m "chore(store-beta): publish ${RELEASE_VERSION}"
-          elif [[ "${SOURCE_FILE}" == "store-nightly.json" ]]; then
-            git commit -m "chore(store-nightly): publish ${RELEASE_VERSION}"
           else
             git commit -m "chore(store): publish ${RELEASE_VERSION}"
           fi

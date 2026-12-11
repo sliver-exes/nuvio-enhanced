@@ -5,7 +5,7 @@ run-name: "${{ github.event_name == 'push' && format('Release {0}: iPhone IPA', 
 #   v* tag               release: prepare, Swift preflight, build the IPA, attach it to the release. First come,
 #                        first released: whichever of this run and android.yml finishes first creates the release
 #                        (published in mode publish), the other uploads into it. The store workflow follows the ipa job: store.json for
-#                        a stable tag, store-beta.json for a beta, store-nightly.json for a nightly (v3.4.0-nightly-N, a pre-release).
+#                        a stable tag, store-beta.json for a beta; a nightly (v3.4.0-nightly-N, a pre-release) goes into store.json as the top entry.
 #   workflow_dispatch    ipa-dry (artifact only), test-build, draft or publish
 # Runner: ONLY the label xcode-27 (owner order 2026-12-08), Xcode 27.1. The ipa job has timeout-minutes 360; the store
 # job (a git commit, cap 15 in update-store-source.yml) follows. Push checks are check.yml.
@@ -250,4 +250,3 @@ jobs:
       tag: ${{ needs.ipa.outputs.tag }}
       version: ${{ needs.ipa.outputs.version }}
       prerelease: ${{ needs.ipa.outputs.channel == 'beta' }}
-      channel: ${{ needs.ipa.outputs.channel }}

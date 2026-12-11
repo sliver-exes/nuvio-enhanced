@@ -29,8 +29,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--release-date", required=True)
     parser.add_argument("--download-url", required=True)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--nightly", action="store_true", help="keep only the newest nightly: drop older nightly entries")
-    parser.add_argument("--stable-source", type=Path, help="replace the non-nightly entries with those of this source (store.json)")
     return parser.parse_args()
 
 
@@ -127,18 +125,25 @@ def is_nightly(version: dict) -> bool:
     return NIGHTLY_PATTERN.search(str(version.get("version", ""))) is not None
 
 
-def sync_stable(app: dict, stable_app: dict) -> None:
-    """Keep the nightly entries of app, take every other entry from the stable source."""
-    versions = app.get("versions")
-    stable_versions = stable_app.get("versions")
-    if not isinstance(versions, list) or not isinstance(stable_versions, list):
-        raise ValueError("source app versions must be an array")
-    app["versions"] = [v for v in versions if isinstance(v, dict) and is_nightly(v)] + [
-        v for v in stable_versions if isinstance(v, dict) and not is_nightly(v)
-    ]
+def base_core(version: str) -> tuple | None:
+    match = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", version)
+    return tuple(int(part) for part in match.groups()) if match else None
 
 
-def update_versions(app: dict, entry: dict, replace_nightlies: bool = False) -> None:
+def superseded_nightly(version: dict, entry: dict) -> bool:
+    """Only the newest nightly is kept; a stable release removes the nightlies of its own and earlier versions."""
+    if not is_nightly(version):
+        return False
+    if is_nightly(entry):
+        return True
+    entry_version = str(entry["version"])
+    if re.fullmatch(r"v?\d+\.\d+\.\d+(-r\d+)?", entry_version) is None:
+        return False
+    nightly_core, entry_core = base_core(str(version.get("version", ""))), base_core(entry_version)
+    return nightly_core is not None and entry_core is not None and nightly_core <= entry_core
+
+
+def update_versions(app: dict, entry: dict) -> None:
     versions = app.get("versions")
     if not isinstance(versions, list):
         raise ValueError("source app versions must be an array")
@@ -146,7 +151,7 @@ def update_versions(app: dict, entry: dict, replace_nightlies: bool = False) -> 
     for version in versions:
         if not isinstance(version, dict):
             raise ValueError("source app version entries must be objects")
-        if replace_nightlies and is_nightly(version):
+        if superseded_nightly(version, entry):
             continue
         existing_version = version.get("version")
         existing_build = version.get("buildVersion")
@@ -175,20 +180,8 @@ def write_source(path: Path, source: dict) -> None:
         raise
 
 
-def seed_nightly_source(path: Path, stable_path: Path) -> None:
-    """Create a nightly source from the stable one (its header, app and stable versions) when it does not exist yet."""
-    source = read_source(stable_path)
-    source["identifier"] = f"{source.get('identifier', 'nightly')}.nightly"
-    source["name"] = re.sub(r"\s*\(Unofficial\)$", "", source.get("name", "Nuvio")) + " Nightly (Unofficial)"
-    source["subtitle"] = "Nightly builds, plus the stable releases"
-    source["sourceURL"] = str(source.get("sourceURL", "")).replace("store.json", "store-nightly.json")
-    write_source(path, source)
-
-
 def main() -> int:
     args = parse_args()
-    if args.nightly and args.stable_source and not args.source.exists():
-        seed_nightly_source(args.source, args.stable_source)
     source = read_source(args.source)
     app_info, privacy = read_ipa_metadata(args.ipa)
     bundle_identifier = require_string(app_info, "CFBundleIdentifier", "application Info.plist")
@@ -218,10 +211,7 @@ def main() -> int:
         "sha256": sha256(args.ipa),
         "minOSVersion": minimum_os,
     }
-    if args.stable_source:
-        sync_stable(app, find_app(read_source(args.stable_source), bundle_identifier))
-    # A nightly source lists the newest nightly only; the stable and beta sources never hold one.
-    update_versions(app, entry, replace_nightlies=args.nightly)
+    update_versions(app, entry)
     output = args.output or args.source
     write_source(output, source)
     print(f"Updated {output} with {version} ({build_version})")

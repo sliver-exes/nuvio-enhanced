@@ -954,7 +954,10 @@ final class MPVPlayerViewController: UIViewController {
         setSetupOption("target-colorspace-hint", "yes")
         setSetupOption("tone-mapping", "auto")
         setSetupOption("hdr-compute-peak", "yes")
-        setSetupOption("demuxer-max-bytes", "\(Self.isMemoryConstrained ? Self.constrainedDemuxerMaxBytes : Self.demuxerMaxBytes)")
+        setSetupOption("cache", "yes")
+        setSetupOption("cache-secs", "120")
+        setSetupOption("demuxer-readahead-secs", "120")
+        setSetupOption("demuxer-max-bytes", "\(Self.demuxerMaxBytes)")
         setSetupOption("demuxer-max-back-bytes", "\(Self.isMemoryConstrained ? Self.constrainedDemuxerMaxBackBytes : Self.demuxerMaxBackBytes)")
         if Self.isMemoryConstrained {
             setSetupOption("linear-downscaling", "no")
@@ -983,7 +986,18 @@ final class MPVPlayerViewController: UIViewController {
         }, UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque()))
     }
 
-    private static let demuxerMaxBytes = 64 * 1024 * 1024
+    /// Mirrors playbackBufferBudget(..., Ios) in commonMain PlaybackBufferBudget.kt: 96 MiB at
+    /// 4.5 GB of RAM or less, 128 MiB in the middle, 256 MiB at 8 GB or more. Keep the two in step.
+    /// The jetsam guard below still applies: the 4 GB tier stays at the small 96 MiB.
+    private static var demuxerMaxBytes: Int {
+        let mib = 1024 * 1024
+        // Jetsam guard: little free memory right now keeps the old small cache whatever the RAM tier.
+        if os_proc_available_memory() < 2 * 1024 * mib { return constrainedDemuxerMaxBytes }
+        let ram = ProcessInfo.processInfo.physicalMemory
+        if ram <= UInt64(4 * 1024 * mib + 512 * mib) { return 96 * mib }
+        if ram >= UInt64(8 * 1024 * mib) { return 256 * mib }
+        return 128 * mib
+    }
 
     private static let demuxerMaxBackBytes = 32 * 1024 * 1024
 

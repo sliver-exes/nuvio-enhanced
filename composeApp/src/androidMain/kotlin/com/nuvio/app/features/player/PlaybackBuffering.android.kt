@@ -26,6 +26,10 @@ import java.nio.channels.FileChannel
 
 private const val MB = 1024L * 1024L
 private const val READ_AHEAD_BLOCK_BYTES = 16 shl 20
+private const val READ_AHEAD_SCRATCH_BYTES = 256 * 1024
+private const val AUTO_READ_AHEAD_MIN_RAM_BYTES = 6L * 1024L * MB
+private const val DEFAULT_MAX_BUFFER_MS = 120_000
+private const val DEFAULT_REBUFFER_MS = 10_000
 
 internal fun isProgressivePlaybackSource(
     url: String,
@@ -71,19 +75,45 @@ internal fun PlayerSettingsUiState.buildPlaybackLoadControl(localFileSource: Boo
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
             )
             .setTargetBufferBytes(heapLimitBytes.toInt())
+        // Remux streams run at 60-100 Mbps, so the time target alone never binds: the byte target
+        // (a third of the heap) decides how much is buffered. Time still wins over size only when
+        // prioritizeTimeOverSize is on, which stays off so the heap is never exceeded.
         else -> builder
             .setBackBuffer(10_000, true)
             .setBufferDurationsMs(
                 DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
-                50_000,
+                DEFAULT_MAX_BUFFER_MS,
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
-                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+                DEFAULT_REBUFFER_MS,
             )
+            .setTargetBufferBytes(defaultOnHeapTargetBytes())
+            .setPrioritizeTimeOverSizeThresholds(false)
     }
     return builder.build()
 }
 
+private fun defaultOnHeapTargetBytes(): Int =
+    playbackBufferBudget(
+        totalRamBytes = PlaybackMemoryInfo.deviceMemoryMb() * MB,
+        heapMaxBytes = Runtime.getRuntime().maxMemory(),
+        platform = PlaybackBufferPlatform.Android,
+    ).onHeapBytes.coerceIn(MB, Int.MAX_VALUE.toLong()).toInt()
+
+/**
+ * Off-heap read-ahead is on by default only above 6 GB of RAM, when the user has not picked
+ * custom buffers, and only for http(s) sources (local files and torrent loopback never use it).
+ */
+private fun PlayerSettingsUiState.autoNativeReadAhead(): Boolean =
+    !exoNativeMemoryEnabled &&
+        !customPlaybackBuffersEnabled &&
+        PlaybackMemoryInfo.deviceMemoryMb() * MB > AUTO_READ_AHEAD_MIN_RAM_BYTES
+
 private fun PlayerSettingsUiState.nativeReadAheadBytes(): Long = when {
+    autoNativeReadAhead() -> playbackBufferBudget(
+        totalRamBytes = PlaybackMemoryInfo.deviceMemoryMb() * MB,
+        heapMaxBytes = Runtime.getRuntime().maxMemory(),
+        platform = PlaybackBufferPlatform.Android,
+    ).offHeapBytes
     !exoNativeMemoryEnabled -> 0L
     customPlaybackBuffersEnabled ->
         playbackTargetBufferMb.coerceAtMost(PlaybackMemoryInfo.safeBufferLimitMb()) * MB
@@ -95,7 +125,16 @@ internal fun DataSource.Factory.withPlaybackBuffering(
     settings: PlayerSettingsUiState,
     bufferedUrls: Set<String>,
 ): DataSource.Factory {
-    if (bufferedUrls.isEmpty() || (!settings.vodDiskCacheEnabled && !settings.exoNativeMemoryEnabled)) return this
+    val autoReadAhead = settings.autoNativeReadAhead()
+    val urls = if (settings.vodDiskCacheEnabled || settings.exoNativeMemoryEnabled) {
+        bufferedUrls
+    } else {
+        // Remote http(s) only: the torrent engine and the growing-file server are loopback http.
+        bufferedUrls.filterTo(HashSet()) { url ->
+            (url.startsWith("http://") || url.startsWith("https://")) && !isLoopbackUrl(url)
+        }
+    }
+    if (urls.isEmpty() || (!settings.vodDiskCacheEnabled && !settings.exoNativeMemoryEnabled && !autoReadAhead)) return this
     val plainFactory = this
     val cacheDirectory = context.cacheDir
     var bufferedFactory: DataSource.Factory = plainFactory
@@ -117,7 +156,7 @@ internal fun DataSource.Factory.withPlaybackBuffering(
         SelectiveBufferedDataSource(
             plain = plainFactory.createDataSource(),
             buffered = finalBufferedFactory.createDataSource(),
-            bufferedUrls = bufferedUrls,
+            bufferedUrls = urls,
         )
     }
 }
@@ -272,7 +311,7 @@ private class NativeReadAheadDataSource(
     }
 
     private fun fill(current: Session) {
-        val scratch = ByteArray(32 * 1024)
+        val scratch = ByteArray(READ_AHEAD_SCRATCH_BYTES)
         var tail: Chunk? = null
         try {
             while (!current.closed) {
@@ -397,3 +436,12 @@ private class NativeReadAheadDataSource(
 private const val LOCAL_FILE_MIN_BUFFER_MS = 5_000
 private const val LOCAL_FILE_MAX_BUFFER_MS = 15_000
 private const val LOCAL_FILE_TARGET_BUFFER_MB = 48
+
+private fun isLoopbackUrl(url: String): Boolean {
+    val host = url.substringAfter("://").substringBefore('/').substringBefore('?')
+        .substringAfterLast('@').let { authority ->
+            if (authority.startsWith("[")) authority.substringAfter('[').substringBefore(']')
+            else authority.substringBefore(':')
+        }.lowercase()
+    return host == "127.0.0.1" || host == "localhost" || host == "::1" || host.startsWith("127.")
+}

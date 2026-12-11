@@ -2757,8 +2757,11 @@ private class NuvioLibmpvView(
         mpv.setOptionString("tls-verify", "yes")
         mpv.setOptionString("tls-ca-file", "${context.filesDir.path}/cacert.pem")
         mpv.setOptionString("demuxer-lavf-o", MpvBaseDemuxerLavfOptions).logIfMpvError("demuxer-lavf-o")
+        mpv.setOptionString("cache", "yes").logIfMpvError("cache")
+        mpv.setOptionString("cache-secs", "120").logIfMpvError("cache-secs")
+        mpv.setOptionString("demuxer-readahead-secs", "120").logIfMpvError("demuxer-readahead-secs")
         mpv.setOptionString("demuxer-max-bytes", "${libmpvCacheBytes()}").logIfMpvError("demuxer-max-bytes")
-        mpv.setOptionString("demuxer-max-back-bytes", "${libmpvCacheBytes()}").logIfMpvError("demuxer-max-back-bytes")
+        mpv.setOptionString("demuxer-max-back-bytes", "${LIBMPV_BACK_BYTES}").logIfMpvError("demuxer-max-back-bytes")
         // Room above 100% for the player's amplification (+10 dB is about 316%).
         mpv.setOptionString("volume-max", "$LIBMPV_MAX_VOLUME_PERCENT").logIfMpvError("volume-max")
         mpv.setOptionString("vd-lavc-film-grain", "cpu")
@@ -3932,8 +3935,18 @@ internal fun extractMpvUserAgentAndHeaders(
 private const val LIBMPV_MAX_VOLUME_PERCENT = 400
 private const val GROWING_FILE_NETWORK_TIMEOUT_SECONDS = 600
 
+private const val LIBMPV_BACK_BYTES = 64 * 1024 * 1024
+
 private fun libmpvCacheBytes(): Int =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) 64 * 1024 * 1024 else 32 * 1024 * 1024
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        playbackBufferBudget(
+            totalRamBytes = PlaybackMemoryInfo.deviceMemoryMb() * 1024L * 1024L,
+            heapMaxBytes = Runtime.getRuntime().maxMemory(),
+            platform = PlaybackBufferPlatform.Android,
+        ).offHeapBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    } else {
+        32 * 1024 * 1024
+    }
 
 private fun Int.logIfMpvError(option: String) {
     if (this < 0) {

@@ -65,6 +65,13 @@ internal class UpdatePromptSession {
     }
 }
 
+/**
+ * Whether a release should be offered. A tag the user chose to skip stays hidden until a newer
+ * tag appears; an explicit "Check for updates" (force) always offers it.
+ */
+internal fun shouldOfferUpdate(tag: String, ignoredTag: String?, force: Boolean): Boolean =
+    force || ignoredTag == null || ignoredTag != tag
+
 class AppUpdaterController internal constructor(
     private val scope: CoroutineScope,
     private val preferences: UpdatePreferences = UpdatePreferences.shared,
@@ -135,10 +142,9 @@ class AppUpdaterController internal constructor(
             if (channel != preferences.channel.value) return@launch
 
             result.onSuccess { update ->
-                val remoteNewer = VersionUtils.isRemoteNewer(update.tag, InstalledVersion.name)
-                val ignored = ignoredTag != null && ignoredTag == update.tag
-                val shouldShowDialog = remoteNewer &&
-                    (force || (!ignored && !promptSession.automaticPromptShown))
+                val remoteNewer = VersionUtils.isRemoteNewer(update.tag, InstalledVersion.name) &&
+                    shouldOfferUpdate(update.tag, ignoredTag, force)
+                val shouldShowDialog = remoteNewer && (force || !promptSession.automaticPromptShown)
                 if (shouldShowDialog) promptSession.markShown()
 
                 _uiState.update { state ->
@@ -213,7 +219,15 @@ class AppUpdaterController internal constructor(
     fun ignoreThisVersion() {
         val tag = _uiState.value.update?.tag ?: return
         AppUpdaterPlatform.setIgnoredTag(tag)
-        dismissDialog()
+        _uiState.update { state ->
+            state.copy(
+                update = null,
+                isUpdateAvailable = false,
+                showDialog = false,
+                showUnknownSourcesDialog = false,
+                errorMessage = null,
+            )
+        }
     }
 
     fun downloadUpdate() {

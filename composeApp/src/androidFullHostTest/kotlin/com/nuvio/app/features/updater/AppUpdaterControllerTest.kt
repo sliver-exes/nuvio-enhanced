@@ -69,6 +69,23 @@ class AppUpdaterControllerTest {
     }
 
     @Test
+    fun skippedVersionHidesBannerUntilANewerTagAppears() {
+        val controller = controller { Result.success(update("999.0.0")) }
+        controller.checkForUpdates(force = false, showNoUpdateFeedback = false)
+        controller.ignoreThisVersion()
+        assertNull(controller.uiState.value.update)
+        assertFalse(controller.uiState.value.showDialog)
+
+        controller.checkForUpdates(force = false, showNoUpdateFeedback = false)
+        assertNull(controller.uiState.value.update)
+        assertFalse(controller.uiState.value.isUpdateAvailable)
+
+        val newer = controller { Result.success(update("999.1.0")) }
+        newer.checkForUpdates(force = false, showNoUpdateFeedback = false)
+        assertTrue(newer.uiState.value.isUpdateAvailable)
+    }
+
+    @Test
     fun automaticPromptShowsOnceThenStaysQuietInTheSameProcess() {
         val session = UpdatePromptSession()
         val first = controller(session) { Result.success(update("999.0.0")) }

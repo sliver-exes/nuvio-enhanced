@@ -2141,6 +2141,8 @@
     <string name="updates_preparing_download">Preparing download</string>
     <string name="updates_release_notes">Release notes</string>
     <string name="updates_title_allow_installs">Allow installs to continue</string>
+    <string name="updates_dismiss_not_now">Not now</string>
+    <string name="updates_dismiss_never">Never</string>
     <string name="updates_title_available">Update available</string>
     <string name="updates_ios_message">%1$s is out. iOS cannot install updates from inside the app, so hand the IPA to your sideloader.</string>
     <string name="updates_open_sidestore">Open in SideStore</string>
@@ -2150,6 +2152,9 @@
     <string name="updates_livecontainer_will_close">Nuvio will close. Safari opens LiveContainer: tap Open, then Replace.</string>
     <string name="updates_copy_link">Copy link</string>
     <string name="updates_download_ipa">Download IPA</string>
+    <string name="updates_download_safari">Download in Safari</string>
+    <string name="updates_open_altstore">Open in AltStore</string>
+    <string name="updates_share_ipa">Share IPA…</string>
     <string name="updates_ios_build_pending">iPhone build for %1$s is still being prepared. You have %2$s.</string>
     <string name="updates_ios_versions">Installed %1$s, newest %2$s</string>
     <string name="updates_title_status">Update status</string>

@@ -23,7 +23,9 @@ import com.nuvio.app.core.ui.DialogSurface
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_later
 import nuvio.composeapp.generated.resources.updates_copy_link
-import nuvio.composeapp.generated.resources.updates_download_ipa
+import nuvio.composeapp.generated.resources.updates_download_safari
+import nuvio.composeapp.generated.resources.updates_open_altstore
+import nuvio.composeapp.generated.resources.updates_share_ipa
 import nuvio.composeapp.generated.resources.updates_ios_message
 import nuvio.composeapp.generated.resources.updates_ios_versions
 import nuvio.composeapp.generated.resources.updates_livecontainer_copied
@@ -71,6 +73,8 @@ internal fun percentEncode(value: String): String = buildString {
 @Composable
 internal fun SideloaderUpdateDialog(
     update: AppUpdate,
+    onShareIpa: () -> Unit,
+    onLater: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -120,51 +124,71 @@ internal fun SideloaderUpdateDialog(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            DialogButton(
-                text = stringResource(Res.string.updates_open_sidestore),
-                onClick = { open(sideStoreInstallUrl(update.assetUrl)) },
-                modifier = Modifier.fillMaxWidth(),
-                style = DialogButtonStyle.Primary,
-            )
-            DialogButton(
-                text = stringResource(Res.string.updates_open_livecontainer),
-                onClick = {
-                    if (liveContainerClassic) {
-                        openUrlAndQuit(liveContainerPageUrl(update.assetUrl))
-                    } else {
-                        open(liveContainerInstallUrl(update.assetUrl))
+            iosInstallOptions(liveContainerMode()).forEachIndexed { index, option ->
+                val style = if (index == 0) DialogButtonStyle.Primary else DialogButtonStyle.Secondary
+                when (option) {
+                    IosInstallOption.SideStore -> DialogButton(
+                        text = stringResource(Res.string.updates_open_sidestore),
+                        onClick = { open(sideStoreInstallUrl(update.assetUrl)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        style = style,
+                    )
+                    IosInstallOption.LiveContainer -> DialogButton(
+                        text = stringResource(Res.string.updates_open_livecontainer),
+                        onClick = {
+                            if (liveContainerClassic) {
+                                openUrlAndQuit(liveContainerPageUrl(update.assetUrl))
+                            } else {
+                                open(liveContainerInstallUrl(update.assetUrl))
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        style = style,
+                    )
+                    IosInstallOption.AltStore -> DialogButton(
+                        text = stringResource(Res.string.updates_open_altstore),
+                        onClick = { open(altStoreInstallUrl(update.assetUrl)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        style = style,
+                    )
+                    IosInstallOption.ShareIpa -> DialogButton(
+                        text = stringResource(Res.string.updates_share_ipa),
+                        onClick = onShareIpa,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = style,
+                    )
+                    IosInstallOption.Safari -> DialogButton(
+                        text = stringResource(Res.string.updates_download_safari),
+                        onClick = { open(update.assetUrl) },
+                        modifier = Modifier.fillMaxWidth(),
+                        style = style,
+                    )
+                    IosInstallOption.Later -> DialogButton(
+                        text = stringResource(Res.string.action_later),
+                        onClick = onLater,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = style,
+                    )
+                }
+                if (option == IosInstallOption.LiveContainer && liveContainerClassic) {
+                    DialogButton(
+                        text = stringResource(Res.string.updates_copy_link),
+                        onClick = {
+                            clipboard.setText(AnnotatedString(update.assetUrl))
+                            linkCopied = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (linkCopied) {
+                        DialogButton(
+                            text = stringResource(Res.string.updates_open_livecontainer_app),
+                            onClick = { open(LIVECONTAINER_OPEN_UI_URL) },
+                            modifier = Modifier.fillMaxWidth(),
+                            style = DialogButtonStyle.Primary,
+                        )
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (liveContainerClassic) {
-                DialogButton(
-                    text = stringResource(Res.string.updates_copy_link),
-                    onClick = {
-                        clipboard.setText(AnnotatedString(update.assetUrl))
-                        linkCopied = true
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                }
             }
-            if (liveContainerClassic && linkCopied) {
-                DialogButton(
-                    text = stringResource(Res.string.updates_open_livecontainer_app),
-                    onClick = { open(LIVECONTAINER_OPEN_UI_URL) },
-                    modifier = Modifier.fillMaxWidth(),
-                    style = DialogButtonStyle.Primary,
-                )
-            }
-            DialogButton(
-                text = stringResource(Res.string.updates_download_ipa),
-                onClick = { open(update.assetUrl) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            DialogButton(
-                text = stringResource(Res.string.action_later),
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }

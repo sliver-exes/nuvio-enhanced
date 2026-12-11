@@ -130,4 +130,21 @@ class UpdatePickingTest {
         assertEquals("v2.0.0-r2", pick(body, "2.0.0")?.tag)
         assertEquals("v2.0.0-r2", pick(body, "1.3.7")?.tag)
     }
+
+    @Test
+    fun androidOnlyNightlyIsNeverOfferedOnIos() {
+        val body = releases(
+            release("v3.4.0-nightly-2", apk, extra = "\"prerelease\": true,"),
+            release("v3.3.1", apk, ipa("3.3.1")),
+        )
+        // Installed is the newest IPA release: the nightly without an IPA is pending, never returned as an update.
+        assertEquals(
+            "v3.4.0-nightly-2",
+            assertFailsWith<IosBuildPendingException> { pick(body, "3.3.1", UpdateChannel.BETA) }.tag,
+        )
+        // An older install still gets the IPA release, never the APK-only nightly.
+        val update = pick(body, "3.3.0", UpdateChannel.BETA)
+        assertEquals("v3.3.1", update?.tag)
+        assertEquals(true, update?.hasIpaAsset())
+    }
 }

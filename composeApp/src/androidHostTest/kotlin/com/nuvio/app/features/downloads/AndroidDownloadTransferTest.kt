@@ -180,6 +180,21 @@ class AndroidDownloadTransferTest {
     }
 
     @Test
+    fun htmlFirstChunkUnderMediaTypeFailsBeforeAnythingIsWritten(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/octet-stream")
+                .setBody("<html><body>link expired</body></html>"))
+            val directory = temporary.newFolder()
+            val part = File(directory, "video.mkv.part")
+            assertFailsWith<DownloadNotMediaException> {
+                transferAndroidDownload(downloadItem(server.url("/video").toString()),
+                    FileDownloadSink(part), null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
+            }
+            assertFalse(part.exists() && part.length() > 0L)
+        }
+    }
+
+    @Test
     fun octetStreamPageBodyIsCaughtByTheFinalCheck() {
         val part = File(temporary.newFolder(), "video.mkv.part")
         part.writeText("  {\"error\":\"expired\"}")

@@ -346,9 +346,8 @@ internal fun MainAppContent(
         PlayerSettingsRepository.uiState
     }.collectAsStateWithLifecycle()
     var visiblePlayerEntries by remember { mutableIntStateOf(0) }
-    // The floating mini player needs one Compose root that owns every route. With SwiftUI owning the navigation
-    // stack (useNativeNavigation, iOS today) each route is its own root, so the host stays off there.
-    val miniPlayerHostEnabled = playerSettingsUiState.miniPlayerEnabled && !useNativeNavigation
+    // The floating mini player needs one Compose root that owns every route; both platforms now have one.
+    val miniPlayerHostEnabled = playerSettingsUiState.miniPlayerEnabled
     val topPlayerRoute = currentRoute as? PlayerRoute
     val hostedPlayerRoute = MiniPlayerController.hostedRoute(topPlayerRoute, miniPlayerHostEnabled)
     var streamLandscapeLoadingVisible by remember(currentRoute) { mutableStateOf(false) }

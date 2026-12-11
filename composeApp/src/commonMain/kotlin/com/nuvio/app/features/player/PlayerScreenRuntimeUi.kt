@@ -54,8 +54,6 @@ import com.nuvio.app.features.player.skip.internalSkipAction
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.streams.streamAddonInstanceId
 import com.nuvio.app.features.usenet.UsenetPlayback
-import com.nuvio.app.isIos
-import com.nuvio.app.navigation.LocalUseNativeNavigation
 import kotlinx.coroutines.launch
 import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
 import com.nuvio.app.features.ratings.UserRatingPlayerOverlay
@@ -574,12 +572,8 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
         val displayedPositionMs = scrubbingPositionMs ?: playbackSnapshot.positionMs
         val orientationToggleSupported = rememberPlayerOrientationToggleSupported()
         val portraitPlayback by PlayerOrientationPreference.portrait.collectAsStateWithLifecycle()
-        // Android has no PiP button: the player minimizes into the in-app mini player and PiP starts when the user
-        // leaves the app. iOS does the same once one Compose root owns every route; until then (SwiftUI navigation)
-        // the manual PiP button stands in for the mini player.
-        val miniPlayerHosted = !LocalUseNativeNavigation.current
-        val pipAvailable = isIos && !miniPlayerHosted && playerSettingsUiState.miniPlayerEnabled &&
-            playerController?.isPictureInPictureSupported() == true
+        // No manual PiP button on either platform: the player minimizes into the in-app mini player and PiP starts
+        // when the user leaves the app.
         PlayerControlsShell(
             title = title,
             titleLogo = playerTitleLogo,
@@ -665,13 +659,6 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             } else null,
             isCasting = playbackSnapshot.castDeviceName != null,
             onPictureInPictureClick = when {
-                pipAvailable -> {
-                    {
-                        InAppLogger.info("Player/PiP", "start requested")
-                        playerController?.startPictureInPicture()
-                        controlsVisible = false
-                    }
-                }
                 canHandOffToMiniPlayer() -> {
                     {
                         InAppLogger.info("Player/MiniPlayer", "minimize requested")

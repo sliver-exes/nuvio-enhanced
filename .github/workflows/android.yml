@@ -285,6 +285,10 @@ jobs:
           ./scripts/ci-publish-assets.sh "${RELEASE_TAG}" release-notes.md \
             "${RELEASE_MODE}" "${RELEASE_CHANNEL}" "${apks[@]}"
 
+      - name: Note the new build on the release (re-release)
+        if: ${{ steps.prepare.outputs.rerelease == 'true' && steps.prepare.outputs.mode == 'publish' }}
+        run: ./scripts/ci-rerelease-notes.sh "${{ steps.prepare.outputs.tag }}" "${{ steps.prepare.outputs.build }}"
+
       - name: Remove secrets from the runner
         if: always()
         run: rm -f local.properties "${RUNNER_TEMP}/nuvio-release.jks"

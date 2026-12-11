@@ -150,7 +150,7 @@ private class DownloadEngineHandle(private val handle: CPointer<nuvio_engine>) {
         }
     }
 
-    actual suspend fun prepareStream(torrentId: String, fileIndex: Int?, filename: String?): DownloadStream {
+    suspend fun prepareStream(torrentId: String, fileIndex: Int?, filename: String?): DownloadStream {
         val requestId = native {
             memScoped {
                 val request = alloc<nuvio_engine_stream_request>()

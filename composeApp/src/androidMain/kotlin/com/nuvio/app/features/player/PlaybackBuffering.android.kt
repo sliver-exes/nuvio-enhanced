@@ -129,7 +129,10 @@ internal fun DataSource.Factory.withPlaybackBuffering(
     val urls = if (settings.vodDiskCacheEnabled || settings.exoNativeMemoryEnabled) {
         bufferedUrls
     } else {
-        bufferedUrls.filterTo(HashSet()) { it.startsWith("http://") || it.startsWith("https://") }
+        // Remote http(s) only: the torrent engine and the growing-file server are loopback http.
+        bufferedUrls.filterTo(HashSet()) { url ->
+            (url.startsWith("http://") || url.startsWith("https://")) && !isLoopbackUrl(url)
+        }
     }
     if (urls.isEmpty() || (!settings.vodDiskCacheEnabled && !settings.exoNativeMemoryEnabled && !autoReadAhead)) return this
     val plainFactory = this
@@ -433,3 +436,12 @@ private class NativeReadAheadDataSource(
 private const val LOCAL_FILE_MIN_BUFFER_MS = 5_000
 private const val LOCAL_FILE_MAX_BUFFER_MS = 15_000
 private const val LOCAL_FILE_TARGET_BUFFER_MB = 48
+
+private fun isLoopbackUrl(url: String): Boolean {
+    val host = url.substringAfter("://").substringBefore('/').substringBefore('?')
+        .substringAfterLast('@').let { authority ->
+            if (authority.startsWith("[")) authority.substringAfter('[').substringBefore(']')
+            else authority.substringBefore(':')
+        }.lowercase()
+    return host == "127.0.0.1" || host == "localhost" || host == "::1" || host.startsWith("127.")
+}

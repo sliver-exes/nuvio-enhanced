@@ -45,8 +45,11 @@ internal object AndroidTorrentDownload {
         val request = requestFor(item)
         // The player reads the transfer's .part file, never this stream, so the torrent can be
         // dropped as soon as the transfer ends.
-        return TorrentDownloadEngine.withStream(request, preparedKey = item.id) { localUrl ->
-            transfer(item.copy(sourceUrl = localUrl))
+        return TorrentFetchState.track(item.id) { streamReady ->
+            TorrentDownloadEngine.withStream(request, preparedKey = item.id) { localUrl ->
+                streamReady()
+                transfer(item.copy(sourceUrl = localUrl))
+            }
         }
     }
 }

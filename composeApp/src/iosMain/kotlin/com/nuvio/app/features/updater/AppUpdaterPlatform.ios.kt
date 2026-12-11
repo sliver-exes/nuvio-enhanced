@@ -24,6 +24,9 @@ import platform.Foundation.NSURLSessionDownloadDelegateProtocol
 import platform.Foundation.NSURLSessionDownloadTask
 import platform.Foundation.NSURLSessionTask
 import platform.Foundation.NSUserDefaults
+import platform.Foundation.NSThread
+import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_sync
 import platform.Foundation.NSUserDomainMask
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
@@ -100,6 +103,12 @@ actual object AppUpdaterPlatform {
     actual fun openUnknownSourcesSettings() = Unit
 
     actual fun installDownloadedApk(path: String): Result<Unit> {
+        // UIKit must be driven from the main thread; the controller may call this from a worker.
+        if (!NSThread.isMainThread) {
+            var result: Result<Unit> = Result.success(Unit)
+            dispatch_sync(dispatch_get_main_queue()) { result = installDownloadedApk(path) }
+            return result
+        }
         val presenter = topViewController()
         if (presenter == null || !NSFileManager.defaultManager.fileExistsAtPath(path)) {
             return Result.failure(IllegalStateException(runBlocking { getString(Res.string.updates_install_failed) }))

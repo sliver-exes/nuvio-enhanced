@@ -36,18 +36,23 @@ fi
 # platforms) or ipa/v1.2.3-r2 (IPA only; also ipa-dry/v1.2.3-r2, ipa/v1.2.3-nightly-4-r2): drop the prefix and the -rN.
 release_ref="${ref}"
 rerun=false
+input_version="${INPUT_VERSION:-}"
 if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
   release_ref="${release_ref#ipa-dry/}"
   release_ref="${release_ref#ipa/}"
   release_ref="${release_ref%%/*}"
-  if [[ "${release_ref}" =~ ^(.+)-r[0-9]+$ ]]; then
-    release_ref="${BASH_REMATCH[1]}"
-    rerun=true
-  fi
+elif [[ -n "${input_version}" ]]; then
+  # A branch dispatch with version 1.2.3-rN dry-runs the re-release of v1.2.3 (the branch name never carries the suffix).
+  release_ref="v${input_version}"
+fi
+if [[ "${GITHUB_REF_TYPE}" == "tag" || -n "${input_version}" ]] && [[ "${release_ref}" =~ ^(.+)-r[0-9]+$ ]]; then
+  release_ref="${BASH_REMATCH[1]}"
+  rerun=true
+  [[ "${GITHUB_REF_TYPE}" == "tag" ]] || input_version="${release_ref#v}"
 fi
 # v1.2.3-rN re-releases v1.2.3: the same release gets new assets (the ipa/ run only replaces the IPA).
 rerelease=false
-[[ "${rerun}" == true && "${ref}" == v* ]] && rerelease=true
+[[ "${rerun}" == true && ( "${ref}" == v* || "${GITHUB_REF_TYPE}" == "branch" ) ]] && rerelease=true
 # A pushed nightly tag (v3.4.0-nightly-2), or the IPA re-run of one, is always the nightly channel.
 # shellcheck source=scripts/ci-nightly-format.sh
 source "$(dirname "${BASH_SOURCE[0]}")/ci-nightly-format.sh"
@@ -88,8 +93,8 @@ fi
 
 metadata="$(RELEASE_CHANNEL="${channel}" ./scripts/release-metadata.sh "${sha}")"
 meta() { sed -n "s/^$1=//p" <<< "${metadata}"; }
-if [[ -n "${INPUT_VERSION:-}" && "${INPUT_VERSION}" != "$(meta version)" ]]; then
-  echo "The version input ${INPUT_VERSION} is in the run name but Version.xcconfig at this commit says $(meta version)." >&2
+if [[ -n "${input_version}" && "${input_version}" != "$(meta version)" ]]; then
+  echo "The version input ${input_version} is in the run name but Version.xcconfig at this commit says $(meta version)." >&2
   exit 1
 fi
 # release-metadata.sh prints the tag without the leading v (2.0.0, 2.0.0-beta); our git tags are v2.0.0 and v2.0.0-beta.

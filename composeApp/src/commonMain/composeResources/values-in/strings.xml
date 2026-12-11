@@ -732,16 +732,6 @@
     <string name="settings_tracking_device_code_copied">Kode disalin</string>
     <string name="settings_tracking_device_code_open_page">Buka halaman</string>
     <string name="settings_tracking_device_code_cancel">Batal</string>
-    <string name="settings_appearance_tab_bar_behavior">Tab bar Liquid Glass</string>
-    <string name="settings_appearance_tab_bar_behavior_sheet_title">Tab bar Liquid Glass</string>
-    <string name="settings_tab_bar_behavior_off">Mati</string>
-    <string name="settings_tab_bar_behavior_off_description">Gunakan bar navigasi standar di aplikasi.</string>
-    <string name="settings_tab_bar_behavior_static">Statis</string>
-    <string name="settings_tab_bar_behavior_static_description">Selalu terlihat saat Anda menjelajah.</string>
-    <string name="settings_tab_bar_behavior_auto_hide">Sembunyi otomatis</string>
-    <string name="settings_tab_bar_behavior_auto_hide_description">Bergeser keluar saat Anda menggulir ke bawah, kembali saat menggulir ke atas.</string>
-    <string name="settings_tab_bar_behavior_morphed">Morphed</string>
-    <string name="settings_tab_bar_behavior_morphed_description">Menyusut menjadi kapsul ringkas saat Anda menggulir ke bawah, membesar saat menggulir ke atas.</string>
     <string name="settings_appearance_dynamic_artwork_background_description">Beri rona beranda dengan gradien lembut dari warna artwork unggulan.</string>
     <string name="settings_appearance_app_icon">Ikon Aplikasi</string>
     <string name="settings_appearance_app_icon_arctic_blue">Biru Arktik</string>

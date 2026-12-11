@@ -24,8 +24,6 @@ import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.cd_selected
-import nuvio.composeapp.generated.resources.settings_appearance_tab_bar_behavior
-import nuvio.composeapp.generated.resources.settings_appearance_tab_bar_behavior_sheet_title
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember

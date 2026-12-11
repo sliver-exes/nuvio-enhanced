@@ -5,7 +5,18 @@ import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 internal data class InternalSkipAction(
     val targetMs: Long,
     val skipsToPostCredits: Boolean,
-)
+    val segmentStartMs: Long,
+) {
+    /**
+     * The position to seek to. A target at the end of the file is only kept inside the media;
+     * every other target lands [SKIP_BUTTON_END_GUARD_MS] early (see [skipSeekTargetMs]).
+     */
+    fun seekTargetMs(currentMs: Long, durationMs: Long): Long {
+        val lastMs = if (durationMs > 0L) durationMs - 1 else Long.MAX_VALUE
+        if (targetMs >= lastMs) return lastMs
+        return skipSeekTargetMs(targetMs, segmentStartMs, currentMs).coerceAtMost(lastMs)
+    }
+}
 
 internal fun SkipInterval.internalSkipAction(
     intervals: List<SkipInterval>,
@@ -27,10 +38,11 @@ internal fun SkipInterval.internalSkipAction(
         }.minByOrNull { it.startTime }
     } else null
     val hasPostCreditsTail = canHavePostCredits && hasValidSeekTimes() && durationMs > 0L &&
-        durationMs - (endTime * 1000.0).toLong() > POST_CREDITS_GAP_MS
+        durationMs - secondsToMs(endTime) > POST_CREDITS_GAP_MS
     return InternalSkipAction(
-        targetMs = ((scene?.startTime ?: endTime) * 1000.0).toLong(),
+        targetMs = secondsToMs(scene?.startTime ?: endTime),
         skipsToPostCredits = scene != null || hasPostCreditsTail,
+        segmentStartMs = secondsToMs(startTime),
     )
 }
 

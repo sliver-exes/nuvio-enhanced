@@ -103,22 +103,25 @@ def find_app(source: dict, bundle_identifier: str) -> dict:
     return matches[0]
 
 
+def build_number(build: object) -> int:
+    return int(build) if str(build).isdigit() else -1
+
+
 def version_sort_key(version: dict) -> tuple:
     """Newest first once reversed: numeric core, then final over prerelease, then -rN, then build."""
     match = re.match(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?", str(version.get("version", "")))
-    build = str(version.get("buildVersion", ""))
-    build_number = int(build) if build.isdigit() else -1
+    build = build_number(version.get("buildVersion", ""))
     if not match:
-        return ((-1, -1, -1), 0, 0, (), build_number)
+        return ((-1, -1, -1), 0, 0, (), build)
     core = tuple(int(part) for part in match.groups()[:3])
     suffix = match.group(4)
     revision = re.fullmatch(r"r(\d+)", suffix or "")
     if suffix is None:
-        return (core, 1, 0, (), build_number)
+        return (core, 1, 0, (), build)
     if revision:
-        return (core, 1, int(revision.group(1)), (), build_number)
+        return (core, 1, int(revision.group(1)), (), build)
     identifiers = tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in suffix.split("."))
-    return (core, 0, 0, identifiers, build_number)
+    return (core, 0, 0, identifiers, build)
 
 
 def is_nightly(version: dict) -> bool:
@@ -158,7 +161,10 @@ def update_versions(app: dict, entry: dict) -> None:
         if existing_version == entry["version"] and existing_build == entry["buildVersion"]:
             continue
         if existing_version == entry["version"]:
-            raise ValueError(f"version {entry['version']} already exists with build {existing_build}")
+            # A re-release (v1.2.3-r2) rebuilds the same version: the new build replaces the entry, an older one never does.
+            if build_number(existing_build) > build_number(entry["buildVersion"]):
+                raise ValueError(f"version {entry['version']} already exists with the newer build {existing_build}")
+            continue
         if existing_build == entry["buildVersion"]:
             raise ValueError(f"build {entry['buildVersion']} already exists for version {existing_version}")
         retained.append(version)

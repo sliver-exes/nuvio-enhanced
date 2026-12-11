@@ -234,6 +234,10 @@ jobs:
           fi
           ./scripts/ci-finish-release.sh "${RELEASE_TAG}" "${RELEASE_MODE}" "${ipa}" release-notes.md "${RELEASE_CHANNEL}"
 
+      - name: Note the new build on the release (re-release)
+        if: ${{ steps.prepare.outputs.rerelease == 'true' && steps.prepare.outputs.mode == 'publish' }}
+        run: ./scripts/ci-rerelease-notes.sh "${{ steps.prepare.outputs.tag }}" "${{ steps.prepare.outputs.build }}"
+
       - name: Remove secrets
         if: always()
         run: rm -f local.properties

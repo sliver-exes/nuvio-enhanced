@@ -78,28 +78,13 @@ import sh.calvin.reorderable.ReorderableCollectionItemScope
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
-enum class CollectionEditorPage {
+private enum class CollectionEditorPage {
     Root,
     FolderEditor,
     CatalogPicker,
     TmdbSourcePicker,
     TraktSourcePicker,
 }
-
-fun disposeCollectionEditorPage(page: CollectionEditorPage) {
-    when (page) {
-        CollectionEditorPage.Root -> Unit
-        CollectionEditorPage.FolderEditor -> CollectionEditorRepository.cancelFolderEdit()
-        CollectionEditorPage.CatalogPicker -> CollectionEditorRepository.hideCatalogPicker()
-        CollectionEditorPage.TmdbSourcePicker -> CollectionEditorRepository.hideTmdbSourcePicker()
-        CollectionEditorPage.TraktSourcePicker -> CollectionEditorRepository.hideTraktSourcePicker()
-    }
-}
-
-private val autoDismissedPickerPages = setOf(
-    CollectionEditorPage.TmdbSourcePicker,
-    CollectionEditorPage.TraktSourcePicker,
-)
 
 private fun CollectionEditorUiState.activeEditorPage(): CollectionEditorPage = when {
     showCatalogPicker -> CollectionEditorPage.CatalogPicker
@@ -114,48 +99,15 @@ private fun CollectionEditorUiState.activeEditorPage(): CollectionEditorPage = w
 fun CollectionEditorScreen(
     collectionId: String?,
     onBack: () -> Unit,
-    initialPage: CollectionEditorPage? = null,
-    initializeRepository: Boolean = true,
-    onNavigateToPage: ((page: CollectionEditorPage, title: String) -> Unit)? = null,
 ) {
     val state by CollectionEditorRepository.uiState.collectAsState()
     val bottomInset = nuvioSafeBottomPadding()
 
-    LaunchedEffect(collectionId, initializeRepository) {
-        if (initializeRepository) {
-            CollectionEditorRepository.initialize(collectionId)
-        }
+    LaunchedEffect(collectionId) {
+        CollectionEditorRepository.initialize(collectionId)
     }
 
-    val page = initialPage ?: state.activeEditorPage()
-    val initialPickerCompletionGeneration = remember(initialPage) {
-        state.sourcePickerCompletionGeneration
-    }
-
-    LaunchedEffect(initialPage, state.sourcePickerCompletionGeneration) {
-        if (
-            initialPage in autoDismissedPickerPages &&
-            state.sourcePickerCompletionGeneration != initialPickerCompletionGeneration
-        ) {
-            onBack()
-        }
-    }
-
-    if (
-        initialPage != null &&
-        page != CollectionEditorPage.Root &&
-        state.editingFolder == null
-    ) {
-        LaunchedEffect(initialPage) { onBack() }
-        return
-    }
-
-    fun closePage(pageToClose: CollectionEditorPage, close: () -> Unit) {
-        close()
-        if (initialPage == pageToClose) {
-            onBack()
-        }
-    }
+    val page = state.activeEditorPage()
 
     val editingFolder = state.editingFolder
     if (page == CollectionEditorPage.FolderEditor && editingFolder != null) {
@@ -168,18 +120,8 @@ fun CollectionEditorScreen(
 
         FolderEditorPage(
             state = state,
-            onBack = {
-                closePage(CollectionEditorPage.FolderEditor) {
-                    CollectionEditorRepository.cancelFolderEdit()
-                }
-            },
-            onNavigateToPage = onNavigateToPage,
-            onSave = {
-                CollectionEditorRepository.saveFolderEdit()
-                if (initialPage == CollectionEditorPage.FolderEditor) {
-                    onBack()
-                }
-            },
+            onBack = { CollectionEditorRepository.cancelFolderEdit() },
+            onSave = { CollectionEditorRepository.saveFolderEdit() },
         )
 
         if (
@@ -208,11 +150,7 @@ fun CollectionEditorScreen(
             availableCatalogs = state.availableCatalogs,
             selectedSources = state.editingFolder?.resolvedCatalogSources.orEmpty(),
             onToggle = { CollectionEditorRepository.toggleCatalogSource(it) },
-            onBack = {
-                closePage(CollectionEditorPage.CatalogPicker) {
-                    CollectionEditorRepository.hideCatalogPicker()
-                }
-            },
+            onBack = { CollectionEditorRepository.hideCatalogPicker() },
         )
         return
     }
@@ -220,11 +158,7 @@ fun CollectionEditorScreen(
     if (page == CollectionEditorPage.TmdbSourcePicker) {
         TmdbSourcePickerScreen(
             state = state,
-            onBack = {
-                closePage(CollectionEditorPage.TmdbSourcePicker) {
-                    CollectionEditorRepository.hideTmdbSourcePicker()
-                }
-            },
+            onBack = { CollectionEditorRepository.hideTmdbSourcePicker() },
         )
         return
     }
@@ -232,11 +166,7 @@ fun CollectionEditorScreen(
     if (page == CollectionEditorPage.TraktSourcePicker) {
         TraktSourcePickerScreen(
             state = state,
-            onBack = {
-                closePage(CollectionEditorPage.TraktSourcePicker) {
-                    CollectionEditorRepository.hideTraktSourcePicker()
-                }
-            },
+            onBack = { CollectionEditorRepository.hideTraktSourcePicker() },
         )
         return
     }
@@ -403,7 +333,6 @@ fun CollectionEditorScreen(
                     TextButton(
                         onClick = {
                             CollectionEditorRepository.addFolder(newFolderTitle)
-                            onNavigateToPage?.invoke(CollectionEditorPage.FolderEditor, newFolderTitle)
                         },
                     ) {
                         Icon(
@@ -420,13 +349,9 @@ fun CollectionEditorScreen(
             // Folder Items
         if (state.folders.isNotEmpty()) {
             item {
-                val editFolderTitle = stringResource(Res.string.collections_editor_edit_folder)
                 FolderReorderableList(
                     folders = state.folders,
-                    onEdit = {
-                        CollectionEditorRepository.editFolder(it)
-                        onNavigateToPage?.invoke(CollectionEditorPage.FolderEditor, editFolderTitle)
-                    },
+                    onEdit = { CollectionEditorRepository.editFolder(it) },
                     onDelete = { CollectionEditorRepository.removeFolder(it) },
                 )
             }
@@ -631,15 +556,10 @@ private fun FolderListItem(
 private fun FolderEditorPage(
     state: CollectionEditorUiState,
     onBack: () -> Unit,
-    onNavigateToPage: ((page: CollectionEditorPage, title: String) -> Unit)?,
     onSave: () -> Unit,
 ) {
     val folder = state.editingFolder ?: return
     val bottomInset = nuvioSafeBottomPadding()
-    val catalogPickerTitle = stringResource(Res.string.collections_editor_select_catalogs)
-    val tmdbSourcePickerTitle = stringResource(Res.string.collections_editor_tmdb_sources)
-    val traktSourcePickerTitle = stringResource(Res.string.collections_editor_trakt_sources)
-    val editTraktSourcePickerTitle = stringResource(Res.string.collections_editor_edit_trakt_source)
 
     PlatformBackHandler(enabled = true) {
         onBack()
@@ -805,13 +725,7 @@ private fun FolderEditorPage(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             TextButton(
-                                onClick = {
-                                    CollectionEditorRepository.showTmdbSourcePicker()
-                                    onNavigateToPage?.invoke(
-                                        CollectionEditorPage.TmdbSourcePicker,
-                                        tmdbSourcePickerTitle,
-                                    )
-                                },
+                                onClick = { CollectionEditorRepository.showTmdbSourcePicker() },
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
@@ -822,13 +736,7 @@ private fun FolderEditorPage(
                                 Text(stringResource(Res.string.source_tmdb))
                             }
                             TextButton(
-                                onClick = {
-                                    CollectionEditorRepository.showTraktSourcePicker()
-                                    onNavigateToPage?.invoke(
-                                        CollectionEditorPage.TraktSourcePicker,
-                                        traktSourcePickerTitle,
-                                    )
-                                },
+                                onClick = { CollectionEditorRepository.showTraktSourcePicker() },
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
@@ -839,13 +747,7 @@ private fun FolderEditorPage(
                                 Text(stringResource(Res.string.collections_editor_add_trakt_source))
                             }
                             TextButton(
-                                onClick = {
-                                    CollectionEditorRepository.showCatalogPicker()
-                                    onNavigateToPage?.invoke(
-                                        CollectionEditorPage.CatalogPicker,
-                                        catalogPickerTitle,
-                                    )
-                                },
+                                onClick = { CollectionEditorRepository.showCatalogPicker() },
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
@@ -887,13 +789,7 @@ private fun FolderEditorPage(
                                 } else if (source.isTrakt) {
                                     FolderTraktSourceCard(
                                         source = source,
-                                        onEdit = {
-                                            CollectionEditorRepository.editTraktSource(index)
-                                            onNavigateToPage?.invoke(
-                                                CollectionEditorPage.TraktSourcePicker,
-                                                editTraktSourcePickerTitle,
-                                            )
-                                        },
+                                        onEdit = { CollectionEditorRepository.editTraktSource(index) },
                                         onRemove = { CollectionEditorRepository.removeCatalogSource(index) },
                                     )
                                 } else if (addonSource != null) {

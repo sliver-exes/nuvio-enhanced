@@ -5,7 +5,7 @@ import UIKit
 
 final class NuvioPlayerRegistration { static func register() {} }
 final class AudioSyncNativeRegistration { static func register() {} }
-// Members NowPlayingController, PlayerPictureInPictureController and PlayerPictureInPictureParking use on the
+// Members NowPlayingController and PlayerPictureInPictureController use on the
 // player, with the signatures of iosApp/Player/MPVPlayerBridge.swift (MPVPlayerViewController, from line 351).
 class MPVPlayerViewController: UIViewController {
     var isPlayerLoading: Bool = true
@@ -13,7 +13,6 @@ class MPVPlayerViewController: UIViewController {
     var durationMs: Int64 = 0
     var positionMs: Int64 = 0
     var currentSpeed: Float = 1.0
-    func setParkedInPictureInPicture(_ parked: Bool) {}
     func setPictureInPicturePlaceholderVisible(_ visible: Bool) {}
     func beginBackgroundGracePeriod() {}
     func pauseBackgroundPlayback() {}

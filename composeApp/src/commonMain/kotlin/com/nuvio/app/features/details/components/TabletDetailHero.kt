@@ -16,9 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.asPaddingValues
-import com.nuvio.app.core.ui.platformNativeBarButtonAnchor
-import com.nuvio.app.core.ui.platformPhysicalTopInset
-import com.nuvio.app.navigation.LocalUseNativeNavigation
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -403,23 +400,16 @@ fun TabletDetailHero(
         }
 
         if (heroTrailerSourceUrl != null) {
-            val useNativeNavigation = LocalUseNativeNavigation.current
-            val nativeBarAnchor = if (useNativeNavigation) platformNativeBarButtonAnchor() else null
-            val muteTopPadding = when {
-                nativeBarAnchor != null -> nativeBarAnchor.centerY - 20.dp
-                useNativeNavigation -> platformPhysicalTopInset() + space.s8
-                else -> WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + space.s8
-            }
-            val muteEndPadding = nativeBarAnchor?.let { it.trailingCenterX - 20.dp } ?: horizontalPadding
+            val muteTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + space.s8
             Surface(
                 onClick = onHeroTrailerMuteToggle,
                 enabled = heroTrailerReady,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(if (nativeBarAnchor != null) PaddingValues() else LocalVerticalBarPadding.current)
+                    .padding(LocalVerticalBarPadding.current)
                     .padding(
                         top = muteTopPadding,
-                        end = muteEndPadding,
+                        end = horizontalPadding,
                     )
                     .size(40.dp)
                     .graphicsLayer { alpha = trailerAlpha },

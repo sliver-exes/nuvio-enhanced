@@ -43,10 +43,7 @@ import coil3.compose.AsyncImage
 import androidx.compose.ui.graphics.Brush
 import com.nuvio.app.core.ui.ArtworkBackdrop
 import com.nuvio.app.core.ui.NuvioBackButton
-import com.nuvio.app.core.ui.platformPhysicalTopInset
 import com.nuvio.app.features.details.MetaDetails
-import com.nuvio.app.isIos
-import com.nuvio.app.navigation.LocalUseNativeNavigation
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -55,11 +52,7 @@ import com.nuvio.app.core.ui.glass.liquidGlassSurface
 
 @Composable
 internal fun detailFloatingHeaderHeight(): Dp {
-    val safeAreaTop = if (LocalUseNativeNavigation.current) {
-        platformPhysicalTopInset()
-    } else {
-        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    }
+    val safeAreaTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     return (safeAreaTop - 6.dp).coerceAtLeast(safeAreaTop * 0.8f) + 56.dp
 }
 
@@ -75,19 +68,10 @@ fun DetailFloatingHeader(
     modifier: Modifier = Modifier,
     glassBackdrop: Backdrop? = null,
 ) {
-    val useNativeNavigation = LocalUseNativeNavigation.current
-    val safeAreaTop = if (useNativeNavigation) {
-        platformPhysicalTopInset()
-    } else {
-        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    }
+    val safeAreaTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val headerTopPadding = (safeAreaTop - 6.dp).coerceAtLeast(safeAreaTop * 0.8f)
     val interactive = progress > 0.05f
-    val surfaceColor = backgroundColor ?: if (isIos) {
-        MaterialTheme.colorScheme.surface.copy(alpha = 1.0f)
-    } else {
-        MaterialTheme.colorScheme.background
-    }
+    val surfaceColor = backgroundColor ?: MaterialTheme.colorScheme.background
     var logoLoadError by remember(meta.id, meta.logo) {
         mutableStateOf(false)
     }
@@ -135,7 +119,7 @@ fun DetailFloatingHeader(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (interactive && !useNativeNavigation) {
+                if (interactive) {
                     NuvioBackButton(
                         onClick = onBack,
                         modifier = Modifier.size(40.dp),
@@ -181,16 +165,6 @@ fun DetailFloatingHeader(
                     isSaved = isSaved,
                     enabled = interactive,
                     onClick = onToggleSaved,
-                )
-            }
-
-            if (isIos) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(0.5.dp)
-                        .background(Color.White.copy(alpha = 0.15f)),
                 )
             }
         }

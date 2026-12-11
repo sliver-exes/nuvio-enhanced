@@ -3,10 +3,8 @@ package com.nuvio.app
 import androidx.navigation3.runtime.NavKey
 import androidx.savedstate.serialization.SavedStateConfiguration
 import com.nuvio.app.features.catalog.CatalogRepository
-import com.nuvio.app.features.collection.CollectionEditorPage
 import com.nuvio.app.features.collection.CollectionEditorRepository
 import com.nuvio.app.features.collection.FolderDetailRepository
-import com.nuvio.app.features.collection.disposeCollectionEditorPage
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.library.LibraryItem
 import com.nuvio.app.features.player.ExternalPlayerPlaybackRequest
@@ -29,7 +27,6 @@ internal val navigationSavedStateConfiguration = SavedStateConfiguration {
             subclass(DetailRoute::class, DetailRoute.serializer())
             subclass(PersonDetailRoute::class, PersonDetailRoute.serializer())
             subclass(EntityBrowseRoute::class, EntityBrowseRoute.serializer())
-            subclass(SettingsPageRoute::class, SettingsPageRoute.serializer())
             subclass(HomescreenSettingsRoute::class, HomescreenSettingsRoute.serializer())
             subclass(MetaScreenSettingsRoute::class, MetaScreenSettingsRoute.serializer())
             subclass(ContinueWatchingSettingsRoute::class, ContinueWatchingSettingsRoute.serializer())
@@ -37,7 +34,6 @@ internal val navigationSavedStateConfiguration = SavedStateConfiguration {
             subclass(DownloadsSettingsRoute::class, DownloadsSettingsRoute.serializer())
             subclass(CalendarRoute::class, CalendarRoute.serializer())
             subclass(PartyRoute::class, PartyRoute.serializer())
-            subclass(DownloadShowRoute::class, DownloadShowRoute.serializer())
             subclass(AddonsSettingsRoute::class, AddonsSettingsRoute.serializer())
             subclass(PluginsSettingsRoute::class, PluginsSettingsRoute.serializer())
             subclass(PluginProviderTestRoute::class, PluginProviderTestRoute.serializer())
@@ -48,7 +44,6 @@ internal val navigationSavedStateConfiguration = SavedStateConfiguration {
             subclass(WhatsNewSettingsRoute::class, WhatsNewSettingsRoute.serializer())
             subclass(CollectionsRoute::class, CollectionsRoute.serializer())
             subclass(CollectionEditorRoute::class, CollectionEditorRoute.serializer())
-            subclass(CollectionEditorPageRoute::class, CollectionEditorPageRoute.serializer())
             subclass(FolderDetailRoute::class, FolderDetailRoute.serializer())
             subclass(StreamRoute::class, StreamRoute.serializer())
             subclass(CatalogRoute::class, CatalogRoute.serializer())
@@ -75,11 +70,6 @@ internal fun disposeRouteResources(route: AppRoute) {
         }
 
         is CollectionEditorRoute -> CollectionEditorRepository.clear()
-        is CollectionEditorPageRoute -> {
-            runCatching { CollectionEditorPage.valueOf(route.pageName) }
-                .getOrNull()
-                ?.let(::disposeCollectionEditorPage)
-        }
         is FolderDetailRoute -> FolderDetailRepository.clear()
         else -> Unit
     }

@@ -3,7 +3,6 @@ package com.nuvio.app.features.settings
 import com.nuvio.app.core.ui.AccentStyle
 import com.nuvio.app.core.ui.AppTheme
 import com.nuvio.app.core.ui.CustomThemeColors
-import com.nuvio.app.core.ui.NativeTabBridge
 import com.nuvio.app.core.ui.ThemeColors
 import com.nuvio.app.core.ui.glass.LiquidGlassSettings
 import com.nuvio.app.core.ui.glass.LiquidGlassStyle
@@ -14,7 +13,6 @@ import com.nuvio.app.core.ui.glass.encodeLiquidGlassEffectSettings
 import com.nuvio.app.core.ui.glass.migrateLegacyNavBarGlassEffects
 import com.nuvio.app.core.ui.formatHexColor
 import com.nuvio.app.core.ui.parseHexColor
-import com.nuvio.app.core.ui.nativeAccentGradientHex
 import com.nuvio.app.features.membership.MemberAccessRepository
 import com.nuvio.app.features.membership.resolveCustomThemeColors
 import com.nuvio.app.features.membership.resolveAppTheme
@@ -44,11 +42,7 @@ object ThemeSettingsRepository {
     private val _amoledEnabled = MutableStateFlow(false)
     val amoledEnabled: StateFlow<Boolean> = _amoledEnabled.asStateFlow()
 
-    private val _tabBarBehavior = MutableStateFlow(NuvioTabBarBehavior.Default)
-    val tabBarBehavior: StateFlow<NuvioTabBarBehavior> = _tabBarBehavior.asStateFlow()
 
-    private val _liquidGlassNativeTabBarEnabled = MutableStateFlow(NuvioTabBarBehavior.Default.isEnabled)
-    val liquidGlassNativeTabBarEnabled: StateFlow<Boolean> = _liquidGlassNativeTabBarEnabled.asStateFlow()
 
     private val _dynamicArtworkBackgroundEnabled = MutableStateFlow(false)
     val dynamicArtworkBackgroundEnabled: StateFlow<Boolean> = _dynamicArtworkBackgroundEnabled.asStateFlow()
@@ -120,18 +114,10 @@ object ThemeSettingsRepository {
         _customThemePreference.value = CustomThemeColors.Default
         _customThemeColors.value = CustomThemeColors.solid(CustomThemeColors.Default.second)
         _amoledEnabled.value = false
-        _tabBarBehavior.value = NuvioTabBarBehavior.Default
-        _liquidGlassNativeTabBarEnabled.value = NuvioTabBarBehavior.Default.isEnabled
         _dynamicArtworkBackgroundEnabled.value = false
         _showCatalogAccentEnabled.value = false
         _animatedAccentEnabled.value = false
         _animatedAccentStyle.value = AccentStyle.FLOW
-        NativeTabBridge.publishAccentColor(
-            hexColor = AppTheme.WHITE.nativeTabAccentHex(),
-            gradientHexColors = ThemeColors.getColorPalette(AppTheme.WHITE).nativeAccentGradientHex(),
-        )
-        NativeTabBridge.publishTabBarBehavior(NuvioTabBarBehavior.Default)
-        NativeTabBridge.publishLiquidGlassEnabled(NuvioTabBarBehavior.Default.isEnabled)
         _selectedAppLanguage.value = AppLanguage.DEVICE
         _navBarGlowEnabled.value = true
         _navBarDefaultIconColorEnabled.value = false
@@ -157,11 +143,6 @@ object ThemeSettingsRepository {
         hasLoaded = true
         applyProfileTheme(ProfileRepository.activeProfileId)
         _amoledEnabled.value = ThemeSettingsStorage.loadAmoledEnabled() ?: false
-        val behavior = NuvioTabBarBehavior.fromKey(ThemeSettingsStorage.loadTabBarBehavior())
-            ?: NuvioTabBarBehavior.fromLegacyEnabled(
-                ThemeSettingsStorage.loadLiquidGlassNativeTabBarEnabled(),
-            )
-        applyTabBarBehavior(behavior)
         _dynamicArtworkBackgroundEnabled.value =
             ThemeSettingsStorage.loadDynamicArtworkBackgroundEnabled() ?: false
         _showCatalogAccentEnabled.value =
@@ -222,23 +203,6 @@ object ThemeSettingsRepository {
         if (_amoledEnabled.value == enabled) return
         _amoledEnabled.value = enabled
         ThemeSettingsStorage.saveAmoledEnabled(enabled)
-    }
-
-    fun setTabBarBehavior(behavior: NuvioTabBarBehavior) {
-        ensureLoaded()
-        if (_tabBarBehavior.value == behavior) return
-        applyTabBarBehavior(behavior)
-        ThemeSettingsStorage.saveTabBarBehavior(behavior.key)
-        if (!ThemeSettingsStorage.isTabBarBehaviorDeviceLocal()) {
-            ThemeSettingsStorage.saveLiquidGlassNativeTabBarEnabled(behavior.isEnabled)
-        }
-    }
-
-    private fun applyTabBarBehavior(behavior: NuvioTabBarBehavior) {
-        _tabBarBehavior.value = behavior
-        _liquidGlassNativeTabBarEnabled.value = behavior.isEnabled
-        NativeTabBridge.publishTabBarBehavior(behavior)
-        NativeTabBridge.publishLiquidGlassEnabled(behavior.isEnabled)
     }
 
     fun setDynamicArtworkBackground(enabled: Boolean) {
@@ -444,13 +408,5 @@ object ThemeSettingsRepository {
         )
         _customThemeColors.value = resolveCustomThemeColors(_customThemePreference.value, access.tier)
         _selectedTheme.value = effective
-        val palette = ThemeColors.getColorPalette(effective, _customThemeColors.value)
-        NativeTabBridge.publishAccentColor(
-            hexColor = palette.nativeAccentHex,
-            gradientHexColors = palette.nativeAccentGradientHex(),
-        )
     }
 }
-
-private fun AppTheme.nativeTabAccentHex(): String =
-    ThemeColors.getColorPalette(this).nativeAccentHex

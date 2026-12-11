@@ -83,8 +83,6 @@ import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import com.nuvio.app.navigation.LocalNativeNavigationBarHidden
-import com.nuvio.app.navigation.LocalUseNativeNavigation
 
 @Stable
 internal class NuvioScreenMetrics(val horizontalPadding: Dp) {
@@ -117,11 +115,9 @@ fun NuvioScreen(
     horizontalPadding: Dp = MaterialTheme.nuvio.spacing.screenHorizontal,
     topPadding: Dp? = null,
     listState: LazyListState = rememberLazyListState(),
-    autoHidesNativeTabBar: Boolean = false,
     onReorder: ((fromKey: Any, toKey: Any) -> Boolean)? = null,
     content: LazyListScope.() -> Unit,
 ) {
-    NativeTabBarScrollEffect(listState = listState, enabled = autoHidesNativeTabBar)
     val tokens = MaterialTheme.nuvio
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val screenBackground = if (LocalDynamicArtworkBackgroundActive.current) {
@@ -202,20 +198,6 @@ fun NuvioScreenHeader(
 ) {
     val tokens = MaterialTheme.nuvio
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val nativeDetailNavigation = LocalUseNativeNavigation.current &&
-        !LocalNativeNavigationBarHidden.current &&
-        onBack != null
-    if (nativeDetailNavigation) {
-        Row(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(bottom = NuvioTokens.Space.s4),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-            content = actions,
-        )
-        return
-    }
     val resolvedTopPadding = topPadding ?: if (includeStatusBarPadding) statusBarTop else NuvioTokens.Space.none
     val screenMetrics = LocalNuvioScreenMetrics.current
     if (screenMetrics != null && includeStatusBarPadding && topPadding == null) {
@@ -383,10 +365,7 @@ fun NuvioBackButton(
     buttonSize: Dp = NuvioTokens.Space.s40,
     iconSize: Dp = NuvioTokens.Icon.md,
     contentDescription: String = stringResource(Res.string.action_back),
-    hiddenUnderNativeNavigation: Boolean = true,
 ) {
-    if (hiddenUnderNativeNavigation && LocalUseNativeNavigation.current && !LocalNativeNavigationBarHidden.current) return
-
     Box(
         modifier = modifier
             .size(buttonSize)

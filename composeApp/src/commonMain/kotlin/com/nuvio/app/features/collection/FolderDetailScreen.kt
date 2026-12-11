@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.ui.NuvioPosterCard
 import com.nuvio.app.core.ui.NuvioPosterShape
-import com.nuvio.app.core.ui.platformPhysicalTopInset
 import com.nuvio.app.features.home.components.rememberPosterGridColumnCount
 import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
@@ -64,7 +63,6 @@ import com.nuvio.app.features.home.stableKey
 import com.nuvio.app.features.home.components.HomeCatalogRowSection
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watching.application.WatchingState
-import com.nuvio.app.navigation.LocalUseNativeNavigation
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
@@ -88,7 +86,6 @@ fun FolderDetailScreen(
         WatchedRepository.uiState
     }.collectAsState()
     val folder = uiState.folder
-    val useNativeNavigation = LocalUseNativeNavigation.current
     val coverImageUrl = folder?.coverImageUrl?.takeIf { it.isNotBlank() }
     val density = LocalDensity.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -144,20 +141,14 @@ fun FolderDetailScreen(
             )
         }
 
-        if (useNativeNavigation) {
-            val nativeBarSpace = maxOf(statusBarTop, platformPhysicalTopInset() + NativeNavigationBarHeight) *
-                if (coverImageUrl != null) heroCollapseFraction else 1f
-            if (nativeBarSpace > 0.dp) Spacer(modifier = Modifier.height(nativeBarSpace))
-        } else {
-            NuvioScreenHeader(
-                title = folder?.title ?: uiState.collectionTitle,
-                modifier = Modifier.padding(horizontal = 16.dp),
-                includeStatusBarPadding = coverImageUrl == null,
-                topPadding = if (coverImageUrl != null) statusBarTop * heroCollapseFraction else null,
-                onBack = onBack,
-                coverAbove = coverImageUrl == null,
-            )
-        }
+        NuvioScreenHeader(
+            title = folder?.title ?: uiState.collectionTitle,
+            modifier = Modifier.padding(horizontal = 16.dp),
+            includeStatusBarPadding = coverImageUrl == null,
+            topPadding = if (coverImageUrl != null) statusBarTop * heroCollapseFraction else null,
+            onBack = onBack,
+            coverAbove = coverImageUrl == null,
+        )
 
         if (folder == null && !uiState.isLoading) {
             Box(
@@ -199,7 +190,6 @@ fun FolderDetailScreen(
     }
 }
 
-private val NativeNavigationBarHeight = 44.dp
 
 @Composable
 private fun FolderCoverImage(

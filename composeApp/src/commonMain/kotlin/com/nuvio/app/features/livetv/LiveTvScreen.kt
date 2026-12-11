@@ -486,7 +486,6 @@ fun LiveTvScreen(
             horizontalPadding = LiveTvScreenHorizontalPadding,
             topPadding = 0.dp,
             listState = listState,
-            autoHidesNativeTabBar = true,
         ) {
             stickyHeader(key = ChannelControlsKey) {
                 Column(

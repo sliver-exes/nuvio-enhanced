@@ -1,6 +1,5 @@
 package com.nuvio.app.core.ui
 
-import com.nuvio.app.core.ui.background.isGlassUiActive
 import com.nuvio.app.core.ui.background.appGlassBackdrop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -100,56 +99,43 @@ fun NuvioModalBottomSheet(
     containerColor: Color = MaterialTheme.nuvio.colors.surfaceSheet,
     contentColor: Color = MaterialTheme.nuvio.colors.textPrimary,
     showDragHandle: Boolean = true,
-    fullHeight: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (usesNativeNuvioBottomSheet && !isGlassUiActive()) {
-        NuvioNativeModalBottomSheet(
-            onDismissRequest = onDismissRequest,
-            modifier = modifier,
-            containerColor = containerColor,
-            contentColor = contentColor,
-            showDragHandle = showDragHandle,
-            fullHeight = fullHeight,
-            content = content,
-        )
-    } else {
-        val tokens = MaterialTheme.nuvio
-        val sheetBackdrop = LocalNuvioSheetBackdrop.current
-        if (sheetBackdrop != null) {
-            DisposableEffect(sheetBackdrop) {
-                sheetBackdrop.activeSheets += 1
-                onDispose { sheetBackdrop.activeSheets -= 1 }
-            }
+    val tokens = MaterialTheme.nuvio
+    val sheetBackdrop = LocalNuvioSheetBackdrop.current
+    if (sheetBackdrop != null) {
+        DisposableEffect(sheetBackdrop) {
+            sheetBackdrop.activeSheets += 1
+            onDispose { sheetBackdrop.activeSheets -= 1 }
         }
-        val sheetGlassReady = sheetBackdrop != null && sheetBackdrop.backdrop.isReady && isLiquidGlassSupported()
-        ModalBottomSheet(
-            onDismissRequest = onDismissRequest,
-            sheetState = sheetState,
-            shape = RectangleShape,
-            containerColor = Color.Transparent,
-            contentColor = contentColor,
-            scrimColor = tokens.colors.overlayScrim,
-            dragHandle = null,
-        ) {
-            CompositionLocalProvider(LocalBottomInsetsConsumed provides true) {
-                Column(
-                    modifier = modifier
-                        .padding(NuvioTokens.Space.s10)
-                        .appGlassBackdrop(SheetShape)
-                        .clip(SheetShape)
-                        .nuvioSheetSurface(
-                            backdrop = sheetBackdrop?.backdrop,
-                            shape = SheetShape,
-                            containerColor = containerColor,
-                        )
-                        .then(if (sheetGlassReady) Modifier else Modifier.border(tokens.borders.thin, SurfaceEdge, SheetShape)),
-                ) {
-                    if (showDragHandle) {
-                        NuvioBottomSheetDragHandle(Modifier.align(Alignment.CenterHorizontally))
-                    }
-                    content()
+    }
+    val sheetGlassReady = sheetBackdrop != null && sheetBackdrop.backdrop.isReady && isLiquidGlassSupported()
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
+        shape = RectangleShape,
+        containerColor = Color.Transparent,
+        contentColor = contentColor,
+        scrimColor = tokens.colors.overlayScrim,
+        dragHandle = null,
+    ) {
+        CompositionLocalProvider(LocalBottomInsetsConsumed provides true) {
+            Column(
+                modifier = modifier
+                    .padding(NuvioTokens.Space.s10)
+                    .appGlassBackdrop(SheetShape)
+                    .clip(SheetShape)
+                    .nuvioSheetSurface(
+                        backdrop = sheetBackdrop?.backdrop,
+                        shape = SheetShape,
+                        containerColor = containerColor,
+                    )
+                    .then(if (sheetGlassReady) Modifier else Modifier.border(tokens.borders.thin, SurfaceEdge, SheetShape)),
+            ) {
+                if (showDragHandle) {
+                    NuvioBottomSheetDragHandle(Modifier.align(Alignment.CenterHorizontally))
                 }
+                content()
             }
         }
     }
@@ -223,9 +209,7 @@ suspend fun dismissNuvioBottomSheet(
     sheetState: SheetState,
     onDismiss: () -> Unit,
 ) {
-    if (usesNativeNuvioBottomSheet) {
-        dismissNativeNuvioBottomSheet()
-    } else if (sheetState.isVisible) {
+    if (sheetState.isVisible) {
         sheetState.hide()
     }
     onDismiss()

@@ -38,3 +38,13 @@ internal fun playbackBufferBudget(
         onHeapBytes = (heapMaxBytes / 3L).coerceAtLeast(0L),
     )
 }
+
+/**
+ * Largest custom target buffer the iOS Buffer page offers: the default read-ahead budget for the device's RAM
+ * tier, in steps of 50 MB and never below 100 MB.
+ */
+internal fun iosTargetBufferLimitMb(totalRamBytes: Long): Int {
+    val budgetMb = playbackBufferBudget(totalRamBytes, heapMaxBytes = 0L, platform = PlaybackBufferPlatform.Ios)
+        .offHeapBytes / MIB
+    return (budgetMb.toInt() / 50 * 50).coerceAtLeast(100)
+}

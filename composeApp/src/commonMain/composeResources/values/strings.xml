@@ -1580,6 +1580,7 @@
     <string name="settings_playback_exo_native_memory_info">Device memory: %1$s GB. Safe buffer limit: %2$s MB.</string>
     <string name="settings_playback_custom_buffers">Custom Playback Buffers</string>
     <string name="settings_playback_custom_buffers_description">Override the player buffer. When off, ExoPlayer uses its normal buffer, or the native-memory defaults if that option is on.</string>
+    <string name="settings_playback_custom_buffers_description_mpv">Override the player buffer. When off, the player uses its normal read-ahead for this device.</string>
     <string name="settings_playback_custom_buffers_warning">These values change how much is buffered before and during playback. A value that is too small can stall, and one that is too large can use more memory.</string>
     <string name="settings_playback_min_buffer">Min Buffer</string>
     <string name="settings_playback_max_buffer">Max Buffer</string>

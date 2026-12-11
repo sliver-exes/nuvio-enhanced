@@ -10,10 +10,14 @@ import com.nuvio.app.features.player.AndroidPlaybackEngine
 import com.nuvio.app.features.player.PlaybackMemoryInfo
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.player.PlayerSettingsUiState
+import com.nuvio.app.features.player.iosTargetBufferLimitMb
 import com.nuvio.app.features.player.safeBufferLimitMb
+import com.nuvio.app.isIos
 import kotlin.math.ceil
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
+
+private const val MIB = 1024L * 1024L
 
 // Fork: keeps its own buffer model (PlaybackBuffering.android.kt) instead of
 // upstream's buffer engine / VOD cache, so this page drives the fork settings.
@@ -22,43 +26,55 @@ internal fun PlaybackBufferSettings(
     isTablet: Boolean,
     settings: PlayerSettingsUiState,
 ) {
-    val exoOptionsEnabled = !settings.externalPlayerEnabled && settings.androidPlaybackEngine != AndroidPlaybackEngine.Libmpv
+    // On iOS the page drives the mpv cache. Native memory and the disk cache are ExoPlayer features and Start Buffer
+    // has no mpv option (one cache-pause-wait covers start and stalls), so those three rows are Android only.
+    val exoOptionsEnabled = !settings.externalPlayerEnabled &&
+        (isIos || settings.androidPlaybackEngine != AndroidPlaybackEngine.Libmpv)
+    val safeBufferLimitMb = remember { PlaybackMemoryInfo.safeBufferLimitMb() }
+    val targetBufferLimitMb = remember(isIos, settings.exoNativeMemoryEnabled) {
+        if (isIos) {
+            iosTargetBufferLimitMb(PlaybackMemoryInfo.deviceMemoryMb() * MIB)
+        } else {
+            val limit = if (settings.exoNativeMemoryEnabled) {
+                safeBufferLimitMb
+            } else {
+                minOf(safeBufferLimitMb, PlaybackMemoryInfo.javaHeapBufferLimitMb())
+            }
+            (limit / 50 * 50).coerceAtLeast(100)
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 18.dp else 12.dp)) {
         SettingsSection(
             title = stringResource(Res.string.settings_playback_page_buffer),
             isTablet = isTablet,
         ) {
             SettingsGroup(isTablet = isTablet) {
-                SettingsSwitchRow(
-                    title = stringResource(Res.string.settings_playback_exo_native_memory),
-                    description = stringResource(Res.string.settings_playback_exo_native_memory_description),
-                    checked = settings.exoNativeMemoryEnabled,
-                    enabled = exoOptionsEnabled,
-                    isTablet = isTablet,
-                    onCheckedChange = PlayerSettingsRepository::setExoNativeMemoryEnabled,
-                )
-                val safeBufferLimitMb = remember { PlaybackMemoryInfo.safeBufferLimitMb() }
-                val targetBufferLimitMb = remember(settings.exoNativeMemoryEnabled) {
-                    val limit = if (settings.exoNativeMemoryEnabled) {
-                        safeBufferLimitMb
-                    } else {
-                        minOf(safeBufferLimitMb, PlaybackMemoryInfo.javaHeapBufferLimitMb())
-                    }
-                    (limit / 50 * 50).coerceAtLeast(100)
+                if (!isIos) {
+                    SettingsSwitchRow(
+                        title = stringResource(Res.string.settings_playback_exo_native_memory),
+                        description = stringResource(Res.string.settings_playback_exo_native_memory_description),
+                        checked = settings.exoNativeMemoryEnabled,
+                        enabled = exoOptionsEnabled,
+                        isTablet = isTablet,
+                        onCheckedChange = PlayerSettingsRepository::setExoNativeMemoryEnabled,
+                    )
+                    PlaybackSettingsNote(
+                        text = stringResource(
+                            Res.string.settings_playback_exo_native_memory_info,
+                            ceil(PlaybackMemoryInfo.deviceMemoryMb() / 1024.0).toInt().toString(),
+                            safeBufferLimitMb.toString(),
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        isTablet = isTablet,
+                    )
+                    SettingsGroupDivider(isTablet = isTablet)
                 }
-                PlaybackSettingsNote(
-                    text = stringResource(
-                        Res.string.settings_playback_exo_native_memory_info,
-                        ceil(PlaybackMemoryInfo.deviceMemoryMb() / 1024.0).toInt().toString(),
-                        safeBufferLimitMb.toString(),
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    isTablet = isTablet,
-                )
-                SettingsGroupDivider(isTablet = isTablet)
                 SettingsSwitchRow(
                     title = stringResource(Res.string.settings_playback_custom_buffers),
-                    description = stringResource(Res.string.settings_playback_custom_buffers_description),
+                    description = stringResource(
+                        if (isIos) Res.string.settings_playback_custom_buffers_description_mpv
+                        else Res.string.settings_playback_custom_buffers_description,
+                    ),
                     checked = settings.customPlaybackBuffersEnabled,
                     enabled = exoOptionsEnabled,
                     isTablet = isTablet,
@@ -90,16 +106,18 @@ internal fun PlaybackBufferSettings(
                         enabled = exoOptionsEnabled,
                         onValueChange = PlayerSettingsRepository::setPlaybackMaxBufferSeconds,
                     )
-                    SettingsSliderRow(
-                        title = stringResource(Res.string.settings_playback_start_buffer),
-                        value = settings.playbackStartBufferSeconds,
-                        formatValue = { "${it}s" },
-                        valueRange = 1..30,
-                        step = 1,
-                        isTablet = isTablet,
-                        enabled = exoOptionsEnabled,
-                        onValueChange = PlayerSettingsRepository::setPlaybackStartBufferSeconds,
-                    )
+                    if (!isIos) {
+                        SettingsSliderRow(
+                            title = stringResource(Res.string.settings_playback_start_buffer),
+                            value = settings.playbackStartBufferSeconds,
+                            formatValue = { "${it}s" },
+                            valueRange = 1..30,
+                            step = 1,
+                            isTablet = isTablet,
+                            enabled = exoOptionsEnabled,
+                            onValueChange = PlayerSettingsRepository::setPlaybackStartBufferSeconds,
+                        )
+                    }
                     SettingsSliderRow(
                         title = stringResource(Res.string.settings_playback_buffer_after_stall),
                         value = settings.playbackRebufferSeconds,
@@ -131,42 +149,44 @@ internal fun PlaybackBufferSettings(
                         onValueChange = PlayerSettingsRepository::setPlaybackTargetBufferMb,
                     )
                 }
-                SettingsGroupDivider(isTablet = isTablet)
-                SettingsSwitchRow(
-                    title = stringResource(Res.string.settings_playback_vod_disk_cache),
-                    description = stringResource(Res.string.settings_playback_vod_disk_cache_description),
-                    checked = settings.vodDiskCacheEnabled,
-                    enabled = exoOptionsEnabled,
-                    isTablet = isTablet,
-                    onCheckedChange = PlayerSettingsRepository::setVodDiskCacheEnabled,
-                )
-                if (settings.vodDiskCacheEnabled) {
+                if (!isIos) {
                     SettingsGroupDivider(isTablet = isTablet)
                     SettingsSwitchRow(
-                        title = stringResource(Res.string.settings_playback_vod_disk_cache_auto_size),
-                        description = stringResource(Res.string.settings_playback_vod_disk_cache_auto_size_description),
-                        checked = settings.vodDiskCacheAutoSize,
+                        title = stringResource(Res.string.settings_playback_vod_disk_cache),
+                        description = stringResource(Res.string.settings_playback_vod_disk_cache_description),
+                        checked = settings.vodDiskCacheEnabled,
                         enabled = exoOptionsEnabled,
                         isTablet = isTablet,
-                        onCheckedChange = PlayerSettingsRepository::setVodDiskCacheAutoSize,
+                        onCheckedChange = PlayerSettingsRepository::setVodDiskCacheEnabled,
                     )
-                    if (!settings.vodDiskCacheAutoSize) {
-                        SettingsSliderRow(
-                            title = stringResource(Res.string.settings_playback_vod_disk_cache_size),
-                            value = settings.vodDiskCacheSizeMb,
-                            formatValue = { "$it MB" },
-                            valueRange = 256..20480,
-                            step = 256,
-                            isTablet = isTablet,
+                    if (settings.vodDiskCacheEnabled) {
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsSwitchRow(
+                            title = stringResource(Res.string.settings_playback_vod_disk_cache_auto_size),
+                            description = stringResource(Res.string.settings_playback_vod_disk_cache_auto_size_description),
+                            checked = settings.vodDiskCacheAutoSize,
                             enabled = exoOptionsEnabled,
-                            onValueChange = PlayerSettingsRepository::setVodDiskCacheSizeMb,
+                            isTablet = isTablet,
+                            onCheckedChange = PlayerSettingsRepository::setVodDiskCacheAutoSize,
+                        )
+                        if (!settings.vodDiskCacheAutoSize) {
+                            SettingsSliderRow(
+                                title = stringResource(Res.string.settings_playback_vod_disk_cache_size),
+                                value = settings.vodDiskCacheSizeMb,
+                                formatValue = { "$it MB" },
+                                valueRange = 256..20480,
+                                step = 256,
+                                isTablet = isTablet,
+                                enabled = exoOptionsEnabled,
+                                onValueChange = PlayerSettingsRepository::setVodDiskCacheSizeMb,
+                            )
+                        }
+                        PlaybackSettingsNote(
+                            text = stringResource(Res.string.settings_playback_vod_disk_cache_note),
+                            color = MaterialTheme.colorScheme.error,
+                            isTablet = isTablet,
                         )
                     }
-                    PlaybackSettingsNote(
-                        text = stringResource(Res.string.settings_playback_vod_disk_cache_note),
-                        color = MaterialTheme.colorScheme.error,
-                        isTablet = isTablet,
-                    )
                 }
             }
         }

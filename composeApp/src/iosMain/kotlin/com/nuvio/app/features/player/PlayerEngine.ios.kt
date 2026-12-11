@@ -110,14 +110,12 @@ actual fun PlatformPlayerSurface(
 
     val latestAnimeContent = rememberUpdatedState(animeContent)
 
-    // Anime enhancement v2: preset chains (Fast / Soft & Clear / Sharp &
-    // Detailed). The preset field wins; the legacy Android toggles count as
-    // Fast so the first iOS build's settings keep working.
-    val effectiveAnimePreset = when {
-        playerSettings.animePresetIndex in 1..3 -> playerSettings.animePresetIndex
-        playerSettings.androidAnimeUpscaleEnabled || playerSettings.androidAnimeLineSharpenEnabled -> 1
-        else -> 0
-    }
+    // Anime enhancement: the upscale and line sharpen toggles are the Android panel. The Fast preset counts as
+    // both toggles on (the same shader list); the heavier Soft & Clear and Sharp & Detailed presets from
+    // Settings replace the toggle chain.
+    val heavyAnimePreset = playerSettings.animePresetIndex.takeIf { it in 2..3 } ?: 0
+    val animeUpscale = playerSettings.androidAnimeUpscaleEnabled || playerSettings.animePresetIndex == 1
+    val animeLineSharpen = playerSettings.androidAnimeLineSharpenEnabled || playerSettings.animePresetIndex == 1
     var animeChainFlags by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
     val latestAnimeChainFlags = rememberUpdatedState(animeChainFlags)
     var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
@@ -126,17 +124,25 @@ actual fun PlatformPlayerSurface(
     LaunchedEffect(
         bridge,
         animeContent,
-        effectiveAnimePreset,
+        heavyAnimePreset,
+        animeUpscale,
+        animeLineSharpen,
         playerSettings.animeAllMedia,
     ) {
-        val active = effectiveAnimePreset > 0 && (animeContent || playerSettings.animeAllMedia)
-        val paths = if (active) IosAnimeShaders.shaderPaths(effectiveAnimePreset) else emptyList()
-        bridge.setAnimeShaderPaths(paths)
-        animeChainFlags = if (paths.isNotEmpty()) {
-            IosAnimeShaders.chainFlags(effectiveAnimePreset)
-        } else {
-            null
+        val scoped = animeContent || playerSettings.animeAllMedia
+        val chain = when {
+            !scoped -> null
+            heavyAnimePreset > 0 -> IosAnimeShaders.chainFlags(heavyAnimePreset)
+            animeUpscale || animeLineSharpen -> animeUpscale to animeLineSharpen
+            else -> null
         }
+        val paths = when {
+            chain == null -> emptyList()
+            heavyAnimePreset > 0 -> IosAnimeShaders.shaderPaths(heavyAnimePreset)
+            else -> IosAnimeShaders.shaderPaths(animeUpscale, animeLineSharpen)
+        }
+        bridge.setAnimeShaderPaths(paths)
+        animeChainFlags = chain.takeIf { paths.isNotEmpty() }
     }
 
     // Motion smoothing: mpv interpolation, scoped like the upscaler. The
@@ -226,14 +232,6 @@ actual fun PlatformPlayerSurface(
 
             override fun releaseForExit() {
                 bridge.releaseForExit()
-            }
-
-            override fun configureIosVideoOutput(settings: PlayerSettingsUiState) {
-                bridge.applyIosVideoOutputSettings(
-                    settings,
-                    interpolation = settings.iosInterpolationEnabled &&
-                        (settings.iosInterpolationAllMedia || latestAnimeContent.value),
-                )
             }
 
             override fun setPlaybackSpeed(speed: Float) {
@@ -442,6 +440,25 @@ actual fun PlatformPlayerSurface(
 
             override val rendersAssNatively = true
 
+            override val supportsAudioDelay = true
+
+            override fun setAudioDelayMs(delayMs: Int) {
+                bridge.setAudioDelayMs(delayMs.coerceIn(AUDIO_DELAY_MIN_MS, AUDIO_DELAY_MAX_MS))
+            }
+
+            override val supportsAudioAmplification = true
+
+            override fun setAudioAmplificationDb(db: Int) {
+                bridge.setAudioFilter(PlayerAudioFilters.AMPLIFICATION_LABEL, PlayerAudioFilters.amplification(db))
+            }
+
+            override fun isCenterMixActive(): Boolean =
+                PlayerAudioFilters.centerMixApplies(bridge.getProperty("audio-params/channel-count").toIntOrNull())
+
+            override fun setCenterMixLevelDb(db: Int) {
+                bridge.setAudioFilter(PlayerAudioFilters.CENTER_MIX_LABEL, PlayerAudioFilters.centerMix(db))
+            }
+
             override fun applySubtitleStyle(style: SubtitleStyleState) {
                 InAppLogger.debug(
                     "Player/iOS",
@@ -454,7 +471,7 @@ actual fun PlatformPlayerSurface(
                     outlineColor = style.outlineColor.toMpvColorString(),
                     outlineSize = if (style.outlineEnabled) style.outlineWidth.toFloat() else 0f,
                     bold = style.bold,
-                    fontSize = style.toMpvSubtitleFontSize(),
+                    fontSize = style.toMpvSubtitleFontSize().toFloat(),
                     subPos = style.toMpvSubtitlePosition(),
                     stripSdh = style.stripSdh,
                     styledOverlay = style.requiresComposeStyledOverlay,
@@ -585,6 +602,20 @@ actual fun PlatformPlayerSurface(
 
     LaunchedEffect(bridge, playerSettings) {
         bridge.applyIosVideoOutputSettings(playerSettings, interpolation = motionSmoothingActive)
+    }
+
+    val bufferOptions = playerSettings.mpvBufferOptions(
+        targetLimitMb = iosTargetBufferLimitMb(PlaybackMemoryInfo.deviceMemoryMb() * 1024L * 1024L),
+    )
+    LaunchedEffect(bridge, bufferOptions) {
+        bridge.configureBuffer(
+            enabled = bufferOptions != null,
+            readaheadSeconds = bufferOptions?.readaheadSeconds ?: 0,
+            resumeBelowSeconds = bufferOptions?.resumeBelowSeconds ?: 0,
+            rebufferSeconds = bufferOptions?.rebufferSeconds ?: 0,
+            backBufferSeconds = bufferOptions?.backBufferSeconds ?: 0,
+            maxBytes = bufferOptions?.maxBytes ?: 0L,
+        )
     }
 
     val nightMode = playerSettings.effectiveNightMode
@@ -774,9 +805,6 @@ private fun Color.toMpvColorString(): String {
 private fun SubtitleStyleState.toMpvSubtitlePosition(): Int =
     (100 - (bottomOffset / 2)).coerceIn(0, 150)
 
-
-private fun SubtitleStyleState.toMpvSubtitleFontSize(): Float =
-    (fontSizeSp * 3f).coerceIn(18f, 96f)
 
 private fun Int.toHexByte(): String {
     val digits = "0123456789ABCDEF"

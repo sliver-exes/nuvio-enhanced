@@ -237,7 +237,7 @@ elif [[ "${channel}" == "nightly" ]]; then
   printf '%s\n' \
     "Early test build of ${xcconfig_version} for Android and iPhone. It can contain bugs." \
     "" \
-    "Install it over the current app. To get the next nightly builds, set the update channel to Nightly in Settings, Updates." > release-notes.md
+    "Install it over the current app. To get the next nightly builds, set the update channel to Nightly in Settings > About." > release-notes.md
 else
   exclude="$(printf '%s' "${EXCLUDE_COMMITS:-}" | tr ',' ' ')"
   git log "${range}" --no-merges --format='%h %s' | while read -r hash subject; do

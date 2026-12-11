@@ -1026,7 +1026,7 @@ final class MPVPlayerViewController: UIViewController {
 
     private func configureBundledSubtitleFont() {
         guard let fontURL = Bundle.main.url(
-            forResource: "NotoSans-Regular",
+            forResource: "Roboto-Regular",
             withExtension: "ttf"
         ) else {
             print("[MPV] Bundled subtitle font is missing")
@@ -1042,7 +1042,7 @@ final class MPVPlayerViewController: UIViewController {
         fontsDirectory.withCString { path in
             checkError(mpv_set_option_string(mpv, "sub-fonts-dir", path))
         }
-        checkError(mpv_set_option_string(mpv, "sub-font", "Noto Sans"))
+        checkError(mpv_set_option_string(mpv, "sub-font", "Roboto"))
         print("[MPV] Using bundled subtitle font: \(fontURL.lastPathComponent)")
     }
 

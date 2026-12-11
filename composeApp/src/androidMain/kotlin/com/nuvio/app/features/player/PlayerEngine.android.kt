@@ -3988,12 +3988,6 @@ private fun androidx.compose.ui.graphics.Color.toMpvColor(): String {
 private fun androidx.compose.ui.graphics.Color.alphaByte(): Int =
     (toArgb() ushr 24) and 0xff
 
-private fun SubtitleStyleState.toMpvSubtitleFontSize(): Int =
-    (fontSizeSp * MPV_SUBTITLE_FONT_SIZE_SCALE).toInt().coerceIn(
-        MPV_SUBTITLE_FONT_SIZE_MIN,
-        MPV_SUBTITLE_FONT_SIZE_MAX,
-    )
-
 private fun SubtitleStyleState.toMpvSubtitleOutlineSize(): Int =
     if (!outlineEnabled) 0 else (outlineWidth * MPV_SUBTITLE_OUTLINE_SIZE_SCALE).toInt().coerceAtLeast(1)
 
@@ -4006,9 +4000,6 @@ private fun SubtitleStyleState.toMpvSubtitleBorderStyle(): String =
         "outline-and-shadow"
     }
 
-private const val MPV_SUBTITLE_FONT_SIZE_SCALE = 55.0 / 18.0
-private const val MPV_SUBTITLE_FONT_SIZE_MIN = 36
-private const val MPV_SUBTITLE_FONT_SIZE_MAX = 183
 private const val MPV_SUBTITLE_OUTLINE_SIZE_SCALE = 1.5
 
 private class ExoMediaInfoCache {

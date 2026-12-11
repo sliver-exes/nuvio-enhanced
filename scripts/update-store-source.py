@@ -175,8 +175,20 @@ def write_source(path: Path, source: dict) -> None:
         raise
 
 
+def seed_nightly_source(path: Path, stable_path: Path) -> None:
+    """Create a nightly source from the stable one (its header, app and stable versions) when it does not exist yet."""
+    source = read_source(stable_path)
+    source["identifier"] = f"{source.get('identifier', 'nightly')}.nightly"
+    source["name"] = re.sub(r"\s*\(Unofficial\)$", "", source.get("name", "Nuvio")) + " Nightly (Unofficial)"
+    source["subtitle"] = "Nightly builds, plus the stable releases"
+    source["sourceURL"] = str(source.get("sourceURL", "")).replace("store.json", "store-nightly.json")
+    write_source(path, source)
+
+
 def main() -> int:
     args = parse_args()
+    if args.nightly and args.stable_source and not args.source.exists():
+        seed_nightly_source(args.source, args.stable_source)
     source = read_source(args.source)
     app_info, privacy = read_ipa_metadata(args.ipa)
     bundle_identifier = require_string(app_info, "CFBundleIdentifier", "application Info.plist")

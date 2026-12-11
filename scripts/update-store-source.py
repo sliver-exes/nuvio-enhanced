@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 
 PRIVACY_KEY_PATTERN = re.compile(r"^NS.+UsageDescription$")
+NIGHTLY_PATTERN = re.compile(r"-nightly[.-]\d+$")
 APP_INFO_PATTERN = re.compile(r"^Payload/[^/]+\.app/Info\.plist$")
 INFO_PATTERN = re.compile(r"^Payload/[^/]+\.app(?:/PlugIns/[^/]+\.appex)?/Info\.plist$")
 
@@ -28,6 +29,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--release-date", required=True)
     parser.add_argument("--download-url", required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--nightly", action="store_true", help="keep only the newest nightly: drop older nightly entries")
+    parser.add_argument("--stable-source", type=Path, help="replace the non-nightly entries with those of this source (store.json)")
     return parser.parse_args()
 
 
@@ -120,7 +123,22 @@ def version_sort_key(version: dict) -> tuple:
     return (core, 0, 0, identifiers, build_number)
 
 
-def update_versions(app: dict, entry: dict) -> None:
+def is_nightly(version: dict) -> bool:
+    return NIGHTLY_PATTERN.search(str(version.get("version", ""))) is not None
+
+
+def sync_stable(app: dict, stable_app: dict) -> None:
+    """Keep the nightly entries of app, take every other entry from the stable source."""
+    versions = app.get("versions")
+    stable_versions = stable_app.get("versions")
+    if not isinstance(versions, list) or not isinstance(stable_versions, list):
+        raise ValueError("source app versions must be an array")
+    app["versions"] = [v for v in versions if isinstance(v, dict) and is_nightly(v)] + [
+        v for v in stable_versions if isinstance(v, dict) and not is_nightly(v)
+    ]
+
+
+def update_versions(app: dict, entry: dict, replace_nightlies: bool = False) -> None:
     versions = app.get("versions")
     if not isinstance(versions, list):
         raise ValueError("source app versions must be an array")
@@ -128,6 +146,8 @@ def update_versions(app: dict, entry: dict) -> None:
     for version in versions:
         if not isinstance(version, dict):
             raise ValueError("source app version entries must be objects")
+        if replace_nightlies and is_nightly(version):
+            continue
         existing_version = version.get("version")
         existing_build = version.get("buildVersion")
         if existing_version == entry["version"] and existing_build == entry["buildVersion"]:
@@ -186,7 +206,10 @@ def main() -> int:
         "sha256": sha256(args.ipa),
         "minOSVersion": minimum_os,
     }
-    update_versions(app, entry)
+    if args.stable_source:
+        sync_stable(app, find_app(read_source(args.stable_source), bundle_identifier))
+    # A nightly source lists the newest nightly only; the stable and beta sources never hold one.
+    update_versions(app, entry, replace_nightlies=args.nightly)
     output = args.output or args.source
     write_source(output, source)
     print(f"Updated {output} with {version} ({build_version})")

@@ -6,11 +6,11 @@
 #      RELEASE_PROPERTIES_BASE64, RELEASE_KEYSTORE_BASE64 (android only), DEFAULT_BRANCH,
 #      plus the usual GITHUB_* variables. Writes mode/channel/tag/version/app_version to GITHUB_OUTPUT.
 #
-# Channels: stable, beta (pre-release) and nightly (pre-release, Android only; version <MARKETING>-nightly-<N> by default, see ci-nightly-format.sh).
+# Channels: stable, beta (pre-release) and nightly (pre-release, Android and iPhone; version <MARKETING>-nightly-<N> by default, see ci-nightly-format.sh).
 # Modes: test-build (artifact only), dry-run (validate only), ipa-dry (apple: IPA artifact only,
 # nothing published), prebuild (apple: framework only), draft, publish.
 #   android: v* -> publish; test/* -> test-build
-#   apple:   v* and ipa/* -> publish (attach IPA, publish only when the draft holds all 3 files); ipa-dry/* -> ipa-dry; test-ipa/* -> test-build; next/main -> prebuild
+#   apple:   v* and ipa/* -> publish (v3.4.0-nightly-N and ipa/v3.4.0-nightly-N-rM: nightly channel) (attach IPA, publish only when the draft holds all 3 files); ipa-dry/* -> ipa-dry; test-ipa/* -> test-build; next/main -> prebuild
 #   a branch push only prebuilds (apple); android never prepares one.
 set -euo pipefail
 
@@ -30,11 +30,20 @@ if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
 elif [[ "${platform}" == "apple" ]]; then
   default_mode=prebuild
 fi
-# A pushed nightly tag (v3.4.0-nightly-2) is always the nightly channel.
+# The release tag a tag ref stands for. A tag name can't be reused or nested, so an IPA-only re-run is
+# ipa/v1.2.3-r2 (or ipa-dry/v1.2.3-r2, ipa/v1.2.3-nightly-4-r2): drop the prefix and the -rN.
+release_ref="${ref}"
+if [[ "${GITHUB_REF_TYPE}" == "tag" && ( "${ref}" == ipa/* || "${ref}" == ipa-dry/* ) ]]; then
+  release_ref="${release_ref#ipa-dry/}"
+  release_ref="${release_ref#ipa/}"
+  release_ref="${release_ref%%/*}"
+  release_ref="${release_ref%-r[0-9]*}"
+fi
+# A pushed nightly tag (v3.4.0-nightly-2), or the IPA re-run of one, is always the nightly channel.
 # shellcheck source=scripts/ci-nightly-format.sh
 source "$(dirname "${BASH_SOURCE[0]}")/ci-nightly-format.sh"
 nightly_re="^v[0-9]+\\.[0-9]+\\.[0-9]+-${NIGHTLY_WORD}[.-][0-9]+$"
-if [[ "${GITHUB_REF_TYPE}" == "tag" && "${ref}" =~ ${nightly_re} ]]; then
+if [[ "${GITHUB_REF_TYPE}" == "tag" && "${release_ref}" =~ ${nightly_re} ]]; then
   channel=nightly
 fi
 mode="${INPUT_MODE:-${default_mode}}"
@@ -74,19 +83,17 @@ fi
 meta_tag="v$(meta tag)"
 
 if [[ "${GITHUB_REF_TYPE}" == "tag" && "${ref}" != test-ipa/* ]]; then
-  release_tag="${ref}"
-  if [[ "${release_tag}" == ipa/* || "${release_tag}" == ipa-dry/* ]]; then
-    # A tag name can't be reused or nested, so a re-run is ipa/v1.2.3-r2 (or ipa-dry/v1.2.3-r2).
-    release_tag="${release_tag#ipa-dry/}"
-    release_tag="${release_tag#ipa/}"
-    release_tag="${release_tag%%/*}"
-    release_tag="${release_tag%-r[0-9]*}"
-  fi
+  release_tag="${release_ref}"
   if [[ ! "${release_tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ && ! "${release_tag}" =~ ${nightly_re} ]]; then
     echo "Tag ${ref} is not a version tag like v1.1.0, v1.1.0-nightly-1 or ipa/v1.1.0." >&2
     exit 1
   fi
-  if [[ ( "${ref}" == ipa/* || "${ref}" == ipa-dry/* ) && "${release_tag#v}" != "$(meta version)" ]]; then
+  # A nightly version carries a counter (3.4.0-nightly-3) that Version.xcconfig does not: compare the base only.
+  expected_version="$(meta version)"
+  [[ "${channel}" == "nightly" ]] && expected_version="${xcconfig_version}"
+  expected_base="${release_tag#v}"
+  [[ "${channel}" == "nightly" ]] && expected_base="${expected_base%%-*}"
+  if [[ ( "${ref}" == ipa/* || "${ref}" == ipa-dry/* ) && "${expected_base}" != "${expected_version}" ]]; then
     echo "Version.xcconfig at this commit does not match ${release_tag}." >&2
     exit 1
   fi
@@ -228,7 +235,7 @@ if [[ -f "${curated}" ]]; then
   cp "${curated}" release-notes.md
 elif [[ "${channel}" == "nightly" ]]; then
   printf '%s\n' \
-    "Early test build of ${xcconfig_version} for Android. It can contain bugs." \
+    "Early test build of ${xcconfig_version} for Android and iPhone. It can contain bugs." \
     "" \
     "Install it over the current app. To get the next nightly builds, set the update channel to Nightly in Settings, Updates." > release-notes.md
 else

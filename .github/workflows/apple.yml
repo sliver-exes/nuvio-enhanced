@@ -1,10 +1,11 @@
 name: Apple
 run-name: "${{ github.event_name == 'push' && format('Release {0}: iPhone IPA', github.ref_name) || format('{0} {1}: iPhone IPA{2}', inputs.mode, inputs.version != '' && format('v{0}', inputs.version) || github.ref_name, inputs.description != '' && format(' - {0}', inputs.description) || '') }}"
 
-# iOS release: ONE macOS job, "ipa", independent of android.yml. Triggers: a v* tag, or a manual run.
+# iOS release: ONE macOS job, "ipa", independent of android.yml. Triggers: a v* tag (nightlies included), or a manual run.
 #   v* tag               release: prepare, Swift preflight, build the IPA, attach it to the release. First come,
 #                        first released: whichever of this run and android.yml finishes first creates the release
-#                        (published in mode publish), the other uploads into it. The store.json workflow follows the ipa job.
+#                        (published in mode publish), the other uploads into it. The store workflow follows the ipa job: store.json for
+#                        a stable tag, store-beta.json for a beta, store-nightly.json for a nightly (v3.4.0-nightly-N, a pre-release).
 #   workflow_dispatch    ipa-dry (artifact only), test-build, draft or publish
 # Runner: ONLY the label xcode-27 (owner order 2026-12-08), Xcode 27.1. The ipa job has timeout-minutes 360; the store
 # job (a git commit, cap 15 in update-store-source.yml) follows. Push checks are check.yml.
@@ -14,9 +15,7 @@ on:
   push:
     tags:
       - 'v*'
-      # Nightlies are Android only.
-      - '!v*-nightly*'
-      # IPA-only re-run of a released version: ipa/v1.2.3-r2 (ci-release-prepare.sh strips ipa/ and -rN).
+      # IPA-only re-run of a released version: ipa/v1.2.3-r2 or ipa/v1.2.3-nightly-4-r2 (ci-release-prepare.sh strips ipa/ and -rN).
       - 'ipa/v*'
   workflow_dispatch:
     inputs:
@@ -251,3 +250,4 @@ jobs:
       tag: ${{ needs.ipa.outputs.tag }}
       version: ${{ needs.ipa.outputs.version }}
       prerelease: ${{ needs.ipa.outputs.channel == 'beta' }}
+      channel: ${{ needs.ipa.outputs.channel }}

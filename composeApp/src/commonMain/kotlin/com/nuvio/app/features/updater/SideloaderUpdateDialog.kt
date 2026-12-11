@@ -21,7 +21,7 @@ import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.core.ui.DialogSurface
 import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.action_later
+import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.updates_copy_link
 import nuvio.composeapp.generated.resources.updates_download_safari
 import nuvio.composeapp.generated.resources.updates_open_altstore
@@ -33,7 +33,6 @@ import nuvio.composeapp.generated.resources.updates_livecontainer_will_close
 import nuvio.composeapp.generated.resources.updates_open_livecontainer
 import nuvio.composeapp.generated.resources.updates_open_livecontainer_app
 import nuvio.composeapp.generated.resources.updates_open_sidestore
-import nuvio.composeapp.generated.resources.updates_skip_version
 import nuvio.composeapp.generated.resources.updates_title_available
 import org.jetbrains.compose.resources.stringResource
 
@@ -75,8 +74,6 @@ internal fun percentEncode(value: String): String = buildString {
 internal fun SideloaderUpdateDialog(
     update: AppUpdate,
     onShareIpa: () -> Unit,
-    onLater: () -> Unit,
-    onSkipVersion: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -165,15 +162,9 @@ internal fun SideloaderUpdateDialog(
                         modifier = Modifier.fillMaxWidth(),
                         style = style,
                     )
-                    IosInstallOption.Later -> DialogButton(
-                        text = stringResource(Res.string.action_later),
-                        onClick = onLater,
-                        modifier = Modifier.fillMaxWidth(),
-                        style = style,
-                    )
-                    IosInstallOption.SkipVersion -> DialogButton(
-                        text = stringResource(Res.string.updates_skip_version),
-                        onClick = onSkipVersion,
+                    IosInstallOption.Cancel -> DialogButton(
+                        text = stringResource(Res.string.action_cancel),
+                        onClick = onDismiss,
                         modifier = Modifier.fillMaxWidth(),
                         style = style,
                     )

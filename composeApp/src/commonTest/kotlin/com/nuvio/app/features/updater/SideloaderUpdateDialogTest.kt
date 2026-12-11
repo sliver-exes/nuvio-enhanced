@@ -39,7 +39,7 @@ class IosInstallOptionsTest {
         assertEquals(
             listOf(
                 IosInstallOption.SideStore, IosInstallOption.AltStore, IosInstallOption.ShareIpa,
-                IosInstallOption.Safari, IosInstallOption.Later, IosInstallOption.SkipVersion,
+                IosInstallOption.Safari, IosInstallOption.Cancel,
             ),
             iosInstallOptions(LiveContainerMode.None),
         )
@@ -51,7 +51,7 @@ class IosInstallOptionsTest {
             assertEquals(
                 listOf(
                     IosInstallOption.LiveContainer, IosInstallOption.AltStore, IosInstallOption.ShareIpa,
-                    IosInstallOption.Safari, IosInstallOption.Later, IosInstallOption.SkipVersion,
+                    IosInstallOption.Safari, IosInstallOption.Cancel,
                 ),
                 iosInstallOptions(mode),
             )

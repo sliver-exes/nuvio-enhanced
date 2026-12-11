@@ -7,7 +7,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,7 +65,8 @@ import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.action_continue
 import nuvio.composeapp.generated.resources.action_install
 import nuvio.composeapp.generated.resources.action_later
-import nuvio.composeapp.generated.resources.updates_skip_version
+import nuvio.composeapp.generated.resources.updates_dismiss_never
+import nuvio.composeapp.generated.resources.updates_dismiss_not_now
 import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.action_update
 import nuvio.composeapp.generated.resources.updates_debug_test_complete
@@ -128,8 +129,8 @@ fun AppUpdaterHost(
                     onDownload = if (sideloaded) ({ showInstallOptions = true }) else controller::downloadUpdate,
                     onInstall = if (sideloaded) ({ showInstallOptions = true }) else controller::installDownloadedUpdate,
                     onShowReleaseNotes = { showReleaseNotes = true },
-                    onDismiss = controller::dismissDialog,
-                    onSkipVersion = controller::ignoreThisVersion,
+                    onNotNow = controller::dismissDialog,
+                    onNever = controller::ignoreThisVersion,
                 )
             }
         }
@@ -158,14 +159,6 @@ fun AppUpdaterHost(
                 // A finished download is shared again without fetching the IPA twice.
                 if (state.downloadedApkPath != null) controller.installDownloadedUpdate() else controller.downloadUpdate()
             },
-            onLater = {
-                showInstallOptions = false
-                controller.dismissDialog()
-            },
-            onSkipVersion = {
-                showInstallOptions = false
-                controller.ignoreThisVersion()
-            },
             onDismiss = { showInstallOptions = false },
         )
     }
@@ -192,9 +185,10 @@ private fun AppUpdateBanner(
     onDownload: () -> Unit,
     onInstall: () -> Unit,
     onShowReleaseNotes: () -> Unit,
-    onDismiss: () -> Unit,
-    onSkipVersion: () -> Unit,
+    onNotNow: () -> Unit,
+    onNever: () -> Unit,
 ) {
+    var showDismissChoices by remember { mutableStateOf(false) }
     val tokens = MaterialTheme.nuvio
     val targetProgress = when {
         state.isDownloading -> state.downloadProgress ?: 0f
@@ -286,14 +280,6 @@ private fun AppUpdateBanner(
                     },
                     maxLines = 2,
                 )
-                if (!state.isDownloading && !debugTestComplete && !state.isDebugTest) {
-                    Text(
-                        text = stringResource(Res.string.updates_skip_version),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable(onClick = onSkipVersion).padding(vertical = 4.dp),
-                    )
-                }
             }
 
             IconButton(
@@ -329,7 +315,7 @@ private fun AppUpdateBanner(
 
             if (!state.isDownloading) {
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = { showDismissChoices = true },
                     modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
@@ -338,6 +324,26 @@ private fun AppUpdateBanner(
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
+            }
+        }
+    }
+    if (showDismissChoices) {
+        DialogSurface(onDismissRequest = { showDismissChoices = false }) {
+            DialogButtons {
+                DialogButton(
+                    text = stringResource(Res.string.updates_dismiss_not_now),
+                    onClick = {
+                        showDismissChoices = false
+                        onNotNow()
+                    },
+                )
+                DialogButton(
+                    text = stringResource(Res.string.updates_dismiss_never),
+                    onClick = {
+                        showDismissChoices = false
+                        onNever()
+                    },
+                )
             }
         }
     }

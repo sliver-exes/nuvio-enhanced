@@ -15,9 +15,10 @@ import platform.Foundation.writeToFile
 /**
  * iOS Anime4K shader chains for the Swift mpv bridge.
  *
- * Presets mirror the official Anime4K v4.0.1 mpv chains:
- *  - Fast (1): the light chain the Android fork ships (Restore S + line
- *    restore/sharpen + Upscale S), identical to the original iOS wiring.
+ * The in-player panel is the Android one: an upscale toggle and a line sharpen toggle, mapped to the
+ * same shader list as Android's `AnimeShaders.shaderNames`. Presets from Settings add two heavier
+ * chains from the official Anime4K v4.0.1 mpv chains:
+ *  - Fast (1): both toggles on, the light chain the Android fork ships.
  *  - Soft & Clear (2): Mode A — Clamp, Restore M, Upscale M, pre-downscale,
  *    Upscale S.
  *  - Sharp & Detailed (3): Mode A+A — Mode A with a second Restore S +
@@ -43,15 +44,15 @@ internal object IosAnimeShaders {
     private const val FINAL_SHARPEN_SHADER = "Nuvio_Line_Sharpen.glsl"
     private const val UPSCALE_CONDITION = "//!WHEN OUTPUT.w MAIN.w / 1.200 > OUTPUT.h MAIN.h / 1.200 > *"
 
-    /** Shader file names, in application order, for [preset] (1..3). */
+    /** Same list as Android's `AnimeShaders.shaderNames`. */
+    fun shaderNames(upscaleEnabled: Boolean, lineSharpenEnabled: Boolean): List<String> = buildList {
+        if (lineSharpenEnabled) addAll(listOf(RESTORE_S_SHADER, DARKEN_SHADER, THIN_SHADER))
+        if (upscaleEnabled) add(UPSCALE_S_SHADER)
+        if (lineSharpenEnabled) add(FINAL_SHARPEN_SHADER)
+    }
+
+    /** Shader file names, in application order, for the heavier [preset] (2..3). */
     fun shaderNames(preset: Int): List<String> = when (preset) {
-        1 -> listOf(
-            RESTORE_S_SHADER,
-            DARKEN_SHADER,
-            THIN_SHADER,
-            UPSCALE_S_SHADER,
-            FINAL_SHARPEN_SHADER,
-        )
         2 -> listOf(
             CLAMP_SHADER,
             RESTORE_M_SHADER,
@@ -75,14 +76,17 @@ internal object IosAnimeShaders {
 
     /** (upscale, lineSharpen) flags describing [preset], for status display. */
     fun chainFlags(preset: Int): Pair<Boolean, Boolean> = when (preset) {
-        1 -> true to true
         2 -> true to false
         3 -> true to true
         else -> false to false
     }
 
-    suspend fun shaderPaths(preset: Int): List<String> {
-        val names = shaderNames(preset)
+    suspend fun shaderPaths(preset: Int): List<String> = shaderPaths(shaderNames(preset))
+
+    suspend fun shaderPaths(upscaleEnabled: Boolean, lineSharpenEnabled: Boolean): List<String> =
+        shaderPaths(shaderNames(upscaleEnabled, lineSharpenEnabled))
+
+    private suspend fun shaderPaths(names: List<String>): List<String> {
         if (names.isEmpty()) return emptyList()
         return withContext(Dispatchers.Default) {
             val directory = NSTemporaryDirectory().trimEnd('/') + "/anime4k"

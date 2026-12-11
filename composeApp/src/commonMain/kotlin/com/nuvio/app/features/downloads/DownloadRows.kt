@@ -63,7 +63,7 @@ import nuvio.composeapp.generated.resources.downloads_episodes
 import nuvio.composeapp.generated.resources.downloads_speed
 import nuvio.composeapp.generated.resources.downloads_status_failed
 import nuvio.composeapp.generated.resources.downloads_status_queued
-import nuvio.composeapp.generated.resources.downloads_status_queued_fetching
+import nuvio.composeapp.generated.resources.downloads_status_fetching_metadata
 import nuvio.composeapp.generated.resources.episodes_cd_watched
 import nuvio.composeapp.generated.resources.home_continue_watching_watched
 import nuvio.composeapp.generated.resources.media_movie
@@ -83,7 +83,12 @@ internal fun ActiveDownloadRow(
 ) {
     val tokens = MaterialTheme.nuvio
     val progress by animateFloatAsState(targetValue = item.progressFraction, label = "downloadProgress")
-    val fetchingInfo = item.id in DownloadsRepository.metadataPending.collectAsState().value
+    val prefetching = item.id in DownloadsRepository.metadataPending.collectAsState().value
+    val resolving = item.id in TorrentFetchState.resolving.collectAsState().value
+    val allItems = DownloadsRepository.uiState.collectAsState().value.items
+    val fetchingInfo = isFetchingTorrentMetadata(item, prefetching, resolving) {
+        DownloadQueuePolicy.current().takesFreeSlot(item, allItems)
+    }
     val failed = item.status == DownloadStatus.Failed
     val stateText = activeStateText(item, fetchingInfo)
     val detail = if (failed) emptyList() else activeDetailParts(item, speedBytesPerSecond)
@@ -438,10 +443,10 @@ private fun StatusParts(
 }
 
 @Composable
-private fun activeStateText(item: DownloadItem, fetchingInfo: Boolean): String = when (item.status) {
-    DownloadStatus.Queued -> stringResource(
-        if (fetchingInfo) Res.string.downloads_status_queued_fetching else Res.string.downloads_status_queued,
-    )
+private fun activeStateText(item: DownloadItem, fetchingInfo: Boolean): String = if (fetchingInfo) {
+    stringResource(Res.string.downloads_status_fetching_metadata)
+} else when (item.status) {
+    DownloadStatus.Queued -> stringResource(Res.string.downloads_status_queued)
     DownloadStatus.Paused -> stringResource(Res.string.downloads_status_paused_plain)
     DownloadStatus.Failed -> item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
     DownloadStatus.Downloading -> stringResource(

@@ -22,13 +22,13 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "3.4.0-nightly-3",
-          "buildVersion": "198",
-          "date": "2026-12-11T05:24:24Z",
-          "localizedDescription": "Early test build of 3.4.0 for Android. It can contain bugs.\n\nInstall it over the current app. To get the next nightly builds, set the update channel to Nightly in Settings, Updates.\n",
-          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.4.0-nightly-3/nuvio-3.4.0-nightly-3-enhanced-release.ipa",
-          "size": 84102550,
-          "sha256": "15e291c30e1e1575aeda7d2bfbf8def8878bb214612ed6bd3a732ec1a23f6c39",
+          "version": "3.4.0",
+          "buildVersion": "200",
+          "date": "2026-12-11T11:34:33Z",
+          "localizedDescription": "## New\n- iPhone: torrent downloads. Torrent streams can now be downloaded with the in-app P2P engine. The app has to stay open, and one torrent downloads at a time.\n- Update banner on iPhone and Android: Update, or close it with Not now or Never for that version.\n- iPhone: updates can be downloaded inside the app and shared to AltStore or your sideloader, with the install options in a clear order.\n- Nightly channel: turn it on in Settings > About > Update channel to get early builds. It is off by default.\n- Streams: the last played link is remembered even with Reuse Last Link off, and the last used source is marked in the results.\n- Skip intro and recap segments now work in downloads, including ones whose first lookup came back empty.\n\n## Fixed\n- Downloads no longer save a web page or an error response as the video.\n- Downloads from a media server now use the server's original file.\n- Torrent playback no longer stalls at startup and falls back cleanly when the torrent engine reports an error.\n- Trakt sign-in is now stored in the Keystore (Android) and Keychain (iPhone), and refreshed tokens are kept when you switch profiles.\n- Watch progress is kept when a stream ends well before its listed duration.\n- Profile insights show real titles and working posters for watched items.\n- Player: the toolbar editor arrows are readable and fit in portrait and landscape, and the external player overlay always clears.\n- Audio sync no longer stops after an error.\n- Slow plugins no longer use up their time limit while waiting for a free slot.\n- iPhone: the download Live Activity fits the expanded Dynamic Island.\n- The Usenet row in Settings has its icon.\n\n## Faster\n- Playback buffers are sized from your device memory, so high-bitrate remuxes (60 to 100 Mbps) buffer more smoothly.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.4.0/nuvio-3.4.0-enhanced-release.ipa",
+          "size": 84096815,
+          "sha256": "a9a421530da983f30d0ea76f7b8e119be0c5e699d0ac43177a779dde7b7062c2",
           "minOSVersion": "16.1"
         },
         {

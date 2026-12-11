@@ -83,18 +83,8 @@ fun AppUpdaterHost(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    if (AppFeaturePolicy.inAppUpdaterEnabled && AppUpdaterPlatform.installsViaSideloader) {
-        val state by controller.uiState.collectAsStateWithLifecycle()
-        LaunchedEffect(controller) {
-            controller.ensureAutoCheckStarted()
-        }
-        Box(modifier = modifier) { content() }
-        state.update?.takeIf { state.showDialog }?.let { available ->
-            SideloaderUpdateDialog(update = available, onDismiss = controller::dismissDialog)
-        }
-        return
-    }
-    if (!AppFeaturePolicy.inAppUpdaterEnabled || !AppUpdaterPlatform.isSupported) {
+    val sideloaded = AppUpdaterPlatform.installsViaSideloader
+    if (!AppFeaturePolicy.inAppUpdaterEnabled || !(AppUpdaterPlatform.isSupported || sideloaded)) {
         content()
         return
     }
@@ -109,8 +99,13 @@ fun AppUpdaterHost(
         showReleaseNotes = false
     }
 
-    val update = state.update
+    // iOS only ever offers a release that carries an IPA (AppUpdaterRepository.selectUpdate).
+    val update = state.update?.takeIf { !sideloaded || it.hasIpaAsset() }
     val showBanner = state.showDialog && update != null
+    var showInstallOptions by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(update?.tag) {
+        showInstallOptions = false
+    }
 
     Column(modifier = modifier) {
         AnimatedVisibility(
@@ -128,8 +123,8 @@ fun AppUpdaterHost(
                 AppUpdateBanner(
                     state = state,
                     update = availableUpdate,
-                    onDownload = controller::downloadUpdate,
-                    onInstall = controller::installDownloadedUpdate,
+                    onDownload = if (sideloaded) ({ showInstallOptions = true }) else controller::downloadUpdate,
+                    onInstall = if (sideloaded) ({ showInstallOptions = true }) else controller::installDownloadedUpdate,
                     onShowReleaseNotes = { showReleaseNotes = true },
                     onDismiss = controller::dismissDialog,
                 )
@@ -150,6 +145,22 @@ fun AppUpdaterHost(
         ) {
             content()
         }
+    }
+
+    if (sideloaded && showInstallOptions && showBanner && update != null) {
+        SideloaderUpdateDialog(
+            update = update,
+            onShareIpa = {
+                showInstallOptions = false
+                // A finished download is shared again without fetching the IPA twice.
+                if (state.downloadedApkPath != null) controller.installDownloadedUpdate() else controller.downloadUpdate()
+            },
+            onLater = {
+                showInstallOptions = false
+                controller.dismissDialog()
+            },
+            onDismiss = { showInstallOptions = false },
+        )
     }
 
     if (showReleaseNotes && update != null) {

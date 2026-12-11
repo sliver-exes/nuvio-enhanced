@@ -1,7 +1,5 @@
 package com.nuvio.app
 
-import androidx.compose.runtime.collectAsState
-import com.nuvio.app.core.ui.NativeTabBridge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -65,11 +63,6 @@ internal fun MainTabsDestination(
     selectedTab: AppScreenTab,
     initialHomeReady: Boolean,
     rootRouteActive: Boolean,
-    useTabletFloatingTabBar: Boolean,
-    useNativeNavigation: Boolean,
-    useNativeTabBar: Boolean,
-    liquidGlassNativeTabBarSupported: Boolean,
-    liquidGlassNativeTabBarEnabled: Boolean,
     showLiveTvInNavigation: Boolean,
     requests: AppTabRequests,
     state: AppTabState,
@@ -82,15 +75,9 @@ internal fun MainTabsDestination(
     PlatformBackHandler(enabled = true, onBack = onBack)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isTabletLayout = useTabletFloatingTabBar || maxWidth >= 768.dp
-        val nativeActiveTab by NativeTabBridge.activeTab.collectAsState()
-        val highlightedTab = if (useNativeNavigation) nativeActiveTab.toAppScreenTab() else selectedTab
+        val isTabletLayout = maxWidth >= 768.dp
+        val highlightedTab = selectedTab
         val tabActions = remember(actions, isTabletLayout) { actions(isTabletLayout) }
-        val useNativeBottomTabs = if (useNativeNavigation) {
-            useNativeTabBar
-        } else {
-            liquidGlassNativeTabBarSupported && liquidGlassNativeTabBarEnabled && initialHomeReady
-        }
         val tabsRouteActive = rootRouteActive
         val navBarScrollState = rememberNuvioNavBarScrollState()
         val navBarStyleSetting by remember { ThemeSettingsRepository.navBarStyle }.collectAsStateWithLifecycle()
@@ -105,8 +92,8 @@ internal fun MainTabsDestination(
             null
         }
         val floatingBarOnTop = navBarStyleSetting != NavBarStyle.CLASSIC && navBarPosition == NavBarPosition.TOP
-        // The backdrop source is only consumed by the custom floating bar, not native or CLASSIC navigation.
-        val floatingBarVisible = tabsRouteActive && !useNativeBottomTabs && navBarStyleSetting != NavBarStyle.CLASSIC
+        // The backdrop source is only consumed by the floating bar, not CLASSIC navigation.
+        val floatingBarVisible = tabsRouteActive && navBarStyleSetting != NavBarStyle.CLASSIC
         val navBarBackdrop = if (floatingBarVisible) rememberNuvioBackdrop() else null
         val floatingNavigationItems = mainFloatingNavigationItems(
             highlightedTab = highlightedTab,
@@ -125,7 +112,7 @@ internal fun MainTabsDestination(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0),
             bottomBar = {
-                if (tabsRouteActive && !isTabletLayout && !useNativeBottomTabs && navBarStyleSetting == NavBarStyle.CLASSIC) {
+                if (tabsRouteActive && !isTabletLayout && navBarStyleSetting == NavBarStyle.CLASSIC) {
                     MainClassicNavigationBar(
                         highlightedTab = highlightedTab,
                         showLiveTv = showLiveTvInNavigation,
@@ -139,7 +126,6 @@ internal fun MainTabsDestination(
             Box(modifier = Modifier.fillMaxSize()) {
                 CompositionLocalProvider(
                     LocalNuvioBottomNavigationOverlayPadding provides when {
-                        tabsRouteActive && useNativeBottomTabs -> 49.dp
                         // A top pill floats over the content like the tablet CLASSIC bar, so
                         // nothing needs to be kept clear at the bottom.
                         tabsRouteActive && navBarStyleSetting != NavBarStyle.CLASSIC && !floatingBarOnTop -> 72.dp
@@ -170,7 +156,7 @@ internal fun MainTabsDestination(
                 // CLASSIC keeps the previous per-form-factor chrome: a top rail on
                 // tablet/landscape and the solid bottom bar on phones. Every other
                 // style now uses the floating pill at the bottom on all sizes.
-                if (isTabletLayout && !useNativeBottomTabs && navBarStyleSetting == NavBarStyle.CLASSIC) {
+                if (isTabletLayout && navBarStyleSetting == NavBarStyle.CLASSIC) {
                     TabletFloatingTopBar(
                         selectedTab = highlightedTab,
                         showLiveTv = showLiveTvInNavigation,

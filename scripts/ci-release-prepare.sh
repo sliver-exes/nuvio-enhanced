@@ -9,8 +9,10 @@
 # Channels: stable, beta (pre-release) and nightly (pre-release, Android and iPhone; version <MARKETING>-nightly-<N> by default, see ci-nightly-format.sh).
 # Modes: test-build (artifact only), dry-run (validate only), ipa-dry (apple: IPA artifact only,
 # nothing published), prebuild (apple: framework only), draft, publish.
-#   android: v* -> publish; test/* -> test-build
+#   android: v* -> publish (v3.4.0-r2 re-releases v3.4.0: see below); test/* -> test-build
 #   apple:   v* and ipa/* -> publish (v3.4.0-nightly-N and ipa/v3.4.0-nightly-N-rM: nightly channel) (attach IPA, publish only when the draft holds all 3 files); ipa-dry/* -> ipa-dry; test-ipa/* -> test-build; next/main -> prebuild
+#   A -rN suffix (v3.4.0-r2, ipa/v3.4.0-r2) names a re-run of an existing release. For ipa/* it is an IPA-only re-run; for v* it
+#   rebuilds both platforms under the same version, replaces the assets of the existing release and notes the new build.
 #   a branch push only prebuilds (apple); android never prepares one.
 set -euo pipefail
 
@@ -30,15 +32,22 @@ if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
 elif [[ "${platform}" == "apple" ]]; then
   default_mode=prebuild
 fi
-# The release tag a tag ref stands for. A tag name can't be reused or nested, so an IPA-only re-run is
-# ipa/v1.2.3-r2 (or ipa-dry/v1.2.3-r2, ipa/v1.2.3-nightly-4-r2): drop the prefix and the -rN.
+# The release tag a tag ref stands for. A tag name can't be reused or nested, so a re-run is v1.2.3-r2 (both
+# platforms) or ipa/v1.2.3-r2 (IPA only; also ipa-dry/v1.2.3-r2, ipa/v1.2.3-nightly-4-r2): drop the prefix and the -rN.
 release_ref="${ref}"
-if [[ "${GITHUB_REF_TYPE}" == "tag" && ( "${ref}" == ipa/* || "${ref}" == ipa-dry/* ) ]]; then
+rerun=false
+if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
   release_ref="${release_ref#ipa-dry/}"
   release_ref="${release_ref#ipa/}"
   release_ref="${release_ref%%/*}"
-  release_ref="${release_ref%-r[0-9]*}"
+  if [[ "${release_ref}" =~ ^(.+)-r[0-9]+$ ]]; then
+    release_ref="${BASH_REMATCH[1]}"
+    rerun=true
+  fi
 fi
+# v1.2.3-rN re-releases v1.2.3: the same release gets new assets (the ipa/ run only replaces the IPA).
+rerelease=false
+[[ "${rerun}" == true && "${ref}" == v* ]] && rerelease=true
 # A pushed nightly tag (v3.4.0-nightly-2), or the IPA re-run of one, is always the nightly channel.
 # shellcheck source=scripts/ci-nightly-format.sh
 source "$(dirname "${BASH_SOURCE[0]}")/ci-nightly-format.sh"
@@ -61,7 +70,11 @@ if [[ "${mode}" == "prebuild" ]]; then
 fi
 
 # --- version ---------------------------------------------------------------------------------
-xcconfig_version="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*([^[:space:]#]+).*$/\1/p' iosApp/Configuration/Version.xcconfig | sed -n 1p)"
+xcconfig_value() {
+  sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*([^[:space:]#]+).*\$/\\1/p" iosApp/Configuration/Version.xcconfig | sed -n 1p
+}
+xcconfig_version="$(xcconfig_value MARKETING_VERSION)"
+build="$(xcconfig_value CURRENT_PROJECT_VERSION)"
 tag=""
 version=""
 if [[ "${GITHUB_REF_TYPE}" == "tag" && "${ref}" == test/* ]]; then
@@ -93,7 +106,7 @@ if [[ "${GITHUB_REF_TYPE}" == "tag" && "${ref}" != test-ipa/* ]]; then
   [[ "${channel}" == "nightly" ]] && expected_version="${xcconfig_version}"
   expected_base="${release_tag#v}"
   [[ "${channel}" == "nightly" ]] && expected_base="${expected_base%%-*}"
-  if [[ ( "${ref}" == ipa/* || "${ref}" == ipa-dry/* ) && "${expected_base}" != "${expected_version}" ]]; then
+  if [[ ( "${ref}" == ipa/* || "${ref}" == ipa-dry/* || "${rerelease}" == true ) && "${expected_base}" != "${expected_version}" ]]; then
     echo "Version.xcconfig at this commit does not match ${release_tag}." >&2
     exit 1
   fi
@@ -117,6 +130,8 @@ else
 fi
 out tag "${tag:-${meta_tag}}"
 out version "${version}"
+out rerelease "${rerelease}"
+out build "${build}"
 if [[ "${channel}" == "stable" ]]; then prerelease=false; make_latest=true; else prerelease=true; make_latest=false; fi
 echo "Resolved: channel=${channel} mode=${mode} version=${version} tag=${tag:-${meta_tag}} prerelease=${prerelease} make_latest=${make_latest}"
 out app_version "${app_version}"
@@ -165,7 +180,14 @@ fi
 if [[ "${mode}" == "draft" || "${mode}" == "publish" || "${mode}" == "dry-run" ]]; then
   # First come, first released: the Apple run may have created the release (IPA only) before this run, so an existing
   # release is fine. Only a release that already holds APKs means this version was released by Android already.
-  if [[ "${platform}" == "android" ]]; then
+  # A re-release replaces the assets of a release that must be there; the APK guard below does not apply to it.
+  if [[ "${rerelease}" == true ]]; then
+    if ! api_out="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${release_tag}" --jq '.tag_name' 2>&1)"; then
+      echo "${ref} re-releases ${release_tag}, but its GitHub release cannot be read: ${api_out}" >&2
+      exit 1
+    fi
+    echo "Re-release: build ${build} replaces the assets of the existing release ${release_tag}."
+  elif [[ "${platform}" == "android" ]]; then
     # Only HTTP 404 means there is no release yet; any other gh error fails with its raw message.
     if api_out="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${release_tag}" --jq '[.assets[].name | select(endswith(".apk"))] | length' 2>&1)"; then
       if [[ "${api_out}" != "0" ]]; then

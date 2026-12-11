@@ -70,7 +70,6 @@ final class OrientationLockCoordinator {
     private(set) var supportedOrientations: UIInterfaceOrientationMask = .allButUpsideDown
     private var observers: [NSObjectProtocol] = []
     private var landscapeLockRequested = false
-    private var parkedPlayerSuspension = false
     private var playerPrefersPortrait = false
 
     private init() {}
@@ -104,7 +103,6 @@ final class OrientationLockCoordinator {
     private func setLandscapeLock(enabled: Bool) {
         landscapeLockRequested = enabled
         if !enabled {
-            parkedPlayerSuspension = false
             playerPrefersPortrait = false
         }
         applyLandscapeLock()
@@ -116,14 +114,8 @@ final class OrientationLockCoordinator {
         applyLandscapeLock()
     }
 
-    func setParkedPlayerSuspension(_ suspended: Bool) {
-        guard parkedPlayerSuspension != suspended else { return }
-        parkedPlayerSuspension = suspended
-        applyLandscapeLock()
-    }
-
     private func applyLandscapeLock() {
-        let locked = landscapeLockRequested && !parkedPlayerSuspension
+        let locked = landscapeLockRequested
         let lockedOrientations: UIInterfaceOrientationMask = playerPrefersPortrait ? .portrait : .landscape
         let nextOrientations: UIInterfaceOrientationMask = locked ? lockedOrientations : .allButUpsideDown
         guard nextOrientations != supportedOrientations else { return }

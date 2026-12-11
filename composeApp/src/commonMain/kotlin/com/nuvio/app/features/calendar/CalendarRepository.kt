@@ -256,12 +256,6 @@ object CalendarRepository {
         viewModeUpdates.tryEmit(mode)
     }
 
-    fun toggleViewMode(): CalendarViewMode {
-        val mode = if (viewMode() == CalendarViewMode.MONTH) CalendarViewMode.AGENDA else CalendarViewMode.MONTH
-        setViewMode(mode)
-        return mode
-    }
-
     fun refresh() {
         pendingRefresh.update { it.copy(all = true) }
         requests.trySend(Unit)

@@ -113,8 +113,6 @@ import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watched.watchedItemKeys
-import com.nuvio.app.navigation.LocalUseNativeNavigation
-import com.nuvio.app.navigation.LocalNativeNavigationBarHidden
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -165,9 +163,7 @@ fun StreamsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (pick == null) {
-        LaunchedEffect(Unit) { com.nuvio.app.features.player.closeBackgroundPlayerForNewPlayback() }
-    } else {
+    if (pick != null) {
         DisposableEffect(pick) { onDispose { pick.onClosed() } }
     }
     var matchRest by remember(pick) { mutableStateOf(pick?.matchByDefault == true) }
@@ -177,8 +173,6 @@ fun StreamsScreen(
     }
     val selectStream: (StreamItem, Long?, Float?) -> Unit =
         if (pick != null) { stream, _, _ -> pickStream(stream) } else onStreamSelected
-    val useNativeNavigation = LocalUseNativeNavigation.current
-    val nativeNavigationBarHidden = LocalNativeNavigationBarHidden.current
     val uiState by StreamsRepository.uiState.collectAsStateWithLifecycle()
     val streamDisplaySettings by remember {
         StreamBadgeSettingsRepository.ensureLoaded()
@@ -404,7 +398,7 @@ fun StreamsScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                 .padding(
                     start = 12.dp,
-                    top = if (useNativeNavigation && !nativeNavigationBarHidden) 52.dp else 8.dp,
+                    top = 8.dp,
                 ),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

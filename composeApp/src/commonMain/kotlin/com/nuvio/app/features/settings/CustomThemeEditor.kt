@@ -94,7 +94,6 @@ internal fun CustomThemeEditor(
     NuvioModalBottomSheet(
         onDismissRequest = ::dismiss,
         sheetState = sheetState,
-        fullHeight = true,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().fillMaxHeight(0.94f)

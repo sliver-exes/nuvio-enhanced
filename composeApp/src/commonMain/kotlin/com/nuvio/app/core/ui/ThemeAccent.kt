@@ -23,13 +23,6 @@ fun ThemeColorPalette.accentBrush(alpha: Float): Brush =
         SolidColor((accentGradient.firstOrNull() ?: secondary).copy(alpha = alpha))
     }
 
-fun ThemeColorPalette.nativeAccentGradientHex(): List<String> =
-    if (accentGradient.size >= 2) {
-        accentGradient.map { color -> formatHexColor(color.toArgb() and 0xFFFFFF) }
-    } else {
-        listOf(nativeAccentHex)
-    }
-
 fun Modifier.gradientMask(brush: Brush): Modifier =
     graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithCache {

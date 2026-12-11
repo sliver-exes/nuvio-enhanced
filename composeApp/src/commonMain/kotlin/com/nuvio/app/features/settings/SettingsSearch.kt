@@ -99,7 +99,6 @@ internal fun settingsSearchEntries(
     supportersContributorsPageEnabled: Boolean,
     accountDeletionEnabled: Boolean,
     personalMediaAddonCopyEnabled: Boolean,
-    liquidGlassNativeTabBarSupported: Boolean,
     switchProfileAvailable: Boolean,
     checkForUpdatesAvailable: Boolean,
 ): List<SettingsSearchEntry> {
@@ -482,16 +481,6 @@ internal fun settingsSearchEntries(
         pageLabel = layoutPage,
         section = stringResource(Res.string.settings_appearance_section_home),
     )
-    if (liquidGlassNativeTabBarSupported) {
-        addRow(
-            page = SettingsPage.Layout,
-            key = "liquid-glass",
-            title = stringResource(Res.string.settings_appearance_tab_bar_behavior),
-            description = stringResource(NuvioTabBarBehavior.Default.descriptionRes),
-            pageLabel = layoutPage,
-            section = stringResource(Res.string.settings_appearance_nav_bar_style),
-        )
-    }
     addRow(
         page = SettingsPage.Appearance,
         key = "app-icon",
@@ -499,15 +488,13 @@ internal fun settingsSearchEntries(
         pageLabel = appearancePage,
         section = stringResource(Res.string.settings_appearance_section_display),
     )
-    if (!isIos) {
-        addRow(
-            page = SettingsPage.Layout,
-            key = "navigation-bar",
-            title = stringResource(Res.string.settings_appearance_nav_bar_style),
-            pageLabel = layoutPage,
-            section = stringResource(Res.string.settings_appearance_nav_bar_style),
-        )
-    }
+    addRow(
+        page = SettingsPage.Layout,
+        key = "navigation-bar",
+        title = stringResource(Res.string.settings_appearance_nav_bar_style),
+        pageLabel = layoutPage,
+        section = stringResource(Res.string.settings_appearance_nav_bar_style),
+    )
     addRow(
         page = SettingsPage.Appearance,
         key = "app-language",
@@ -822,6 +809,16 @@ internal fun settingsSearchEntries(
                 PlaybackSearchRow("libass-render-mode", stringResource(Res.string.settings_playback_render_mode), stringResource(Res.string.settings_playback_render_mode_description)),
                 PlaybackSearchRow("libass-render", stringResource(Res.string.settings_playback_render_scale)),
                 PlaybackSearchRow("libmpv-ass", stringResource(Res.string.settings_playback_enable_libmpv_ass), stringResource(Res.string.settings_playback_enable_libmpv_ass_description)),
+            ),
+        )
+    } else {
+        addPlaybackRows(
+            addRow = ::addRow,
+            pageLabel = playbackPage,
+            section = stringResource(Res.string.settings_playback_page_buffer),
+            page = SettingsPage.PlaybackBuffer,
+            rows = listOf(
+                PlaybackSearchRow("custom-buffers", stringResource(Res.string.settings_playback_custom_buffers), stringResource(Res.string.settings_playback_custom_buffers_description_mpv)),
             ),
         )
     }

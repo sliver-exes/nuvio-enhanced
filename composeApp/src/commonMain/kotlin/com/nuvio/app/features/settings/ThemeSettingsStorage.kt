@@ -10,11 +10,6 @@ internal expect object ThemeSettingsStorage {
     fun saveCustomThemeColors(colors: String)
     fun loadAmoledEnabled(): Boolean?
     fun saveAmoledEnabled(enabled: Boolean)
-    fun loadLiquidGlassNativeTabBarEnabled(): Boolean?
-    fun saveLiquidGlassNativeTabBarEnabled(enabled: Boolean)
-    fun loadTabBarBehavior(): String?
-    fun saveTabBarBehavior(behaviorKey: String)
-    fun isTabBarBehaviorDeviceLocal(): Boolean
     fun loadDynamicArtworkBackgroundEnabled(): Boolean?
     fun saveDynamicArtworkBackgroundEnabled(enabled: Boolean)
     fun loadShowCatalogAccentEnabled(): Boolean?

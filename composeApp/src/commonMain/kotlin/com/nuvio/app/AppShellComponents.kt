@@ -40,7 +40,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -126,7 +125,6 @@ internal fun rememberGuardedPopBackStack(
 
 internal data class AppTabState(
     val searchListState: LazyListState,
-    val homeContentGeneration: Int = 0,
     val profileId: Int? = null,
     val searchFocusRequestCount: Int = 0,
     val rootActionsEnabled: Boolean = true,
@@ -162,7 +160,6 @@ internal data class AppTabActions(
     val onLiveTvVodClick: (LiveTvVodPlayback) -> Unit = {},
     val onSwitchProfile: (() -> Unit)? = null,
     val onEditProfile: (() -> Unit)? = null,
-    val onSettingsPageClick: ((pageName: String, title: String) -> Unit)? = null,
     val onHomescreenSettingsClick: () -> Unit = {},
     val onMetaScreenSettingsClick: () -> Unit = {},
     val onContinueWatchingSettingsClick: () -> Unit = {},
@@ -197,23 +194,21 @@ internal fun AppTabHost(
     ) { tab ->
         when (tab) {
             AppScreenTab.Home -> {
-                key(state.homeContentGeneration) {
-                    val homeDynamicBackground by ThemeSettingsRepository.dynamicArtworkBackgroundEnabled.collectAsStateWithLifecycle()
-                    OpaqueAppSurfaces(enabled = homeDynamicBackground) {
-                        HomeScreen(
-                            modifier = Modifier.fillMaxSize(),
-                            animateCollectionGifs = state.animateHomeCollectionGifs,
-                            scrollToTopRequests = requests.homeScrollToTopRequests,
-                            onCatalogClick = actions.onCatalogClick,
-                            onPosterClick = actions.onPosterClick,
-                            onPosterLongClick = actions.onPosterLongClick,
-                            onContinueWatchingClick = actions.onContinueWatchingClick,
-                            onContinueWatchingLongPress = actions.onContinueWatchingLongPress,
-                            continueWatchingDisintegrationRequest = state.continueWatchingDisintegrationRequest,
-                            onFolderClick = actions.onFolderClick,
-                            onFirstCatalogRendered = actions.onInitialHomeContentRendered,
-                        )
-                    }
+                val homeDynamicBackground by ThemeSettingsRepository.dynamicArtworkBackgroundEnabled.collectAsStateWithLifecycle()
+                OpaqueAppSurfaces(enabled = homeDynamicBackground) {
+                    HomeScreen(
+                        modifier = Modifier.fillMaxSize(),
+                        animateCollectionGifs = state.animateHomeCollectionGifs,
+                        scrollToTopRequests = requests.homeScrollToTopRequests,
+                        onCatalogClick = actions.onCatalogClick,
+                        onPosterClick = actions.onPosterClick,
+                        onPosterLongClick = actions.onPosterLongClick,
+                        onContinueWatchingClick = actions.onContinueWatchingClick,
+                        onContinueWatchingLongPress = actions.onContinueWatchingLongPress,
+                        continueWatchingDisintegrationRequest = state.continueWatchingDisintegrationRequest,
+                        onFolderClick = actions.onFolderClick,
+                        onFirstCatalogRendered = actions.onInitialHomeContentRendered,
+                    )
                 }
             }
 
@@ -263,7 +258,6 @@ internal fun AppTabHost(
                     onRequestedPageConsumed = actions.onRequestedSettingsPageConsumed,
                     rootActionsEnabled = state.rootActionsEnabled,
                     isSelectedTab = selectedTab == AppScreenTab.Settings,
-                    onNavigatePage = actions.onSettingsPageClick,
                     onSwitchProfile = actions.onSwitchProfile,
                     onEditProfile = actions.onEditProfile,
                     onPosterClick = actions.onPosterClick,

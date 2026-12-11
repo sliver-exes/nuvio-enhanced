@@ -135,4 +135,33 @@ class DownloadQueuePolicyTest {
         assertEquals("network not allowed", DownloadQueuePolicy(3, 3, 3, false).skipReason(queued, listOf(queued)))
         assertEquals("show limit", DownloadQueuePolicy(3, 1, 3, true).skipReason(queued, listOf(running[0], queued)))
     }
+
+    private fun fetching(item: DownloadItem, prefetching: Boolean = false, resolving: Boolean = false, slot: Boolean = false) =
+        isFetchingTorrentMetadata(item, prefetching, resolving) { slot }
+
+    @Test fun `a running torrent still resolving its metadata is fetching, not queued`() {
+        val running = torrent("a", DownloadStatus.Downloading)
+        assertTrue(fetching(running, resolving = true))
+        assertFalse(fetching(running, resolving = false))
+    }
+
+    @Test fun `a queued torrent fetches only when it would take a free slot`() {
+        val queued = torrent("a")
+        assertTrue(fetching(queued, prefetching = true, slot = true))
+        assertFalse(fetching(queued, prefetching = true, slot = false))
+        assertFalse(fetching(queued, prefetching = false, slot = true))
+    }
+
+    @Test fun `direct and finished downloads never show fetching metadata`() {
+        assertFalse(fetching(item("d", DownloadStatus.Downloading), prefetching = true, resolving = true, slot = true))
+        assertFalse(fetching(torrent("p", DownloadStatus.Paused), prefetching = true, resolving = true, slot = true))
+    }
+
+    @Test fun `items behind the torrent limit do not take a free slot`() {
+        val running = (1..3).map { torrent("running$it", DownloadStatus.Downloading, createdAt = it.toLong()) }
+        val fourth = torrent("fourth", createdAt = 4)
+        val policy = DownloadQueuePolicy(9, 9, 9, true)
+        assertFalse(policy.takesFreeSlot(fourth, running + fourth))
+        assertTrue(policy.takesFreeSlot(fourth, running.take(2) + fourth))
+    }
 }

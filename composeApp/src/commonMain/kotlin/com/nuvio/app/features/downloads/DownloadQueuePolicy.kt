@@ -50,6 +50,10 @@ internal data class DownloadQueuePolicy(
         }
     }
 
+    /** Whether [item] would start now if its metadata were in, that is, no limit holds it back. */
+    fun takesFreeSlot(item: DownloadItem, items: List<DownloadItem>): Boolean =
+        startable(items) { true }.any { it.id == item.id }
+
     /** Every queued download that may start now, in start order; each start counts against the limits. */
     fun startable(items: List<DownloadItem>, isReady: (DownloadItem) -> Boolean = { true }): List<DownloadItem> {
         val working = items.toMutableList()

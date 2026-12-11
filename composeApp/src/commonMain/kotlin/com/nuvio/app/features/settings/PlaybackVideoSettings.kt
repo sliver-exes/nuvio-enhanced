@@ -22,6 +22,8 @@ import com.nuvio.app.features.player.localizedLabel
 import com.nuvio.app.features.player.localizedDescription
 import com.nuvio.app.features.player.IosTargetPrimaries
 import com.nuvio.app.features.player.IosTargetTransfer
+import com.nuvio.app.features.player.IosToneMappingMode
+import com.nuvio.app.features.player.IosVideoOutputPreset
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.isIos
 import nuvio.composeapp.generated.resources.*
@@ -39,6 +41,8 @@ internal fun PlaybackVideoSettings(
     var showIosHardwareDecoderDialog by remember { mutableStateOf(false) }
     var showIosTargetPrimariesDialog by remember { mutableStateOf(false) }
     var showIosTargetTransferDialog by remember { mutableStateOf(false) }
+    var showIosOutputPresetDialog by remember { mutableStateOf(false) }
+    var showIosToneMappingDialog by remember { mutableStateOf(false) }
     var showAnimePresetDialog by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 18.dp else 12.dp)) {
         if (!isIos) {
@@ -181,6 +185,82 @@ internal fun PlaybackVideoSettings(
                         isTablet = isTablet,
                         onClick = { showIosTargetTransferDialog = true },
                     )
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.player_video_settings_output_preset),
+                        description = settings.iosVideoOutputPreset.localizedLabel(),
+                        isTablet = isTablet,
+                        onClick = { showIosOutputPresetDialog = true },
+                    )
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsSwitchRow(
+                        title = stringResource(Res.string.player_video_settings_hdr_peak_detection),
+                        description = stringResource(Res.string.player_video_settings_hdr_peak_detection_desc),
+                        checked = settings.iosHdrComputePeakEnabled,
+                        isTablet = isTablet,
+                        onCheckedChange = PlayerSettingsRepository::setIosHdrComputePeakEnabled,
+                    )
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.player_video_settings_tone_mapping),
+                        description = settings.iosToneMappingMode.label,
+                        isTablet = isTablet,
+                        onClick = { showIosToneMappingDialog = true },
+                    )
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsSwitchRow(
+                        title = stringResource(Res.string.player_video_settings_deband),
+                        description = stringResource(Res.string.player_video_settings_deband_desc),
+                        checked = settings.iosDebandEnabled,
+                        isTablet = isTablet,
+                        onCheckedChange = PlayerSettingsRepository::setIosDebandEnabled,
+                    )
+                }
+            }
+            SettingsSection(
+                title = stringResource(Res.string.player_video_settings_title),
+                isTablet = isTablet,
+            ) {
+                SettingsGroup(isTablet = isTablet) {
+                    SettingsSliderRow(
+                        title = stringResource(Res.string.player_video_settings_brightness),
+                        value = settings.iosBrightness,
+                        valueRange = -50..50,
+                        step = 1,
+                        isTablet = isTablet,
+                        onValueChange = PlayerSettingsRepository::setIosBrightness,
+                    )
+                    SettingsSliderRow(
+                        title = stringResource(Res.string.player_video_settings_contrast),
+                        value = settings.iosContrast,
+                        valueRange = -50..50,
+                        step = 1,
+                        isTablet = isTablet,
+                        onValueChange = PlayerSettingsRepository::setIosContrast,
+                    )
+                    SettingsSliderRow(
+                        title = stringResource(Res.string.player_video_settings_saturation),
+                        value = settings.iosSaturation,
+                        valueRange = -50..50,
+                        step = 1,
+                        isTablet = isTablet,
+                        onValueChange = PlayerSettingsRepository::setIosSaturation,
+                    )
+                    SettingsSliderRow(
+                        title = stringResource(Res.string.player_video_settings_gamma),
+                        value = settings.iosGamma,
+                        valueRange = -50..50,
+                        step = 1,
+                        isTablet = isTablet,
+                        onValueChange = PlayerSettingsRepository::setIosGamma,
+                    )
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.player_video_settings_reset_tuning),
+                        description = null,
+                        isTablet = isTablet,
+                        onClick = PlayerSettingsRepository::resetIosVideoOutputTuning,
+                    )
                 }
             }
             val effectiveAnimePresetIndex = when {
@@ -304,6 +384,35 @@ internal fun PlaybackVideoSettings(
                 showIosTargetPrimariesDialog = false
             },
             onDismiss = { showIosTargetPrimariesDialog = false },
+        )
+    }
+
+    if (showIosOutputPresetDialog) {
+        SettingsChoiceDialog(
+            title = stringResource(Res.string.player_video_settings_output_preset),
+            options = IosVideoOutputPreset.entries,
+            selected = settings.iosVideoOutputPreset,
+            label = { it.localizedLabel() },
+            description = { it.localizedDescription() },
+            onSelect = {
+                PlayerSettingsRepository.setIosVideoOutputPreset(it)
+                showIosOutputPresetDialog = false
+            },
+            onDismiss = { showIosOutputPresetDialog = false },
+        )
+    }
+
+    if (showIosToneMappingDialog) {
+        SettingsChoiceDialog(
+            title = stringResource(Res.string.player_video_settings_tone_mapping),
+            options = IosToneMappingMode.entries,
+            selected = settings.iosToneMappingMode,
+            label = { it.label },
+            onSelect = {
+                PlayerSettingsRepository.setIosToneMappingMode(it)
+                showIosToneMappingDialog = false
+            },
+            onDismiss = { showIosToneMappingDialog = false },
         )
     }
 

@@ -9,21 +9,12 @@ import androidx.compose.ui.unit.dp
 
 internal expect val nuvioPlatformExtraTopPadding: Dp
 internal expect val nuvioPlatformExtraBottomPadding: Dp
-internal expect val nuvioBottomNavigationExtraVerticalPadding: Dp
+internal val nuvioBottomNavigationExtraVerticalPadding: Dp = 6.dp
 @Composable
 internal expect fun nuvioBottomNavigationBarInsets(): WindowInsets
 
-/** Physical display-safe top inset, excluding any enclosing native toolbar. */
-@Composable
-internal expect fun platformPhysicalTopInset(): Dp
-
 @Composable
 internal expect fun ResizeForKeyboard()
-
-data class NativeBarButtonAnchor(val centerY: Dp, val trailingCenterX: Dp)
-
-@Composable
-internal expect fun platformNativeBarButtonAnchor(): NativeBarButtonAnchor?
 
 internal val LocalNuvioBottomNavigationOverlayPadding = staticCompositionLocalOf { 0.dp }
 

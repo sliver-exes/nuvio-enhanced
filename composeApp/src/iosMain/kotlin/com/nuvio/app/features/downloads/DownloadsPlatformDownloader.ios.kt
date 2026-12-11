@@ -591,34 +591,37 @@ private class TorrentDownloadsTaskHandle(
     private suspend fun transfer() {
         val item = request.item
         try {
-            IosTorrentDownloadEngine.withStream(torrentStreamRequest(item), item.id) { localUrl ->
-                val finished = CompletableDeferred<Unit>()
-                val local = startLegacyDownload(
-                    DownloadPlatformRequest(item.copy(sourceUrl = localUrl)),
-                    onProgress = callbacks.onProgress,
-                    onSuccess = { uri, total ->
-                        callbacks.onSuccess(uri, total)
-                        finished.complete(Unit)
-                    },
-                    onFailure = { message ->
-                        callbacks.onFailure(message)
-                        finished.complete(Unit)
-                    },
-                    requestTimeoutSeconds = TORRENT_DOWNLOAD_REQUEST_TIMEOUT_SECONDS,
-                )
-                val stopNow = synchronized(lock) {
-                    if (cancelled || suspended) {
-                        true
-                    } else {
-                        inner = local
-                        false
+            TorrentFetchState.track(item.id) { streamReady ->
+                IosTorrentDownloadEngine.withStream(torrentStreamRequest(item), item.id) { localUrl ->
+                    streamReady()
+                    val finished = CompletableDeferred<Unit>()
+                    val local = startLegacyDownload(
+                        DownloadPlatformRequest(item.copy(sourceUrl = localUrl)),
+                        onProgress = callbacks.onProgress,
+                        onSuccess = { uri, total ->
+                            callbacks.onSuccess(uri, total)
+                            finished.complete(Unit)
+                        },
+                        onFailure = { message ->
+                            callbacks.onFailure(message)
+                            finished.complete(Unit)
+                        },
+                        requestTimeoutSeconds = TORRENT_DOWNLOAD_REQUEST_TIMEOUT_SECONDS,
+                    )
+                    val stopNow = synchronized(lock) {
+                        if (cancelled || suspended) {
+                            true
+                        } else {
+                            inner = local
+                            false
+                        }
                     }
+                    if (stopNow) {
+                        local.stopForHandoff()
+                        return@withStream
+                    }
+                    finished.await()
                 }
-                if (stopNow) {
-                    local.stopForHandoff()
-                    return@withStream
-                }
-                finished.await()
             }
         } catch (error: CancellationException) {
             throw error

@@ -212,10 +212,7 @@ class StreamOrientationTest {
         val launchId = StreamLaunchStore.put(launch)
         compose.setContent {
             NuvioTheme {
-                MainAppContent(
-                    initialRoute = StreamRoute(launchId, launch.title),
-                    ownsAppRuntime = false,
-                )
+                MainAppContent(initialRoute = StreamRoute(launchId, launch.title))
             }
         }
         compose.waitForIdle()

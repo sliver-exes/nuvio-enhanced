@@ -49,12 +49,6 @@ final class PlayerPictureInPictureController: NSObject,
     private var waitingForInlinePresentation = false
     private var restoringInline = false
     private var inlinePresentationPrepared = false
-    private var parksOnStart = false
-
-    private var isParked: Bool {
-        guard let owner else { return false }
-        return MainActor.assumeIsolated { PlayerPictureInPictureParking.shared.isParked(player: owner) }
-    }
 
     private func cancelInlinePresentationWait() {
         waitingForInlinePresentation = false
@@ -97,7 +91,6 @@ final class PlayerPictureInPictureController: NSObject,
         metalLayer?.nuvioPiPConsumesVideo = true
         stopRequested = false
         shouldReturnToInline = false
-        parksOnStart = true
         controller.startPictureInPicture()
     }
 
@@ -284,7 +277,7 @@ final class PlayerPictureInPictureController: NSObject,
         hasPresentedPictureInPicture = false
         isBackground = false
         isForegroundActive = false
-        shouldReturnToInline = preservePlaybackState && !isParked
+        shouldReturnToInline = preservePlaybackState
         if awaitingAutomaticStart {
             // Back before the system began PiP: the handoff never happened, so inline video resumes.
             awaitingAutomaticStart = false
@@ -302,7 +295,6 @@ final class PlayerPictureInPictureController: NSObject,
         isBackground = false
         isForegroundActive = true
         if restoringInline { prepareInlinePresentation() }
-        guard !isParked else { return }
         shouldReturnToInline = shouldReturnToInline || keepsPlaybackAlive || controller?.isPictureInPictureActive == true
         restoreInlineIfReady()
     }
@@ -362,12 +354,6 @@ final class PlayerPictureInPictureController: NSObject,
         owner?.setPictureInPicturePlaceholderVisible(true)
         NotificationCenter.default.post(name: playerPictureInPictureDidStartNotification, object: nil)
         restoreInlineIfReady()
-        let parks = parksOnStart
-        parksOnStart = false
-        if parks, !isBackground, !shouldReturnToInline,
-           UIApplication.shared.applicationState == .active, let owner {
-            MainActor.assumeIsolated { _ = PlayerPictureInPictureParking.shared.park(player: owner) }
-        }
     }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
@@ -381,7 +367,6 @@ final class PlayerPictureInPictureController: NSObject,
         isActive = false
         stopRequested = false
         shouldReturnToInline = false
-        parksOnStart = false
         metalLayer?.nuvioPiPConsumesVideo = isBackground
         if isBackground { owner?.pausePlayback() }
     }
@@ -409,26 +394,10 @@ final class PlayerPictureInPictureController: NSObject,
         metalLayer?.nuvioPiPConsumesVideo = isBackground
         NotificationCenter.default.post(name: playerPictureInPictureDidStopNotification, object: nil)
         if isBackground { owner?.pauseBackgroundPlayback() }
-        if isParked {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { PlayerPictureInPictureParking.shared.closeParked() }
-            }
-        }
     }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
-        if let owner, isParked {
-            let handled = MainActor.assumeIsolated {
-                PlayerPictureInPictureParking.shared.restore(player: owner) { [weak self] restored in
-                    guard let self else { completionHandler(false); return }
-                    self.restoringInline = true
-                    self.prepareInlinePresentation()
-                    completionHandler(restored && self.owner?.isViewLoaded == true)
-                }
-            }
-            if handled { return }
-        }
         restoringInline = true
         prepareInlinePresentation()
         completionHandler(owner?.isViewLoaded == true)

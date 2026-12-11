@@ -57,7 +57,6 @@ object LiveTvRepository {
             epgSources = decodeEpgSources(LiveTvStorage.loadEpgSourcesBlob().orEmpty()),
             isEpgAutoDetectEnabled = LiveTvStorage.loadEpgAutoDetectEnabled() ?: true,
         )
-        publishNavigationVisibility()
     }
 
     fun onProfileChanged() {
@@ -118,7 +117,6 @@ object LiveTvRepository {
             isLoading = false,
             errorMessage = null,
         )
-        publishNavigationVisibility()
         if (playlists.isNotEmpty()) {
             refresh()
         }
@@ -145,7 +143,6 @@ object LiveTvRepository {
             playlists = playlists,
             errorMessage = null,
         )
-        publishNavigationVisibility()
         refresh()
     }
 
@@ -178,7 +175,6 @@ object LiveTvRepository {
             playlists = playlists,
             errorMessage = null,
         )
-        publishNavigationVisibility()
         refresh()
     }
 
@@ -214,7 +210,6 @@ object LiveTvRepository {
             playlists = playlists,
             errorMessage = null,
         )
-        publishNavigationVisibility()
         refresh()
     }
 
@@ -230,7 +225,6 @@ object LiveTvRepository {
             isLoading = false,
             errorMessage = null,
         )
-        publishNavigationVisibility()
         refresh()
     }
 
@@ -255,7 +249,6 @@ object LiveTvRepository {
             isLoading = false,
             errorMessage = null,
         )
-        publishNavigationVisibility()
         refresh()
     }
 
@@ -265,7 +258,6 @@ object LiveTvRepository {
 
         LiveTvStorage.saveNavigationEnabled(enabled)
         _uiState.value = _uiState.value.copy(isNavigationEnabled = enabled)
-        publishNavigationVisibility()
     }
 
     fun saveStalkerSettings(settings: LiveTvStalkerSettings) {
@@ -278,7 +270,6 @@ object LiveTvRepository {
         )
         LiveTvStorage.saveStalkerSettings(normalized)
         _uiState.value = _uiState.value.copy(stalkerSettings = normalized, errorMessage = null)
-        publishNavigationVisibility()
         refresh()
     }
 
@@ -291,7 +282,6 @@ object LiveTvRepository {
         )
         LiveTvStorage.saveXtreamSettings(normalized)
         _uiState.value = _uiState.value.copy(xtreamSettings = normalized, errorMessage = null)
-        publishNavigationVisibility()
         refresh()
     }
 
@@ -325,7 +315,6 @@ object LiveTvRepository {
                 isLoading = false,
                 errorMessage = null,
             )
-            publishNavigationVisibility()
             return
         }
 
@@ -645,10 +634,6 @@ object LiveTvRepository {
             .distinct()
             .take(LIVE_TV_MAX_RECENT_CHANNELS)
             .toList()
-
-    private fun publishNavigationVisibility() {
-        LiveTvStorage.publishNavigationVisibility(_uiState.value.showInNavigation)
-    }
 
     private fun loadSavedPlaylists(): List<LiveTvPlaylist> {
         val saved = decodePlaylists(LiveTvStorage.loadPlaylistsBlob().orEmpty())

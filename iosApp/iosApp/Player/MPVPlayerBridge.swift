@@ -231,6 +231,27 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
     func clearExternalSubtitle() { playerVC?.removeExternalSubtitles() }
     func clearExternalSubtitleAndSelect(trackId: Int32) { playerVC?.removeExternalSubtitlesAndSelect(Int(trackId)) }
     func setSubtitleDelayMs(delayMs: Int32) { playerVC?.setSubtitleDelayMs(Int(delayMs)) }
+    func setAudioDelayMs(delayMs: Int32) { playerVC?.setAudioDelayMs(Int(delayMs)) }
+    func setAudioFilter(label: String, filter: String) {
+        ensurePlayerViewController().setAudioFilter(label, filter: filter)
+    }
+    func configureBuffer(
+        enabled: Bool,
+        readaheadSeconds: Int32,
+        resumeBelowSeconds: Int32,
+        rebufferSeconds: Int32,
+        backBufferSeconds: Int32,
+        maxBytes: Int64
+    ) {
+        ensurePlayerViewController().configureBuffer(
+            enabled: enabled,
+            readaheadSeconds: Int(readaheadSeconds),
+            resumeBelowSeconds: Int(resumeBelowSeconds),
+            rebufferSeconds: Int(rebufferSeconds),
+            backBufferSeconds: Int(backBufferSeconds),
+            maxBytes: maxBytes
+        )
+    }
     func setSubtitleTextHandler(handler: SubtitleTextHandler?) {
         ensurePlayerViewController().subtitleTextHandler = handler
     }
@@ -490,6 +511,14 @@ final class MPVPlayerViewController: UIViewController {
         let gamma: Int
     }
 
+    struct CustomBufferSettings {
+        let readaheadSeconds: Int
+        let resumeBelowSeconds: Int
+        let rebufferSeconds: Int
+        let backBufferSeconds: Int
+        let maxBytes: Int64
+    }
+
     struct SubtitleStyleSettings {
         let textColor: String
         let backgroundColor: String
@@ -520,6 +549,10 @@ final class MPVPlayerViewController: UIViewController {
     private var lastResizeMode: Int?
     private var lastVideoZoom: Double?
     private var lastSubtitleDelayMs: Int?
+    private var lastAudioDelayMs: Int?
+    // User audio filters by label (amplification, center mix), put back whenever an mpv core is created.
+    private var userAudioFilters: [String: String] = [:]
+    private var customBuffer: CustomBufferSettings?
     private var lastVolume: Float?
     private var lastMuted: Bool?
     private var lastSelectedAudioTrackId: Int?
@@ -619,16 +652,12 @@ final class MPVPlayerViewController: UIViewController {
         let others = Self.livePlayers.compactMap(\.value).filter { other in
             other !== self &&
                 !other.isEmbeddedPreviewMode &&
-                !other.isPlayerDestroyed &&
-                !PlayerPictureInPictureParking.shared.isParked(player: other)
+                !other.isPlayerDestroyed
         }
         Self.livePlayers.removeAll { $0.value == nil }
         Self.livePlayers.append(WeakPlayer(self))
         for other in others {
             other.destroyPlayer()
-        }
-        if PlayerPictureInPictureParking.shared.hasParkedPlayer {
-            PlayerPictureInPictureParking.shared.closeParked()
         }
     }
 
@@ -959,6 +988,13 @@ final class MPVPlayerViewController: UIViewController {
         setSetupOption("demuxer-readahead-secs", "120")
         setSetupOption("demuxer-max-bytes", "\(Self.demuxerMaxBytes)")
         setSetupOption("demuxer-max-back-bytes", "\(Self.isMemoryConstrained ? Self.constrainedDemuxerMaxBackBytes : Self.demuxerMaxBackBytes)")
+        if let buffer = customBuffer {
+            setSetupOption("cache-secs", "\(buffer.readaheadSeconds)")
+            setSetupOption("demuxer-readahead-secs", "\(buffer.readaheadSeconds)")
+            setSetupOption("demuxer-hysteresis-secs", "\(buffer.resumeBelowSeconds)")
+            setSetupOption("cache-pause-wait", "\(buffer.rebufferSeconds)")
+            setSetupOption("demuxer-max-bytes", "\(buffer.maxBytes)")
+        }
         if Self.isMemoryConstrained {
             setSetupOption("linear-downscaling", "no")
             setSetupOption("correct-downscaling", "no")
@@ -969,6 +1005,7 @@ final class MPVPlayerViewController: UIViewController {
         checkError(mpv_initialize(mpv))
         isNightModeFilterAttached = false
         applyNightModeFilter()
+        applyAudioAdjustments()
 
         mpv_observe_property(mpv, 0, "pause", MPV_FORMAT_FLAG)
         mpv_observe_property(mpv, 0, "paused-for-cache", MPV_FORMAT_FLAG)
@@ -1026,7 +1063,7 @@ final class MPVPlayerViewController: UIViewController {
 
     private func configureBundledSubtitleFont() {
         guard let fontURL = Bundle.main.url(
-            forResource: "NotoSans-Regular",
+            forResource: "Roboto-Regular",
             withExtension: "ttf"
         ) else {
             print("[MPV] Bundled subtitle font is missing")
@@ -1042,7 +1079,7 @@ final class MPVPlayerViewController: UIViewController {
         fontsDirectory.withCString { path in
             checkError(mpv_set_option_string(mpv, "sub-fonts-dir", path))
         }
-        checkError(mpv_set_option_string(mpv, "sub-font", "Noto Sans"))
+        checkError(mpv_set_option_string(mpv, "sub-font", "Roboto"))
         print("[MPV] Using bundled subtitle font: \(fontURL.lastPathComponent)")
     }
 
@@ -1227,16 +1264,6 @@ final class MPVPlayerViewController: UIViewController {
 
     func isPictureInPictureActive() -> Bool {
         pictureInPictureController?.isActive ?? false
-    }
-
-    func setParkedInPictureInPicture(_ parked: Bool) {
-        guard !isEmbeddedPreviewMode else { return }
-        publishImmersiveSystemUIVisibility(isVisible: !parked)
-        if parked {
-            resignFirstResponder()
-        } else {
-            becomeFirstResponder()
-        }
     }
 
     func endPictureInPictureSession() {
@@ -2135,6 +2162,91 @@ final class MPVPlayerViewController: UIViewController {
         setDoubleProperty("sub-delay", Double(max(-60_000, min(60_000, delayMs))) / 1000.0)
     }
 
+    // MARK: - Audio adjustments
+
+    func setAudioDelayMs(_ delayMs: Int) {
+        lastAudioDelayMs = delayMs
+        guard mpv != nil else { return }
+        setDoubleProperty("audio-delay", Double(max(-60_000, min(60_000, delayMs))) / 1000.0)
+    }
+
+    /// `filter` is a full `af add` value that starts with `label`; an empty one removes the filter.
+    func setAudioFilter(_ label: String, filter: String) {
+        if filter.isEmpty {
+            userAudioFilters.removeValue(forKey: label)
+        } else {
+            userAudioFilters[label] = filter
+        }
+        guard mpv != nil else { return }
+        command("af", args: ["remove", label], checkForErrors: false)
+        if !filter.isEmpty { command("af", args: ["add", filter]) }
+    }
+
+    private func applyAudioAdjustments() {
+        if let delay = lastAudioDelayMs { setAudioDelayMs(delay) }
+        for (label, filter) in userAudioFilters {
+            command("af", args: ["remove", label], checkForErrors: false)
+            command("af", args: ["add", filter])
+        }
+    }
+
+    // MARK: - Custom buffer
+
+    func configureBuffer(
+        enabled: Bool,
+        readaheadSeconds: Int,
+        resumeBelowSeconds: Int,
+        rebufferSeconds: Int,
+        backBufferSeconds: Int,
+        maxBytes: Int64
+    ) {
+        let wasCustom = customBuffer != nil
+        customBuffer = enabled
+            ? CustomBufferSettings(
+                readaheadSeconds: readaheadSeconds,
+                resumeBelowSeconds: resumeBelowSeconds,
+                rebufferSeconds: rebufferSeconds,
+                backBufferSeconds: backBufferSeconds,
+                maxBytes: maxBytes
+            )
+            : nil
+        guard mpv != nil else { return }
+        if let buffer = customBuffer {
+            setStringProperty("cache-secs", "\(buffer.readaheadSeconds)")
+            setStringProperty("demuxer-readahead-secs", "\(buffer.readaheadSeconds)")
+            setStringProperty("demuxer-hysteresis-secs", "\(buffer.resumeBelowSeconds)")
+            setStringProperty("cache-pause-wait", "\(buffer.rebufferSeconds)")
+            setStringProperty("demuxer-max-bytes", "\(buffer.maxBytes)")
+            applyCustomBackBuffer()
+        } else if wasCustom {
+            // mpv defaults for the two options setupMpv does not set (options.rst), then the built-in cache.
+            setStringProperty("cache-secs", "120")
+            setStringProperty("demuxer-readahead-secs", "120")
+            setStringProperty("demuxer-hysteresis-secs", "0")
+            setStringProperty("cache-pause-wait", "1")
+            setStringProperty("demuxer-max-bytes", "\(Self.demuxerMaxBytes)")
+            setStringProperty(
+                "demuxer-max-back-bytes",
+                "\(Self.isMemoryConstrained ? Self.constrainedDemuxerMaxBackBytes : Self.demuxerMaxBackBytes)"
+            )
+        }
+    }
+
+    /// mpv has no time based back buffer, so the seconds become bytes through the file's average bitrate.
+    /// Without a known file size and duration the built-in back buffer stays.
+    private func applyCustomBackBuffer() {
+        guard mpv != nil, let buffer = customBuffer else { return }
+        if buffer.backBufferSeconds == 0 {
+            setStringProperty("demuxer-max-back-bytes", "0")
+            return
+        }
+        let size = getDouble("file-size")
+        let duration = getDouble("duration")
+        guard size > 0, duration > 0 else { return }
+        let bytes = Int64(size / duration * Double(buffer.backBufferSeconds))
+        setStringProperty("demuxer-max-back-bytes", "\(min(bytes, buffer.maxBytes))")
+    }
+
     func applySubtitleStyle(
         textColor: String,
         backgroundColor: String,
@@ -3013,6 +3125,7 @@ final class MPVPlayerViewController: UIViewController {
                         }
                         self.logCurrentAudioOutput()
                         self.performDeviceLossResume()
+                        self.applyCustomBackBuffer()
                         self.applyHighResolutionMemoryGuardIfNeeded()
                     }
                 case MPV_EVENT_PLAYBACK_RESTART:
@@ -3440,13 +3553,6 @@ final class PlayerHostViewController: UIViewController {
 final class MPVPlayerBridgeCreator: NSObject, NuvioPlayerBridgeCreator {
     func createBridge() -> any NuvioPlayerBridge {
         return MPVPlayerBridgeImpl()
-    }
-
-    func closeParkedPictureInPicture() {
-        DispatchQueue.main.async {
-            guard PlayerPictureInPictureParking.shared.hasParkedPlayer else { return }
-            PlayerPictureInPictureParking.shared.closeParked()
-        }
     }
 }
 

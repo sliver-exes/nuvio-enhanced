@@ -33,6 +33,9 @@ internal class PlaybackAvailability(
     private val addons: List<ManagedAddon>,
     private val plugins: PluginsUiState,
 ) {
+    /** "Play manually" opens the stream list, so it is offered wherever streams can be chosen, whatever the auto-play settings say. */
+    fun canOfferManualPlay(type: String, videoId: String): Boolean = canStream(type, videoId)
+
     fun canStream(type: String, videoId: String): Boolean =
         hasCompatiblePlaybackSource(addons, plugins, type, videoId) ||
             MetaDetailsRepository.findEmbeddedStreams(videoId).isNotEmpty() ||

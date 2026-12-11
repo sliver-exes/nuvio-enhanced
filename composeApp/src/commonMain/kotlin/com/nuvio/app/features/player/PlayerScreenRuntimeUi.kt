@@ -54,7 +54,6 @@ import com.nuvio.app.features.player.skip.internalSkipAction
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.streams.streamAddonInstanceId
 import com.nuvio.app.features.usenet.UsenetPlayback
-import com.nuvio.app.isIos
 import kotlinx.coroutines.launch
 import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
 import com.nuvio.app.features.ratings.UserRatingPlayerOverlay
@@ -573,8 +572,8 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
         val displayedPositionMs = scrubbingPositionMs ?: playbackSnapshot.positionMs
         val orientationToggleSupported = rememberPlayerOrientationToggleSupported()
         val portraitPlayback by PlayerOrientationPreference.portrait.collectAsStateWithLifecycle()
-        val pipAvailable = isIos && playerSettingsUiState.miniPlayerEnabled &&
-            playerController?.isPictureInPictureSupported() == true
+        // No manual PiP button on either platform: the player minimizes into the in-app mini player and PiP starts
+        // when the user leaves the app.
         PlayerControlsShell(
             title = title,
             titleLogo = playerTitleLogo,
@@ -660,14 +659,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             } else null,
             isCasting = playbackSnapshot.castDeviceName != null,
             onPictureInPictureClick = when {
-                pipAvailable -> {
-                    {
-                        InAppLogger.info("Player/PiP", "start requested")
-                        playerController?.startPictureInPicture()
-                        controlsVisible = false
-                    }
-                }
-                !isIos && canHandOffToMiniPlayer() -> {
+                canHandOffToMiniPlayer() -> {
                     {
                         InAppLogger.info("Player/MiniPlayer", "minimize requested")
                         if (handOffToMiniPlayer()) args.onBack()
@@ -697,7 +689,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                 { showUserRatingSheet = true }
             } else null,
             userRating = userRating,
-            onVideoSettingsClick = if (isIos || isAnimePlayback) {
+            onVideoSettingsClick = if (isAnimePlayback) {
                 {
                     showVideoSettingsModal = true
                     controlsVisible = true
@@ -1158,9 +1150,6 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         onSubtitleModalDismissed = { showSubtitleModal = false },
         showVideoSettingsModal = showVideoSettingsModal,
         playerSettings = playerSettingsUiState,
-        onVideoSettingsChanged = {
-            playerController?.configureIosVideoOutput(PlayerSettingsRepository.uiState.value)
-        },
         onVideoSettingsModalDismissed = { showVideoSettingsModal = false },
         animeEnhancementStatus = playbackSnapshot.animeEnhancement,
         showSourcesPanel = showSourcesPanel,

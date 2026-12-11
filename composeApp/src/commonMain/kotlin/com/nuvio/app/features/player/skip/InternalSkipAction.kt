@@ -27,9 +27,9 @@ internal fun SkipInterval.internalSkipAction(
         }.minByOrNull { it.startTime }
     } else null
     val hasPostCreditsTail = canHavePostCredits && hasValidSeekTimes() && durationMs > 0L &&
-        durationMs - (endTime * 1000.0).toLong() > POST_CREDITS_GAP_MS
+        durationMs - secondsToMs(endTime) > POST_CREDITS_GAP_MS
     return InternalSkipAction(
-        targetMs = ((scene?.startTime ?: endTime) * 1000.0).toLong(),
+        targetMs = secondsToMs(scene?.startTime ?: endTime),
         skipsToPostCredits = scene != null || hasPostCreditsTail,
     )
 }

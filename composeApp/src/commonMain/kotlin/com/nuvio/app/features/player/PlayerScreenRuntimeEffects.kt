@@ -33,6 +33,8 @@ import com.nuvio.app.features.p2p.P2pStreamingState
 import com.nuvio.app.features.player.skip.NextEpisodeInfo
 import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
 import com.nuvio.app.features.player.skip.SkipIntroRepository
+import com.nuvio.app.features.player.skip.buttonShowMs
+import com.nuvio.app.features.player.skip.isSkipButtonWindow
 import com.nuvio.app.features.player.skip.SkipInterval
 import com.nuvio.app.features.player.skip.segmentCategory
 import com.nuvio.app.features.player.skip.shouldAutoSkip
@@ -776,7 +778,9 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
     }
 
     // Separate from the reset above so a late duration doesn't cancel the next-episode autoplay.
-    // AniSkip times are per release cut, so wait for the file's length to pick the right one.
+    // The lookup starts as soon as the episode is known, so an intro near the start is not missed
+    // while the player is still preparing. AniSkip times are per release cut, so it only answers
+    // once the file's length is known; that second pass is needed only while no opening is found.
     LaunchedEffect(
         activeVideoId, parentMetaId, parentMetaType, contentType, activeSeasonNumber, activeEpisodeNumber,
         playerSettingsUiState.skipIntroEnabled, networkCondition, skipLookupDurationSec,
@@ -787,7 +791,9 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         if (!playerSettingsUiState.skipIntroEnabled) return@LaunchedEffect
         if ((contentType ?: parentMetaType).equals("movie", ignoreCase = true)) return@LaunchedEffect
         if (season == null || episode == null || vid == null) return@LaunchedEffect
-        if (skipLookupDurationSec == null) return@LaunchedEffect
+        if (skipLookupDurationSec != null && apiSkipIntervals.any { segmentCategory(it.type) == "opening" }) {
+            return@LaunchedEffect
+        }
         // Skip intervals come from remote providers: offline, use the ones saved with the download.
         if (isNetworkOffline()) {
             apiSkipIntervals = savedDownloadSkipIntervals(vid)
@@ -829,14 +835,15 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             activeSkipInterval = null
             return@LaunchedEffect
         }
-        val positionSec = playbackSnapshot.positionMs / 1000.0
+        val positionMs = playbackSnapshot.positionMs
+        val positionSec = positionMs / 1000.0
         lastManualSkipSeekPositions?.let { (fromMs, toMs) ->
             autoSkippedIntervals += skipIntervals.intervalsAtSeekPositions(fromMs, toMs)
         }
         val offsetSeconds = playerSettingsUiState.skipIntroOffsetSeconds
         val durationMs = playbackSnapshot.durationMs
         val eligible = skipIntervals.mapNotNull { interval ->
-            if (!interval.isEligibleForSkipButton(positionSec, offsetSeconds)) return@mapNotNull null
+            if (!interval.isSkipButtonWindow(positionMs, offsetSeconds)) return@mapNotNull null
             val action = interval.internalSkipAction(skipIntervals, durationMs) ?: return@mapNotNull null
             interval to action
         }
@@ -874,7 +881,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             !isScrubbingTimeline && initialSeekApplied && !isPartyControlLocked
         ) {
             eligible.filter { (interval, _) ->
-                positionSec >= maxOf(interval.startTime, interval.skipButtonStartTime(offsetSeconds)) &&
+                positionMs >= interval.buttonShowMs(offsetSeconds) &&
                     interval.shouldAutoSkip(playerSettingsUiState.autoSkipSegmentTypes) &&
                     interval !in autoSkippedIntervals
             }.maxByOrNull { (_, action) -> action.targetMs }
@@ -1293,22 +1300,6 @@ internal fun PlayerScreenRuntime.isControllerOnActivePlayback(
             controllerSourceUrl == activePlaybackSourceUrl ||
             controllerSourceUrl == p2pResolvedSourceUrl
         )
-
-private fun SkipInterval.isEligibleForSkipButton(positionSec: Double, offsetSeconds: Int): Boolean =
-    positionSec >= skipButtonStartTime(offsetSeconds) && positionSec < endTime
-
-private fun SkipInterval.skipButtonStartTime(offsetSeconds: Int): Double =
-    if (isIntroLikeSkipInterval() && offsetSeconds != 0) {
-        (startTime + offsetSeconds).coerceIn(0.0, maxOf(startTime, endTime - 1.0))
-    } else {
-        startTime
-    }
-
-private fun SkipInterval.isIntroLikeSkipInterval(): Boolean =
-    when (type.lowercase()) {
-        "intro", "op", "mixed-op" -> true
-        else -> false
-    }
 
 private const val CREDENTIAL_REFRESH_POLL_COUNT = 30
 private const val CREDENTIAL_REFRESH_POLL_INTERVAL_MS = 500L

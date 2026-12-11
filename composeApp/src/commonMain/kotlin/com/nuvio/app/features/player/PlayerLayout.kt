@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.nuvio.app.isIos
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_player_resize_fill
 import nuvio.composeapp.generated.resources.compose_player_resize_fit
@@ -158,17 +157,13 @@ internal fun playerControlsHorizontalPadding(metrics: PlayerLayoutMetrics): Dp {
 internal fun playerToolbarTopInsets(metrics: PlayerLayoutMetrics): WindowInsets {
     val safeInsets = WindowInsets.displayCutout.union(WindowInsets.statusBars).only(WindowInsetsSides.Top)
     val contentInsets = WindowInsets(top = metrics.sliderBottomOffset / 2)
-    return if (isIos) safeInsets.union(contentInsets) else safeInsets.add(contentInsets)
+    return safeInsets.add(contentInsets)
 }
 
 @Composable
 internal fun playerTimelineBottomInsets(metrics: PlayerLayoutMetrics): WindowInsets {
     val contentInsets = WindowInsets(bottom = metrics.sliderBottomOffset / 2)
-    return if (isIos) {
-        WindowInsets.safeContent.only(WindowInsetsSides.Bottom).union(contentInsets)
-    } else {
-        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).add(contentInsets)
-    }
+    return WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).add(contentInsets)
 }
 
 internal fun PlayerResizeMode.next(): PlayerResizeMode =

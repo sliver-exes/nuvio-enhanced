@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +65,8 @@ import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.action_continue
 import nuvio.composeapp.generated.resources.action_install
 import nuvio.composeapp.generated.resources.action_later
+import nuvio.composeapp.generated.resources.updates_dismiss_never
+import nuvio.composeapp.generated.resources.updates_dismiss_not_now
 import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.action_update
 import nuvio.composeapp.generated.resources.updates_debug_test_complete
@@ -83,18 +86,8 @@ fun AppUpdaterHost(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    if (AppFeaturePolicy.inAppUpdaterEnabled && AppUpdaterPlatform.installsViaSideloader) {
-        val state by controller.uiState.collectAsStateWithLifecycle()
-        LaunchedEffect(controller) {
-            controller.ensureAutoCheckStarted()
-        }
-        Box(modifier = modifier) { content() }
-        state.update?.takeIf { state.showDialog }?.let { available ->
-            SideloaderUpdateDialog(update = available, onDismiss = controller::dismissDialog)
-        }
-        return
-    }
-    if (!AppFeaturePolicy.inAppUpdaterEnabled || !AppUpdaterPlatform.isSupported) {
+    val sideloaded = AppUpdaterPlatform.installsViaSideloader
+    if (!AppFeaturePolicy.inAppUpdaterEnabled || !(AppUpdaterPlatform.isSupported || sideloaded)) {
         content()
         return
     }
@@ -109,8 +102,13 @@ fun AppUpdaterHost(
         showReleaseNotes = false
     }
 
-    val update = state.update
+    // iOS only ever offers a release that carries an IPA (AppUpdaterRepository.selectUpdate).
+    val update = state.update?.takeIf { !sideloaded || it.hasIpaAsset() }
     val showBanner = state.showDialog && update != null
+    var showInstallOptions by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(update?.tag) {
+        showInstallOptions = false
+    }
 
     Column(modifier = modifier) {
         AnimatedVisibility(
@@ -128,10 +126,11 @@ fun AppUpdaterHost(
                 AppUpdateBanner(
                     state = state,
                     update = availableUpdate,
-                    onDownload = controller::downloadUpdate,
-                    onInstall = controller::installDownloadedUpdate,
+                    onDownload = if (sideloaded) ({ showInstallOptions = true }) else controller::downloadUpdate,
+                    onInstall = if (sideloaded) ({ showInstallOptions = true }) else controller::installDownloadedUpdate,
                     onShowReleaseNotes = { showReleaseNotes = true },
-                    onDismiss = controller::dismissDialog,
+                    onNotNow = controller::dismissDialog,
+                    onNever = controller::ignoreThisVersion,
                 )
             }
         }
@@ -150,6 +149,18 @@ fun AppUpdaterHost(
         ) {
             content()
         }
+    }
+
+    if (sideloaded && showInstallOptions && showBanner && update != null) {
+        SideloaderUpdateDialog(
+            update = update,
+            onShareIpa = {
+                showInstallOptions = false
+                // A finished download is shared again without fetching the IPA twice.
+                if (state.downloadedApkPath != null) controller.installDownloadedUpdate() else controller.downloadUpdate()
+            },
+            onDismiss = { showInstallOptions = false },
+        )
     }
 
     if (showReleaseNotes && update != null) {
@@ -174,8 +185,10 @@ private fun AppUpdateBanner(
     onDownload: () -> Unit,
     onInstall: () -> Unit,
     onShowReleaseNotes: () -> Unit,
-    onDismiss: () -> Unit,
+    onNotNow: () -> Unit,
+    onNever: () -> Unit,
 ) {
+    var showDismissChoices by remember { mutableStateOf(false) }
     val tokens = MaterialTheme.nuvio
     val targetProgress = when {
         state.isDownloading -> state.downloadProgress ?: 0f
@@ -302,7 +315,7 @@ private fun AppUpdateBanner(
 
             if (!state.isDownloading) {
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = { showDismissChoices = true },
                     modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
@@ -311,6 +324,26 @@ private fun AppUpdateBanner(
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
+            }
+        }
+    }
+    if (showDismissChoices) {
+        DialogSurface(onDismissRequest = { showDismissChoices = false }) {
+            DialogButtons {
+                DialogButton(
+                    text = stringResource(Res.string.updates_dismiss_not_now),
+                    onClick = {
+                        showDismissChoices = false
+                        onNotNow()
+                    },
+                )
+                DialogButton(
+                    text = stringResource(Res.string.updates_dismiss_never),
+                    onClick = {
+                        showDismissChoices = false
+                        onNever()
+                    },
+                )
             }
         }
     }

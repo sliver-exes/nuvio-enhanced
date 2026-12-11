@@ -22,10 +22,18 @@ class UpdatePreferencesTest {
     }
 
     @Test
-    fun betaDefaultSurvivesPromotionToStable() {
-        assertEquals(UpdateChannel.BETA, UpdatePreferences("1.1.0-beta.1").channel.value)
+    fun installingAPrereleaseDoesNotOptIntoNightly() {
+        assertEquals(UpdateChannel.STABLE, UpdatePreferences("3.4.0-nightly-1").channel.value)
+        assertEquals(UpdateChannel.STABLE, UpdatePreferences("3.3.1-dev").channel.value)
+        assertEquals("stable", AppUpdaterPlatform.getUpdateChannel())
+    }
+
+    @Test
+    fun explicitNightlyChoiceIsKeptOnAnyBuild() {
+        UpdatePreferences("1.1.0").setChannel(UpdateChannel.BETA)
+        assertEquals(UpdateChannel.BETA, UpdatePreferences("3.4.0").channel.value)
+        assertEquals(UpdateChannel.BETA, UpdatePreferences("3.4.0-nightly-2").channel.value)
         assertEquals("beta", AppUpdaterPlatform.getUpdateChannel())
-        assertEquals(UpdateChannel.BETA, UpdatePreferences("1.1.0").channel.value)
     }
 
     @Test
@@ -57,10 +65,10 @@ class UpdatePreferencesTest {
     }
 
     @Test
-    fun invalidSavedChannelIsReplacedByBuildDefault() {
+    fun invalidSavedChannelIsReplacedByStable() {
         AppUpdaterPlatform.setUpdateChannel("unknown")
 
-        assertEquals(UpdateChannel.BETA, UpdatePreferences("1.1.0-beta.1").channel.value)
-        assertEquals("beta", AppUpdaterPlatform.getUpdateChannel())
+        assertEquals(UpdateChannel.STABLE, UpdatePreferences("1.1.0-beta.1").channel.value)
+        assertEquals("stable", AppUpdaterPlatform.getUpdateChannel())
     }
 }

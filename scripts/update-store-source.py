@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 
 PRIVACY_KEY_PATTERN = re.compile(r"^NS.+UsageDescription$")
+NIGHTLY_PATTERN = re.compile(r"-nightly[.-]\d+$")
 APP_INFO_PATTERN = re.compile(r"^Payload/[^/]+\.app/Info\.plist$")
 INFO_PATTERN = re.compile(r"^Payload/[^/]+\.app(?:/PlugIns/[^/]+\.appex)?/Info\.plist$")
 
@@ -120,6 +121,28 @@ def version_sort_key(version: dict) -> tuple:
     return (core, 0, 0, identifiers, build_number)
 
 
+def is_nightly(version: dict) -> bool:
+    return NIGHTLY_PATTERN.search(str(version.get("version", ""))) is not None
+
+
+def base_core(version: str) -> tuple | None:
+    match = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", version)
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def superseded_nightly(version: dict, entry: dict) -> bool:
+    """Only the newest nightly is kept; a stable release removes the nightlies of its own and earlier versions."""
+    if not is_nightly(version):
+        return False
+    if is_nightly(entry):
+        return True
+    entry_version = str(entry["version"])
+    if re.fullmatch(r"v?\d+\.\d+\.\d+(-r\d+)?", entry_version) is None:
+        return False
+    nightly_core, entry_core = base_core(str(version.get("version", ""))), base_core(entry_version)
+    return nightly_core is not None and entry_core is not None and nightly_core <= entry_core
+
+
 def update_versions(app: dict, entry: dict) -> None:
     versions = app.get("versions")
     if not isinstance(versions, list):
@@ -128,6 +151,8 @@ def update_versions(app: dict, entry: dict) -> None:
     for version in versions:
         if not isinstance(version, dict):
             raise ValueError("source app version entries must be objects")
+        if superseded_nightly(version, entry):
+            continue
         existing_version = version.get("version")
         existing_build = version.get("buildVersion")
         if existing_version == entry["version"] and existing_build == entry["buildVersion"]:

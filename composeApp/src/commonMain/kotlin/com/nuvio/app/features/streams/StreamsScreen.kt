@@ -107,12 +107,15 @@ import com.nuvio.app.features.debrid.toastMessage
 import com.nuvio.app.features.party.PartyAutoplaySettings
 import com.nuvio.app.features.party.PartyRepository
 import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.servers.ServerStreams
+import com.nuvio.app.features.servers.serverDownloadMessage
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watched.watchedItemKeys
 import com.nuvio.app.navigation.LocalUseNativeNavigation
 import com.nuvio.app.navigation.LocalNativeNavigationBarHidden
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import nuvio.composeapp.generated.resources.*
@@ -278,61 +281,57 @@ fun StreamsScreen(
     }
 
     val startStreamDownload: (StreamItem) -> Unit = if (pick != null) pickStream else { stream ->
-
-            if (DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream)) {
-                downloadScope.launch {
-                    val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
-                        stream = stream,
-                        season = seasonNumber,
-                        episode = episodeNumber,
-                    )
-                    when (resolved) {
-                        is DirectDebridPlayableResult.Success -> {
-                            val result = DownloadsRepository.enqueueFromStream(
-                                contentType = type,
-                                videoId = videoId,
-                                parentMetaId = parentMetaId,
-                                parentMetaType = parentMetaType,
-                                title = title,
-                                logo = logo,
-                                poster = poster,
-                                background = background,
-                                seasonNumber = seasonNumber,
-                                episodeNumber = episodeNumber,
-                                episodeTitle = episodeTitle,
-                                episodeThumbnail = episodeThumbnail,
-                                stream = resolved.stream,
-                                episodeOverview = episodeOverview,
-                            )
-                            NuvioToastController.show(result.toastMessage())
-                        }
-                        else -> {
-                            val message = resolved.toastMessage()
-                            if (message != null) {
-                                NuvioToastController.show(message)
-                            }
+        fun enqueueDownload(downloadStream: StreamItem) {
+            val result = DownloadsRepository.enqueueFromStream(
+                contentType = type,
+                videoId = videoId,
+                parentMetaId = parentMetaId,
+                parentMetaType = parentMetaType,
+                title = title,
+                logo = logo,
+                poster = poster,
+                background = background,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                episodeTitle = episodeTitle,
+                episodeThumbnail = episodeThumbnail,
+                stream = downloadStream,
+                episodeOverview = episodeOverview,
+            )
+            NuvioToastController.show(result.toastMessage())
+        }
+        if (stream.needsServerPreparation) {
+            downloadScope.launch {
+                val prepared = try {
+                    ServerStreams.prepareDownload(stream)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    NuvioToastController.show(error.serverDownloadMessage())
+                    return@launch
+                }
+                enqueueDownload(prepared)
+            }
+        } else if (DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream)) {
+            downloadScope.launch {
+                val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
+                    stream = stream,
+                    season = seasonNumber,
+                    episode = episodeNumber,
+                )
+                when (resolved) {
+                    is DirectDebridPlayableResult.Success -> enqueueDownload(resolved.stream)
+                    else -> {
+                        val message = resolved.toastMessage()
+                        if (message != null) {
+                            NuvioToastController.show(message)
                         }
                     }
                 }
-            } else {
-                val result = DownloadsRepository.enqueueFromStream(
-                    contentType = type,
-                    videoId = videoId,
-                    parentMetaId = parentMetaId,
-                    parentMetaType = parentMetaType,
-                    title = title,
-                    logo = logo,
-                    poster = poster,
-                    background = background,
-                    seasonNumber = seasonNumber,
-                    episodeNumber = episodeNumber,
-                    episodeTitle = episodeTitle,
-                    episodeThumbnail = episodeThumbnail,
-                    stream = stream,
-                    episodeOverview = episodeOverview,
-                )
-                NuvioToastController.show(result.toastMessage())
             }
+        } else {
+            enqueueDownload(stream)
+        }
     }
 
     if (showLoadingScreen) return

@@ -46,8 +46,19 @@ if [[ ! "$current_version" =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]]; then
     exit 1
 fi
 
-printf 'version=%s\n' "$current_version"
-if [[ "${RELEASE_CHANNEL:-stable}" == "beta" && "$current_version" != *-* ]]; then
+# shellcheck source=scripts/ci-nightly-format.sh
+source "$(dirname "${BASH_SOURCE[0]}")/ci-nightly-format.sh"
+release_version="$current_version"
+if [[ "${RELEASE_CHANNEL:-stable}" == "nightly" ]]; then
+    # <MARKETING>-<word><sep><N> (ci-nightly-format.sh), N = 1 + the matching v<MARKETING>-... tags already there (local tags; the checkout has them all).
+    existing="$(git tag --list "v${current_version}-${NIGHTLY_WORD}${NIGHTLY_SEP}[0-9]*" | wc -l)"
+    release_version="${current_version}-${NIGHTLY_WORD}${NIGHTLY_SEP}$((existing + 1))"
+fi
+
+printf 'version=%s\n' "$release_version"
+if [[ "${RELEASE_CHANNEL:-stable}" == "nightly" ]]; then
+    printf 'tag=%s\n' "$release_version"
+elif [[ "${RELEASE_CHANNEL:-stable}" == "beta" && "$current_version" != *-* ]]; then
     printf 'tag=%s-beta\n' "$current_version"
 else
     printf 'tag=%s\n' "$current_version"

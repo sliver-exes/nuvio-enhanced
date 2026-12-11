@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.takeWhile
+import com.nuvio.app.features.p2p.TorrentDownloadEngine
 import java.io.File
 import java.net.URI
 
@@ -22,6 +23,8 @@ internal actual object DownloadsPlatformDownloader {
     actual val restartKeepsProgress: Boolean = true
 
     actual val supportsTorrentSource: Boolean = true
+
+    actual val maxParallelTorrentDownloads: Int = TorrentDownloadEngine.MAX_PARALLEL
 
     private var appContext: Context? = null
     private var downloadScheduler: AndroidDownloadScheduler? = null

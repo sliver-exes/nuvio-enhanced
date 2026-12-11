@@ -61,6 +61,7 @@ object DownloadsRepository {
         if (hasLoaded) return
         loadFromDisk()
         observeInputs()
+        backfillSkipIntervals()
     }
 
     /** Restarts queued downloads when limits or network transport allow them again. */
@@ -89,7 +90,12 @@ object DownloadsRepository {
             }
             .launchIn(scope)
         AppForegroundMonitor.events()
-            .onEach { visibility -> if (visibility == AppVisibility.Foreground && hasLoaded) advanceDownloadQueue() }
+            .onEach { visibility ->
+                if (visibility == AppVisibility.Foreground && hasLoaded) {
+                    advanceDownloadQueue()
+                    backfillSkipIntervals()
+                }
+            }
             .launchIn(scope)
     }
 
@@ -292,6 +298,7 @@ object DownloadsRepository {
             episodeTitle = episodeTitle,
             fallbackTitle = stream.streamLabel,
             sourceUrl = torrent?.let { it.filename ?: "video.mkv" } ?: sourceUrl,
+            sourceFileName = stream.behaviorHints.filename,
             downloadId = downloadId,
         )
 
@@ -602,6 +609,7 @@ object DownloadsRepository {
         targets.forEach { item ->
             dropHandle(item.id)?.cancel()
             val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) ?: item.localFileUri
+            DownloadsPlatformDownloader.partialFileLocation(item.fileName)?.let { GrowingLocalFiles.remove(it.finalUri) }
             DownloadsPlatformDownloader.removeFile(uri)
             DownloadsPlatformDownloader.removePartialFile(item.fileName)
         }
@@ -724,6 +732,8 @@ object DownloadsRepository {
                             updatedAtEpochMs = DownloadsClock.nowEpochMs(),
                         )
                     }
+                    // The file is whole: nothing grows behind this URL any more.
+                    GrowingLocalFiles.forget(localFileUri)
                     // The new file is in place and recorded; only now does the old one go.
                     replacedOld?.let { deleteReplacedFile(it, keepUri = localFileUri) }
                     advanceDownloadQueue()
@@ -771,6 +781,42 @@ object DownloadsRepository {
         )
 
         activeHandles[item.id] = handle
+    }
+
+    private var skipBackfillJob: Job? = null
+    private val skipBackfillTried = mutableSetOf<String>()
+
+    /**
+     * Saves skip segments for finished downloads that have none. On iOS a background transfer can
+     * finish while the app is suspended, so the lookup in the completion path has no network and
+     * the download would stay without segments for good. Each item is tried once per launch.
+     */
+    private fun backfillSkipIntervals() {
+        if (skipBackfillJob?.isActive == true) return
+        if (isOfflineNow()) return
+        val pending = _uiState.value.items.filter { it.needsSkipBackfill && it.id !in skipBackfillTried }
+        if (pending.isEmpty()) return
+        // Marked before the job starts, so the set is only ever touched on the caller's thread.
+        skipBackfillTried += pending.map { it.id }
+        skipBackfillJob = scope.launch {
+            pending.forEach { item -> saveSkipIntervals(item.id) }
+        }
+    }
+
+    private fun isOfflineNow(): Boolean =
+        com.nuvio.app.core.network.NetworkStatusRepository.uiState.value.condition ==
+            com.nuvio.app.core.network.NetworkCondition.NoInternet
+
+    /**
+     * Keeps segments found while playing a download online. AniSkip needs the file's length, which
+     * the lookup at download time does not have, so this is the only way anime gets them saved.
+     */
+    fun rememberSkipIntervals(videoId: String?, intervals: List<com.nuvio.app.features.player.skip.SkipInterval>) {
+        if (intervals.isEmpty()) return
+        val item = findPlayableDownloadByVideoId(videoId) ?: return
+        val saved = intervals.map { DownloadSkipInterval(it.startTime, it.endTime, it.type, it.provider) }
+        if (saved == item.skipIntervals) return
+        mutateItem(item.id) { current -> current.copy(skipIntervals = saved) }
     }
 
     private suspend fun saveSkipIntervals(downloadId: String) {
@@ -977,6 +1023,7 @@ private fun buildFileName(
     episodeTitle: String?,
     fallbackTitle: String,
     sourceUrl: String,
+    sourceFileName: String?,
     downloadId: String,
 ): String {
     val baseTitle = if (seasonNumber != null && episodeNumber != null) {
@@ -996,6 +1043,8 @@ private fun buildFileName(
     }
 
     val extension = sourceUrl.fileExtensionFromUrl()
+        ?: sourceFileName?.fileExtensionFromUrl()
+        ?: "mp4"
     return buildString {
         append(baseTitle.sanitizeFileName().ifBlank { "download" }.take(92))
         append('_')
@@ -1008,17 +1057,13 @@ private fun buildFileName(
 private fun String.sanitizeFileName(): String =
     trim().replace(Regex("[^A-Za-z0-9._ -]"), "_")
 
-private fun String.fileExtensionFromUrl(): String {
+private fun String.fileExtensionFromUrl(): String? {
     val withoutQuery = substringBefore('?').substringBefore('#')
     val suffix = withoutQuery.substringAfterLast('.', missingDelimiterValue = "")
         .lowercase()
         .trim()
 
-    return if (suffix.length in 2..5 && suffix.all { it.isLetterOrDigit() }) {
-        suffix
-    } else {
-        "mp4"
-    }
+    return suffix.takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
 }
 
 internal fun String.isSupportedDownloadUrl(): Boolean {

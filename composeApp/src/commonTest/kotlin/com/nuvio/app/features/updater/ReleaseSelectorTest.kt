@@ -35,6 +35,24 @@ class ReleaseSelectorTest {
     }
 
     @Test
+    fun `nightly releases only reach the beta channel`() {
+        val releases = listOf(
+            release("3.4.0-nightly-2", prerelease = true),
+            release("3.4.0-nightly-1", prerelease = true),
+            release("3.3.1")
+        )
+
+        assertEquals(
+            listOf("3.3.1"),
+            ReleaseSelector.eligibleReleases(releases, UpdateChannel.STABLE).map { it.tagName }
+        )
+        assertEquals(
+            listOf("3.4.0-nightly-2", "3.4.0-nightly-1", "3.3.1"),
+            ReleaseSelector.eligibleReleases(releases, UpdateChannel.BETA).map { it.tagName }
+        )
+    }
+
+    @Test
     fun `legacy release title marks beta without tag suffix`() {
         val releases = listOf(
             release(tag = "0.7.18", name = "Beta 0.7.18 Hotfix"),

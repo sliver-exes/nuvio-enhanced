@@ -48,6 +48,18 @@ class AppUpdaterRepositoryTest {
     }
 
     @Test
+    fun stableUserOnANightlyIsNeverOfferedTheNextNightly() {
+        val nightly2 = """{
+            "tag_name": "v3.4.0-nightly-2", "prerelease": true,
+            "assets": [{"name": "app.apk", "browser_download_url": "https://example.com/n2.apk"}]
+        }"""
+        assertNull(select(nightly2, UpdateChannel.STABLE))
+        val list = "[$nightly2]"
+        assertEquals("v3.4.0-nightly-2", select(list, UpdateChannel.BETA)?.tag)
+        assertEquals(UpdateChannel.STABLE, UpdateChannel.defaultForVersion("3.4.0-nightly-1"))
+    }
+
+    @Test
     fun betaReceivesFinalPromotion() {
         val response = """[
             {"tag_name": "1.1.0-beta.10", "prerelease": true, "assets": [

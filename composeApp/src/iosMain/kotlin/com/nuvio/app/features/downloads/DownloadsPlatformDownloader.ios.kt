@@ -8,6 +8,10 @@ import platform.UIKit.UIBackgroundTaskInvalid
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.atomicfu.locks.SynchronizedObject
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.features.p2p.IosTorrentDownloadEngine
+import com.nuvio.app.features.p2p.P2pSettingsRepository
+import com.nuvio.app.features.p2p.P2pStreamRequest
+import kotlin.concurrent.Volatile
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -29,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.download_failed
+import nuvio.composeapp.generated.resources.download_not_media
 import nuvio.composeapp.generated.resources.downloads_error_finalize_file_failed
 import nuvio.composeapp.generated.resources.downloads_error_open_partial_file_failed
 import nuvio.composeapp.generated.resources.downloads_error_partial_file_not_open
@@ -92,6 +97,9 @@ import platform.darwin.dispatch_time
 private const val BACKGROUND_SESSION_IDENTIFIER = "com.nuvio.app.downloads"
 private const val DOWNLOAD_RESOURCE_TIMEOUT_SECONDS = 24.0 * 60.0 * 60.0
 private const val LEGACY_DOWNLOAD_REQUEST_TIMEOUT_SECONDS = 60.0
+
+/** A torrent has to find peers behind the loopback server before the first byte, so its requests wait longer. */
+private const val TORRENT_DOWNLOAD_REQUEST_TIMEOUT_SECONDS = 300.0
 private const val PROGRESS_MIN_INTERVAL_SECONDS = 0.5
 private const val PROGRESS_MIN_BYTE_DELTA = 512L * 1024L
 
@@ -150,10 +158,66 @@ private fun unregisterHybridHandle(handle: HybridDownloadsTaskHandle) {
     }
 }
 
+/**
+ * Torrent downloads read from the engine in this process (a loopback URL), so they never go to the
+ * background URLSession: its daemon cannot reach our loopback and would fail every one. They stop
+ * when the app goes to the background and continue from the .part file (Range) when it returns.
+ */
+private val torrentHandlesLock = SynchronizedObject()
+private val torrentHandles = mutableMapOf<String, TorrentDownloadsTaskHandle>()
+
+@Volatile
+private var appInBackground = false
+
+private val torrentScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+private fun registerTorrentHandle(handle: TorrentDownloadsTaskHandle) {
+    synchronized(torrentHandlesLock) { torrentHandles[handle.downloadId] = handle }
+}
+
+private fun unregisterTorrentHandle(handle: TorrentDownloadsTaskHandle) {
+    synchronized(torrentHandlesLock) {
+        if (torrentHandles[handle.downloadId] === handle) torrentHandles.remove(handle.downloadId)
+    }
+}
+
+private fun torrentHandlesSnapshot(): List<TorrentDownloadsTaskHandle> =
+    synchronized(torrentHandlesLock) { torrentHandles.values.toList() }
+
+private fun suspendTorrentDownloadsForBackground() {
+    val handles = torrentHandlesSnapshot()
+    if (handles.isEmpty()) return
+    InAppLogger.info("Downloads/iOS", "App entered background, pausing ${handles.size} torrent download(s) until it returns")
+    handles.forEach { it.suspendForBackground() }
+}
+
+private fun resumeTorrentDownloadsAfterBackground() {
+    val handles = torrentHandlesSnapshot()
+    if (handles.isEmpty()) return
+    InAppLogger.info("Downloads/iOS", "App is active again, resuming ${handles.size} torrent download(s)")
+    handles.forEach { it.resumeAfterBackground() }
+}
+
+private fun torrentStreamRequest(item: DownloadItem): P2pStreamRequest {
+    val torrent = checkNotNull(item.torrent) { "Not a torrent download" }
+    P2pSettingsRepository.ensureLoaded()
+    check(P2pSettingsRepository.uiState.value.p2pEnabled) { "P2P streaming is turned off in Settings" }
+    return P2pStreamRequest(
+        infoHash = torrent.infoHash,
+        fileIdx = torrent.fileIdx,
+        filename = torrent.filename,
+        trackers = torrent.trackers,
+        season = item.seasonNumber,
+        episode = item.episodeNumber,
+    )
+}
+
 private fun handlesRunningInApp(): List<HybridDownloadsTaskHandle> =
     synchronized(hybridHandlesLock) { hybridHandles.values.filter { it.isRunningInApp } }
 
 fun pauseDownloadsForAppBackground() {
+    appInBackground = true
+    suspendTorrentDownloadsForBackground()
     if (handlesRunningInApp().isEmpty()) return
     if (backgroundDownloadsEnabled()) {
         handOffInAppDownloadsNow()
@@ -201,7 +265,9 @@ private fun ensureAppLifecycleObservers() {
 }
 
 fun resumeDownloadsForAppForeground() {
+    appInBackground = false
     endDownloadsBackgroundTask()
+    resumeTorrentDownloadsAfterBackground()
 }
 
 private fun endDownloadsBackgroundTask() {
@@ -238,12 +304,19 @@ internal actual object DownloadsPlatformDownloader {
     actual val restartKeepsProgress: Boolean
         get() = true
 
+    // True only where the native engine is linked (the full flavor); the App Store build has none.
     actual val supportsTorrentSource: Boolean
-        get() = false
+        get() = IosTorrentDownloadEngine.isAvailable
 
-    actual suspend fun prepareTorrent(item: DownloadItem) = Unit
+    actual val maxParallelTorrentDownloads: Int
+        get() = IosTorrentDownloadEngine.maxParallel
 
-    actual fun discardTorrent(item: DownloadItem) = Unit
+    actual suspend fun prepareTorrent(item: DownloadItem) =
+        IosTorrentDownloadEngine.prepare(item.id, torrentStreamRequest(item))
+
+    actual fun discardTorrent(item: DownloadItem) {
+        torrentScope.launch { IosTorrentDownloadEngine.discard(item.id) }
+    }
 
     actual fun start(
         request: DownloadPlatformRequest,
@@ -262,6 +335,9 @@ internal actual object DownloadsPlatformDownloader {
                 fileSizeOrNull("$directory/${request.destinationFileName}.part")
             }?.coerceAtLeast(0L) ?: 0L
             onProgress(adoptedBytes, request.item.totalBytes?.takeIf { total -> total > 0L })
+        }
+        if (request.item.torrent != null) {
+            return startTorrentDownload(request, onProgress, onSuccess, onFailure)
         }
         lateinit var handle: HybridDownloadsTaskHandle
         val callbacks = DownloadCallbacks(
@@ -426,6 +502,132 @@ internal actual object DownloadsPlatformDownloader {
             )
             true
         }
+}
+
+private fun startTorrentDownload(
+    request: DownloadPlatformRequest,
+    onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    onSuccess: (localFileUri: String, totalBytes: Long?) -> Unit,
+    onFailure: (message: String) -> Unit,
+): DownloadsTaskHandle {
+    lateinit var handle: TorrentDownloadsTaskHandle
+    val callbacks = DownloadCallbacks(
+        onProgress = onProgress,
+        onSuccess = { uri, total ->
+            unregisterTorrentHandle(handle)
+            onSuccess(uri, total)
+        },
+        onFailure = { message ->
+            unregisterTorrentHandle(handle)
+            onFailure(message)
+        },
+    )
+    handle = TorrentDownloadsTaskHandle(request, callbacks)
+    registerTorrentHandle(handle)
+    // Started while the app is in the background: it would not get to run, so it waits for the foreground.
+    if (appInBackground) handle.suspendForBackground() else handle.begin()
+    return handle
+}
+
+/**
+ * Runs a torrent download in the app: the file is started in the download engine and the regular
+ * in-app transfer (progress, .part file, Range resume) reads it from the engine's loopback URL.
+ * The torrent is released as soon as the transfer ends, paused or not, so it never keeps seeding.
+ */
+private class TorrentDownloadsTaskHandle(
+    private val request: DownloadPlatformRequest,
+    private val callbacks: DownloadCallbacks,
+) : DownloadsTaskHandle {
+    val downloadId: String get() = request.item.id
+
+    private val lock = SynchronizedObject()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var run: Job? = null
+    private var inner: LegacyDownloadsTaskHandle? = null
+    private var cancelled = false
+    private var suspended = false
+
+    fun begin() {
+        synchronized(lock) {
+            if (cancelled || suspended || run != null) return@synchronized
+            run = scope.launch { transfer() }
+        }
+    }
+
+    /** Stops the transfer and the torrent but keeps the .part file; [resumeAfterBackground] continues it. */
+    fun suspendForBackground() {
+        val (job, local) = synchronized(lock) {
+            suspended = true
+            val job = run
+            val local = inner
+            run = null
+            inner = null
+            job to local
+        }
+        local?.stopForHandoff()
+        job?.cancel()
+    }
+
+    fun resumeAfterBackground() {
+        synchronized(lock) { suspended = false }
+        begin()
+    }
+
+    override fun cancel() {
+        unregisterTorrentHandle(this)
+        cancelDownloadSubtitles(downloadId)
+        val (job, local) = synchronized(lock) {
+            cancelled = true
+            val job = run
+            val local = inner
+            run = null
+            inner = null
+            job to local
+        }
+        local?.cancel()
+        job?.cancel()
+    }
+
+    private suspend fun transfer() {
+        val item = request.item
+        try {
+            IosTorrentDownloadEngine.withStream(torrentStreamRequest(item), item.id) { localUrl ->
+                val finished = CompletableDeferred<Unit>()
+                val local = startLegacyDownload(
+                    DownloadPlatformRequest(item.copy(sourceUrl = localUrl)),
+                    onProgress = callbacks.onProgress,
+                    onSuccess = { uri, total ->
+                        callbacks.onSuccess(uri, total)
+                        finished.complete(Unit)
+                    },
+                    onFailure = { message ->
+                        callbacks.onFailure(message)
+                        finished.complete(Unit)
+                    },
+                    requestTimeoutSeconds = TORRENT_DOWNLOAD_REQUEST_TIMEOUT_SECONDS,
+                )
+                val stopNow = synchronized(lock) {
+                    if (cancelled || suspended) {
+                        true
+                    } else {
+                        inner = local
+                        false
+                    }
+                }
+                if (stopNow) {
+                    local.stopForHandoff()
+                    return@withStream
+                }
+                finished.await()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            InAppLogger.warn("Downloads/iOS", "torrent download failed: ${error.message}")
+            val wanted = synchronized(lock) { !cancelled && !suspended }
+            if (wanted) callbacks.onFailure(error.message ?: getString(Res.string.download_failed))
+        }
+    }
 }
 
 private class HybridDownloadsTaskHandle(
@@ -843,6 +1045,16 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             }
 
             val isPartialResume = statusCode == 206 && requestedRange > 0L
+            // An expired link often answers 200 with a page; never keep that as the video.
+            val finishedPath = didFinishDownloadingToURL.path.orEmpty()
+            val sniffed = if (isPartialResume) null else readFileHead(finishedPath)
+            val responseType = (downloadTask.response as? NSHTTPURLResponse)?.valueForHTTPHeaderField("Content-Type")
+            if (looksLikeNonMediaResponse(responseType, sniffed)) {
+                removePathIfExists(finishedPath)
+                removePathIfExists(tempPath)
+                finishWithFailure(downloadId, runBlocking { getString(Res.string.download_not_media) })
+                return
+            }
             if (isPartialResume && (rangeOutcome != RangeOutcome.Resume || fileSizeOrNull(tempPath) != requestedRange)) {
                 // The bytes do not continue the partial file; appending them would corrupt it.
                 removePathIfExists(didFinishDownloadingToURL.path.orEmpty())
@@ -922,6 +1134,10 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
     ): Boolean {
         val orphan = orphanPath(downloadId)
         if (!NSFileManager.defaultManager.fileExistsAtPath(orphan)) return false
+        if (fileLooksLikeWebPage(orphan)) {
+            removePathIfExists(orphan)
+            return false
+        }
         val base = resolveDownloadsBaseDirectory()
         val started = base.scopedUrl?.startAccessingSecurityScopedResource() ?: false
         try {
@@ -943,6 +1159,11 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
 
     /** Moves the finished partial file into place and reports success. The caller holds folder access. */
     private fun completeDownload(downloadId: String, tempPath: String, destinationPath: String) {
+        if (fileLooksLikeWebPage(tempPath)) {
+            removePathIfExists(tempPath)
+            finishWithFailure(downloadId, runBlocking { getString(Res.string.download_not_media) })
+            return
+        }
         removePathIfExists(destinationPath)
         val moved = moveOrCopy(tempPath, destinationPath)
         if (!moved) {
@@ -1239,6 +1460,22 @@ private fun removePathIfExists(path: String): Boolean {
     return NSFileManager.defaultManager.removeItemAtPath(path, null)
 }
 
+/** Up to [maxBytes] bytes from the start of [path]; empty when it can't be read. */
+@OptIn(ExperimentalForeignApi::class)
+private fun readFileHead(path: String, maxBytes: Int = NON_MEDIA_SNIFF_BYTES): ByteArray {
+    val file = fopen(path, "rb") ?: return ByteArray(0)
+    try {
+        val buffer = ByteArray(maxBytes)
+        val read = buffer.usePinned { fread(it.addressOf(0), 1.convert(), maxBytes.convert(), file).toInt() }
+        return if (read > 0) buffer.copyOf(read) else ByteArray(0)
+    } finally {
+        fclose(file)
+    }
+}
+
+private fun fileLooksLikeWebPage(path: String): Boolean =
+    looksLikeNonMediaResponse(null, readFileHead(path))
+
 @OptIn(ExperimentalForeignApi::class)
 private fun fileSizeOrNull(path: String): Long? {
     val attrs = NSFileManager.defaultManager.attributesOfItemAtPath(path, error = null)
@@ -1309,6 +1546,7 @@ private fun startLegacyDownload(
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     onSuccess: (localFileUri: String, totalBytes: Long?) -> Unit,
     onFailure: (message: String) -> Unit,
+    requestTimeoutSeconds: Double = LEGACY_DOWNLOAD_REQUEST_TIMEOUT_SECONDS,
 ): LegacyDownloadsTaskHandle {
     val job = SupervisorJob()
     val scope = CoroutineScope(job + Dispatchers.Default)
@@ -1345,6 +1583,7 @@ private fun startLegacyDownload(
                 tempPath = tempPath,
                 handle = handle,
                 onProgress = onProgress,
+                requestTimeoutSeconds = requestTimeoutSeconds,
             )
 
             val alreadyComplete = attemptedRangeRequest && classifyRangeResponse(
@@ -1364,6 +1603,7 @@ private fun startLegacyDownload(
                     tempPath = tempPath,
                     handle = handle,
                     onProgress = onProgress,
+                    requestTimeoutSeconds = requestTimeoutSeconds,
                 )
             }
 
@@ -1383,6 +1623,10 @@ private fun startLegacyDownload(
                 )
             }
 
+            if (fileLooksLikeWebPage(tempPath)) {
+                removePathIfExists(tempPath)
+                error(getString(Res.string.download_not_media))
+            }
             removePathIfExists(destinationPath)
             if (!moveOrCopy(tempPath, destinationPath)) {
                 error(getString(Res.string.downloads_error_finalize_file_failed))
@@ -1443,6 +1687,7 @@ internal data class IosDownloadResult(
     val statusCode: Int,
     val contentRange: String?,
     val contentLength: Long?,
+    val contentType: String? = null,
 )
 
 @OptIn(ExperimentalForeignApi::class)
@@ -1496,6 +1741,14 @@ internal class IosDownloadDelegate(
             // These bytes do not continue the partial file; drop it so the retry starts clean.
             removePathIfExists(tempPath)
             fileError = IllegalStateException("Server returned an invalid download range")
+            completionHandler(0L)
+            return
+        }
+
+        if (nextResult.statusCode in 200..299 && looksLikePageContentType(nextResult.contentType)) {
+            // A page or JSON reply, not the video: drop the partial file and stop before anything is written.
+            removePathIfExists(tempPath)
+            fileError = IllegalStateException(runBlocking { getString(Res.string.download_not_media) })
             completionHandler(0L)
             return
         }
@@ -1578,14 +1831,15 @@ internal class IosDownloadDelegate(
     ) {
         closeOutputFile()
 
-        if (didCompleteWithError != null) {
-            completion.completeExceptionally(IllegalStateException(didCompleteWithError.localizedDescription))
-            return
-        }
-
+        // A refused response cancels its own task, so the file error is the real reason.
         val error = fileError
         if (error != null) {
             completion.completeExceptionally(error)
+            return
+        }
+
+        if (didCompleteWithError != null) {
+            completion.completeExceptionally(IllegalStateException(didCompleteWithError.localizedDescription))
             return
         }
 
@@ -1639,6 +1893,7 @@ private fun NSURLResponse?.toIosDownloadResult(): IosDownloadResult {
     return IosDownloadResult(
         statusCode = httpResponse?.statusCode?.toInt() ?: 200,
         contentRange = httpResponse?.valueForHTTPHeaderField("Content-Range"),
+        contentType = httpResponse?.valueForHTTPHeaderField("Content-Type"),
         contentLength = httpResponse
             ?.valueForHTTPHeaderField("Content-Length")
             ?.toLongOrNull()
@@ -1654,11 +1909,12 @@ private suspend fun performLegacyDownloadRequest(
     tempPath: String,
     handle: LegacyDownloadsTaskHandle,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    requestTimeoutSeconds: Double = LEGACY_DOWNLOAD_REQUEST_TIMEOUT_SECONDS,
 ): IosDownloadResult {
     val nativeRequest = NSMutableURLRequest(
         uRL = NSURL(string = request.sourceUrl),
         cachePolicy = NSURLRequestReloadIgnoringLocalCacheData,
-        timeoutInterval = LEGACY_DOWNLOAD_REQUEST_TIMEOUT_SECONDS,
+        timeoutInterval = requestTimeoutSeconds,
     )
     nativeRequest.setHTTPMethod("GET")
     nativeRequest.setAllowsCellularAccess(mobileDataAllowed())
@@ -1676,7 +1932,7 @@ private suspend fun performLegacyDownloadRequest(
         onProgress = onProgress,
     )
     val configuration = NSURLSessionConfiguration.defaultSessionConfiguration().apply {
-        timeoutIntervalForRequest = LEGACY_DOWNLOAD_REQUEST_TIMEOUT_SECONDS
+        timeoutIntervalForRequest = requestTimeoutSeconds
         timeoutIntervalForResource = DOWNLOAD_RESOURCE_TIMEOUT_SECONDS
         waitsForConnectivity = true
     }

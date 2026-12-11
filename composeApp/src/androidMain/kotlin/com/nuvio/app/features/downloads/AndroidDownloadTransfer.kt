@@ -38,6 +38,17 @@ private val downloadDispatcher = Executors.newCachedThreadPool { runnable ->
 
 internal class DownloadHttpException(val statusCode: Int) : IOException("Download failed: HTTP $statusCode")
 
+/** The source answered with a web page or API reply instead of media; retrying the same link won't help. */
+internal class DownloadNotMediaException : IOException(DOWNLOAD_NOT_MEDIA_MESSAGE)
+
+/** Fails when the start of what was written is a web page, so it is never completed as the video. */
+internal fun verifyNotWebPage(sink: DownloadSink) {
+    val length = sink.length()
+    if (length <= 0L) return
+    val head = sink.readAt(0L, minOf(length, NON_MEDIA_SNIFF_BYTES.toLong()).toInt())
+    if (looksLikeNonMediaResponse(null, head)) throw DownloadNotMediaException()
+}
+
 internal suspend fun transferAndroidDownload(
     item: DownloadItem,
     sink: DownloadSink,
@@ -146,6 +157,13 @@ internal suspend fun transferAndroidDownload(
                     if (!response.isSuccessful) throw DownloadHttpException(response.code)
                     val range = response.header("Content-Range")?.let(::parseDownloadContentRange)
                     val resumed = outcome == RangeOutcome.Resume
+                    // The body of a range reply from mid-file has no header to sniff, so only a reply
+                    // that starts at byte 0 gets its first chunk checked, once it has been read below
+                    // (peeking would block on a slow body); the type alone is checked up front.
+                    val startsAtZero = !resumed || offset == 0L
+                    val contentType = response.header("Content-Type")
+                    val typeIsPage = if (startsAtZero) looksLikePageContentType(contentType) else looksLikeNonMediaResponse(contentType, null)
+                    if (typeIsPage) throw DownloadNotMediaException()
                     val startingBytes = if (resumed) offset else 0L
                     val body = response.body ?: throw IOException("Download response is empty")
                     val contentLength = body.contentLength().takeIf { it >= 0L }
@@ -189,15 +207,21 @@ internal suspend fun transferAndroidDownload(
                     var downloaded = startingBytes
                     onProgress(downloaded, totalBytes)
                     body.byteStream().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        ensureActive()
+                        var size = input.read(buffer)
+                        // The first chunk is checked before anything is written, so a page never reaches the file.
+                        if (startsAtZero && size > 0 &&
+                            looksLikeNonMediaResponse(contentType, buffer.copyOf(minOf(size, NON_MEDIA_SNIFF_BYTES)))) {
+                            throw DownloadNotMediaException()
+                        }
                         sink.open(append = resumed && offset > 0L).use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                ensureActive()
-                                val size = input.read(buffer)
-                                if (size == -1) break
+                            while (size != -1) {
                                 output.write(buffer, 0, size)
                                 downloaded += size
                                 onProgress(downloaded, totalBytes)
+                                ensureActive()
+                                size = input.read(buffer)
                             }
                             output.fd.sync()
                         }

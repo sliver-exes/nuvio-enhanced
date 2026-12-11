@@ -990,19 +990,23 @@ internal fun MainAppContent(
             } else if (shouldSendSkipSegments) {
                 StreamsRepository.setOverlayVisible(true, getString(Res.string.streams_loading_skip_segments))
             }
-            val enrichedRequest = prepareExternalPlayerLaunch(
-                request = baseRequest,
-                type = launch.contentType ?: launch.parentMetaType,
-                videoId = launch.videoId ?: launch.parentMetaId,
-                contentId = launch.parentMetaId,
-                forwardSubtitles = playerSettingsUiState.externalPlayerForwardSubtitles,
-                sendSkipSegments = shouldSendSkipSegments,
-                preferredLanguage = playerSettingsUiState.preferredSubtitleLanguage,
-                secondaryLanguage = playerSettingsUiState.secondaryPreferredSubtitleLanguage,
-                subtitleExtras = launch.subtitleExtras,
-                onOverlayMessage = { message -> StreamsRepository.setOverlayVisible(true, message) },
-            )
-            StreamsRepository.setOverlayVisible(false)
+            // The overlay must go away even if the preparation is cancelled or throws.
+            val enrichedRequest = try {
+                prepareExternalPlayerLaunch(
+                    request = baseRequest,
+                    type = launch.contentType ?: launch.parentMetaType,
+                    videoId = launch.videoId ?: launch.parentMetaId,
+                    contentId = launch.parentMetaId,
+                    forwardSubtitles = playerSettingsUiState.externalPlayerForwardSubtitles,
+                    sendSkipSegments = shouldSendSkipSegments,
+                    preferredLanguage = playerSettingsUiState.preferredSubtitleLanguage,
+                    secondaryLanguage = playerSettingsUiState.secondaryPreferredSubtitleLanguage,
+                    subtitleExtras = launch.subtitleExtras,
+                    onOverlayMessage = { message -> StreamsRepository.setOverlayVisible(true, message) },
+                )
+            } finally {
+                StreamsRepository.setOverlayVisible(false)
+            }
             return when (
                 val intentResult = ExternalPlayerPlatform.buildIntent(
                     request = enrichedRequest,

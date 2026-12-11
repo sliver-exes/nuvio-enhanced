@@ -43,7 +43,17 @@ internal data class SemanticVersion(
         }
         if (leftNumeric) return -1
         if (rightNumeric) return 1
+        // "nightly-10" is one identifier when the separator is a hyphen: compare the trailing number numerically.
+        val leftSplit = trailingNumber.matchEntire(left)
+        val rightSplit = trailingNumber.matchEntire(right)
+        if (leftSplit != null && rightSplit != null && leftSplit.groupValues[1] == rightSplit.groupValues[1]) {
+            return comparePrereleaseIdentifier(leftSplit.groupValues[2], rightSplit.groupValues[2])
+        }
         return left.compareTo(right)
+    }
+
+    private companion object {
+        val trailingNumber = Regex("^(.+)-(\\d+)$")
     }
 }
 

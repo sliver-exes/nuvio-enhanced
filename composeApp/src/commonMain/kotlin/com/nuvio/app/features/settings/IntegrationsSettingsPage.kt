@@ -2,6 +2,7 @@ package com.nuvio.app.features.settings
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Theaters
@@ -54,6 +55,7 @@ internal fun LazyListScope.integrationsContent(
                     SettingsNavigationRow(
                         title = stringResource(Res.string.compose_settings_page_usenet),
                         description = stringResource(Res.string.settings_integrations_usenet_description),
+                        icon = Icons.Rounded.Dns,
                         isTablet = isTablet,
                         onClick = onUsenetClick,
                     )

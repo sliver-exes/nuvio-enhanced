@@ -32,3 +32,44 @@ class SideloaderUpdateDialogTest {
         assertEquals("%C3%A9", percentEncode("é"))
     }
 }
+
+class IosInstallOptionsTest {
+    @Test
+    fun outsideLiveContainerSideStoreLeads() {
+        assertEquals(
+            listOf(
+                IosInstallOption.SideStore, IosInstallOption.AltStore, IosInstallOption.ShareIpa,
+                IosInstallOption.Safari, IosInstallOption.Cancel,
+            ),
+            iosInstallOptions(LiveContainerMode.None),
+        )
+    }
+
+    @Test
+    fun insideLiveContainerItLeadsInBothModes() {
+        listOf(LiveContainerMode.Classic, LiveContainerMode.Multitask).forEach { mode ->
+            assertEquals(
+                listOf(
+                    IosInstallOption.LiveContainer, IosInstallOption.AltStore, IosInstallOption.ShareIpa,
+                    IosInstallOption.Safari, IosInstallOption.Cancel,
+                ),
+                iosInstallOptions(mode),
+            )
+        }
+    }
+
+    @Test
+    fun altStoreLinkCarriesTheEncodedIpaUrl() {
+        assertEquals(
+            "altstore://install?url=https%3A%2F%2Fexample.com%2Fa%20b.ipa",
+            altStoreInstallUrl("https://example.com/a b.ipa"),
+        )
+    }
+
+    @Test
+    fun onlyIpaAssetsAreOffered() {
+        fun update(name: String) = AppUpdate("v1", "v1", "", null, name, "https://example.com/$name", null)
+        assertEquals(true, update("Nuvio.IPA").hasIpaAsset())
+        assertEquals(false, update("Nuvio.apk").hasIpaAsset())
+    }
+}

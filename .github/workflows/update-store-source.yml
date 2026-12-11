@@ -27,6 +27,9 @@ concurrency:
 jobs:
   update:
     name: Update ${{ (inputs.prerelease || github.event.release.prerelease) && 'store-beta.json' || 'store.json' }}
+    # A nightly reaches the sideload source only through apple.yml (workflow_call, which knows the IPA is there); a
+    # release-published event for a nightly tag (the word is NIGHTLY_WORD in scripts/ci-nightly-format.sh) is not ours.
+    if: ${{ github.event_name != 'release' || !contains(github.event.release.tag_name, '-nightly-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -42,6 +45,15 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
+
+      # The commit is made on the default branch, but the script is the one at the release commit (the caller's sha for
+      # workflow_call), so a nightly run works before main has the nightly logic.
+      - name: Check out the release commit's scripts
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: release-src
+          sparse-checkout: scripts
 
       - name: Download and verify published IPA
         run: |
@@ -95,7 +107,9 @@ jobs:
           fi
 
           jq -rj '.body // ""' "${release_json}" > "${release_notes}"
-          python3 scripts/update-store-source.py \
+          # A nightly (prerelease=false, so store.json) goes on top and replaces the older nightly; a stable release
+          # removes the nightlies of its version (update-store-source.py).
+          python3 release-src/scripts/update-store-source.py \
             --source "${SOURCE_FILE}" \
             --ipa "source-assets/${ipa_name}" \
             --release-notes "${release_notes}" \

@@ -5,7 +5,7 @@
 # The tag must already exist on origin: --verify-tag makes gh refuse to create one.
 #
 # Env: GH_TOKEN, GITHUB_REPOSITORY. Usage:
-#   ci-publish-assets.sh <tag> <notes-file> <mode: draft|publish> <channel: stable|beta> <files...>
+#   ci-publish-assets.sh <tag> <notes-file> <mode: draft|publish> <channel: stable|beta|nightly> <files...>
 set -euo pipefail
 
 tag="${1:?tag}"; notes="${2:?notes file}"; mode="${3:?mode}"; channel="${4:?channel}"
@@ -31,7 +31,10 @@ for attempt in 1 2 3 4; do
   fi
   args=("${tag}" --repo "${repo}" --verify-tag --title "${tag}" --notes-file "${notes}")
   [[ "${mode}" == "draft" ]] && args+=(--draft)
-  [[ "${channel}" == "beta" ]] && args+=(--prerelease)
+  [[ "${channel}" == "beta" || "${channel}" == "nightly" ]] && args+=(--prerelease)
+  # A pre-release is never "latest": stable users of /releases/latest must not see it.
+  [[ "${channel}" == "beta" || "${channel}" == "nightly" ]] && args+=(--latest=false)
+  [[ "${channel}" == "nightly" ]] && args[5]="Nightly ${tag#v}"
   if gh release create "${args[@]}" "${files[@]}"; then
     echo "Created release ${tag} with ${#files[@]} file(s)."
     exit 0

@@ -179,9 +179,26 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         PlayerStreamsRepository.clearEpisodeStreams()
         resetAddonSubtitlesIfSourceChanged()
         WatchProgressRepository.ensureLoaded()
+    }
 
-        // A source that does not finish loading within the configured time counts as failed when
-        // falling back to the next source. It has an effect only where that fallback applies.
+    // A source that does not finish loading within the configured time counts as failed when
+    // falling back to the next source. It has an effect only where that fallback applies. A
+    // torrent is only timed from when its loopback URL exists: the engine bounds the metadata
+    // phase with its own timeouts, which are longer than this one.
+    LaunchedEffect(
+        activePlaybackKey,
+        activeSourceUrl,
+        activeSourceAudioUrl,
+        activeSourceHeaders,
+        activeSourceResponseHeaders,
+        activeTorrentInfoHash,
+        p2pSettingsUiState.p2pEnabled,
+        p2pResolvedSourceUrl,
+    ) {
+        val awaitingP2pUrl = activeTorrentInfoHash != null &&
+            P2pSettingsRepository.isVisible &&
+            p2pSettingsUiState.p2pEnabled
+        if (!shouldStartSourceStartupCountdown(awaitingP2pUrl, p2pResolvedSourceUrl)) return@LaunchedEffect
         val startupTimeoutSeconds = playerSettingsUiState.streamAutoPlayFallbackStartupTimeoutSeconds
         delay(startupTimeoutSeconds * 1_000L)
         if (!initialLoadCompleted && errorMessage == null) {
@@ -238,10 +255,13 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            errorMessage = getString(
+            val message = getString(
                 Res.string.player_error_failed_start_torrent,
                 error.message ?: genericUnknownLabel,
             )
+            // Must run before initialLoadCompleted is set: the fallback does not apply after that.
+            if (tryFallbackToNextSourceAfterError(message)) return@LaunchedEffect
+            errorMessage = message
             controlsVisible = !playerControlsLocked
             initialLoadCompleted = true
         }
@@ -250,12 +270,14 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     LaunchedEffect(p2pStreamingState, activeTorrentInfoHash) {
         val state = p2pStreamingState
         if (activeTorrentInfoHash != null && state is P2pStreamingState.Error) {
+            val message = getString(Res.string.player_error_torrent, state.message)
+            if (tryFallbackToNextSourceAfterError(message)) return@LaunchedEffect
             p2pResolvedSourceUrl = null
             playerController = null
             playerControllerSourceUrl = null
             playbackSnapshot = PlayerPlaybackSnapshot()
             initialLoadCompleted = true
-            errorMessage = getString(Res.string.player_error_torrent, state.message)
+            errorMessage = message
             controlsVisible = !playerControlsLocked
         }
     }
@@ -746,6 +768,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         if (!playerSettingsUiState.skipIntroEnabled) return@LaunchedEffect
         if ((contentType ?: parentMetaType).equals("movie", ignoreCase = true)) {
             val api = SkipIntroRepository.getMovieSkipIntervals(parentMetaId, vid)
+            DownloadsRepository.rememberSkipIntervals(vid, api)
             apiSkipIntervals = api.ifEmpty { savedDownloadSkipIntervals(vid) }
             recomputeMergedSkipIntervals()
             return@LaunchedEffect
@@ -788,6 +811,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                     durationSec = skipLookupDurationSec,
                 )
             }
+            if (!intervals.isNullOrEmpty()) DownloadsRepository.rememberSkipIntervals(vid, intervals)
             apiSkipIntervals = intervals?.ifEmpty { savedDownloadSkipIntervals(vid) }
                 ?: savedDownloadSkipIntervals(vid).ifEmpty { return@launch }
             recomputeMergedSkipIntervals()

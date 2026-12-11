@@ -2,7 +2,6 @@ package com.nuvio.app.features.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import com.nuvio.app.isIos
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_player_track_number
 import org.jetbrains.compose.resources.stringResource
@@ -117,8 +116,18 @@ internal fun audioAmplificationGain(db: Int): Double =
 internal const val SUBTITLE_OUTLINE_WIDTH_DEFAULT = 2
 internal val subtitleOutlineWidthRange: IntRange = 1..5
 
-internal val subtitleFontSizeRangeSp: IntRange
-    get() = if (isIos) 6..40 else 12..60
+internal val subtitleFontSizeRangeSp: IntRange = 12..60
+
+/** mpv `sub-font-size` for a subtitle size in sp; libmpv on Android and mpv on iOS use the same scale. */
+internal fun SubtitleStyleState.toMpvSubtitleFontSize(): Int =
+    (fontSizeSp * MPV_SUBTITLE_FONT_SIZE_SCALE).toInt().coerceIn(
+        MPV_SUBTITLE_FONT_SIZE_MIN,
+        MPV_SUBTITLE_FONT_SIZE_MAX,
+    )
+
+private const val MPV_SUBTITLE_FONT_SIZE_SCALE = 55.0 / 18.0
+private const val MPV_SUBTITLE_FONT_SIZE_MIN = 36
+private const val MPV_SUBTITLE_FONT_SIZE_MAX = 183
 
 data class SubtitleStyleState(
     val textColor: Color = Color.White,

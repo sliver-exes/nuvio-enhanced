@@ -824,6 +824,16 @@ internal fun settingsSearchEntries(
                 PlaybackSearchRow("libmpv-ass", stringResource(Res.string.settings_playback_enable_libmpv_ass), stringResource(Res.string.settings_playback_enable_libmpv_ass_description)),
             ),
         )
+    } else {
+        addPlaybackRows(
+            addRow = ::addRow,
+            pageLabel = playbackPage,
+            section = stringResource(Res.string.settings_playback_page_buffer),
+            page = SettingsPage.PlaybackBuffer,
+            rows = listOf(
+                PlaybackSearchRow("custom-buffers", stringResource(Res.string.settings_playback_custom_buffers), stringResource(Res.string.settings_playback_custom_buffers_description_mpv)),
+            ),
+        )
     }
     addPlaybackRows(
         addRow = ::addRow,

@@ -88,6 +88,25 @@ interface NuvioPlayerBridge {
     fun clearExternalSubtitle()
     fun clearExternalSubtitleAndSelect(trackId: Int)
     fun setSubtitleDelayMs(delayMs: Int)
+    /** mpv `audio-delay`: positive values play the audio later than the video. */
+    fun setAudioDelayMs(delayMs: Int)
+    /**
+     * Sets the user audio filter [label] (for example `@nuvio_amp`) to [filter], a full `af add` value. An empty
+     * [filter] removes it. The bridge keeps the filters and puts them back after the mpv core is rebuilt.
+     */
+    fun setAudioFilter(label: String, filter: String)
+    /**
+     * Custom read-ahead from the Buffer page; [enabled] false goes back to the built-in cache. See
+     * `MpvBufferOptions` for the mpv option behind each value.
+     */
+    fun configureBuffer(
+        enabled: Boolean,
+        readaheadSeconds: Int,
+        resumeBelowSeconds: Int,
+        rebufferSeconds: Int,
+        backBufferSeconds: Int,
+        maxBytes: Long,
+    )
     fun setSubtitleTextHandler(handler: SubtitleTextHandler?)
     fun applySubtitleStyle(
         textColor: String,

@@ -108,7 +108,7 @@ actual fun ManagePlayerPictureInPicture(
 @Composable
 actual fun rememberIsInPictureInPicture(): Boolean = false
 
-// The iOS player has no audio delay control yet.
+// Remembering the audio delay per output device is Android only; iOS keeps one delay per session.
 @Composable
 internal actual fun rememberAudioOutputKey(enabled: Boolean): String? = null
 

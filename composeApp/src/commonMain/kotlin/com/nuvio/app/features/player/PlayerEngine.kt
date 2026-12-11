@@ -73,7 +73,6 @@ interface PlayerEngineController {
     fun setCenterMixLevelDb(db: Int) {}
     /** Lifts dialogue and quiet sounds by the [mode]'s level; [NightMode.OFF] leaves the audio as mixed. */
     fun setNightMode(mode: NightMode) {}
-    fun configureIosVideoOutput(settings: PlayerSettingsUiState) {}
     fun updateNowPlayingMetadata(info: PlayerNowPlayingInfo) {}
     fun clearNowPlayingInfo() {}
     suspend fun getMediaInfo(): PlayerMediaInfo = PlayerMediaInfo()

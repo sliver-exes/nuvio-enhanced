@@ -2,7 +2,6 @@ package com.nuvio.app.features.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import com.nuvio.app.isIos
 import com.nuvio.app.features.details.MetaDetailsUiState
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.downloads.DownloadsRepository
@@ -64,7 +63,6 @@ internal fun PlayerScreenModalHosts(
     onSubtitleModalDismissed: () -> Unit,
     showVideoSettingsModal: Boolean,
     playerSettings: PlayerSettingsUiState,
-    onVideoSettingsChanged: () -> Unit,
     onVideoSettingsModalDismissed: () -> Unit,
     animeEnhancementStatus: AnimeEnhancementStatus? = null,
     showSourcesPanel: Boolean,
@@ -205,16 +203,8 @@ internal fun PlayerScreenModalHosts(
         onDismiss = onSubtitleModalDismissed,
     )
 
-    IosVideoSettingsModal(
-        visible = showVideoSettingsModal && isIos,
-        settings = playerSettings,
-        animeStatus = animeEnhancementStatus,
-        onSettingsChanged = onVideoSettingsChanged,
-        onDismiss = onVideoSettingsModalDismissed,
-    )
-
     AnimeEnhancementPanel(
-        visible = showVideoSettingsModal && !isIos,
+        visible = showVideoSettingsModal,
         settings = playerSettings,
         status = animeEnhancementStatus,
         onDismiss = onVideoSettingsModalDismissed,

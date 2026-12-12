@@ -1370,6 +1370,7 @@ internal fun seekCacheDirectoryPath(): String = downloadsDirectoryPath()
  * Moves a seek cache file to the `.part` of the download [fileName] in the downloads folder. Returns the new
  * path, or null when a `.part` of that name already exists or the move failed.
  */
+@OptIn(ExperimentalForeignApi::class)
 internal fun moveSeekCacheToPart(cachePath: String, fileName: String): String? =
     resolveDownloadsBaseDirectory().withAccess { directory ->
         val to = "$directory/$fileName.part"

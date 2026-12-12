@@ -9,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -18,6 +19,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +33,7 @@ import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.core.ui.nuvioTypeScale
+import com.nuvio.app.features.webresolver.probeLandingPage
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_delete
@@ -39,6 +43,7 @@ import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.compose_action_pause
 import nuvio.composeapp.generated.resources.cw_action_go_to_details
 import nuvio.composeapp.generated.resources.downloads_share
+import nuvio.composeapp.generated.resources.web_resolver_open
 import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,6 +56,7 @@ internal fun DownloadActionSheet(
     onToggleTransfer: () -> Unit,
     onOpenDetails: () -> Unit,
     onShare: () -> Unit,
+    onOpenWebPage: () -> Unit,
     onDelete: () -> Unit,
 ) {
     if (item == null) return
@@ -79,6 +85,10 @@ internal fun DownloadActionSheet(
                 .padding(bottom = nuvioSafeBottomPadding(tokens.spacing.screenHorizontal)),
         ) {
             val canPlayPartially = item.rememberCanPlayPartially()
+            // A failed link may be a file host's landing page; the browser can lead to the real file.
+            val sourceIsWebPage by produceState(false, item.id, item.status, item.sourceUrl) {
+                value = item.status == DownloadStatus.Failed && probeLandingPage(item.sourceUrl, item.sourceHeaders)
+            }
             DownloadSheetHeader(item = item, watchStatus = watchStatus)
             NuvioBottomSheetDivider()
             if (item.status != DownloadStatus.Completed && canPlayPartially) {
@@ -110,6 +120,13 @@ internal fun DownloadActionSheet(
                     icon = Icons.Rounded.Refresh,
                     title = stringResource(Res.string.action_retry),
                     onClick = { dismissAfter(onToggleTransfer) },
+                )
+            }
+            if (sourceIsWebPage) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.Language,
+                    title = stringResource(Res.string.web_resolver_open),
+                    onClick = { dismissAfter(onOpenWebPage) },
                 )
             }
             if (item.status == DownloadStatus.Completed) {

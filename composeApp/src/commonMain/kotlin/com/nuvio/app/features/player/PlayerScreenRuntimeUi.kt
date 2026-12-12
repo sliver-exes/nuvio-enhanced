@@ -412,12 +412,8 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                         if (message != null && maybeFailoverPlaybackEngine(resolvedAutoEngine)) {
                             return@PlatformPlayerSurface
                         }
-                        errorMessage = message
-                        if (message != null) {
-                            scrubbingPositionMs = null
-                            controlsVisible = !playerControlsLocked
-                            removeFailedStreamFromCache()
-                        }
+                        if (message != null && offerWebResolver(message)) return@PlatformPlayerSurface
+                        showEngineError(message)
                     },
                 )
             }
@@ -1048,6 +1044,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
             controlsVisible = true
         },
     )
+    WebResolverOverlay()
     PlayerScreenModalHosts(
         pendingP2pSwitch = pendingP2pSwitch,
         onPendingP2pSwitchChanged = { pendingP2pSwitch = it },

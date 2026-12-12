@@ -1,0 +1,134 @@
+package com.nuvio.app.features.webresolver
+
+/** A page to open so the person can reach the real file, with the headers the source was asked with. */
+internal data class WebResolverRequest(
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+)
+
+/** A failed source that turned out to be a web page: [message] is the error to show if the person declines. */
+internal data class WebResolverOffer(
+    val request: WebResolverRequest,
+    val message: String?,
+    val browserOpen: Boolean = false,
+)
+
+/** The file the page led to: its address and the headers a request for it needs. */
+internal data class WebResolverCapture(
+    val url: String,
+    val headers: Map<String, String>,
+)
+
+/** What a web view knows about a navigation response when it has to decide whether it is the file. */
+internal data class WebNavigationResponse(
+    val url: String,
+    val mimeType: String?,
+    val contentDisposition: String? = null,
+    /** False when the platform web view could render this type itself (iOS canShowMIMEType). */
+    val canRender: Boolean = true,
+    /** False for a response loaded by a sub-frame (an ad or embed iframe) instead of the page itself. */
+    val isMainFrame: Boolean = true,
+    /** True when the platform already treats the response as a download (Android DownloadListener). */
+    val isDownload: Boolean = false,
+)
+
+internal fun isHttpUrl(url: String): Boolean {
+    val scheme = url.substringBefore(':', "").lowercase()
+    return (scheme == "http" || scheme == "https") && url.substringAfter("://", "").isNotBlank()
+}
+
+/** True for the on-device servers (torrent engine, local files) that never serve a landing page. */
+internal fun isLoopbackUrl(url: String): Boolean {
+    val host = url.substringAfter("://", "").substringBefore('/').substringBefore('?').substringAfterLast('@')
+        .substringBefore(':').lowercase()
+    return host == "localhost" || host == "127.0.0.1" || host == "[::1]"
+}
+
+/** The in-app page view loads web pages only; intent:, market:, file: and the like are blocked. */
+internal fun isAllowedWebUrl(url: String): Boolean = isHttpUrl(url)
+
+private val mediaExtensions = setOf(
+    "mp4", "mkv", "webm", "avi", "mov", "m4v", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "3gp", "ogv", "m3u8", "mpd",
+)
+
+internal val mediaMimeTypes = setOf(
+    "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml", "application/x-matroska",
+)
+
+internal val genericBinaryMimeTypes = setOf("application/octet-stream", "binary/octet-stream", "application/force-download")
+
+/** True when the path of [nameOrUrl] (a URL or a Content-Disposition file name) ends in a video container. */
+internal fun hasMediaFileName(nameOrUrl: String?): Boolean {
+    val name = nameOrUrl?.substringBefore('#')?.substringBefore('?')?.trimEnd('/', '"', ' ').orEmpty()
+    val extension = name.substringAfterLast('.', "").lowercase()
+    return extension in mediaExtensions
+}
+
+/** The file name a Content-Disposition header names, or null. */
+internal fun contentDispositionFileName(contentDisposition: String?): String? {
+    val header = contentDisposition ?: return null
+    val star = Regex("""filename\*\s*=\s*[^']*'[^']*'([^;]+)""", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1)
+    val plain = Regex("""filename\s*=\s*"?([^";]+)"?""", RegexOption.IGNORE_CASE).find(header)?.groupValues?.get(1)
+    return (star ?: plain)?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+private fun String?.baseMimeType(): String = this?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+
+/**
+ * Decides whether a navigation response is the file the person came for, so the web view should stop
+ * loading it and hand its address back. A video or audio type, a streaming manifest, a download
+ * (attachment), a binary named like a video, or any type the web view cannot show itself all count.
+ * A web page (html) never does: that is another click-through step.
+ * A sub-frame response counts only when it is a real download (attachment); inline video in an
+ * iframe is an embedded player or an ad and is left to load.
+ */
+internal fun shouldCaptureResponse(response: WebNavigationResponse): Boolean {
+    val type = response.mimeType.baseMimeType()
+    if (isLandingPageContentType(type)) return false
+    val isAttachment = response.isDownload ||
+        response.contentDisposition?.trimStart()?.startsWith("attachment", ignoreCase = true) == true
+    if (!response.isMainFrame) return isAttachment
+    if (type.startsWith("video/") || type.startsWith("audio/") || type in mediaMimeTypes) return true
+    if (isAttachment) return true
+    if (type in genericBinaryMimeTypes || type.isEmpty()) {
+        return hasMediaFileName(contentDispositionFileName(response.contentDisposition)) ||
+            hasMediaFileName(response.url) || !response.canRender
+    }
+    return !response.canRender
+}
+
+/**
+ * Cookie header value for a request to [host] from cookies the web view stores as (domain, name, value).
+ * A cookie applies when its domain equals the host or is a parent domain of it.
+ */
+internal fun cookieHeaderFor(host: String, cookies: List<Triple<String, String, String>>): String? {
+    val normalizedHost = host.lowercase()
+    val matching = cookies.filter { (domain, _, _) ->
+        val base = domain.lowercase().trimStart('.')
+        base.isNotEmpty() && (normalizedHost == base || normalizedHost.endsWith(".$base"))
+    }
+    if (matching.isEmpty()) return null
+    return matching.joinToString("; ") { (_, name, value) -> "$name=$value" }
+}
+
+/**
+ * Headers for fetching a captured file: the page's own request headers first, then what the web view
+ * itself would send (user agent, the page as Referer, the session cookies) without overriding them.
+ */
+internal fun captureHeaders(
+    pageHeaders: Map<String, String>,
+    userAgent: String?,
+    referer: String?,
+    cookie: String?,
+): Map<String, String> {
+    val result = LinkedHashMap<String, String>()
+    pageHeaders.forEach { (key, value) -> if (key.isNotBlank() && value.isNotBlank()) result[key] = value }
+    fun putIfAbsent(name: String, value: String?) {
+        if (value.isNullOrBlank()) return
+        if (result.keys.none { it.equals(name, ignoreCase = true) }) result[name] = value
+    }
+    putIfAbsent("User-Agent", userAgent)
+    putIfAbsent("Referer", referer)
+    putIfAbsent("Cookie", cookie)
+    return result
+}

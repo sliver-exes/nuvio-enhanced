@@ -7,6 +7,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitView
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.readValue
 import platform.CoreGraphics.CGRectZero
 import platform.Foundation.NSHTTPCookie
@@ -18,12 +19,10 @@ import platform.Foundation.setValue
 import platform.Foundation.valueForHTTPHeaderField
 import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
-import platform.WebKit.WKNavigationActionPolicyAllow
-import platform.WebKit.WKNavigationActionPolicyCancel
+import platform.WebKit.WKNavigationActionPolicy
 import platform.WebKit.WKNavigationDelegateProtocol
 import platform.WebKit.WKNavigationResponse
-import platform.WebKit.WKNavigationResponsePolicyAllow
-import platform.WebKit.WKNavigationResponsePolicyCancel
+import platform.WebKit.WKNavigationResponsePolicy
 import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration
 import platform.WebKit.WKWebsiteDataStore
@@ -115,26 +114,26 @@ private class WebResolverNavigationDelegate(
     override fun webView(
         webView: WKWebView,
         decidePolicyForNavigationAction: WKNavigationAction,
-        decisionHandler: (Long) -> Unit,
+        decisionHandler: (WKNavigationActionPolicy) -> Unit,
     ) {
         val urlRequest = decidePolicyForNavigationAction.request
         val url = urlRequest.URL?.absoluteString.orEmpty()
         when {
             // intent-like schemes (itms-apps:, tel:, custom app links) never leave the page view.
-            !isAllowedWebUrl(url) -> decisionHandler(WKNavigationActionPolicyCancel)
+            !isAllowedWebUrl(url) -> decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
             // A link that wants a new window (target=_blank) loads in this view instead.
             decidePolicyForNavigationAction.targetFrame == null -> {
-                decisionHandler(WKNavigationActionPolicyCancel)
+                decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
                 webView.loadRequest(urlRequest)
             }
-            else -> decisionHandler(WKNavigationActionPolicyAllow)
+            else -> decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyAllow)
         }
     }
 
     override fun webView(
         webView: WKWebView,
         decidePolicyForNavigationResponse: WKNavigationResponse,
-        decisionHandler: (Long) -> Unit,
+        decisionHandler: (WKNavigationResponsePolicy) -> Unit,
     ) {
         val response = decidePolicyForNavigationResponse.response
         val url = response.URL?.absoluteString.orEmpty()
@@ -149,10 +148,10 @@ private class WebResolverNavigationDelegate(
             ),
         )
         if (!isFile || !isAllowedWebUrl(url)) {
-            decisionHandler(WKNavigationResponsePolicyAllow)
+            decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyAllow)
             return
         }
-        decisionHandler(WKNavigationResponsePolicyCancel)
+        decisionHandler(WKNavigationResponsePolicy.WKNavigationResponsePolicyCancel)
         val referer = webView.URL?.absoluteString
         val host = response.URL?.host.orEmpty()
         readCookieHeader(webView.configuration.websiteDataStore, host) { cookie ->
@@ -170,16 +169,19 @@ private class WebResolverNavigationDelegate(
         }
     }
 
+    @ObjCSignatureOverride
     override fun webView(webView: WKWebView, didStartProvisionalNavigation: WKNavigation?) {
         state.loading = true
     }
 
+    @ObjCSignatureOverride
     override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
         state.loading = false
         state.canGoBack = webView.canGoBack
         state.title = webView.title
     }
 
+    @ObjCSignatureOverride
     override fun webView(webView: WKWebView, didCommitNavigation: WKNavigation?) {
         state.canGoBack = webView.canGoBack
         state.title = webView.title

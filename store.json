@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.5.1",
+          "buildVersion": "204",
+          "date": "2026-12-12T12:34:02Z",
+          "localizedDescription": "## Fixed\n- The seek bar's grey range now shows what is saved in the seek cache, so it stays after you jump back.\n- When storage is short, the seek cache keeps at least the last 2 minutes behind you, so short jumps back don't reload the link.\n- The mpv player keeps about a minute of video behind the play position, so short jumps back start at once.\n- The app log records how long each backward seek takes to start.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.5.1/nuvio-3.5.1-enhanced-release.ipa",
+          "size": 83816220,
+          "sha256": "ca6b96f62ebe29b5a6c2374595fb374a117157d9aa216ed1a623381004f970af",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.5.0",
           "buildVersion": "203",
           "date": "2026-12-12T10:53:01Z",

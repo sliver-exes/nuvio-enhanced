@@ -208,3 +208,63 @@ class SeekCacheWindowTest {
         assertEquals(0L, w.availableAt(0))
     }
 }
+
+class SeekCacheViewTest {
+    private val duration = 100_000L
+
+    @Test
+    fun aFullCacheCoversTheStartUpToTheFrontier() {
+        val view = SeekCacheView(SeekCacheMode.Full, complete = false, cachedFraction = 0.4f)
+        assertEquals(SeekCacheSpanMs(0L, 40_000L), view.cachedSpanMs(duration))
+    }
+
+    @Test
+    fun aWindowCoversFromItsLowEdgeToItsFrontier() {
+        val view = SeekCacheView(SeekCacheMode.Window(GB), complete = false, cachedFraction = 0.6f, lowFraction = 0.25f)
+        assertEquals(SeekCacheSpanMs(25_000L, 60_000L), view.cachedSpanMs(duration))
+    }
+
+    @Test
+    fun aCompleteCacheCoversTheWholeVideo() {
+        val view = SeekCacheView(SeekCacheMode.Full, complete = true, cachedFraction = 1f)
+        assertEquals(SeekCacheSpanMs(0L, duration), view.cachedSpanMs(duration))
+    }
+
+    @Test
+    fun anUnknownDurationHasNoSpan() {
+        assertNull(SeekCacheView(SeekCacheMode.Full, complete = false, cachedFraction = 0.4f).cachedSpanMs(0L))
+    }
+}
+
+class SeekCacheBackBytesTest {
+    @Test
+    fun withoutADurationAQuarterOfTheWindowStaysBehind() {
+        assertEquals(512L * MB, SeekCacheWindow.backBytesFor(2 * GB, 4 * GB, durationMs = null))
+        assertEquals(500L * MB, SeekCacheWindow.defaultBackBytes(2_000L * MB))
+    }
+
+    @Test
+    fun twoMinutesOfVideoWinWhenTheyAreMoreThanAQuarter() {
+        // 3 GB over 3000 s is 1 MB/s: two minutes are 120 MB, more than a quarter of a 400 MB window (100 MB).
+        assertEquals(120L * MB, SeekCacheWindow.backBytesFor(400 * MB, 3_000 * MB, durationMs = 3_000_000L))
+    }
+
+    @Test
+    fun aQuarterWinsWhenTwoMinutesAreLess() {
+        assertEquals(512L * MB, SeekCacheWindow.backBytesFor(2 * GB, 3_000 * MB, durationMs = 3_000_000L))
+    }
+
+    @Test
+    fun halfTheWindowAtMostSoTheStreamKeepsRoomToReadAhead() {
+        // 10 MB/s: two minutes are 1.2 GB, a window of 1 GB keeps half.
+        assertEquals(512L * MB, SeekCacheWindow.backBytesFor(1 * GB, 30_000 * MB, durationMs = 3_000_000L))
+    }
+
+    @Test
+    fun theWindowAppliesTheNewBackBytes() {
+        val window = SeekCacheWindow(total = 10_000L, capacity = 1_000L)
+        assertEquals(250L, window.backBytes)
+        window.keepBack(400L)
+        assertEquals(400L, window.backBytes)
+    }
+}

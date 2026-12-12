@@ -2,6 +2,7 @@ package com.nuvio.app.features.player
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
+import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.downloads.SeekCacheMode
 import com.nuvio.app.features.downloads.SeekCacheView
@@ -32,8 +33,8 @@ internal data class SeekGateDecision(
  *
  * Without a seek cache the engine's own answer decides. With one, a seek is allowed once the engine can
  * seek (ExoPlayer on Matroska only can after the whole file is cached) and, while a full cache is still
- * filling, only into the part already on disk: [targetMs] is compared with [SeekCacheView.cachedFraction]
- * of the duration (an estimate, since bitrate varies). A rolling window never refuses: a forward seek
+ * filling, only into the part already on disk: [targetMs] is compared with the end of
+ * [SeekCacheView.cachedSpanMs], the same range the seek bar draws (an estimate, since bitrate varies). A rolling window never refuses: a forward seek
  * waits for the stream, a backward one beyond the window streams again. A null [targetMs] is not judged.
  */
 internal fun decideSeek(
@@ -46,9 +47,10 @@ internal fun decideSeek(
         cache == null -> if (snapshot.seekBlocked) SeekRefusal.Unavailable else null
         snapshot.seekBlocked -> if (cache.complete) SeekRefusal.Unavailable else SeekRefusal.NotCached
         cache.complete || cache.mode is SeekCacheMode.Window -> null
-        targetMs == null || snapshot.durationMs <= 0L -> null
-        targetMs.toFloat() / snapshot.durationMs.toFloat() > cache.cachedFraction -> SeekRefusal.NotCached
-        else -> null
+        else -> {
+            val cachedEndMs = cache.cachedSpanMs(snapshot.durationMs)?.endMs
+            if (targetMs != null && cachedEndMs != null && targetMs > cachedEndMs) SeekRefusal.NotCached else null
+        }
     }
     return if (refusal == null) SeekGateDecision(allowed = true, showHint = false)
     else SeekGateDecision(allowed = false, showHint = !hintShown, refusal = refusal)
@@ -62,6 +64,14 @@ internal fun PlayerScreenRuntime.seekAllowed(targetMs: Long? = null): Boolean {
         cache = SeekCaches.session(activeSourceUrl)?.view,
         targetMs = targetMs,
     )
+    decision.refusal?.let { refusal ->
+        val span = SeekCaches.session(activeSourceUrl)?.view?.cachedSpanMs(playbackSnapshot.durationMs)
+        InAppLogger.info(
+            "SeekGate",
+            "refused seek to ${targetMs ?: "?"} ms: $refusal (position ${playbackSnapshot.positionMs} ms, " +
+                "engine seekable=${playbackSnapshot.seekable}, cached ${span?.let { "[${it.startMs}, ${it.endMs}) ms" } ?: "n/a"})",
+        )
+    }
     if (decision.showHint) {
         seekHintPlaybackKey = activePlaybackKey
         val message = if (decision.refusal == SeekRefusal.NotCached) Res.string.player_seek_not_cached else Res.string.player_seek_unavailable

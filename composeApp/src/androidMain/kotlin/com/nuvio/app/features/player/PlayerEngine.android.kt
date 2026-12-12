@@ -2959,6 +2959,18 @@ private class NuvioLibmpvView(
     fun demuxerCacheDurationSecNow(): Double =
         if (released.get()) 0.0 else runCatching { mpv.getPropertyDouble("demuxer-cache-duration") ?: 0.0 }.getOrDefault(0.0)
 
+    /** Sizes the back buffer to [DEFAULT_BACK_BUFFER_SECONDS] of this file; the fixed [LIBMPV_BACK_BYTES] stays when that is less or the size is unknown. */
+    private fun applyBackBuffer() {
+        val bytes = mpvBackBufferBytes(
+            fileSizeBytes = runCatching { mpv.getPropertyDouble("file-size") }.getOrNull() ?: 0.0,
+            durationSec = runCatching { mpv.getPropertyDouble("duration") }.getOrNull() ?: 0.0,
+            floorBytes = LIBMPV_BACK_BYTES.toLong(),
+            capBytes = libmpvCacheBytes() / 2L,
+        ) ?: return
+        mpv.setPropertyString("demuxer-max-back-bytes", "$bytes")
+        InAppLogger.info("MPV/Android", "back buffer $bytes bytes ($DEFAULT_BACK_BUFFER_SECONDS s at the average bitrate, was $LIBMPV_BACK_BYTES)")
+    }
+
     fun abortStartupLoad() {
         executeMpv { mpv.command("stop") }
     }
@@ -2971,6 +2983,7 @@ private class NuvioLibmpvView(
     fun onFileLoaded() {
         fileLoaded = true
         executeMpv {
+            applyBackBuffer()
             val sourceUrl = currentSourceUrl
             if (sourceUrl != null &&
                 fallbackUserAgentRetried &&

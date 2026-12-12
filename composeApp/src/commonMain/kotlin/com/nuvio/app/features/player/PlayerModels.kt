@@ -310,6 +310,8 @@ data class PlayerPlaybackSnapshot(
     val isEnded: Boolean = false,
     val durationMs: Long = 0L,
     val positionMs: Long = 0L,
+    /** Where the loaded range the seek bar draws starts; 0 unless a seek cache window has dropped the beginning. */
+    val bufferedStartMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
     val playbackSpeed: Float = 1f,
     val videoWidth: Int = 0,

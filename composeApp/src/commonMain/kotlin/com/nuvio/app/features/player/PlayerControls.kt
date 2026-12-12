@@ -75,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onSizeChanged
@@ -1047,6 +1048,7 @@ private fun ProgressControls(
         PlayerSeekBar(
             durationMs = playbackSnapshot.durationMs,
             displayedPositionMs = displayedPositionMs,
+            bufferedStartMs = playbackSnapshot.bufferedStartMs,
             bufferedPositionMs = playbackSnapshot.bufferedPositionMs,
             chapters = chapters,
             metrics = metrics,
@@ -1266,6 +1268,7 @@ internal fun PlayerSeekBar(
     onScrubChange: (Long) -> Unit,
     onScrubFinished: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    bufferedStartMs: Long = 0L,
     bufferedPositionMs: Long = 0L,
     seekPreview: SeekPreviewController? = null,
     chapters: List<PlayerChapter> = emptyList(),
@@ -1276,7 +1279,7 @@ internal fun PlayerSeekBar(
     showTimeRow: Boolean = true,
 ) {
     val seekDurationMs = durationMs.coerceAtLeast(1L)
-    val bufferedFraction = playerBufferedFraction(bufferedPositionMs, durationMs)
+    val bufferedRange = playerBufferedRange(bufferedStartMs, bufferedPositionMs, durationMs)
     val chapterMarks = remember(chapters, durationMs) { chapters.chapterMarkFractions(durationMs) }
     val seekDescription = stringResource(Res.string.player_seek_position)
     val seekState = remember(seekDurationMs) { SliderState(trackRange = 0f..seekDurationMs.toFloat()) }
@@ -1318,7 +1321,7 @@ internal fun PlayerSeekBar(
                     enabled = durationMs > 0L && seekEnabled,
                     interactionSource = interactionSource,
                     thumb = { PlayerSeekThumb(interactionSource, enabled = durationMs > 0L && seekEnabled) },
-                    track = { sliderState -> PlayerProgressTrack(sliderState, bufferedFraction, chapterMarks) },
+                    track = { sliderState -> PlayerProgressTrack(sliderState, bufferedRange, chapterMarks) },
                 )
             }
             SeekPreviewOverlay(
@@ -1345,11 +1348,17 @@ internal fun PlayerSeekBar(
     }
 }
 
-internal fun playerBufferedFraction(bufferedPositionMs: Long, durationMs: Long): Float =
+/** The loaded part of the timeline as fractions of its width. */
+internal data class PlayerBufferedRange(val start: Float, val end: Float) {
+    val isEmpty: Boolean get() = end <= start
+}
+
+internal fun playerBufferedRange(bufferedStartMs: Long, bufferedPositionMs: Long, durationMs: Long): PlayerBufferedRange =
     if (durationMs > 0L) {
-        (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        val end = (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        PlayerBufferedRange((bufferedStartMs.toFloat() / durationMs.toFloat()).coerceIn(0f, end), end)
     } else {
-        0f
+        PlayerBufferedRange(0f, 0f)
     }
 
 internal val PlayerBaseTrackColor = Color.White.copy(alpha = 0.15f)
@@ -1374,29 +1383,26 @@ internal fun PlayerSeekThumb(interactionSource: MutableInteractionSource, enable
     )
 }
 
+/** Draws [range] over the track it is laid on; the ends are as round as the track is thick. */
 @Composable
-private fun PlayerBufferedTrack(bufferedFraction: Float, enabled: Boolean = true) {
-    if (bufferedFraction <= 0f) return
-    val bufferedState = remember { SliderState(trackRange = 0f..1f) }
-    bufferedState.value = bufferedFraction
-    SliderDefaults.Track(
-        sliderState = bufferedState,
-        enabled = enabled,
-        colors = SliderDefaults.colors(
-            activeTrackColor = PlayerBufferedTrackColor,
-            inactiveTrackColor = Color.Transparent,
-            disabledActiveTrackColor = PlayerBufferedTrackColor,
-            disabledInactiveTrackColor = Color.Transparent,
-        ),
-        drawStopIndicator = null,
-        thumbTrackGapSize = 0.dp,
+private fun PlayerBufferedTrack(range: PlayerBufferedRange, modifier: Modifier = Modifier) {
+    if (range.isEmpty) return
+    Box(
+        modifier.drawBehind {
+            drawRoundRect(
+                color = PlayerBufferedTrackColor,
+                topLeft = Offset(size.width * range.start, 0f),
+                size = Size(size.width * (range.end - range.start), size.height),
+                cornerRadius = CornerRadius(size.height / 2f),
+            )
+        },
     )
 }
 
 @Composable
 private fun PlayerProgressTrack(
     sliderState: SliderState,
-    bufferedFraction: Float,
+    bufferedRange: PlayerBufferedRange,
     chapterMarks: List<Float> = emptyList(),
 ) {
     val palette = MaterialTheme.themePalette
@@ -1420,7 +1426,7 @@ private fun PlayerProgressTrack(
             drawStopIndicator = null,
             thumbTrackGapSize = 0.dp,
         )
-        PlayerBufferedTrack(bufferedFraction = bufferedFraction)
+        PlayerBufferedTrack(bufferedRange, Modifier.matchParentSize())
         SliderDefaults.Track(
             sliderState = sliderState,
             modifier = Modifier.gradientMask(palette.accentBrush()),
@@ -1534,7 +1540,8 @@ internal fun LockedPlayerOverlay(
                     track = { sliderState ->
                         PlayerProgressTrack(
                             sliderState = sliderState,
-                            bufferedFraction = playerBufferedFraction(
+                            bufferedRange = playerBufferedRange(
+                                playbackSnapshot.bufferedStartMs,
                                 playbackSnapshot.bufferedPositionMs,
                                 playbackSnapshot.durationMs,
                             ),

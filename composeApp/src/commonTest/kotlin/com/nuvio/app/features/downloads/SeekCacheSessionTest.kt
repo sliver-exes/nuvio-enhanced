@@ -166,4 +166,24 @@ class SeekCacheSessionTest {
         assertContentEquals(body.copyOfRange(500, 600), cache.read(500, 100))
         cache.close()
     }
+
+    @Test
+    fun theCachedRangeFollowsTheWindowSoTheSeekBarCanDrawIt() = runTest {
+        val body = pattern(20_000)
+        val source = FakeSource(listOf(body))
+        val cache = session(source, MemoryCacheFile(1_000), SeekCacheMode.Window(1_000L), body.size)
+        launch { source.first { cache.run(it) } }
+        runCurrent()
+        assertEquals(0L, cache.state.value.lowBytes)
+        assertEquals(SeekCacheSpanMs(0L, 750L), cache.view.cachedSpanMs(durationMs = body.size.toLong()))
+
+        // A far forward seek moves the window: the beginning is no longer on disk.
+        cache.growingFile.availableAt(12_000)
+        advanceTimeBy(100)
+        runCurrent()
+        val state = cache.state.value
+        assertEquals(11_750L, state.lowBytes)
+        assertEquals(SeekCacheSpanMs(state.lowBytes, state.cachedBytes), cache.view.cachedSpanMs(durationMs = body.size.toLong()))
+        cache.close()
+    }
 }

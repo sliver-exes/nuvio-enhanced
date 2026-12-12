@@ -117,6 +117,7 @@ internal class GrowingFileResponder(
             val buffer = ByteArray(CHUNK_BYTES)
             var position = start
             var stalledMs = 0L
+            var watch = file.opened(start)
             while (position <= endInclusive) {
                 // Read the flag before the prefix: bytes landing in between are seen on the next turn.
                 val running = file.isRunning()
@@ -127,6 +128,9 @@ internal class GrowingFileResponder(
                     if (read > 0) {
                         connection.write(buffer, 0, read)
                         position += read
+                        file.readTo(position)
+                        watch?.firstByte("loopback server")
+                        watch = null
                         stalledMs = 0L
                         continue
                     }

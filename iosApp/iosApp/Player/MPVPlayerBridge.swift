@@ -2238,7 +2238,11 @@ final class MPVPlayerViewController: UIViewController {
     /// mpv has no time based back buffer, so the seconds become bytes through the file's average bitrate.
     /// Without a known file size and duration the built-in back buffer stays.
     private func applyCustomBackBuffer() {
-        guard mpv != nil, let buffer = customBuffer else { return }
+        guard mpv != nil else { return }
+        guard let buffer = customBuffer else {
+            applyDefaultBackBuffer()
+            return
+        }
         if buffer.backBufferSeconds == 0 {
             setStringProperty("demuxer-max-back-bytes", "0")
             return
@@ -2248,6 +2252,19 @@ final class MPVPlayerViewController: UIViewController {
         guard size > 0, duration > 0 else { return }
         let bytes = Int64(size / duration * Double(buffer.backBufferSeconds))
         setStringProperty("demuxer-max-back-bytes", "\(min(bytes, buffer.maxBytes))")
+    }
+
+    /// Mirrors mpvBackBufferBytes in commonMain MpvBackBuffer.kt: 60 seconds of the file at its average bitrate,
+    /// at least the fixed back buffer and at most half of demuxer-max-bytes. Without a file size and duration the fixed value stays.
+    private func applyDefaultBackBuffer() {
+        let size = getDouble("file-size")
+        let duration = getDouble("duration")
+        guard size > 0, duration > 0 else { return }
+        let floorBytes = Int64(Self.isMemoryConstrained ? Self.constrainedDemuxerMaxBackBytes : Self.demuxerMaxBackBytes)
+        let cap = Int64((Self.isMemoryConstrained ? Self.constrainedDemuxerMaxBytes : Self.demuxerMaxBytes) / 2)
+        let bytes = min(max(Int64(size / duration * 60), floorBytes), max(floorBytes, cap))
+        setStringProperty("demuxer-max-back-bytes", "\(bytes)")
+        InAppLogBridge.shared.info(tag: "MPV/iOS", message: "back buffer \(bytes) bytes (60 s at the average bitrate, was \(floorBytes))")
     }
 
     func applySubtitleStyle(

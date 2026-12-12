@@ -830,6 +830,15 @@ internal fun settingsSearchEntries(
                 PlaybackSearchRow("custom-buffers", stringResource(Res.string.settings_playback_custom_buffers), stringResource(Res.string.settings_playback_custom_buffers_description_mpv)),
             ),
         )
+        addPlaybackRows(
+            addRow = ::addRow,
+            pageLabel = playbackPage,
+            section = stringResource(Res.string.settings_playback_section_video_enhance),
+            page = SettingsPage.PlaybackVideo,
+            rows = listOf(
+                PlaybackSearchRow("video-enhance", stringResource(Res.string.player_video_enhance_title), stringResource(Res.string.player_video_enhance_description)),
+            ),
+        )
     }
     addPlaybackRows(
         addRow = ::addRow,

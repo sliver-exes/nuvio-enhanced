@@ -108,6 +108,8 @@ import com.nuvio.app.features.player.swdecoder.SoftwareVideoRenderer
 import com.nuvio.app.features.autosync.rememberLibmpvAutoSyncCoordinator
 import com.nuvio.app.R
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.core.memory.PlaybackShaderGuard
+import com.nuvio.app.core.memory.ShaderLoad
 import com.nuvio.app.features.streams.normalizeStreamType
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
@@ -699,9 +701,11 @@ private fun ExoPlayerSurface(
         val loadControl = playerSettings.buildPlaybackLoadControl(localFileSource = isLocalFileSource)
             .let { control -> if (liveStream) LiveStartLoadControl(control) else control }
 
-        val liveAnimeSettings = PlayerSettingsRepository.uiState.value
-        val animeUpscaleEnabled = latestAnimeContent.value && liveAnimeSettings.androidAnimeUpscaleEnabled
-        val animeLineSharpenEnabled = latestAnimeContent.value && liveAnimeSettings.androidAnimeLineSharpenEnabled
+        val liveShaders = PlayerSettingsRepository.uiState.value.animeToggles()
+            .shaderLoad(latestAnimeContent.value, enhance = false)
+            .steppedDown(PlaybackShaderGuard.steps.value)
+        val animeUpscaleEnabled = liveShaders.animeUpscale
+        val animeLineSharpenEnabled = liveShaders.animeLineSharpen
         val animeVideoEffects = if (playerSettings.tunnelingEnabled) {
             emptyList()
         } else {
@@ -1038,14 +1042,13 @@ private fun ExoPlayerSurface(
     }
 
     val liveSettings by rememberAnimeToggles()
-    LaunchedEffect(
-        exoPlayer,
-        animeContent,
-        liveSettings.androidAnimeUpscaleEnabled,
-        liveSettings.androidAnimeLineSharpenEnabled,
-    ) {
-        val upscale = animeContent && liveSettings.androidAnimeUpscaleEnabled
-        val sharpen = animeContent && liveSettings.androidAnimeLineSharpenEnabled
+    val shaderSteps by PlaybackShaderGuard.steps.collectAsState()
+    val requestedShaders = liveSettings.shaderLoad(animeContent, enhance = false)
+    LaunchedEffect(requestedShaders) { PlaybackShaderGuard.observe(requestedShaders) }
+    val shaders = requestedShaders.steppedDown(shaderSteps)
+    LaunchedEffect(exoPlayer, shaders) {
+        val upscale = shaders.animeUpscale
+        val sharpen = shaders.animeLineSharpen
         if (playerSettings.tunnelingEnabled) return@LaunchedEffect
         if (exoVideoEffects.matches(upscale, sharpen)) return@LaunchedEffect
         if (!exoVideoEffects.pipelineConfigured && !upscale && !sharpen) {
@@ -2358,19 +2361,17 @@ private fun LibmpvPlayerSurface(
     }
 
     val liveAnimeSettings by rememberAnimeToggles()
-    LaunchedEffect(
-        playerViewRef,
-        animeContent,
-        liveAnimeSettings.androidAnimeUpscaleEnabled,
-        liveAnimeSettings.androidAnimeLineSharpenEnabled,
-        liveAnimeSettings.videoEnhanceMode,
-    ) {
+    val shaderSteps by PlaybackShaderGuard.steps.collectAsState()
+    val requestedShaders = liveAnimeSettings.shaderLoad(animeContent, enhance = true)
+    LaunchedEffect(requestedShaders) { PlaybackShaderGuard.observe(requestedShaders) }
+    val shaders = requestedShaders.steppedDown(shaderSteps)
+    LaunchedEffect(playerViewRef, shaders) {
         val view = playerViewRef ?: return@LaunchedEffect
         val paths = AnimeShaders.mpvShaderPaths(
             context = context,
-            upscaleEnabled = animeContent && liveAnimeSettings.androidAnimeUpscaleEnabled,
-            lineSharpenEnabled = animeContent && liveAnimeSettings.androidAnimeLineSharpenEnabled,
-            enhanceMode = liveAnimeSettings.videoEnhanceMode,
+            upscaleEnabled = shaders.animeUpscale,
+            lineSharpenEnabled = shaders.animeLineSharpen,
+            enhanceMode = shaders.enhanceMode,
         )
         view.setAnimeShaderPaths(paths)
     }
@@ -4076,6 +4077,13 @@ private data class AnimeToggles(
     val androidAnimeUpscaleEnabled: Boolean,
     val androidAnimeLineSharpenEnabled: Boolean,
     val videoEnhanceMode: VideoEnhanceMode,
+)
+
+/** The shader work these settings ask for; ExoPlayer cannot run Video enhance, so it passes [enhance] false. */
+private fun AnimeToggles.shaderLoad(animeContent: Boolean, enhance: Boolean) = ShaderLoad(
+    animeUpscale = animeContent && androidAnimeUpscaleEnabled,
+    animeLineSharpen = animeContent && androidAnimeLineSharpenEnabled,
+    enhanceMode = if (enhance) videoEnhanceMode else VideoEnhanceMode.Off,
 )
 
 private fun PlayerSettingsUiState.animeToggles() = AnimeToggles(

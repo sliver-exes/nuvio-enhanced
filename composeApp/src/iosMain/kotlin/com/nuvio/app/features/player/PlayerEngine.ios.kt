@@ -28,6 +28,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.core.memory.PlaybackShaderGuard
+import com.nuvio.app.core.memory.ShaderLoad
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.collectAfterPlayback
 import com.nuvio.app.core.ui.trimImageMemoryForPlayback
@@ -113,26 +115,24 @@ actual fun PlatformPlayerSurface(
     // Anime enhancement: the upscale and line sharpen toggles are the Android panel. The Fast preset counts as
     // both toggles on (the same shader list); the heavier Soft & Clear and Sharp & Detailed presets from
     // Settings replace the toggle chain.
-    val heavyAnimePreset = playerSettings.animePresetIndex.takeIf { it in 2..3 } ?: 0
-    val animeUpscale = playerSettings.androidAnimeUpscaleEnabled || playerSettings.animePresetIndex == 1
-    val animeLineSharpen = playerSettings.androidAnimeLineSharpenEnabled || playerSettings.animePresetIndex == 1
+    val shaderSteps by PlaybackShaderGuard.steps.collectAsStateWithLifecycle()
+    val requestedShaders = ShaderLoad.from(
+        playerSettings,
+        animeScoped = animeContent || playerSettings.animeAllMedia,
+        heavyPresets = true,
+    )
+    LaunchedEffect(requestedShaders) { PlaybackShaderGuard.observe(requestedShaders) }
+    val shaders = requestedShaders.steppedDown(shaderSteps)
+    val heavyAnimePreset = shaders.heavyAnimePreset
+    val animeUpscale = shaders.animeUpscale
+    val animeLineSharpen = shaders.animeLineSharpen
     var animeChainFlags by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
     val latestAnimeChainFlags = rememberUpdatedState(animeChainFlags)
     var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
     val latestSurfaceSize = rememberUpdatedState(surfaceSize)
 
-    LaunchedEffect(
-        bridge,
-        animeContent,
-        heavyAnimePreset,
-        animeUpscale,
-        animeLineSharpen,
-        playerSettings.animeAllMedia,
-        playerSettings.videoEnhanceMode,
-    ) {
-        val scoped = animeContent || playerSettings.animeAllMedia
+    LaunchedEffect(bridge, shaders) {
         val chain = when {
-            !scoped -> null
             heavyAnimePreset > 0 -> IosAnimeShaders.chainFlags(heavyAnimePreset)
             animeUpscale || animeLineSharpen -> animeUpscale to animeLineSharpen
             else -> null
@@ -142,7 +142,7 @@ actual fun PlatformPlayerSurface(
             heavyAnimePreset > 0 -> IosAnimeShaders.shaderNames(heavyAnimePreset)
             else -> IosAnimeShaders.shaderNames(animeUpscale, animeLineSharpen)
         }
-        val paths = IosAnimeShaders.shaderPaths(VideoEnhanceShaders.compose(playerSettings.videoEnhanceMode, animeNames))
+        val paths = IosAnimeShaders.shaderPaths(VideoEnhanceShaders.compose(shaders.enhanceMode, animeNames))
         bridge.setAnimeShaderPaths(paths)
         animeChainFlags = chain.takeIf { animeNames.isNotEmpty() }
     }

@@ -13,4 +13,5 @@
     <string name="settings_licenses_attributions_fidelityfx_title">AMD FidelityFX FSR 1.0.2 and CAS</string>
     <string name="settings_licenses_attributions_fidelityfx_body">Used for Video enhance. Algorithms by Advanced Micro Devices, Inc.; mpv ports by agyild, with small changes listed in each shader file.</string>
     <string name="settings_licenses_attributions_fidelityfx_license">Licensed under the MIT License.</string>
+    <string name="playback_memory_shaders_reduced">Playback shaders were reduced to keep the app from running out of memory.</string>
 </resources>

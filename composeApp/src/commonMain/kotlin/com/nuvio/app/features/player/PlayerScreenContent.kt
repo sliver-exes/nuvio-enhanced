@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.LocalFold
+import com.nuvio.app.isIos
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
@@ -103,6 +104,14 @@ internal fun PlayerScreenContent(args: PlayerScreenArgs) {
             IntSize(runtime.playbackSnapshot.videoWidth, runtime.playbackSnapshot.videoHeight)
         }
     }
+    PlaybackDiagnosticsEffect(
+        titleId = args.parentMetaId,
+        engine = runtime.playerController?.playbackEngine?.label ?: if (isIos) "MPVKit" else "unknown",
+        videoWidth = videoSize.width,
+        videoHeight = videoSize.height,
+        enhance = playerSettingsUiState.videoEnhanceMode,
+        animeSummary = playerSettingsUiState.animeSummary(),
+    )
     val keepScreenAwake by remember(runtime) {
         derivedStateOf {
             runtime.errorMessage == null &&

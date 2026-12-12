@@ -5,6 +5,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
 import com.nuvio.app.core.memory.AppMemoryRelief
+import com.nuvio.app.core.memory.PlaybackDiagnostics
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSOperationQueue
@@ -60,6 +61,7 @@ private fun installMemoryWarningObserver() {
         `object` = null,
         queue = NSOperationQueue.mainQueue,
     ) { _ ->
+        PlaybackDiagnostics.onMemoryWarning("UIApplicationDidReceiveMemoryWarning")
         AppMemoryRelief.onMemoryWarning()
     }
 }

@@ -1,0 +1,2 @@
+headers = os/proc.h
+package = com.nuvio.app.memoryinterop

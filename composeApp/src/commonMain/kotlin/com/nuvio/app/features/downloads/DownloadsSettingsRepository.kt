@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 object DownloadsSettingsRepository {
     private const val PREFERRED_RESOLUTION_KEY = "preferred_download_resolution"
     private const val BACKGROUND_DOWNLOADS_KEY = "ios_background_downloads"
+    private const val SEEK_CACHE_KEY = "seek_cache"
     private const val SMART_ENABLED_KEY = "smart_downloads_enabled"
     private const val SMART_AUTO_DELETE_KEY = "smart_downloads_auto_delete_watched"
     private const val SMART_AUTO_NEXT_KEY = "smart_downloads_auto_download_next"
@@ -40,6 +41,9 @@ object DownloadsSettingsRepository {
     private val _backgroundDownloads = MutableStateFlow(true)
     val backgroundDownloads: StateFlow<Boolean> = _backgroundDownloads.asStateFlow()
 
+    private val _seekCache = MutableStateFlow(SeekCacheSetting.DEFAULT)
+    internal val seekCache: StateFlow<SeekCacheSetting> = _seekCache.asStateFlow()
+
     private val _smartDownloadsPreferences = MutableStateFlow(SmartDownloadsSettings())
     val smartDownloadsPreferences: StateFlow<SmartDownloadsSettings> = _smartDownloadsPreferences.asStateFlow()
 
@@ -59,6 +63,7 @@ object DownloadsSettingsRepository {
         }
         _downloadLocationUri.value = DownloadsStorage.getDownloadLocationUri()
         _backgroundDownloads.value = DownloadsSettingsStorage.loadString(BACKGROUND_DOWNLOADS_KEY) != "false"
+        _seekCache.value = SeekCacheSetting.fromStorage(DownloadsSettingsStorage.loadString(SEEK_CACHE_KEY))
         val autoDeleteWatched = DownloadsSettingsStorage.loadString(SMART_AUTO_DELETE_KEY) == "true"
         val autoDownloadNext = DownloadsSettingsStorage.loadString(SMART_AUTO_NEXT_KEY) == "true"
         val preferences = SmartDownloadsSettings(
@@ -171,6 +176,13 @@ object DownloadsSettingsRepository {
         if (_backgroundDownloads.value == enabled) return
         _backgroundDownloads.value = enabled
         DownloadsSettingsStorage.saveString(BACKGROUND_DOWNLOADS_KEY, enabled.toString())
+    }
+
+    internal fun setSeekCache(setting: SeekCacheSetting) {
+        ensureLoaded()
+        if (_seekCache.value == setting) return
+        _seekCache.value = setting
+        DownloadsSettingsStorage.saveString(SEEK_CACHE_KEY, setting.storageValue)
     }
 
     fun setPreferredResolution(resolution: DownloadPreferredResolution) {

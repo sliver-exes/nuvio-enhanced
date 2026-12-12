@@ -94,6 +94,7 @@ import com.nuvio.app.features.audiosync.AudioSyncSettings
 import com.nuvio.app.features.audiosync.AudioSyncTaps
 import com.nuvio.app.features.audiosync.MpvAudioSyncHost
 import com.nuvio.app.features.downloads.GrowingLocalFiles
+import com.nuvio.app.features.downloads.SeekCaches
 import com.nuvio.app.features.autosync.AutoSyncExtractorsFactory
 import com.nuvio.app.features.autosync.AutoSyncPreferencesRepository
 import com.nuvio.app.features.autosync.LIBMPV_AUTOSYNC_FILE_PREFIX
@@ -125,6 +126,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 import java.io.File
@@ -855,6 +857,23 @@ private fun ExoPlayerSurface(
             }
         latestOnSnapshot.value(snapshot)
         nowPlayingController.syncPlayback(snapshot)
+    }
+
+    // While a seek cache fills, the Matroska Cues at the end of the file are not looked for (see
+    // NoRangeAwareExtractorsFactory), so the stream cannot seek. Once the cache is whole, preparing the same
+    // item again at the same position reads them from the finished file and unlocks seeking.
+    LaunchedEffect(exoPlayer, playerSourceKey) {
+        val session = SeekCaches.session(sourceUrl) ?: return@LaunchedEffect
+        session.state.first { it.complete }
+        while (exoPlayer.playbackState != Player.STATE_READY) delay(500)
+        if (exoPlayer.isCurrentMediaItemSeekable) return@LaunchedEffect
+        val item = exoPlayer.currentMediaItem ?: return@LaunchedEffect
+        val wasPlaying = exoPlayer.playWhenReady
+        val positionMs = exoPlayer.currentPosition
+        InAppLogger.info("ExoPlayer/Android", "Seek cache complete, preparing again at ${positionMs}ms to unlock seeking")
+        exoPlayer.setPlaybackMediaItem(item, positionMs)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = wasPlaying
     }
 
     LaunchedEffect(exoPlayer, playerSourceKey) {

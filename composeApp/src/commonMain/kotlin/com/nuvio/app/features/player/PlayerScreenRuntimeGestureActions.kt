@@ -214,7 +214,6 @@ internal fun PlayerScreenRuntime.setPlaybackPlaying(playing: Boolean) {
 }
 
 internal fun PlayerScreenRuntime.seekBy(offsetMs: Long) {
-    if (!seekAllowed()) return
     val fromMs = pendingSeekTarget
         ?.takeIf { (_, mark) -> mark.elapsedNow() < PendingSeekWindow }
         ?.first
@@ -222,6 +221,7 @@ internal fun PlayerScreenRuntime.seekBy(offsetMs: Long) {
     val fromPositionMs = fromMs.coerceAtLeast(0L)
     val requestedMs = (fromMs + offsetMs).coerceAtLeast(0L)
         .let { if (playbackSnapshot.durationMs > 0L) it.coerceAtMost(playbackSnapshot.durationMs) else it }
+    if (!seekAllowed(requestedMs)) return
     val targetMs = if (isPartyControlLocked) ownSeekTarget(requestedMs) ?: return else requestedMs
     lastManualSkipSeekPositions = fromMs to targetMs
     pendingSeekTarget = targetMs to TimeSource.Monotonic.markNow()
@@ -443,7 +443,7 @@ internal fun PlayerScreenRuntime.rememberSurfaceGestureCallbacks(): PlayerSurfac
         currentPositionMs = remember(this) { derivedStateOf { playbackSnapshot.positionMs.coerceAtLeast(0L) } },
         currentDurationMs = remember(this) { derivedStateOf { playbackSnapshot.durationMs } },
         commitHorizontalSeek = rememberUpdatedState { requestedPositionMs: Long ->
-            if (!seekAllowed()) return@rememberUpdatedState
+            if (!seekAllowed(requestedPositionMs)) return@rememberUpdatedState
             val targetPositionMs = if (isPartyControlLocked) {
                 ownSeekTarget(requestedPositionMs) ?: return@rememberUpdatedState
             } else {

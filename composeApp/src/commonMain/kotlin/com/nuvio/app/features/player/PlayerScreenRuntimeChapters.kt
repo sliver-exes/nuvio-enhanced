@@ -39,7 +39,7 @@ internal fun PlayerScreenRuntime.openChaptersPanel() {
 internal fun PlayerScreenRuntime.selectChapter(index: Int) {
     val chapter = chapters.getOrNull(index) ?: return
     showChaptersPanel = false
-    if (!seekAllowed()) return
+    if (!seekAllowed(chapter.startMs)) return
     lastManualSkipSeekPositions = playbackSnapshot.positionMs to chapter.startMs
     finishTimelineScrub(chapter.startMs)
     playerController?.seekTo(chapter.startMs)

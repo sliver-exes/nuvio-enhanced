@@ -120,7 +120,7 @@ internal class GrowingFileResponder(
             while (position <= endInclusive) {
                 // Read the flag before the prefix: bytes landing in between are seen on the next turn.
                 val running = file.isRunning()
-                val available = file.safeBytes() - position
+                val available = file.availableAt(position)
                 if (available > 0L) {
                     val wanted = min(min(buffer.size.toLong(), available), endInclusive - position + 1).toInt()
                     val read = reader.readAt(position, buffer, 0, wanted)

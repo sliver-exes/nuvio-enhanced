@@ -52,7 +52,7 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
         while (true) {
             // Read the flag first: bytes written between the read and the check are picked up by the next read.
             val running = file.isRunning()
-            val available = file.safeBytes() - position
+            val available = file.availableAt(position)
             var toRead = if (bytesRemaining == C.LENGTH_UNSET.toLong()) length else minOf(bytesRemaining, length.toLong()).toInt()
             toRead = minOf(toRead.toLong(), available.coerceAtLeast(0L)).toInt()
             val read = if (toRead > 0) source.readAt(position, buffer, offset, toRead) else 0
@@ -62,7 +62,7 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
                 bytesTransferred(read)
                 return read
             }
-            if (!running && file.safeBytes() <= position && stoppedMs >= STOPPED_GRACE_MS) {
+            if (!running && file.availableAt(position) <= 0L && stoppedMs >= STOPPED_GRACE_MS) {
                 // A declared length that the file never reaches is a download that stopped early.
                 if (bytesRemaining != C.LENGTH_UNSET.toLong()) throw EOFException()
                 return C.RESULT_END_OF_INPUT

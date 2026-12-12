@@ -5,6 +5,7 @@ package com.nuvio.app.features.player
 import android.net.Uri
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorsFactory
+import com.nuvio.app.features.downloads.SeekCaches
 import com.nuvio.app.features.downloads.responseSupportsRanges
 
 /**
@@ -26,6 +27,9 @@ internal fun isNoRangeHttpResponse(uri: Uri, responseHeaders: Map<String, List<S
  * `FLAG_DISABLE_SEEK_FOR_CUES`, which plays such a file straight through (the same rule FFmpeg's
  * http.c applies by marking a stream without Accept-Ranges as non-seekable). It is not set for
  * range-capable servers, where seeking to the Cues is cheap and gives a seekable stream.
+ *
+ * A source read from a seek cache that is still filling is local, so it shows no headers, but its Cues
+ * are as far away as the server's: it takes [noRange] too until the cache is complete.
  */
 internal class NoRangeAwareExtractorsFactory(
     private val rangeCapable: ExtractorsFactory,
@@ -36,6 +40,6 @@ internal class NoRangeAwareExtractorsFactory(
     override fun createExtractors(): Array<Extractor> = rangeCapable.createExtractors()
 
     override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
-        (if (isNoRangeHttpResponse(uri, responseHeaders)) noRange else rangeCapable)
+        (if (isNoRangeHttpResponse(uri, responseHeaders) || SeekCaches.isGrowing(uri.toString())) noRange else rangeCapable)
             .createExtractors(uri, responseHeaders)
 }

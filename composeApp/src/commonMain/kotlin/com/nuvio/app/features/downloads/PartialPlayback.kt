@@ -54,6 +54,11 @@ internal class GrowingLocalFile(
     val openReader: () -> GrowingFileReader?,
     /** True while the download writes to [partPath]; false once it is paused, stopped or done. */
     val isRunning: () -> Boolean,
+    /**
+     * Bytes a reader at [position] can take right now (0 means wait). The default is the end of the safe
+     * prefix; a rolling seek cache answers from its window and learns the playhead from the call.
+     */
+    val availableAt: (position: Long) -> Long = { position -> safeBytes() - position },
 )
 
 internal data class PartialPlaySource(

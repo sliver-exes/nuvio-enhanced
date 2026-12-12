@@ -303,6 +303,13 @@ object DownloadsRepository {
             downloadId = downloadId,
         )
 
+        // A source that plays from a seek cache hands that file over: the download starts where the cache is.
+        val seeded = if (torrent == null && replacementKind != ReplacementKind.AdoptPartial) {
+            SeekCaches.claimForDownload(sourceUrl, fileName) {
+                _uiState.value.items.firstOrNull { it.id == downloadId }?.status == DownloadStatus.Downloading
+            }
+        } else null
+
         val queuedItem = DownloadItem(
             id = downloadId,
             contentType = contentType,
@@ -340,8 +347,8 @@ object DownloadsRepository {
                     existing.downloadedBytes,
                     DownloadsPlatformDownloader.partialFileLocation(existing.fileName)?.safeBytes?.invoke(),
                 )
-            } else 0L,
-            totalBytes = if (replacementKind == ReplacementKind.AdoptPartial) existing?.totalBytes else null,
+            } else seeded?.first ?: 0L,
+            totalBytes = if (replacementKind == ReplacementKind.AdoptPartial) existing?.totalBytes else seeded?.second,
             errorMessage = null,
             createdAtEpochMs = now,
             updatedAtEpochMs = now,

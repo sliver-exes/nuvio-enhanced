@@ -25,6 +25,7 @@ import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.OfflineMetadataRepository
 import com.nuvio.app.features.downloads.SmartDownloadsManager
 import com.nuvio.app.features.downloads.GrowingLocalFiles
+import com.nuvio.app.features.downloads.SeekCaches
 import com.nuvio.app.features.downloads.StreamingPriority
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.P2pStreamRequest
@@ -530,6 +531,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
             UsenetPlayback.release(effectSourceUrl)
             // A growing download's loopback server lives as long as its player.
             GrowingLocalFiles.release(effectSourceUrl)
+            // A seek cache lives as long as its player; a download that took it over keeps the file.
+            SeekCaches.release(effectSourceUrl)
         }
     }
 

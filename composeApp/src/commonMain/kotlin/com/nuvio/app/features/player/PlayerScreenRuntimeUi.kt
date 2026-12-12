@@ -1,5 +1,11 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.downloads.DownloadsSettingsRepository
+import com.nuvio.app.features.downloads.SeekCacheMode
+import com.nuvio.app.features.downloads.SeekCacheSetting
+import com.nuvio.app.features.downloads.SeekCaches
+import com.nuvio.app.features.downloads.isMatroskaSource
+import com.nuvio.app.isIos
 import com.nuvio.app.features.watching.application.WatchingState
 import com.nuvio.app.features.home.MetaPreview
 import androidx.compose.animation.AnimatedVisibility
@@ -193,7 +199,10 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             activeSourceAudioUrl == null &&
             activeSourceUrl.contains(".m3u8", ignoreCase = true)
         val waitForQuality = shouldInspectHls && !isLiveTvPlayback
-        activePlaybackSourceUrl = if (waitForQuality) null else activeSourceUrl
+        val waitForSeekCache = !shouldInspectHls && activeTorrentInfoHash == null && activeSourceAudioUrl == null &&
+            !isLiveTvPlayback && DownloadsSettingsRepository.seekCache.value != SeekCacheSetting.Off &&
+            activeSourceUrl.startsWith("http", ignoreCase = true)
+        activePlaybackSourceUrl = if (waitForQuality || waitForSeekCache) null else activeSourceUrl
         playerQualityState = PlayerQualitySelectionState(
             isLoading = waitForQuality,
             sourceUrl = activeSourceUrl,
@@ -249,6 +258,18 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             )
         } else {
             playerQualityState = PlayerQualitySelectionState(sourceUrl = resolvingSourceUrl)
+            if (waitForSeekCache) {
+                val cache = SeekCaches.prepare(resolvingSourceUrl, resolvingHeaders, DownloadsSettingsRepository.seekCache.value)
+                if (activeSourceUrl != resolvingSourceUrl) return@LaunchedEffect
+                if (cache != null && !isIos && cache.mode is SeekCacheMode.Window &&
+                    isMatroskaSource(listOf(activeStreamFilename, resolvingSourceUrl.substringBefore('?')), cache.contentType)
+                ) {
+                    // ExoPlayer cannot seek a Matroska file without its Cues at the end, which a rolling window
+                    // never holds; libmpv can seek by scanning. The engine is chosen per item here.
+                    playbackEngineOverride = AndroidPlaybackEngine.Libmpv
+                }
+                activePlaybackSourceUrl = resolvingSourceUrl
+            }
         }
     }
 
@@ -416,6 +437,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                         showEngineError(message)
                     },
                 )
+                SeekCacheCatchUpOverlay(sourceUrl = activeSourceUrl)
             }
         }
 
@@ -793,7 +815,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             },
             onScrubFinished = { positionMs ->
                 val targetMs = if (isPartyControlLocked) ownSeekTarget(positionMs) else positionMs
-                if (!seekAllowed()) {
+                if (!seekAllowed(positionMs)) {
                     isScrubbingTimeline = false
                     scrubbingPositionMs = null
                 } else if (targetMs == null) {

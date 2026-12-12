@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_playback_section_video_enhance">VIDEO ENHANCE</string>
+    <string name="player_video_enhance_title">Video enhance</string>
+    <string name="player_video_enhance_description">Sharpen or upscale every title with AMD FidelityFX.</string>
+    <string name="player_video_enhance_off">Off</string>
+    <string name="player_video_enhance_off_description">No extra processing</string>
+    <string name="player_video_enhance_sharpen">Sharpen</string>
+    <string name="player_video_enhance_sharpen_description">Contrast adaptive sharpening (AMD CAS)</string>
+    <string name="player_video_enhance_upscale_sharpen">Upscale + Sharpen</string>
+    <string name="player_video_enhance_upscale_sharpen_description">AMD FSR upscaling for video below the screen resolution, then sharpening. Skips 4K video. Heavier on the GPU</string>
+    <string name="player_video_enhance_mpv_only">Needs the mpv player. ExoPlayer plays the original picture.</string>
+    <string name="settings_licenses_attributions_fidelityfx_title">AMD FidelityFX FSR 1.0.2 and CAS</string>
+    <string name="settings_licenses_attributions_fidelityfx_body">Used for Video enhance. Algorithms by Advanced Micro Devices, Inc.; mpv ports by agyild, with small changes listed in each shader file.</string>
+    <string name="settings_licenses_attributions_fidelityfx_license">Licensed under the MIT License.</string>
+    <string name="playback_memory_shaders_reduced">Playback shaders were reduced to keep the app from running out of memory.</string>
+</resources>

@@ -799,6 +799,7 @@ internal fun settingsSearchEntries(
                 PlaybackSearchRow("audio-passthrough", stringResource(Res.string.settings_playback_audio_passthrough), stringResource(Res.string.settings_playback_audio_passthrough_description)),
                 PlaybackSearchRow("anime-upscale", stringResource(Res.string.settings_playback_anime_upscale), stringResource(Res.string.settings_playback_anime_upscale_description), sectionOverride = stringResource(Res.string.settings_playback_section_anime_enhancement)),
                 PlaybackSearchRow("anime-line-sharpen", stringResource(Res.string.settings_playback_anime_line_sharpen), stringResource(Res.string.settings_playback_anime_line_sharpen_description), sectionOverride = stringResource(Res.string.settings_playback_section_anime_enhancement)),
+                PlaybackSearchRow("video-enhance", stringResource(Res.string.player_video_enhance_title), stringResource(Res.string.player_video_enhance_description), sectionOverride = stringResource(Res.string.settings_playback_section_video_enhance)),
                 PlaybackSearchRow("exo-native-memory", stringResource(Res.string.settings_playback_exo_native_memory), stringResource(Res.string.settings_playback_exo_native_memory_description), page = SettingsPage.PlaybackBuffer),
                 PlaybackSearchRow("custom-buffers", stringResource(Res.string.settings_playback_custom_buffers), stringResource(Res.string.settings_playback_custom_buffers_description), page = SettingsPage.PlaybackBuffer),
                 PlaybackSearchRow("vod-cache", stringResource(Res.string.settings_playback_vod_disk_cache), stringResource(Res.string.settings_playback_vod_disk_cache_description), page = SettingsPage.PlaybackBuffer),
@@ -827,6 +828,15 @@ internal fun settingsSearchEntries(
             page = SettingsPage.PlaybackBuffer,
             rows = listOf(
                 PlaybackSearchRow("custom-buffers", stringResource(Res.string.settings_playback_custom_buffers), stringResource(Res.string.settings_playback_custom_buffers_description_mpv)),
+            ),
+        )
+        addPlaybackRows(
+            addRow = ::addRow,
+            pageLabel = playbackPage,
+            section = stringResource(Res.string.settings_playback_section_video_enhance),
+            page = SettingsPage.PlaybackVideo,
+            rows = listOf(
+                PlaybackSearchRow("video-enhance", stringResource(Res.string.player_video_enhance_title), stringResource(Res.string.player_video_enhance_description)),
             ),
         )
     }

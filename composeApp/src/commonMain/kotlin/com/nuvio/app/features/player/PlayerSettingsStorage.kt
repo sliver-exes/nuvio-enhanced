@@ -131,6 +131,8 @@ internal expect object PlayerSettingsStorage {
     fun saveAnimePresetIndex(index: Int)
     fun loadAnimeAllMedia(): Boolean?
     fun saveAnimeAllMedia(enabled: Boolean)
+    fun loadVideoEnhanceMode(): Int?
+    fun saveVideoEnhanceMode(value: Int)
     fun loadIosInterpolationAllMedia(): Boolean?
     fun saveIosInterpolationAllMedia(enabled: Boolean)
     fun saveAndroidExoChaptersEnabled(enabled: Boolean)

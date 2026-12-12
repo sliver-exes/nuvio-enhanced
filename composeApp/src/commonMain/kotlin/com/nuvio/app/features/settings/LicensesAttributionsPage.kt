@@ -51,6 +51,7 @@ private const val IntroDbUrl = "https://introdb.app/"
 private const val NuvioRepositoryUrl = "https://github.com/NuvioMedia/NuvioMobile"
 private const val EnhancedBaseUrl = "https://github.com/luqmanfadlli/NuvioMobile-Enhanced"
 private const val MpvKitUrl = "https://github.com/mpvkit/MPVKit"
+private const val FidelityFxMpvUrl = "https://gist.github.com/agyild/82219c545228d70c5604f865ce0b0ce5"
 private const val ApacheLicenseUrl = "https://www.apache.org/licenses/LICENSE-2.0"
 private const val BackdropLicenseUrl = "https://github.com/Kyant0/AndroidLiquidGlass/blob/kmp/LICENSE"
 private const val SherpaOnnxUrl = "https://github.com/k2-fsa/sherpa-onnx"
@@ -433,6 +434,16 @@ private fun appLicenseItems(): List<LicenseItem> = listOf(
 )
 
 private fun platformLicenseItems(): List<LicenseItem> =
+    listOf(
+        LicenseItem(
+            titleRes = Res.string.settings_licenses_attributions_fidelityfx_title,
+            bodyRes = Res.string.settings_licenses_attributions_fidelityfx_body,
+            licenseRes = Res.string.settings_licenses_attributions_fidelityfx_license,
+            link = FidelityFxMpvUrl,
+        ),
+    ) + playerLicenseItems()
+
+private fun playerLicenseItems(): List<LicenseItem> =
     if (isIos) {
         listOf(
             LicenseItem(

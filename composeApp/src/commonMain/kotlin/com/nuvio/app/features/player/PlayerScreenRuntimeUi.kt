@@ -707,13 +707,9 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                 { showUserRatingSheet = true }
             } else null,
             userRating = userRating,
-            onVideoSettingsClick = if (isAnimePlayback) {
-                {
-                    showVideoSettingsModal = true
-                    controlsVisible = true
-                }
-            } else {
-                null
+            onVideoSettingsClick = {
+                showVideoSettingsModal = true
+                controlsVisible = true
             },
             onSourcesClick = if (!isLiveTvPlayback && activeVideoId != null) {
                 {
@@ -1173,6 +1169,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         playerSettings = playerSettingsUiState,
         onVideoSettingsModalDismissed = { showVideoSettingsModal = false },
         animeEnhancementStatus = playbackSnapshot.animeEnhancement,
+        isAnimePlayback = isAnimePlayback,
         showSourcesPanel = showSourcesPanel,
         sourceStreamsState = sourceStreamsState,
         contentTitle = title,

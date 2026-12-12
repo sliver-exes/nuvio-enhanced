@@ -25,6 +25,9 @@ import com.nuvio.app.features.player.IosTargetTransfer
 import com.nuvio.app.features.player.IosToneMappingMode
 import com.nuvio.app.features.player.IosVideoOutputPreset
 import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.player.VideoEnhanceMode
+import com.nuvio.app.features.player.descriptionRes
+import com.nuvio.app.features.player.labelRes
 import com.nuvio.app.isIos
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
@@ -44,6 +47,7 @@ internal fun PlaybackVideoSettings(
     var showIosOutputPresetDialog by remember { mutableStateOf(false) }
     var showIosToneMappingDialog by remember { mutableStateOf(false) }
     var showAnimePresetDialog by remember { mutableStateOf(false) }
+    var showVideoEnhanceDialog by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 18.dp else 12.dp)) {
         if (!isIos) {
             val decoderEnabled = !settings.externalPlayerEnabled
@@ -316,6 +320,42 @@ internal fun PlaybackVideoSettings(
                 }
             }
         }
+        val videoEnhanceMpvOnly = !isIos && settings.androidPlaybackEngine == AndroidPlaybackEngine.ExoPlayer
+        SettingsSection(
+            title = stringResource(Res.string.settings_playback_section_video_enhance),
+            isTablet = isTablet,
+        ) {
+            SettingsGroup(isTablet = isTablet) {
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.player_video_enhance_title),
+                    description = stringResource(
+                        if (videoEnhanceMpvOnly) {
+                            Res.string.player_video_enhance_mpv_only
+                        } else {
+                            settings.videoEnhanceMode.labelRes()
+                        },
+                    ),
+                    enabled = !settings.externalPlayerEnabled && !videoEnhanceMpvOnly,
+                    isTablet = isTablet,
+                    onClick = { showVideoEnhanceDialog = true },
+                )
+            }
+        }
+    }
+
+    if (showVideoEnhanceDialog) {
+        SettingsChoiceDialog(
+            title = stringResource(Res.string.player_video_enhance_title),
+            options = VideoEnhanceMode.entries,
+            selected = settings.videoEnhanceMode,
+            label = { stringResource(it.labelRes()) },
+            description = { stringResource(it.descriptionRes()) },
+            onSelect = {
+                PlayerSettingsRepository.setVideoEnhanceMode(it)
+                showVideoEnhanceDialog = false
+            },
+            onDismiss = { showVideoEnhanceDialog = false },
+        )
     }
 
     if (showDecoderPriorityDialog) {

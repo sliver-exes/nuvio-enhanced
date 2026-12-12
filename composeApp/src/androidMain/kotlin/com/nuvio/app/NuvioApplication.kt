@@ -11,6 +11,9 @@ import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.CachePolicy
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
+import com.nuvio.app.core.memory.PlaybackAliveStorage
+import com.nuvio.app.core.memory.PlaybackDiagnostics
+import com.nuvio.app.core.memory.PlatformMemoryProbe
 import com.nuvio.app.core.network.DnsPlatform
 import com.nuvio.app.core.network.SharedOkHttpClient
 import com.nuvio.app.core.network.NetworkErrorInterceptor
@@ -31,6 +34,23 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         DnsPlatform.initialize(this)
+        PlatformMemoryProbe.initialize(this)
+        PlaybackAliveStorage.initialize(this)
+    }
+
+    // Only the foreground levels are memory pressure on a playing app; UI_HIDDEN and above fire on
+    // every trip to the background. The RUNNING_* constants are deprecated but still delivered before API 34.
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW && level < TRIM_MEMORY_UI_HIDDEN) {
+            PlaybackDiagnostics.onMemoryWarning("onTrimMemory($level)")
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        PlaybackDiagnostics.onMemoryWarning("onLowMemory")
     }
 
     override fun newImageLoader(context: android.content.Context): ImageLoader {

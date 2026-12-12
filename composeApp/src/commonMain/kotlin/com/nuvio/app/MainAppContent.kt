@@ -60,6 +60,7 @@ import com.nuvio.app.features.usenet.UsenetRepository
 import com.nuvio.app.navigation.PosterNavigationState
 import com.nuvio.app.navigation.posterNavigationEntry
 import com.nuvio.app.core.auth.AuthRepository
+import com.nuvio.app.core.memory.PlaybackDiagnostics
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.auth.DeviceSessionRegistration
 import com.nuvio.app.core.build.AppFeaturePolicy
@@ -527,6 +528,7 @@ internal fun MainAppContent(
 
     LaunchedEffect(Unit) {
         InAppLogger.info("App/Runtime", "Starting main app runtime services")
+        PlaybackDiagnostics.reportPreviousSession()
         NetworkStatusRepository.ensureStarted()
         EpisodeReleaseNotificationsRepository.refreshAsync()
         // Safety-net timeout only: the real signal is onInitialHomeContentRendered below, which

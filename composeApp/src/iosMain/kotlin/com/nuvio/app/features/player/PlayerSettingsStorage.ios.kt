@@ -70,6 +70,7 @@ actual object PlayerSettingsStorage {
     private const val androidAnimeLineSharpenEnabledKey = "android_anime_line_sharpen_enabled"
     private const val animePresetIndexKey = "anime_preset_index"
     private const val animeAllMediaKey = "anime_all_media"
+    private const val videoEnhanceModeKey = "video_enhance_mode"
     private const val iosInterpolationAllMediaKey = "ios_interpolation_all_media"
     private const val androidPlaybackEngineKey = "android_playback_engine"
     private const val chapterTitleEnabledKey = "chapter_title_enabled"
@@ -1517,6 +1518,12 @@ actual object PlayerSettingsStorage {
 
     actual fun saveAnimePresetIndex(index: Int) {
         saveInt(animePresetIndexKey, index)
+    }
+
+    actual fun loadVideoEnhanceMode(): Int? = loadInt(videoEnhanceModeKey)
+
+    actual fun saveVideoEnhanceMode(value: Int) {
+        saveInt(videoEnhanceModeKey, value)
     }
 
     actual fun loadAnimeAllMedia(): Boolean? = loadBoolean(animeAllMediaKey)

@@ -65,6 +65,7 @@ internal fun PlayerScreenModalHosts(
     playerSettings: PlayerSettingsUiState,
     onVideoSettingsModalDismissed: () -> Unit,
     animeEnhancementStatus: AnimeEnhancementStatus? = null,
+    isAnimePlayback: Boolean = false,
     showSourcesPanel: Boolean,
     sourceStreamsState: StreamsUiState,
     contentTitle: String,
@@ -207,6 +208,7 @@ internal fun PlayerScreenModalHosts(
         visible = showVideoSettingsModal,
         settings = playerSettings,
         status = animeEnhancementStatus,
+        showAnimeSection = isAnimePlayback,
         onDismiss = onVideoSettingsModalDismissed,
     )
 

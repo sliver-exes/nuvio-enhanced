@@ -24,6 +24,9 @@ import platform.Foundation.writeToFile
  *  - Sharp & Detailed (3): Mode A+A — Mode A with a second Restore S +
  *    Upscale S pass and the line sharpener at the end.
  *
+ * The Video enhance shaders (FSR, CAS) live in their own `files/enhance` directory and are added to the
+ * chain by [VideoEnhanceShaders.compose]; [shaderPaths] writes either kind.
+ *
  * The `//!WHEN` gate of every bundled `Upscale_CNN_x2` shader is rewritten
  * with a minimum 1440p target, exactly like the Android implementation, so
  * upscaling engages whenever the output reaches at least 1440p in either
@@ -81,24 +84,21 @@ internal object IosAnimeShaders {
         else -> false to false
     }
 
-    suspend fun shaderPaths(preset: Int): List<String> = shaderPaths(shaderNames(preset))
-
-    suspend fun shaderPaths(upscaleEnabled: Boolean, lineSharpenEnabled: Boolean): List<String> =
-        shaderPaths(shaderNames(upscaleEnabled, lineSharpenEnabled))
-
-    private suspend fun shaderPaths(names: List<String>): List<String> {
+    /** Writes [names] to the temporary directory and returns their paths, skipping files that fail to prepare. */
+    suspend fun shaderPaths(names: List<String>): List<String> {
         if (names.isEmpty()) return emptyList()
         return withContext(Dispatchers.Default) {
-            val directory = NSTemporaryDirectory().trimEnd('/') + "/anime4k"
-            NSFileManager.defaultManager.createDirectoryAtPath(
-                directory,
-                withIntermediateDirectories = true,
-                attributes = null,
-                error = null,
-            )
             names.mapNotNull { name ->
                 runCatching {
-                    var source = Res.readBytes("$RESOURCE_DIR/$name").decodeToString()
+                    val resourceDirectory = resourceDirectory(name)
+                    val directory = NSTemporaryDirectory().trimEnd('/') + "/" + resourceDirectory.substringAfterLast('/')
+                    NSFileManager.defaultManager.createDirectoryAtPath(
+                        directory,
+                        withIntermediateDirectories = true,
+                        attributes = null,
+                        error = null,
+                    )
+                    var source = Res.readBytes("$resourceDirectory/$name").decodeToString()
                     if (name == UPSCALE_S_SHADER || name == UPSCALE_M_SHADER) {
                         source = withMinimumUpscaleTarget(source)
                     }
@@ -114,6 +114,9 @@ internal object IosAnimeShaders {
             }
         }
     }
+
+    private fun resourceDirectory(name: String): String =
+        if (VideoEnhanceShaders.isEnhanceShader(name)) "files/${VideoEnhanceShaders.ASSET_DIR}" else RESOURCE_DIR
 
     private fun withMinimumUpscaleTarget(source: String): String {
         val condition = "$UPSCALE_CONDITION " +

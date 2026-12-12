@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_upcoming">Esce il %1$s</string>
+    <string name="release_not_announced">Data di uscita non annunciata</string>
+    <string name="release_badge_coming_soon">Prossimamente</string>
+</resources>

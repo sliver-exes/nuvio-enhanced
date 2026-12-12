@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_upcoming">মুক্তি পাবে %1$s</string>
+    <string name="release_not_announced">মুক্তির তারিখ ঘোষণা করা হয়নি</string>
+    <string name="release_badge_coming_soon">শীঘ্রই আসছে</string>
+</resources>

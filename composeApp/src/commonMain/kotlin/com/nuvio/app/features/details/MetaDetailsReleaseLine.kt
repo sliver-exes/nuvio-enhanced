@@ -1,6 +1,8 @@
 package com.nuvio.app.features.details
 
+import com.nuvio.app.core.format.ReleaseLabel
 import com.nuvio.app.core.format.extractReleaseYearForDisplay
+import com.nuvio.app.core.format.resolveReleaseLabel
 
 private fun isTvSeriesType(type: String): Boolean =
     when (type.trim().lowercase()) {
@@ -33,3 +35,7 @@ fun formatMetaReleaseLineForDetails(meta: MetaDetails): String? {
         else -> "$startYear -"
     }
 }
+
+/** Release state from the addon `released` timestamp (or TMDB date), then `releaseInfo`, plus the provider status. */
+fun MetaDetails.releaseLabel(todayIsoDate: String): ReleaseLabel =
+    resolveReleaseLabel(listOf(released, releaseInfo), status, todayIsoDate)

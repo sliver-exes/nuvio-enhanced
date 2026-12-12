@@ -1,5 +1,7 @@
 package com.nuvio.app.features.home
 
+import com.nuvio.app.core.format.ReleaseLabel
+import com.nuvio.app.core.format.resolveReleaseLabel
 import com.nuvio.app.core.time.EpisodeReleaseDatePlatform
 import com.nuvio.app.core.time.isEpisodeReleaseAired
 
@@ -40,3 +42,6 @@ internal fun List<MetaPreview>.filterReleasedItems(
     todayIsoDate: String,
     nowEpochMs: Long = EpisodeReleaseDatePlatform.nowEpochMs(),
 ): List<MetaPreview> = filterNot { item -> item.isUnreleased(todayIsoDate, nowEpochMs) }
+
+internal fun MetaPreview.releaseLabel(todayIsoDate: String): ReleaseLabel =
+    resolveReleaseLabel(listOf(rawReleaseDate, releaseInfo), status, todayIsoDate)

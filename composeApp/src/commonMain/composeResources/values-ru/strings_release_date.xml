@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_upcoming">Выйдет %1$s</string>
+    <string name="release_not_announced">Дата выхода не объявлена</string>
+    <string name="release_badge_coming_soon">Скоро</string>
+</resources>

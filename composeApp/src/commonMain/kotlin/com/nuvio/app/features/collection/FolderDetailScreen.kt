@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.ui.NuvioPosterCard
+import com.nuvio.app.features.home.components.releaseBadgeText
 import com.nuvio.app.core.ui.NuvioPosterShape
 import com.nuvio.app.features.home.components.rememberPosterGridColumnCount
 import com.nuvio.app.core.ui.NuvioScreenHeader
@@ -298,6 +299,7 @@ private fun TabbedGridContent(
                                 fallbackImageUrl = item.rawPosterUrl,
                                 shape = NuvioPosterShape.Poster,
                                 detailLine = item.releaseInfo,
+                                releaseBadge = item.releaseBadgeText(),
                                 isWatched = WatchingState.isPosterWatched(
                                     watchedKeys = watchedKeys,
                                     item = item,

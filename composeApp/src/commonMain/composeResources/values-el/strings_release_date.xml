@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_upcoming">Κυκλοφορεί %1$s</string>
+    <string name="release_not_announced">Η ημερομηνία κυκλοφορίας δεν έχει ανακοινωθεί</string>
+    <string name="release_badge_coming_soon">Σύντομα</string>
+</resources>

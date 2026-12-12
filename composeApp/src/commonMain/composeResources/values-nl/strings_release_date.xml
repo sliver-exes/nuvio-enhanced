@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_upcoming">Verschijnt %1$s</string>
+    <string name="release_not_announced">Releasedatum nog niet bekendgemaakt</string>
+    <string name="release_badge_coming_soon">Binnenkort</string>
+</resources>

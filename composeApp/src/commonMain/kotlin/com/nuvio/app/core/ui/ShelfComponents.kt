@@ -130,6 +130,7 @@ fun NuvioPosterCard(
     fallbackImageUrl: String? = null,
     shape: NuvioPosterShape = NuvioPosterShape.Poster,
     detailLine: String? = null,
+    releaseBadge: String? = null,
     showTitleBelow: Boolean = true,
     bottomLeftLogoUrl: String? = null,
     bottomLeftText: String? = null,
@@ -241,6 +242,7 @@ fun NuvioPosterCard(
                 }
             }
 
+            NuvioPosterReleaseBadge(text = releaseBadge)
             NuvioPosterWatchedOverlay(isWatched = isWatched)
         }
         if (shouldShowTitleBelow) {

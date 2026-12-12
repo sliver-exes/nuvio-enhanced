@@ -67,7 +67,7 @@ internal fun PlayerSettingsUiState.buildPlaybackLoadControl(localFileSource: Boo
                 .setTargetBufferBytes(minOf(playbackTargetBufferMb * MB, heapLimitBytes).toInt())
         }
         exoNativeMemoryEnabled -> builder
-            .setBackBuffer(DEFAULT_BACK_BUFFER_SECONDS * 1000, true)
+            .setBackBuffer(10_000, true)
             .setBufferDurationsMs(
                 120_000,
                 600_000,
@@ -79,7 +79,7 @@ internal fun PlayerSettingsUiState.buildPlaybackLoadControl(localFileSource: Boo
         // (a third of the heap) decides how much is buffered. Time still wins over size only when
         // prioritizeTimeOverSize is on, which stays off so the heap is never exceeded.
         else -> builder
-            .setBackBuffer(DEFAULT_BACK_BUFFER_SECONDS * 1000, true)
+            .setBackBuffer(10_000, true)
             .setBufferDurationsMs(
                 DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
                 DEFAULT_MAX_BUFFER_MS,

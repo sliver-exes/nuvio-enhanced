@@ -1,6 +1,12 @@
 package com.nuvio.app.features.player
 
-/** Seconds of video mpv keeps behind the playhead by default, the same as ExoPlayer's back buffer. */
+/**
+ * Seconds of video mpv keeps behind the playhead by default. mpv's back cache is a budget of its own, apart
+ * from the forward one: `--demuxer-max-back-bytes` "controls how much past data the demuxer is allowed to
+ * preserve" and the total is the sum of it and `--demuxer-max-bytes` (mpv options.rst, `--demuxer-max-back-bytes`
+ * and `--demuxer-donate-buffer`). A bigger back buffer therefore never starves the forward cache, unlike
+ * ExoPlayer, whose byte target covers both (which is why ExoPlayer keeps its 10 s).
+ */
 internal const val DEFAULT_BACK_BUFFER_SECONDS = 60
 
 /**

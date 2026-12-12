@@ -128,6 +128,7 @@ actual fun PlatformPlayerSurface(
         animeUpscale,
         animeLineSharpen,
         playerSettings.animeAllMedia,
+        playerSettings.videoEnhanceMode,
     ) {
         val scoped = animeContent || playerSettings.animeAllMedia
         val chain = when {
@@ -136,13 +137,14 @@ actual fun PlatformPlayerSurface(
             animeUpscale || animeLineSharpen -> animeUpscale to animeLineSharpen
             else -> null
         }
-        val paths = when {
+        val animeNames = when {
             chain == null -> emptyList()
-            heavyAnimePreset > 0 -> IosAnimeShaders.shaderPaths(heavyAnimePreset)
-            else -> IosAnimeShaders.shaderPaths(animeUpscale, animeLineSharpen)
+            heavyAnimePreset > 0 -> IosAnimeShaders.shaderNames(heavyAnimePreset)
+            else -> IosAnimeShaders.shaderNames(animeUpscale, animeLineSharpen)
         }
+        val paths = IosAnimeShaders.shaderPaths(VideoEnhanceShaders.compose(playerSettings.videoEnhanceMode, animeNames))
         bridge.setAnimeShaderPaths(paths)
-        animeChainFlags = chain.takeIf { paths.isNotEmpty() }
+        animeChainFlags = chain.takeIf { animeNames.isNotEmpty() }
     }
 
     // Motion smoothing: mpv interpolation, scoped like the upscaler. The

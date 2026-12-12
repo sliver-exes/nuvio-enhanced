@@ -7,6 +7,8 @@ import android.view.WindowManager
 import androidx.media3.common.Effect
 import androidx.media3.common.util.UnstableApi
 import com.nuvio.app.features.player.AnimeEnhancementStatus
+import com.nuvio.app.features.player.VideoEnhanceMode
+import com.nuvio.app.features.player.VideoEnhanceShaders
 import java.io.File
 import kotlin.math.max
 import kotlin.math.min
@@ -29,12 +31,21 @@ internal object AnimeShaders {
         if (lineSharpenEnabled) add(FINAL_SHARPEN_SHADER)
     }
 
-    fun mpvShaderPaths(context: Context, upscaleEnabled: Boolean, lineSharpenEnabled: Boolean): List<String> {
-        val names = shaderNames(upscaleEnabled, lineSharpenEnabled)
+    /**
+     * libmpv shader files for the anime chain plus the Video enhance shaders for [enhanceMode]. Video enhance
+     * is not limited to anime, so callers pass `false` for both anime flags on other titles.
+     */
+    fun mpvShaderPaths(
+        context: Context,
+        upscaleEnabled: Boolean,
+        lineSharpenEnabled: Boolean,
+        enhanceMode: VideoEnhanceMode,
+    ): List<String> {
+        val names = VideoEnhanceShaders.compose(enhanceMode, shaderNames(upscaleEnabled, lineSharpenEnabled))
         if (names.isEmpty()) return emptyList()
-        val directory = File(context.filesDir, ASSET_DIR)
         return names.mapNotNull { name ->
             runCatching {
+                val directory = File(context.filesDir, assetDirectory(name))
                 val bytes = shaderSource(context, name).toByteArray()
                 directory.mkdirs()
                 val file = File(directory, name)
@@ -122,8 +133,11 @@ internal object AnimeShaders {
     private fun parsedShader(context: Context, name: String): List<MpvUserShaderPass> =
         parsedShaders.getOrPut(name) { MpvUserShaderParser.parse(shaderSource(context, name)) }
 
+    private fun assetDirectory(name: String): String =
+        if (VideoEnhanceShaders.isEnhanceShader(name)) VideoEnhanceShaders.ASSET_DIR else ASSET_DIR
+
     private fun shaderSource(context: Context, name: String): String {
-        val source = context.assets.open("$ASSET_DIR/$name").bufferedReader().use { it.readText() }
+        val source = context.assets.open("${assetDirectory(name)}/$name").bufferedReader().use { it.readText() }
         return if (name == UPSCALE_SHADER) withMinimumUpscaleTarget(source) else source
     }
 

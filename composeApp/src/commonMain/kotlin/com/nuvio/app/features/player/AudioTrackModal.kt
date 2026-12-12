@@ -423,7 +423,7 @@ private fun AudioToggleChip(
 
 /** A chip that is highlighted with a check mark while [checked]; [interaction] makes it clickable. */
 @Composable
-private fun AudioChip(
+internal fun AudioChip(
     label: String,
     checked: Boolean,
     interaction: Modifier,

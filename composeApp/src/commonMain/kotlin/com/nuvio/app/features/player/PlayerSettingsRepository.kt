@@ -85,6 +85,7 @@ data class PlayerSettingsUiState(
     val androidAnimeLineSharpenEnabled: Boolean = false,
     val animePresetIndex: Int = 0,
     val animeAllMedia: Boolean = false,
+    val videoEnhanceMode: VideoEnhanceMode = VideoEnhanceMode.Off,
     val androidExoChaptersEnabled: Boolean = false,
     val chapterTitleEnabled: Boolean = true,
     val rememberAudioDelayPerDevice: Boolean = true,
@@ -234,6 +235,7 @@ object PlayerSettingsRepository {
     private var androidAnimeLineSharpenEnabled = false
     private var animePresetIndex = 0
     private var animeAllMedia = false
+    private var videoEnhanceMode = VideoEnhanceMode.Off
     private var androidExoChaptersEnabled = false
     private var chapterTitleEnabled = true
     private var rememberAudioDelayPerDevice = true
@@ -369,6 +371,7 @@ object PlayerSettingsRepository {
         androidAnimeLineSharpenEnabled = false
         animePresetIndex = 0
         animeAllMedia = false
+        videoEnhanceMode = VideoEnhanceMode.Off
         androidExoChaptersEnabled = false
         chapterTitleEnabled = true
         rememberAudioDelayPerDevice = true
@@ -542,6 +545,7 @@ object PlayerSettingsRepository {
         androidAnimeLineSharpenEnabled = PlayerSettingsStorage.loadAndroidAnimeLineSharpenEnabled() ?: false
         animePresetIndex = PlayerSettingsStorage.loadAnimePresetIndex() ?: 0
         animeAllMedia = PlayerSettingsStorage.loadAnimeAllMedia() ?: false
+        videoEnhanceMode = VideoEnhanceMode.fromStorage(PlayerSettingsStorage.loadVideoEnhanceMode())
         androidExoChaptersEnabled = PlayerSettingsStorage.loadAndroidExoChaptersEnabled() ?: false
         chapterTitleEnabled = PlayerSettingsStorage.loadChapterTitleEnabled() ?: true
         rememberAudioDelayPerDevice = PlayerSettingsStorage.loadRememberAudioDelayPerDevice() ?: true
@@ -1100,6 +1104,14 @@ object PlayerSettingsRepository {
         animeAllMedia = enabled
         publish()
         PlayerSettingsStorage.saveAnimeAllMedia(enabled)
+    }
+
+    fun setVideoEnhanceMode(mode: VideoEnhanceMode) {
+        ensureLoaded()
+        if (videoEnhanceMode == mode) return
+        videoEnhanceMode = mode
+        publish()
+        PlayerSettingsStorage.saveVideoEnhanceMode(mode.storageValue)
     }
 
     fun setAndroidExoChaptersEnabled(enabled: Boolean) {
@@ -1801,6 +1813,7 @@ object PlayerSettingsRepository {
             androidAnimeLineSharpenEnabled = androidAnimeLineSharpenEnabled,
             animePresetIndex = animePresetIndex,
             animeAllMedia = animeAllMedia,
+            videoEnhanceMode = videoEnhanceMode,
             androidExoChaptersEnabled = androidExoChaptersEnabled,
             chapterTitleEnabled = chapterTitleEnabled,
             rememberAudioDelayPerDevice = rememberAudioDelayPerDevice,

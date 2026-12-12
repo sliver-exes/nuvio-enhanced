@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_playback_section_video_enhance">MEJORA DE VIDEO</string>
+    <string name="player_video_enhance_title">Mejora de video</string>
+    <string name="player_video_enhance_description">Mejora la nitidez o escala cualquier título con AMD FidelityFX.</string>
+    <string name="player_video_enhance_off">Desactivado</string>
+    <string name="player_video_enhance_off_description">Sin procesado adicional</string>
+    <string name="player_video_enhance_sharpen">Nitidez</string>
+    <string name="player_video_enhance_sharpen_description">Nitidez adaptativa al contraste (AMD CAS)</string>
+    <string name="player_video_enhance_upscale_sharpen">Escalar + nitidez</string>
+    <string name="player_video_enhance_upscale_sharpen_description">Escalado AMD FSR para video por debajo de la resolución de la pantalla, seguido de nitidez. Omite el video 4K. Más exigente para la GPU</string>
+    <string name="player_video_enhance_mpv_only">Requiere el reproductor mpv. ExoPlayer reproduce la imagen original.</string>
+</resources>

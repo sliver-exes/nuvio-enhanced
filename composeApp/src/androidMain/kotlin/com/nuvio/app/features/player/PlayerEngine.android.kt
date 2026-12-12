@@ -285,6 +285,7 @@ actual fun PlatformPlayerSurface(
                 yuv420pEnabled = playerSettings.androidLibmpvYuv420pEnabled,
                 animeUpscaleEnabled = animeContent && playerSettings.androidAnimeUpscaleEnabled,
                 animeLineSharpenEnabled = animeContent && playerSettings.androidAnimeLineSharpenEnabled,
+                videoEnhanceMode = playerSettings.videoEnhanceMode,
                 animeContent = animeContent,
                 preferredSubtitleLanguage = playerSettings.preferredSubtitleLanguage,
                 controlsVisible = controlsVisible,
@@ -2029,6 +2030,7 @@ private fun LibmpvPlayerSurface(
     yuv420pEnabled: Boolean,
     animeUpscaleEnabled: Boolean,
     animeLineSharpenEnabled: Boolean,
+    videoEnhanceMode: VideoEnhanceMode,
     animeContent: Boolean,
     preferredSubtitleLanguage: String?,
     controlsVisible: Boolean,
@@ -2361,12 +2363,14 @@ private fun LibmpvPlayerSurface(
         animeContent,
         liveAnimeSettings.androidAnimeUpscaleEnabled,
         liveAnimeSettings.androidAnimeLineSharpenEnabled,
+        liveAnimeSettings.videoEnhanceMode,
     ) {
         val view = playerViewRef ?: return@LaunchedEffect
         val paths = AnimeShaders.mpvShaderPaths(
             context = context,
             upscaleEnabled = animeContent && liveAnimeSettings.androidAnimeUpscaleEnabled,
             lineSharpenEnabled = animeContent && liveAnimeSettings.androidAnimeLineSharpenEnabled,
+            enhanceMode = liveAnimeSettings.videoEnhanceMode,
         )
         view.setAnimeShaderPaths(paths)
     }
@@ -2580,6 +2584,7 @@ private fun LibmpvPlayerSurface(
                         context = viewContext,
                         upscaleEnabled = animeUpscaleEnabled,
                         lineSharpenEnabled = animeLineSharpenEnabled,
+                        enhanceMode = videoEnhanceMode,
                     ),
                 ).apply {
                     layoutParams = android.view.ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
@@ -4070,11 +4075,13 @@ private class ExoMediaInfoCache {
 private data class AnimeToggles(
     val androidAnimeUpscaleEnabled: Boolean,
     val androidAnimeLineSharpenEnabled: Boolean,
+    val videoEnhanceMode: VideoEnhanceMode,
 )
 
 private fun PlayerSettingsUiState.animeToggles() = AnimeToggles(
     androidAnimeUpscaleEnabled = androidAnimeUpscaleEnabled,
     androidAnimeLineSharpenEnabled = androidAnimeLineSharpenEnabled,
+    videoEnhanceMode = videoEnhanceMode,
 )
 
 @Composable

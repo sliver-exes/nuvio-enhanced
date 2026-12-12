@@ -75,6 +75,7 @@ actual object PlayerSettingsStorage {
     private const val androidAnimeLineSharpenEnabledKey = "android_anime_line_sharpen_enabled"
     private const val animePresetIndexKey = "anime_preset_index"
     private const val animeAllMediaKey = "anime_all_media"
+    private const val videoEnhanceModeKey = "video_enhance_mode"
     private const val iosInterpolationAllMediaKey = "ios_interpolation_all_media"
     private const val androidPlaybackEngineKey = "android_playback_engine"
     private const val chapterTitleEnabledKey = "chapter_title_enabled"
@@ -1129,6 +1130,23 @@ actual object PlayerSettingsStorage {
         preferences
             ?.edit()
             ?.putInt(ProfileScopedKey.of(animePresetIndexKey), index)
+            ?.apply()
+    }
+
+    actual fun loadVideoEnhanceMode(): Int? =
+        preferences?.let { sharedPreferences ->
+            val key = ProfileScopedKey.of(videoEnhanceModeKey)
+            if (sharedPreferences.contains(key)) {
+                sharedPreferences.getInt(key, 0)
+            } else {
+                null
+            }
+        }
+
+    actual fun saveVideoEnhanceMode(value: Int) {
+        preferences
+            ?.edit()
+            ?.putInt(ProfileScopedKey.of(videoEnhanceModeKey), value)
             ?.apply()
     }
 

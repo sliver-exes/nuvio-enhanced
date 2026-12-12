@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_playback_section_video_enhance">PENINGKAT VIDEO</string>
+    <string name="player_video_enhance_title">Peningkat video</string>
+    <string name="player_video_enhance_description">Pertajam atau tingkatkan resolusi semua judul dengan AMD FidelityFX.</string>
+    <string name="player_video_enhance_off">Mati</string>
+    <string name="player_video_enhance_off_description">Tanpa pemrosesan tambahan</string>
+    <string name="player_video_enhance_sharpen">Pertajam</string>
+    <string name="player_video_enhance_sharpen_description">Penajaman adaptif kontras (AMD CAS)</string>
+    <string name="player_video_enhance_upscale_sharpen">Tingkatkan + Pertajam</string>
+    <string name="player_video_enhance_upscale_sharpen_description">Peningkatan resolusi AMD FSR untuk video di bawah resolusi layar, lalu penajaman. Melewati video 4K. Lebih berat untuk GPU</string>
+    <string name="player_video_enhance_mpv_only">Memerlukan pemutar mpv. ExoPlayer memutar gambar asli.</string>
+</resources>

@@ -291,6 +291,7 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
     func getIsOpening() -> Bool { !(playerVC?.isFileLoaded ?? false) }
     func getIsPlaying() -> Bool { return playerVC?.isPlayerPlaying ?? false }
     func getIsEnded() -> Bool { return playerVC?.isPlayerEnded ?? false }
+    func getIsSeekable() -> Bool { return playerVC?.isPlayerSeekable ?? true }
     func getDurationMs() -> Int64 { return playerVC?.durationMs ?? 0 }
     func getPositionMs() -> Int64 { return playerVC?.positionMs ?? 0 }
     func networkSpeedBytesPerSecond() -> Int64 { return playerVC?.networkSpeedBytesPerSecond ?? -1 }
@@ -597,6 +598,7 @@ final class MPVPlayerViewController: UIViewController {
     var isPlayerLoading: Bool = true
     var isPlayerPlaying: Bool = false
     var isPlayerEnded: Bool = false
+    var isPlayerSeekable: Bool = true
     var durationMs: Int64 = 0
     var positionMs: Int64 = 0
     var networkSpeedBytesPerSecond: Int64 = -1
@@ -1380,6 +1382,7 @@ final class MPVPlayerViewController: UIViewController {
         setStringProperty("network-timeout", servesGrowingFile ? "600" : "60")
         isPlayerLoading = true
         isPlayerEnded = false
+        isPlayerSeekable = true
         playbackStateGeneration &+= 1
         invalidateMediaInfoCache()
         isFileLoaded = false
@@ -2580,6 +2583,7 @@ final class MPVPlayerViewController: UIViewController {
         let isLoading: Bool
         let isPlaying: Bool
         let isEnded: Bool
+        let isSeekable: Bool
         let durationMs: Int64
         let positionMs: Int64
         let bufferedMs: Int64
@@ -2632,6 +2636,8 @@ final class MPVPlayerViewController: UIViewController {
         let eofReached = getFlag("eof-reached")
         let idle = getFlag("core-idle")
         let seeking = getFlag("seeking")
+        // An unknown property reads as false; only a loaded file's answer counts (Kotlin ignores it while opening).
+        let seekable = getFlag("seekable")
         let bufferingCache = getFlag("paused-for-cache")
         let cacheSpeed = getCacheSpeedBytesPerSecond()
 
@@ -2639,6 +2645,7 @@ final class MPVPlayerViewController: UIViewController {
             isLoading: (idle && !paused && !eofReached) || seeking || bufferingCache,
             isPlaying: !paused && !idle && !eofReached,
             isEnded: eofReached,
+            isSeekable: seekable,
             durationMs: Int64(duration * 1000),
             positionMs: Int64(max(position, 0) * 1000),
             bufferedMs: Int64(max(position + cached, 0) * 1000),
@@ -2661,6 +2668,7 @@ final class MPVPlayerViewController: UIViewController {
         isPlayerLoading = snapshot.isLoading
         isPlayerPlaying = snapshot.isPlaying
         isPlayerEnded = snapshot.isEnded
+        isPlayerSeekable = snapshot.isSeekable
         durationMs = snapshot.durationMs
         positionMs = snapshot.positionMs
         bufferedMs = snapshot.bufferedMs

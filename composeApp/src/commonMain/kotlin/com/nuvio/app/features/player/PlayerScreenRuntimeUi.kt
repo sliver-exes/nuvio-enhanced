@@ -797,7 +797,10 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             },
             onScrubFinished = { positionMs ->
                 val targetMs = if (isPartyControlLocked) ownSeekTarget(positionMs) else positionMs
-                if (targetMs == null) {
+                if (!seekAllowed()) {
+                    isScrubbingTimeline = false
+                    scrubbingPositionMs = null
+                } else if (targetMs == null) {
                     isScrubbingTimeline = false
                     scrubbingPositionMs = null
                 } else {
@@ -904,7 +907,7 @@ private fun BoxScope.RenderPlaybackOverlays(
         skipIntervalDismissed = skipIntervalDismissed,
         controlsVisible = controlsVisible,
         onSkipInterval = { interval ->
-            interval.internalSkipAction(skipIntervals, playbackSnapshot.durationMs)?.let { action ->
+            interval.internalSkipAction(skipIntervals, playbackSnapshot.durationMs)?.takeIf { seekAllowed() }?.let { action ->
                 val requestedMs = action.seekTargetMs(playbackSnapshot.positionMs, playbackSnapshot.durationMs)
                 val seekMs = if (isPartyControlLocked) ownSeekTarget(requestedMs) else requestedMs
                 if (seekMs != null) {

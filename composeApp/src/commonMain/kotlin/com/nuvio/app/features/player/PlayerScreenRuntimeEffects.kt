@@ -506,7 +506,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
             progressFraction != null -> return@LaunchedEffect
             else -> 0L
         }
-        if (targetPositionMs <= 0L) {
+        // A source that cannot seek just starts from the beginning.
+        if (targetPositionMs <= 0L || playbackSnapshot.seekBlocked) {
             initialSeekApplied = true
             return@LaunchedEffect
         }
@@ -878,7 +879,8 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         val autoSkip = if (controller != null &&
             isControllerOnActivePlayback() &&
             playerSettingsUiState.skipIntroEnabled && playbackSnapshot.isPlaying &&
-            !isScrubbingTimeline && initialSeekApplied && !isPartyControlLocked
+            !isScrubbingTimeline && initialSeekApplied && !isPartyControlLocked &&
+            !playbackSnapshot.seekBlocked
         ) {
             eligible.filter { (interval, _) ->
                 positionMs >= interval.buttonShowMs(offsetSeconds) &&

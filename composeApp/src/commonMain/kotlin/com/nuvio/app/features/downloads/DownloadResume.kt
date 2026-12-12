@@ -116,6 +116,81 @@ internal suspend fun verifyResumeOverlap(
     return ResumeVerdict.Resume(localLength)
 }
 
+/** What to do with a 200 answer to a request for `bytes=[offset]-`, which a server that ignores Range sends. */
+internal sealed interface NoRangePlan {
+    /** The body is the whole file again: discard its first [offset] bytes (checking the tail) and keep the rest. */
+    data class CatchUp(val offset: Long) : NoRangePlan
+
+    data class Restart(val reason: String) : NoRangePlan
+}
+
+/**
+ * Decides whether a 200 body can stand in for the missing range. The partial file is kept only when the
+ * body has exactly the known size and the validator has not changed; [CatchUpVerifier] then checks the
+ * bytes themselves. A different size or validator means a different file, so the download starts over.
+ */
+internal fun planNoRangeCatchUp(
+    offset: Long,
+    contentLength: Long?,
+    knownTotal: Long?,
+    previousValidator: String?,
+    responseValidator: String?,
+): NoRangePlan = when {
+    offset <= 0L -> NoRangePlan.Restart("nothing downloaded yet")
+    knownTotal == null || contentLength == null -> NoRangePlan.Restart("file size unknown")
+    contentLength != knownTotal -> NoRangePlan.Restart("file size changed from $knownTotal to $contentLength")
+    offset > knownTotal -> NoRangePlan.Restart("partial file is larger than the file")
+    previousValidator != null && responseValidator != null && previousValidator != responseValidator ->
+        NoRangePlan.Restart("validator changed")
+    else -> NoRangePlan.CatchUp(offset)
+}
+
+/**
+ * Whether a response shows the server can serve byte ranges: a 206, a `Content-Range`, or
+ * `Accept-Ranges: bytes`. A server showing none of these (a plain 200 stream) cannot be seeked or resumed.
+ */
+internal fun responseSupportsRanges(statusCode: Int, acceptRanges: String?, contentRange: String?): Boolean =
+    statusCode == 206 || contentRange != null || acceptRanges?.trim().equals("bytes", ignoreCase = true)
+
+/** How many trailing bytes of a partial file of [offset] bytes are compared while catching up. */
+internal fun catchUpTailLength(offset: Long): Int = minOf(offset, RESUME_PROBE_BYTES.toLong()).toInt()
+
+/**
+ * Consumes the first [offset] bytes of a full-file body that replaces a missing range reply, and checks
+ * that its last [localTail] bytes equal the end of the partial file ([localTail] is that file's last
+ * `catchUpTailLength(offset)` bytes). Feed it chunks no longer than [nextChunk]; once [isDone], the
+ * next body byte is file byte [offset] and [matches] says whether the body is the same file.
+ */
+internal class CatchUpVerifier(private val offset: Long, private val localTail: ByteArray) {
+    private val tailStart = offset - localTail.size
+    private var consumed = 0L
+
+    var matches: Boolean = true
+        private set
+
+    val isDone: Boolean get() = consumed >= offset
+
+    /** The largest chunk that does not run past the discarded prefix. */
+    fun nextChunk(bufferSize: Int): Int = minOf(bufferSize.toLong(), offset - consumed).toInt()
+
+    fun accept(buffer: ByteArray, count: Int) {
+        require(count <= nextChunk(buffer.size)) { "chunk runs past the discarded prefix" }
+        val from = maxOf(consumed, tailStart)
+        val to = consumed + count
+        for (position in from until to) {
+            if (buffer[(position - consumed).toInt()] != localTail[(position - tailStart).toInt()]) matches = false
+        }
+        consumed = to
+    }
+}
+
+/**
+ * Whether a transfer attempt gained anything new and so deserves a fresh retry budget. [attemptStartBytes]
+ * is where the attempt began, so a catch-up that only re-reads bytes already on disk is not progress.
+ */
+internal fun madeNewProgress(bytes: Long, shownBytes: Long, attemptStartBytes: Long): Boolean =
+    bytes > maxOf(shownBytes, attemptStartBytes)
+
 /** How a new download for content that already has a download record should treat the old one. */
 internal enum class ReplacementKind {
     /** Nothing to replace. */

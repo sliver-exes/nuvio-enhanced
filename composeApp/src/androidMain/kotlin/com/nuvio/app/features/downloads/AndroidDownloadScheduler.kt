@@ -218,16 +218,19 @@ internal class AndroidDownloadScheduler(val context: Context) {
         }
         try {
             var lastProgressAt = 0L
+            // Where this attempt began; re-reading bytes that are already on disk is not progress.
+            var attemptStartBytes: Long? = null
             val onHeaders: (Long?, String?) -> Unit = { total, validator ->
                 updateActive(transfer) { it.copy(validator = validator, item = it.item.copy(totalBytes = total)) }
             }
             val reportProgress: (Long, Long?) -> Unit = { bytes, total ->
                 val now = SystemClock.elapsedRealtime()
+                if (attemptStartBytes == null) attemptStartBytes = bytes
                 if (now - lastProgressAt >= 1_000L || bytes == total) {
                     lastProgressAt = now
                     updateActive(transfer) {
                         it.copy(
-                            retryCount = if (bytes > it.item.downloadedBytes) 0 else it.retryCount,
+                            retryCount = if (madeNewProgress(bytes, it.item.downloadedBytes, attemptStartBytes ?: bytes)) 0 else it.retryCount,
                             item = it.item.copy(downloadedBytes = bytes, totalBytes = total),
                         )
                     }?.let(onProgress)

@@ -17,6 +17,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
+import com.nuvio.app.core.format.parseReleaseDate
 import com.nuvio.app.core.format.formatUsdAmountForDisplay
 import com.nuvio.app.core.i18n.localizedMediaStatusLabel
 import com.nuvio.app.features.details.MetaDetails
@@ -40,7 +41,7 @@ fun DetailAdditionalInfoSection(
         meta.status?.let {
             add(stringResource(Res.string.details_status) to localizedMediaStatusLabel(it, isSeriesLike))
         }
-        meta.releaseInfo?.let {
+        (meta.released?.takeIf { parseReleaseDate(it)?.isFullDate == true } ?: meta.releaseInfo)?.let {
             add(stringResource(Res.string.details_release_info) to formatReleaseDateForDisplay(it))
         }
         formatRuntimeForDisplay(meta.runtime)?.let {

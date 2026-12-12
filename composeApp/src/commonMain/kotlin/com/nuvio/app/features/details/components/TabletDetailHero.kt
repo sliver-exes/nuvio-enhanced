@@ -58,7 +58,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.nuvio.app.core.format.detailText
 import com.nuvio.app.core.format.extractReleaseYearForDisplay
+import com.nuvio.app.features.details.releaseLabel
+import com.nuvio.app.features.watchprogress.CurrentDateProvider
 import com.nuvio.app.core.ui.ArtworkBackdrop
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.featherArtwork
@@ -435,8 +438,9 @@ private fun TabletHeroMetaRow(meta: MetaDetails, showImdbRating: Boolean) {
     val seasonCount = remember(meta.videos) {
         meta.videos.mapNotNull { it.season }.filter { it > 0 }.toSet().size
     }
+    val releaseText = meta.releaseLabel(remember { CurrentDateProvider.todayIsoDate() }).detailText()
     val metaItems = buildList {
-        meta.releaseInfo?.let(::extractReleaseYearForDisplay)?.let { add(it.toString()) }
+        (releaseText ?: meta.releaseInfo?.let(::extractReleaseYearForDisplay)?.toString())?.let(::add)
         if (seasonCount > 0) add(pluralStringResource(Res.plurals.details_season_count, seasonCount, seasonCount))
         formatRuntimeForDisplay(meta.runtime)?.let(::add)
     }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_upcoming">Vychází %1$s</string>
+    <string name="release_not_announced">Datum vydání nebylo oznámeno</string>
+    <string name="release_badge_coming_soon">Již brzy</string>
+</resources>

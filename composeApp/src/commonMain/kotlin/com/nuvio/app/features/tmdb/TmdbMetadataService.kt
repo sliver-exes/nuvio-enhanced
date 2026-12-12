@@ -866,6 +866,7 @@ object TmdbMetadataService {
 
         if (enrichment != null && settings.useDetails) {
             updated = updated.copy(
+                released = enrichment.releaseInfo ?: updated.released,
                 status = enrichment.status ?: updated.status,
                 ageRating = enrichment.ageRating ?: updated.ageRating,
                 runtime = enrichment.runtimeMinutes?.formatRuntime() ?: updated.runtime,

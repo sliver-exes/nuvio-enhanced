@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_upcoming">Apare pe %1$s</string>
+    <string name="release_not_announced">Data lansării nu a fost anunțată</string>
+    <string name="release_badge_coming_soon">În curând</string>
+</resources>

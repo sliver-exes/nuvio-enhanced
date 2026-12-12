@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_upcoming">Çıkış tarihi: %1$s</string>
+    <string name="release_not_announced">Çıkış tarihi açıklanmadı</string>
+    <string name="release_badge_coming_soon">Yakında</string>
+</resources>

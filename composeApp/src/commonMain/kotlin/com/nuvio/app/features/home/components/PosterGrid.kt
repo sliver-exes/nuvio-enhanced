@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.ui.NuvioCardDepthSurface
+import com.nuvio.app.core.ui.NuvioPosterReleaseBadge
 import com.nuvio.app.core.ui.NuvioPosterWatchedOverlay
 import com.nuvio.app.core.ui.SkeletonPoster
 import com.nuvio.app.core.ui.nuvioCardDepth
@@ -180,6 +181,7 @@ private fun PosterGridTile(
                     contentScale = ContentScale.Crop,
                 )
             }
+            NuvioPosterReleaseBadge(text = item.releaseBadgeText())
             NuvioPosterWatchedOverlay(isWatched = isWatched)
         }
         if (!hideLabels) {

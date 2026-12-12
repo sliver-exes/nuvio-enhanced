@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release_upcoming">Izlazi %1$s</string>
+    <string name="release_not_announced">Datum izlaska nije objavljen</string>
+    <string name="release_badge_coming_soon">Uskoro</string>
+</resources>

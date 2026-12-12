@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.5.0",
+          "buildVersion": "203",
+          "date": "2026-12-12T10:53:01Z",
+          "localizedDescription": "## New\n- Video enhance for every title: Off, Sharpen, or Upscale + Sharpen. On Android it needs the mpv player.\n- Seek cache: seeking now works in links whose server can't jump to a position. Set it under Downloads: Automatic, 2 GB, 5 GB or Off.\n- Links that open a web page are resolved automatically. An in-app page opens only when a tap is needed.\n- If playback ends unexpectedly, the next launch notes it in the app log. Heavy video filters step down when memory runs low.\n\n## Fixed\n- Some MKV links, such as Google video downloads, no longer hang before playing.\n- Downloads from servers that can't resume no longer restart from zero after a drop.\n- Sources that can't seek show a short note instead of restarting the video.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.5.0/nuvio-3.5.0-enhanced-release.ipa",
+          "size": 83802176,
+          "sha256": "cd253fd4d6c12e699dffcf108a328ffa75c95c2c4f2e05bbb0137fb3de42d552",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.4.0",
           "buildVersion": "202",
           "date": "2026-12-11T11:34:33Z",

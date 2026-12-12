@@ -104,7 +104,7 @@ internal actual fun WebResolverWebView(
                 }
                 // Responses the WebView cannot show (attachments, binaries, video the page cannot play) land here.
                 setDownloadListener { url, _, contentDisposition, mimeType, _ ->
-                    if (isAllowedWebUrl(url) && shouldCaptureResponse(WebNavigationResponse(url, mimeType, contentDisposition, canRender = false))) {
+                    if (isAllowedWebUrl(url) && shouldCaptureResponse(WebNavigationResponse(url, mimeType, contentDisposition, canRender = false, isDownload = true))) {
                         capture(url)
                     }
                 }

@@ -138,6 +138,7 @@ private class WebResolverNavigationDelegate(
                 mimeType = response.MIMEType,
                 contentDisposition = disposition,
                 canRender = decidePolicyForNavigationResponse.canShowMIMEType,
+                isMainFrame = decidePolicyForNavigationResponse.forMainFrame,
             ),
         )
         if (!isFile || !isAllowedWebUrl(url)) {

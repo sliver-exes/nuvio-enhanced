@@ -26,6 +26,10 @@ internal data class WebNavigationResponse(
     val contentDisposition: String? = null,
     /** False when the platform web view could render this type itself (iOS canShowMIMEType). */
     val canRender: Boolean = true,
+    /** False for a response loaded by a sub-frame (an ad or embed iframe) instead of the page itself. */
+    val isMainFrame: Boolean = true,
+    /** True when the platform already treats the response as a download (Android DownloadListener). */
+    val isDownload: Boolean = false,
 )
 
 internal fun isHttpUrl(url: String): Boolean {
@@ -75,12 +79,17 @@ private fun String?.baseMimeType(): String = this?.substringBefore(';')?.trim()?
  * loading it and hand its address back. A video or audio type, a streaming manifest, a download
  * (attachment), a binary named like a video, or any type the web view cannot show itself all count.
  * A web page (html) never does: that is another click-through step.
+ * A sub-frame response counts only when it is a real download (attachment); inline video in an
+ * iframe is an embedded player or an ad and is left to load.
  */
 internal fun shouldCaptureResponse(response: WebNavigationResponse): Boolean {
     val type = response.mimeType.baseMimeType()
     if (isLandingPageContentType(type)) return false
+    val isAttachment = response.isDownload ||
+        response.contentDisposition?.trimStart()?.startsWith("attachment", ignoreCase = true) == true
+    if (!response.isMainFrame) return isAttachment
     if (type.startsWith("video/") || type.startsWith("audio/") || type in mediaMimeTypes) return true
-    if (response.contentDisposition?.trimStart()?.startsWith("attachment", ignoreCase = true) == true) return true
+    if (isAttachment) return true
     if (type in genericBinaryMimeTypes || type.isEmpty()) {
         return hasMediaFileName(contentDispositionFileName(response.contentDisposition)) ||
             hasMediaFileName(response.url) || !response.canRender

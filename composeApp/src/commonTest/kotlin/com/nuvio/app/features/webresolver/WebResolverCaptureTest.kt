@@ -13,7 +13,9 @@ class WebResolverCaptureTest {
         mime: String? = null,
         disposition: String? = null,
         canRender: Boolean = true,
-    ) = WebNavigationResponse(url, mime, disposition, canRender)
+        mainFrame: Boolean = true,
+        download: Boolean = false,
+    ) = WebNavigationResponse(url, mime, disposition, canRender, mainFrame, download)
 
     @Test
     fun onlyWebPagesStayInTheBrowser() {
@@ -47,6 +49,18 @@ class WebResolverCaptureTest {
     fun attachmentsAreCaptured() {
         assertTrue(shouldCaptureResponse(response(mime = "application/octet-stream", disposition = "attachment; filename=\"movie.mkv\"")))
         assertTrue(shouldCaptureResponse(response(mime = "application/zip", disposition = "attachment")))
+    }
+
+    @Test
+    fun subFramesAreCapturedOnlyWhenTheyAreDownloads() {
+        assertFalse(shouldCaptureResponse(response(mime = "video/mp4", mainFrame = false)))
+        assertFalse(shouldCaptureResponse(response(url = "https://ads.example/a.mp4", mime = "application/octet-stream", mainFrame = false)))
+        assertFalse(shouldCaptureResponse(response(mime = "application/x-unknown", canRender = false, mainFrame = false)))
+        assertFalse(shouldCaptureResponse(response(mime = "application/octet-stream", disposition = "inline; filename=a.mkv", mainFrame = false)))
+        assertTrue(shouldCaptureResponse(response(mime = "video/mp4", disposition = "attachment; filename=a.mp4", mainFrame = false)))
+        assertTrue(shouldCaptureResponse(response(mime = "application/zip", disposition = "attachment", mainFrame = false)))
+        assertTrue(shouldCaptureResponse(response(mime = "video/mp4", mainFrame = false, download = true)))
+        assertFalse(shouldCaptureResponse(response(mime = "text/html", disposition = "attachment", mainFrame = false)))
     }
 
     @Test

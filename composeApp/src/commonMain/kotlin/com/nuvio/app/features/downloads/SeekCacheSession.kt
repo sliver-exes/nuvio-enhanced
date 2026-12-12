@@ -71,8 +71,10 @@ internal class HttpSeekCacheSource(
 }
 
 internal data class SeekCacheState(
-    /** Bytes from the start of the file that are on disk (the window's frontier for a rolling window). */
+    /** End of the bytes on disk: from the start of the file for a full cache, the window's frontier for a rolling window. */
     val cachedBytes: Long = 0L,
+    /** First byte on disk: 0 for a full cache, the window's low edge for a rolling window. */
+    val lowBytes: Long = 0L,
     val totalBytes: Long = 0L,
     /** The whole file is on disk. */
     val complete: Boolean = false,
@@ -81,7 +83,10 @@ internal data class SeekCacheState(
     /** 0..1 while the stream reads through bytes it has already passed to reach a position; else null. */
     val catchUp: Float? = null,
 ) {
-    val cachedFraction: Float get() = if (totalBytes > 0L) (cachedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+    val cachedFraction: Float get() = fractionOf(cachedBytes)
+    val lowFraction: Float get() = fractionOf(lowBytes)
+
+    private fun fractionOf(bytes: Long): Float = if (totalBytes > 0L) (bytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
 /**
@@ -142,7 +147,19 @@ internal class SeekCacheSession(
     )
 
     val view: SeekCacheView
-        get() = _state.value.let { SeekCacheView(mode, it.complete, it.cachedFraction) }
+        get() = _state.value.let { SeekCacheView(mode, it.complete, it.cachedFraction, it.lowFraction) }
+
+    /**
+     * The duration of the video is known: a rolling window keeps two minutes of it behind the playhead
+     * (see [SeekCacheWindow.backBytesFor]). A full cache keeps everything and needs nothing.
+     */
+    fun durationKnown(durationMs: Long) {
+        if (mode !is SeekCacheMode.Window || durationMs <= 0L) return
+        val back = synchronized(lock) {
+            SeekCacheWindow.backBytesFor(window.capacity, totalBytes, durationMs).also { window.keepBack(it) }
+        }
+        InAppLogger.info("SeekCache", "window keeps $back bytes behind the playhead (two minutes of $totalBytes bytes over $durationMs ms)")
+    }
 
     private fun openRingReader(): GrowingFileReader? {
         val inner = cacheFile.openReader() ?: return null
@@ -209,7 +226,7 @@ internal class SeekCacheSession(
         val length = stream.header("Content-Length")?.toLongOrNull()
         if (length != null && length != totalBytes) {
             // Another file under the same link: what is cached is useless.
-            synchronized(lock) { window.reset() }
+            resetWindow("size changed from $totalBytes to $length")
             return PumpOutcome.Failed("size changed from $totalBytes to $length", madeProgress = false)
         }
         // A server that suddenly honours Range answers 206 from 0, which reads the same as a 200.
@@ -219,9 +236,7 @@ internal class SeekCacheSession(
         try {
             while (true) {
                 if (closed) return PumpOutcome.Finished
-                val step = synchronized(lock) {
-                    if (claimed) FetchStep.Done else window.nextStep(streamPosition)
-                }
+                val step = nextStep()
                 _state.value = snapshot()
                 when (step) {
                     FetchStep.Done -> return PumpOutcome.Finished
@@ -231,7 +246,7 @@ internal class SeekCacheSession(
                         val read = stream.read(buffer, 0, minOf(buffer.size.toLong(), step.bytes).toInt())
                         if (read < 0) return failed("body ended at $streamPosition", startFrontier)
                         if (!tailMatches(buffer, read, reader ?: cacheFile.openReader().also { reader = it })) {
-                            synchronized(lock) { window.reset() }
+                            resetWindow("the source serves different bytes now")
                             return PumpOutcome.Failed("the source serves different bytes now", madeProgress = false)
                         }
                         streamPosition += read
@@ -265,6 +280,38 @@ internal class SeekCacheSession(
         }
     }
 
+    /** Asks the window for the next fetch step, logging every time that moved the cached range. */
+    private fun nextStep(): FetchStep {
+        var before = 0L to 0L
+        var after = 0L to 0L
+        var playhead = 0L
+        val step = synchronized(lock) {
+            before = window.low to window.frontier
+            val next = if (claimed) FetchStep.Done else window.nextStep(streamPosition)
+            after = window.low to window.frontier
+            playhead = window.playhead
+            next
+        }
+        val dropped = before.second - before.first
+        when {
+            before != after && step == FetchStep.Reopen ->
+                InAppLogger.info("SeekCache", "window reopened from 0 for a seek back to byte $playhead: restarts at ${after.second}, discarded $dropped cached bytes (were [${before.first}, ${before.second}))")
+            before != after ->
+                InAppLogger.info("SeekCache", "window skipped ahead for byte $playhead: moves to ${after.second}, discarded $dropped cached bytes (were [${before.first}, ${before.second}))")
+            step == FetchStep.Reopen ->
+                InAppLogger.info("SeekCache", "stream reopened from 0: it was ahead of the frontier at ${before.second}")
+        }
+        return step
+    }
+
+    /** Drops everything cached because the source turned out to serve other bytes. */
+    private fun resetWindow(reason: String) {
+        val dropped = synchronized(lock) {
+            (window.frontier - window.low).also { window.reset() }
+        }
+        InAppLogger.warn("SeekCache", "cache reset ($reason): discarded $dropped bytes")
+    }
+
     private fun failed(message: String, startFrontier: Long) =
         PumpOutcome.Failed(message, madeProgress = synchronized(lock) { window.frontier } > startFrontier)
 
@@ -292,6 +339,7 @@ internal class SeekCacheSession(
     private fun snapshot(): SeekCacheState = synchronized(lock) {
         SeekCacheState(
             cachedBytes = window.frontier,
+            lowBytes = window.low,
             totalBytes = totalBytes,
             complete = window.isComplete,
             failed = _state.value.failed,

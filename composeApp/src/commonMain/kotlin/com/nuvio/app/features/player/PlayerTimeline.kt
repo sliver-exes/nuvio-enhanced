@@ -139,7 +139,7 @@ internal fun PlayerTimeline(
 ) {
     val durationMs = snapshot.durationMs.coerceAtLeast(0L)
     val rangeEnd = durationMs.coerceAtLeast(1L).toFloat()
-    val bufferedFraction = playerBufferedFraction(snapshot.bufferedPositionMs, durationMs)
+    val bufferedRange = playerBufferedRange(snapshot.bufferedStartMs, snapshot.bufferedPositionMs, durationMs)
     val chapterMarks = remember(chapters, durationMs) {
         chapters.chapterMarkFractions(durationMs)
     }
@@ -193,8 +193,8 @@ internal fun PlayerTimeline(
                                 )
                                 drawRoundRect(
                                     color = PlayerBufferedTrackColor,
-                                    topLeft = trackOrigin,
-                                    size = Size(size.width * bufferedFraction, trackHeight),
+                                    topLeft = trackOrigin.copy(x = size.width * bufferedRange.start),
+                                    size = Size(size.width * (bufferedRange.end - bufferedRange.start), trackHeight),
                                     cornerRadius = radius,
                                 )
                                 drawRoundRect(

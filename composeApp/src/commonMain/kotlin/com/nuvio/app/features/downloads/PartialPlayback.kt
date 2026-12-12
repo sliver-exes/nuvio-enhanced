@@ -1,11 +1,14 @@
 package com.nuvio.app.features.downloads
 
 import androidx.compose.runtime.Composable
+import com.nuvio.app.core.logging.InAppLogger
 import androidx.compose.runtime.produceState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Play while a download is still running, from its own .part file as it grows ([localPartialSource]),
@@ -59,7 +62,43 @@ internal class GrowingLocalFile(
      * prefix; a rolling seek cache answers from its window and learns the playhead from the call.
      */
     val availableAt: (position: Long) -> Long = { position -> safeBytes() - position },
-)
+) {
+    private val reads = GrowingReadTracker()
+
+    /**
+     * A reader (ExoPlayer's data source, the loopback server) opens this file at [position]. Returns a watch
+     * to call [GrowingReadWatch.firstByte] on when the first byte is handed out, or null unless the position
+     * is behind what was read before: only a backward seek is logged.
+     */
+    fun opened(position: Long): GrowingReadWatch? = reads.opened(position, availableAt(position) > 0L)
+
+    /** A reader handed out bytes up to [end]. */
+    fun readTo(end: Long) = reads.readTo(end)
+}
+
+/** The furthest byte a file's readers have taken, to tell a backward seek from a read that moves on. */
+internal class GrowingReadTracker {
+    @kotlin.concurrent.Volatile
+    private var furthest = 0L
+
+    fun opened(position: Long, fromDisk: Boolean): GrowingReadWatch? =
+        if (position < furthest) GrowingReadWatch(position, fromDisk, TimeSource.Monotonic.markNow()) else null
+
+    fun readTo(end: Long) {
+        if (end > furthest) furthest = end
+    }
+}
+
+/** The log line of one backward seek: where it went and how long the first byte took. */
+internal class GrowingReadWatch(private val position: Long, private val fromDisk: Boolean, private val started: TimeMark) {
+    fun firstByte(reader: String) {
+        InAppLogger.info(
+            "SeekCache",
+            "$reader: backward seek to byte $position, first byte after ${started.elapsedNow().inWholeMilliseconds} ms " +
+                if (fromDisk) "(on disk)" else "(not on disk yet)",
+        )
+    }
+}
 
 internal data class PartialPlaySource(
     val url: String,

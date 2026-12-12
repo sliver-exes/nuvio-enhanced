@@ -522,6 +522,12 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     BindPartyEffects()
     BindDiscordRpcEffects()
 
+    // A rolling seek cache sizes the part it keeps behind the playhead from the duration.
+    val knownDurationMs by remember(this) { derivedStateOf { playbackSnapshot.durationMs } }
+    LaunchedEffect(activeSourceUrl, knownDurationMs) {
+        if (knownDurationMs > 0L) SeekCaches.session(activeSourceUrl)?.durationKnown(knownDurationMs)
+    }
+
     DisposableEffect(activeSourceUrl) {
         val effectSourceUrl = activeSourceUrl
         onDispose {

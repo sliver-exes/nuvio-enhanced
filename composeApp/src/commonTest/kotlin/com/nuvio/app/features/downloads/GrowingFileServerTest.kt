@@ -2,6 +2,8 @@ package com.nuvio.app.features.downloads
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GrowingFileServerTest {
@@ -82,6 +84,26 @@ class GrowingFileServerTest {
         assertTrue("Content-Range: bytes 100-199/1000" in text)
         assertTrue("Content-Length: 100" in text)
         assertEquals(List(100) { ((100 + it) % 251).toByte() }, bodyOf(connection).toList())
+    }
+
+    @Test
+    fun bytesAlreadyOnDiskAreServedWithoutAnyWait() {
+        val fake = Fake(safe = 1000)
+        var pauses = 0
+        val connection = FakeConnection("GET /p HTTP/1.1\r\nRange: bytes=200-399\r\n\r\n")
+        GrowingFileResponder(file(fake), "/p", pause = { pauses++; true }).respond(connection)
+        assertEquals(0, pauses)
+        assertEquals(200, bodyOf(connection).size)
+    }
+
+    @Test
+    fun onlyABackwardOpenIsWatched() {
+        val growing = file(Fake(safe = 1000))
+        assertNull(growing.opened(0L))
+        growing.readTo(600L)
+        assertNull(growing.opened(600L))
+        assertNull(growing.opened(900L))
+        assertNotNull(growing.opened(100L))
     }
 
     @Test

@@ -86,10 +86,19 @@ internal fun ringSegments(offset: Long, length: Int, capacity: Long): List<RingS
 internal class SeekCacheWindow(
     val total: Long,
     val capacity: Long,
-    val backBytes: Long = defaultBackBytes(capacity),
+    backBytes: Long = defaultBackBytes(capacity),
 ) {
     init {
         require(total > 0L && capacity > 0L && backBytes in 0L until capacity)
+    }
+
+    /** How much stays behind the playhead; see [keepBack]. */
+    var backBytes: Long = backBytes
+        private set
+
+    /** Changes the bytes kept behind the playhead, once the average bitrate is known. */
+    fun keepBack(bytes: Long) {
+        backBytes = bytes.coerceIn(0L, capacity - 1L)
     }
 
     /** The file is held entirely: nothing is evicted, nothing waits for the playhead. */
@@ -186,7 +195,22 @@ internal class SeekCacheWindow(
         if (streamPosition < frontier && frontier > 0L) streamPosition.toFloat() / frontier.toFloat() else null
 
     companion object {
-        fun defaultBackBytes(capacity: Long): Long = min(capacity / 4, 256L * 1024 * 1024)
+        /** A quarter of the window stays behind the playhead (the old 256 MB ceiling is gone: it was a tenth of a 2.5 GB window). */
+        fun defaultBackBytes(capacity: Long): Long = capacity / 4
+
+        /**
+         * The bytes kept behind the playhead: at least [BACK_SECONDS] of video at the file's average
+         * bitrate ([total] over [durationMs]) and at least a quarter of the window, but never more than
+         * half of it, so the stream keeps room to read ahead. Without a duration, a quarter.
+         */
+        fun backBytesFor(capacity: Long, total: Long, durationMs: Long?): Long {
+            val quarter = defaultBackBytes(capacity)
+            val seconds = if (durationMs != null && durationMs > 0L) total * BACK_SECONDS * 1000L / durationMs else 0L
+            return max(quarter, seconds).coerceAtMost(capacity / 2)
+        }
+
+        /** Two minutes of video behind the playhead, so a short backward seek never leaves the window. */
+        const val BACK_SECONDS = 120L
     }
 }
 
@@ -206,15 +230,31 @@ internal sealed interface FetchStep {
     data class Store(val bytes: Long) : FetchStep
 }
 
+/** The part of the video, in milliseconds, whose bytes are on disk. */
+internal data class SeekCacheSpanMs(val startMs: Long, val endMs: Long)
+
 /**
- * What the seek gate needs to know about the cache of the playing source; null for a source without one.
- * [cachedFraction] is how much of the file, from the start, is on disk (0..1).
+ * What the seek gate and the seek bar need to know about the cache of the playing source; null for a
+ * source without one. The disk holds the bytes `[lowFraction, cachedFraction)` of the file (0..1): from
+ * the start for a full cache, a rolling range for a window. [complete] means the whole file is on disk.
  */
 internal data class SeekCacheView(
     val mode: SeekCacheMode,
     val complete: Boolean,
     val cachedFraction: Float,
-)
+    val lowFraction: Float = 0f,
+) {
+    /**
+     * The cached bytes as a stretch of the video. Bitrate varies, so bytes map to time linearly over
+     * [durationMs] (an estimate). The seek gate and the seek bar both read the cache through this.
+     * Null while the duration is unknown.
+     */
+    fun cachedSpanMs(durationMs: Long): SeekCacheSpanMs? {
+        if (durationMs <= 0L) return null
+        if (complete) return SeekCacheSpanMs(0L, durationMs)
+        return SeekCacheSpanMs((lowFraction * durationMs).toLong(), (cachedFraction * durationMs).toLong())
+    }
+}
 
 /** Whether a source is Matroska (or WebM), from its file name, its URL path or its content type. */
 internal fun isMatroskaSource(names: List<String?>, contentType: String?): Boolean =

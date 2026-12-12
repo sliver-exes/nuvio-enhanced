@@ -8,6 +8,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import com.nuvio.app.features.downloads.GrowingFileReader
 import com.nuvio.app.features.downloads.GrowingLocalFile
+import com.nuvio.app.features.downloads.GrowingReadWatch
 import com.nuvio.app.features.downloads.GrowingLocalFiles
 import java.io.EOFException
 import java.io.FileNotFoundException
@@ -27,6 +28,7 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
     private var position = 0L
     private var bytesRemaining = 0L
     private var opened = false
+    private var watch: GrowingReadWatch? = null
 
     override fun open(dataSpec: DataSpec): Long {
         openedUri = dataSpec.uri
@@ -40,6 +42,7 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
             else -> C.LENGTH_UNSET.toLong()
         }
         opened = true
+        watch = file.opened(position)
         transferStarted(dataSpec)
         return bytesRemaining
     }
@@ -58,6 +61,9 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
             val read = if (toRead > 0) source.readAt(position, buffer, offset, toRead) else 0
             if (read > 0) {
                 position += read
+                file.readTo(position)
+                watch?.firstByte("ExoPlayer")
+                watch = null
                 if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= read
                 bytesTransferred(read)
                 return read

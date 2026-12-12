@@ -76,4 +76,44 @@ class PlayerSeekGateTest {
         assertEquals(SeekRefusal.NotCached, decideSeek(unseekable, false, full, targetMs = 1_000L).refusal)
         assertEquals(SeekRefusal.Unavailable, decideSeek(unseekable, false, full.copy(complete = true), targetMs = 1_000L).refusal)
     }
+
+    @Test
+    fun theSeekBarDrawsTheCachedSpanTheGateJudgesAgainst() {
+        val shown = open.showingSeekCache(full)
+        assertEquals(0L, shown.bufferedStartMs)
+        assertEquals(24_000L, shown.bufferedPositionMs)
+        // The end of the drawn bar is exactly where the gate stops allowing seeks.
+        assertTrue(decideSeek(open, false, full, targetMs = shown.bufferedPositionMs).allowed)
+        assertFalse(decideSeek(open, false, full, targetMs = shown.bufferedPositionMs + 1L).allowed)
+    }
+
+    @Test
+    fun aWindowIsDrawnFromItsLowEdge() {
+        val window = SeekCacheView(SeekCacheMode.Window(300L * 1024 * 1024), complete = false, cachedFraction = 0.5f, lowFraction = 0.25f)
+        val shown = open.showingSeekCache(window)
+        assertEquals(15_000L, shown.bufferedStartMs)
+        assertEquals(30_000L, shown.bufferedPositionMs)
+    }
+
+    @Test
+    fun aCompleteCacheIsDrawnFull() {
+        val shown = open.showingSeekCache(full.copy(complete = true, cachedFraction = 1f))
+        assertEquals(0L, shown.bufferedStartMs)
+        assertEquals(60_000L, shown.bufferedPositionMs)
+    }
+
+    @Test
+    fun withoutACacheTheEngineBufferIsDrawn() {
+        val engine = open.copy(bufferedPositionMs = 9_000L)
+        assertEquals(engine, engine.showingSeekCache(null as SeekCacheView?))
+        val unknownDuration = engine.copy(durationMs = 0L)
+        assertEquals(unknownDuration, unknownDuration.showingSeekCache(full))
+    }
+
+    @Test
+    fun theBufferedRangeIsClampedToTheTimeline() {
+        assertEquals(PlayerBufferedRange(0.25f, 0.5f), playerBufferedRange(15_000L, 30_000L, 60_000L))
+        assertEquals(PlayerBufferedRange(0f, 1f), playerBufferedRange(-5L, 90_000L, 60_000L))
+        assertTrue(playerBufferedRange(0L, 10L, 0L).isEmpty)
+    }
 }

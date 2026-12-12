@@ -601,7 +601,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             seasonNumber = activeSeasonNumber,
             episodeNumber = activeEpisodeNumber,
             episodeTitle = activeEpisodeTitle,
-            playbackSnapshot = playbackSnapshot,
+            playbackSnapshot = playbackSnapshot.showingSeekCache(activeSourceUrl),
             displayedPositionMs = displayedPositionMs,
             metrics = metrics,
             resizeMode = resizeMode,
@@ -864,7 +864,7 @@ private fun BoxScope.RenderPlaybackOverlays(
             playbackSnapshot
         } else {
             Snapshot.withoutReadObservation { playbackSnapshot }
-        }
+        }.showingSeekCache(activeSourceUrl)
         val snapshotIsLoading by remember(runtime) { derivedStateOf { playbackSnapshot.isLoading } }
         val snapshotDurationMs by remember(runtime) { derivedStateOf { playbackSnapshot.durationMs } }
         val displayedPositionMs = scrubbingPositionMs ?: overlaySnapshot.positionMs

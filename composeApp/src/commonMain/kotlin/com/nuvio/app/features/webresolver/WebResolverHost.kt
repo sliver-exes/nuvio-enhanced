@@ -1,16 +1,25 @@
 package com.nuvio.app.features.webresolver
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
 
 private class PendingWebResolver(
     val request: WebResolverRequest,
     val onCaptured: (WebResolverCapture) -> Unit,
     val onClosed: () -> Unit,
+)
+
+private class PendingAutomaticResolve(
+    val request: WebResolverRequest,
+    val onResult: (WebResolverCapture?) -> Unit,
+    val onCancel: () -> Unit,
 )
 
 /**
@@ -19,6 +28,25 @@ private class PendingWebResolver(
  */
 internal object WebResolverHost {
     private var pending by mutableStateOf<PendingWebResolver?>(null)
+    private var resolving by mutableStateOf<PendingAutomaticResolve?>(null)
+
+    /**
+     * Runs the automatic tiers (plain HTTP, then a hidden page view) behind a compact "Resolving
+     * link..." indicator. [onResult] gets the file, or null when no tier found it and the caller should
+     * offer the visible browser; [onCancel] runs when the person stops it.
+     */
+    fun resolveAutomatically(
+        request: WebResolverRequest,
+        onResult: (WebResolverCapture?) -> Unit,
+        onCancel: () -> Unit = {},
+    ) {
+        resolving = PendingAutomaticResolve(request, onResult, onCancel)
+    }
+
+    /** Stops a running automatic resolve without calling its callbacks (its owner went away). */
+    fun cancelAutomaticResolve() {
+        resolving = null
+    }
 
     /** Opens [request]. [onCaptured] gets the file the page led to; [onClosed] runs when the person leaves without one. */
     fun open(
@@ -31,6 +59,20 @@ internal object WebResolverHost {
 
     @Composable
     fun Content(modifier: Modifier = Modifier.fillMaxSize()) {
+        HiddenWebResolverHost.Content()
+        resolving?.let { job ->
+            LaunchedEffect(job) {
+                val capture = runAutomaticTiers(job.request, defaultWebResolverTiers())
+                if (resolving === job) resolving = null
+                job.onResult(capture)
+            }
+            Box(modifier = modifier, contentAlignment = Alignment.BottomCenter) {
+                WebResolverResolvingPill(onCancel = {
+                    if (resolving === job) resolving = null
+                    job.onCancel()
+                })
+            }
+        }
         val current = pending ?: return
         WebResolverScreen(
             request = current.request,

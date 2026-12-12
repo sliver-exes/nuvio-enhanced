@@ -66,6 +66,13 @@ internal actual fun WebResolverWebView(
             customUserAgent = userAgent
             navigationDelegate = delegate
             state.goBackAction = { if (canGoBack) goBack() }
+            state.currentUrl = { URL?.absoluteString }
+            state.readCookieHeader = { target, deliver ->
+                readCookieHeader(configuration.websiteDataStore, NSURL.URLWithString(target)?.host.orEmpty(), deliver)
+            }
+            state.evaluateScript = { script, deliver ->
+                evaluateJavaScript(script) { result, _ -> deliver(result as? String) }
+            }
             NSURL.URLWithString(request.url)?.let { url ->
                 val pageRequest = NSMutableURLRequest(
                     uRL = url,
@@ -148,9 +155,7 @@ private class WebResolverNavigationDelegate(
         decisionHandler(WKNavigationResponsePolicyCancel)
         val referer = webView.URL?.absoluteString
         val host = response.URL?.host.orEmpty()
-        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies ->
-            val stored = cookies.orEmpty().mapNotNull { it as? NSHTTPCookie }
-                .map { Triple(it.domain, it.name, it.value) }
+        readCookieHeader(webView.configuration.websiteDataStore, host) { cookie ->
             onCapture(
                 WebResolverCapture(
                     url = url,
@@ -158,7 +163,7 @@ private class WebResolverNavigationDelegate(
                         pageHeaders = pageHeaders,
                         userAgent = userAgent,
                         referer = referer,
-                        cookie = cookieHeaderFor(host, stored),
+                        cookie = cookie,
                     ),
                 ),
             )
@@ -178,5 +183,14 @@ private class WebResolverNavigationDelegate(
     override fun webView(webView: WKWebView, didCommitNavigation: WKNavigation?) {
         state.canGoBack = webView.canGoBack
         state.title = webView.title
+    }
+}
+
+/** Cookie header value the store holds for [host], or null; the stored cookies are read asynchronously. */
+private fun readCookieHeader(store: WKWebsiteDataStore, host: String, deliver: (String?) -> Unit) {
+    store.httpCookieStore.getAllCookies { cookies ->
+        val stored = cookies.orEmpty().mapNotNull { it as? NSHTTPCookie }
+            .map { Triple(it.domain, it.name, it.value) }
+        deliver(cookieHeaderFor(host, stored))
     }
 }

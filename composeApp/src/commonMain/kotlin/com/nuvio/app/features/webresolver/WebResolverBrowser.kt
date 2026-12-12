@@ -42,6 +42,15 @@ internal class WebResolverBrowserState {
     /** Set by the platform web view; steps back one page when [canGoBack]. */
     var goBackAction: (() -> Unit)? = null
 
+    /** Set by the platform web view; runs a script in the page and reports its string result (null on failure). */
+    var evaluateScript: ((String, (String?) -> Unit) -> Unit)? = null
+
+    /** Set by the platform web view; the address of the page it shows now. */
+    var currentUrl: (() -> String?)? = null
+
+    /** Set by the platform web view; reports the Cookie header value its store holds for a URL (null for none). */
+    var readCookieHeader: ((String, (String?) -> Unit) -> Unit)? = null
+
     fun goBack() {
         goBackAction?.invoke()
     }

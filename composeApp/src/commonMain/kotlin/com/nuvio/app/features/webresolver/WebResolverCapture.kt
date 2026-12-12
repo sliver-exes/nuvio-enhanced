@@ -51,11 +51,11 @@ private val mediaExtensions = setOf(
     "mp4", "mkv", "webm", "avi", "mov", "m4v", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "3gp", "ogv", "m3u8", "mpd",
 )
 
-private val mediaMimeTypes = setOf(
+internal val mediaMimeTypes = setOf(
     "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml", "application/x-matroska",
 )
 
-private val genericBinaryMimeTypes = setOf("application/octet-stream", "binary/octet-stream", "application/force-download")
+internal val genericBinaryMimeTypes = setOf("application/octet-stream", "binary/octet-stream", "application/force-download")
 
 /** True when the path of [nameOrUrl] (a URL or a Content-Disposition file name) ends in a video container. */
 internal fun hasMediaFileName(nameOrUrl: String?): Boolean {

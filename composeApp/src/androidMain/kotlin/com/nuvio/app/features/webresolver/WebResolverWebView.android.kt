@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.serialization.json.Json
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -109,6 +110,14 @@ internal actual fun WebResolverWebView(
                     }
                 }
                 state.goBackAction = { if (canGoBack()) goBack() }
+                state.currentUrl = { this.url }
+                state.readCookieHeader = { target, deliver -> deliver(cookies.getCookie(target)) }
+                state.evaluateScript = { script, deliver ->
+                    // evaluateJavascript returns the result as JSON text; a string result arrives quoted and escaped.
+                    evaluateJavascript(script) { raw ->
+                        deliver(raw?.takeIf { it != "null" }?.let { runCatching { Json.decodeFromString<String>(it) }.getOrNull() })
+                    }
+                }
                 loadUrl(request.url, request.headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
             }
         },

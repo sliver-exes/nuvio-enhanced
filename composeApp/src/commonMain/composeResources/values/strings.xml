@@ -2219,6 +2219,7 @@
     <string name="web_resolver_message">The link leads to a page instead of the video. Open it, tap its download or play button, and Nuvio will take the file from there.</string>
     <string name="web_resolver_open">Open page</string>
     <string name="web_resolver_loading">Loading page</string>
+    <string name="web_resolver_resolving">Resolving link...</string>
     <string name="player_error_source_invalid_content">Source error: The stream source returned invalid or unplayable content. The link may have expired or the server returned an error page instead of video.\n\nTry a different source. [%1$s]</string>
     <string name="player_error_unsupported_format">This stream uses a format your device may not support. Try a different source. [%1$s]</string>
     <string name="player_engine_unavailable_rebuild">MPV player engine not available. Please rebuild the app.</string>

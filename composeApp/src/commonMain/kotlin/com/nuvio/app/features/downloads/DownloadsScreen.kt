@@ -51,6 +51,7 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
+import com.nuvio.app.features.webresolver.WebResolverCapture
 import com.nuvio.app.features.webresolver.WebResolverHost
 import com.nuvio.app.features.webresolver.WebResolverRequest
 import nuvio.composeapp.generated.resources.Res
@@ -260,8 +261,11 @@ fun DownloadsScreen(
         },
         onOpenWebPage = {
             actionsItem?.let { item ->
-                WebResolverHost.open(WebResolverRequest(item.sourceUrl, item.sourceHeaders), onCaptured = { capture ->
-                    DownloadsRepository.retryWithSource(item.id, capture.url, capture.headers)
+                val request = WebResolverRequest(item.sourceUrl, item.sourceHeaders)
+                fun retry(capture: WebResolverCapture) = DownloadsRepository.retryWithSource(item.id, capture.url, capture.headers)
+                // Automatic tiers first; the visible browser only when they found nothing.
+                WebResolverHost.resolveAutomatically(request, onResult = { capture ->
+                    if (capture != null) retry(capture) else WebResolverHost.open(request, onCaptured = ::retry)
                 })
             }
         },

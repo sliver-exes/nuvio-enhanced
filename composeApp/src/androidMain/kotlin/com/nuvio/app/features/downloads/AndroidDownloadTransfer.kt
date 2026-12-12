@@ -135,7 +135,21 @@ internal suspend fun transferAndroidDownload(
                         contentRange = response.header("Content-Range"),
                         knownTotal = item.totalBytes,
                     )
+                    val responseValidator = response.header("ETag")?.takeUnless { it.startsWith("W/") }
+                        ?: response.header("Last-Modified")
+                    // A server that ignores Range sends the whole file again: keep the partial file and
+                    // skip the bytes already on disk instead of starting over.
+                    val catchUp = if (outcome is RangeOutcome.Restart && response.code == 200 && resumeState == null) {
+                        planNoRangeCatchUp(
+                            offset = offset,
+                            contentLength = response.body?.contentLength()?.takeIf { it >= 0L },
+                            knownTotal = item.totalBytes,
+                            previousValidator = validator,
+                            responseValidator = responseValidator,
+                        ) as? NoRangePlan.CatchUp
+                    } else null
                     when {
+                        catchUp != null -> Unit
                         outcome == RangeOutcome.Failed -> throw DownloadHttpException(response.code)
                         outcome == RangeOutcome.AlreadyComplete -> {
                             alreadyComplete = true
@@ -160,16 +174,15 @@ internal suspend fun transferAndroidDownload(
                     // The body of a range reply from mid-file has no header to sniff, so only a reply
                     // that starts at byte 0 gets its first chunk checked, once it has been read below
                     // (peeking would block on a slow body); the type alone is checked up front.
-                    val startsAtZero = !resumed || offset == 0L
+                    val startsAtZero = (!resumed && catchUp == null) || offset == 0L
                     val contentType = response.header("Content-Type")
                     val typeIsPage = if (startsAtZero) looksLikePageContentType(contentType) else looksLikeNonMediaResponse(contentType, null)
                     if (typeIsPage) throw DownloadNotMediaException()
-                    val startingBytes = if (resumed) offset else 0L
+                    val startingBytes = if (resumed || catchUp != null) offset else 0L
                     val body = response.body ?: throw IOException("Download response is empty")
                     val contentLength = body.contentLength().takeIf { it >= 0L }
-                    val totalBytes = range?.second ?: contentLength?.let { startingBytes + it }
-                    val responseValidator = response.header("ETag")?.takeUnless { it.startsWith("W/") }
-                        ?: response.header("Last-Modified")
+                    // A catch-up body is the whole file, so its length is the total on its own.
+                    val totalBytes = range?.second ?: contentLength?.let { (if (resumed) startingBytes else 0L) + it }
                     onHeaders(totalBytes, responseValidator)
                     val kept = resumeState
                     if (kept != null) {
@@ -183,7 +196,7 @@ internal suspend fun transferAndroidDownload(
                         }
                         return@use
                     }
-                    if (!segmentsTried && totalBytes != null && totalBytes >= segmentedMinTotalBytes &&
+                    if (catchUp == null && !segmentsTried && totalBytes != null && totalBytes >= segmentedMinTotalBytes &&
                         (resumed || response.header("Accept-Ranges").equals("bytes", ignoreCase = true))) {
                         segmentsTried = true
                         val plan = planDownloadSegments(
@@ -208,6 +221,20 @@ internal suspend fun transferAndroidDownload(
                     onProgress(downloaded, totalBytes)
                     body.byteStream().use { input ->
                         val buffer = ByteArray(64 * 1024)
+                        if (catchUp != null) {
+                            val tailLength = catchUpTailLength(offset)
+                            val verifier = CatchUpVerifier(offset, sink.readAt(offset - tailLength, tailLength))
+                            while (!verifier.isDone) {
+                                ensureActive()
+                                val read = input.read(buffer, 0, verifier.nextChunk(buffer.size))
+                                if (read < 0) throw IOException("Download ended before all bytes were received")
+                                verifier.accept(buffer, read)
+                            }
+                            if (!verifier.matches) {
+                                restartFromZero = true
+                                return@use
+                            }
+                        }
                         ensureActive()
                         var size = input.read(buffer)
                         // The first chunk is checked before anything is written, so a page never reaches the file.
@@ -215,7 +242,7 @@ internal suspend fun transferAndroidDownload(
                             looksLikeNonMediaResponse(contentType, buffer.copyOf(minOf(size, NON_MEDIA_SNIFF_BYTES)))) {
                             throw DownloadNotMediaException()
                         }
-                        sink.open(append = resumed && offset > 0L).use { output ->
+                        sink.open(append = startingBytes > 0L).use { output ->
                             while (size != -1) {
                                 output.write(buffer, 0, size)
                                 downloaded += size
@@ -226,6 +253,7 @@ internal suspend fun transferAndroidDownload(
                             output.fd.sync()
                         }
                     }
+                    if (restartFromZero) return@use
                     ensureActive()
                     if (totalBytes != null && downloaded != totalBytes) {
                         throw IOException("Download ended before all bytes were received")

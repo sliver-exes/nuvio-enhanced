@@ -3293,6 +3293,7 @@
     <string name="season_download_no_source_found">No stream found</string>
     <string name="downloads_status_queued">Queued</string>
     <string name="downloads_status_fetching_metadata">Fetching metadata</string>
+    <string name="player_seek_unavailable">Seeking isn't available for this source</string>
     <string name="downloads_status_already_in_progress">Download already active or queued</string>
     <string name="downloads_badge_paused">Paused</string>
     <string name="downloads_summary_downloading">%1$d downloading</string>

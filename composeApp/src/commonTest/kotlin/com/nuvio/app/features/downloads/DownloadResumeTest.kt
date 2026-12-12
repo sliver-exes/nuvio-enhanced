@@ -175,3 +175,84 @@ class DownloadResumeTest {
         assertEquals(0L, adoptedStartBytes(-1L, 5L))
     }
 }
+
+class NoRangeCatchUpPlanTest {
+    private fun plan(
+        offset: Long = 100,
+        length: Long? = 1_000,
+        total: Long? = 1_000,
+        previous: String? = null,
+        response: String? = null,
+    ) = planNoRangeCatchUp(offset, length, total, previous, response)
+
+    @Test
+    fun sameSizeKeepsThePartialFile() {
+        assertEquals(NoRangePlan.CatchUp(100), plan())
+        assertEquals(NoRangePlan.CatchUp(100), plan(previous = "\"a\"", response = "\"a\""))
+        assertEquals(NoRangePlan.CatchUp(100), plan(previous = "\"a\"", response = null))
+    }
+
+    @Test
+    fun unknownOrChangedFileRestarts() {
+        assertIs<NoRangePlan.Restart>(plan(length = 999))
+        assertIs<NoRangePlan.Restart>(plan(length = null))
+        assertIs<NoRangePlan.Restart>(plan(total = null))
+        assertIs<NoRangePlan.Restart>(plan(offset = 0))
+        assertIs<NoRangePlan.Restart>(plan(offset = 1_001))
+        assertIs<NoRangePlan.Restart>(plan(previous = "\"a\"", response = "\"b\""))
+    }
+
+    @Test
+    fun verifierChecksOnlyTheTailAndStopsAtTheOffset() {
+        val file = ByteArray(200_000) { (it * 31).toByte() }
+        val offset = 150_000L
+        val tailLength = catchUpTailLength(offset)
+        assertEquals(RESUME_PROBE_BYTES, tailLength)
+        val tail = file.copyOfRange((offset - tailLength).toInt(), offset.toInt())
+
+        fun run(body: ByteArray): CatchUpVerifier {
+            val verifier = CatchUpVerifier(offset, tail)
+            val buffer = ByteArray(7_000)
+            var position = 0
+            while (!verifier.isDone) {
+                val count = verifier.nextChunk(buffer.size)
+                body.copyInto(buffer, 0, position, position + count)
+                verifier.accept(buffer, count)
+                position += count
+            }
+            assertEquals(offset.toInt(), position)
+            return verifier
+        }
+
+        assertTrue(run(file).matches)
+        // A change before the tail is not looked at; one inside the tail is.
+        assertTrue(run(file.copyOf().also { it[10] = 0 }).matches)
+        assertTrue(!run(file.copyOf().also { it[offset.toInt() - 1] = (it[offset.toInt() - 1] + 1).toByte() }).matches)
+        assertTrue(!run(file.copyOf().also { it[offset.toInt() - tailLength] = (it[offset.toInt() - tailLength] + 1).toByte() }).matches)
+    }
+
+    @Test
+    fun shortPartialFileIsComparedWhole() {
+        assertEquals(10, catchUpTailLength(10))
+        val verifier = CatchUpVerifier(10, byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
+        verifier.accept(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), verifier.nextChunk(64))
+        assertTrue(verifier.isDone && verifier.matches)
+    }
+
+    @Test
+    fun retryBudgetResetsOnlyOnBytesBeyondTheAttemptStart() {
+        assertTrue(!madeNewProgress(bytes = 500, shownBytes = 400, attemptStartBytes = 500))
+        assertTrue(madeNewProgress(bytes = 501, shownBytes = 400, attemptStartBytes = 500))
+        assertTrue(!madeNewProgress(bytes = 300, shownBytes = 400, attemptStartBytes = 0))
+    }
+
+    @Test
+    fun rangeSupportComesFromAcceptRangesOrContentRange() {
+        assertTrue(responseSupportsRanges(200, "bytes", null))
+        assertTrue(responseSupportsRanges(200, "Bytes", null))
+        assertTrue(responseSupportsRanges(206, null, null))
+        assertTrue(responseSupportsRanges(200, null, "bytes 0-9/10"))
+        assertTrue(!responseSupportsRanges(200, null, null))
+        assertTrue(!responseSupportsRanges(200, "none", null))
+    }
+}

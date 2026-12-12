@@ -72,6 +72,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -1053,6 +1054,7 @@ private fun ProgressControls(
             onScrubFinished = onScrubFinished,
             seekPreview = seekPreview,
             onTouchChange = onTimelineTouchChange,
+            seekEnabled = !playbackSnapshot.seekBlocked,
             showTimeRow = false,
             modifier = Modifier.offset(y = (-13).dp).padding(bottom = 8.dp),
         )
@@ -1268,6 +1270,8 @@ internal fun PlayerSeekBar(
     seekPreview: SeekPreviewController? = null,
     chapters: List<PlayerChapter> = emptyList(),
     onTouchChange: (Boolean) -> Unit = {},
+    /** False for a source that cannot seek: progress still shows, but the bar is dimmed and cannot be dragged. */
+    seekEnabled: Boolean = true,
     /** The legacy layout draws the time pills beside its action pill instead. */
     showTimeRow: Boolean = true,
 ) {
@@ -1280,16 +1284,22 @@ internal fun PlayerSeekBar(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val isDragged by interactionSource.collectIsDraggedAsState()
-    ReportTimelineTouch(durationMs > 0L && (isPressed || isDragged), onTouchChange)
+    ReportTimelineTouch(durationMs > 0L && seekEnabled && (isPressed || isDragged), onTouchChange)
     Column(modifier = modifier) {
-        Box {
+        Box(modifier = Modifier.alpha(if (seekEnabled) 1f else 0.5f)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(metrics.sliderTouchHeight)
                     .graphicsLayer(scaleY = metrics.sliderScaleY)
+                    // A tap on a bar that cannot seek reaches the seek gate, which explains why.
+                    .clickable(
+                        enabled = !seekEnabled,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onScrubFinished(displayedPositionMs.coerceIn(0L, seekDurationMs)) }
                     .tapToSeekOnTimeline(
-                        durationMs = durationMs,
+                        durationMs = if (seekEnabled) durationMs else 0L,
                         currentPositionMs = { displayedPositionMs },
                         onSeek = { positionMs ->
                             val targetPositionMs = positionMs.coerceIn(0L, seekDurationMs)
@@ -1305,15 +1315,15 @@ internal fun PlayerSeekBar(
                     state = seekState,
                     onValueChange = { value -> onScrubChange(value.toLong()) },
                     onValueChangeFinished = { onScrubFinished(displayedPositionMs.coerceIn(0L, seekDurationMs)) },
-                    enabled = durationMs > 0L,
+                    enabled = durationMs > 0L && seekEnabled,
                     interactionSource = interactionSource,
-                    thumb = { PlayerSeekThumb(interactionSource, enabled = durationMs > 0L) },
+                    thumb = { PlayerSeekThumb(interactionSource, enabled = durationMs > 0L && seekEnabled) },
                     track = { sliderState -> PlayerProgressTrack(sliderState, bufferedFraction, chapterMarks) },
                 )
             }
             SeekPreviewOverlay(
                 controller = seekPreview,
-                active = durationMs > 0L && (isPressed || isDragged),
+                active = durationMs > 0L && seekEnabled && (isPressed || isDragged),
                 positionMs = displayedPositionMs.coerceIn(0L, seekDurationMs),
                 durationMs = durationMs,
                 modifier = Modifier.matchParentSize(),

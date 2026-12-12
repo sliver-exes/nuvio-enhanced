@@ -127,6 +127,8 @@ interface NuvioPlayerBridge {
     fun getIsOpening(): Boolean
     fun getIsPlaying(): Boolean
     fun getIsEnded(): Boolean
+    /** mpv's `seekable` property: false for a stream it cannot jump around in. */
+    fun getIsSeekable(): Boolean
     fun getDurationMs(): Long
     fun getPositionMs(): Long
     fun networkSpeedBytesPerSecond(): Long

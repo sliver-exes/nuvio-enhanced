@@ -612,12 +612,25 @@ fun NuvioToastHost(
                 tonalElevation = tokens.elevation.raised,
                 shadowElevation = tokens.elevation.overlay,
             ) {
-                Text(
-                    text = currentToast.message,
+                Row(
                     modifier = Modifier.padding(horizontal = NuvioTokens.Space.s16, vertical = NuvioTokens.Space.s12),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.textPrimary,
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s8),
+                ) {
+                    currentToast.icon?.let { icon ->
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = tokens.colors.textPrimary,
+                            modifier = Modifier.size(NuvioTokens.Icon.md),
+                        )
+                    }
+                    Text(
+                        text = currentToast.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.colors.textPrimary,
+                    )
+                }
             }
         }
     }
@@ -627,6 +640,7 @@ data class NuvioToastMessage(
     val id: Long,
     val message: String,
     val durationMillis: Long,
+    val icon: ImageVector? = null,
 )
 
 object NuvioToastController {
@@ -637,12 +651,14 @@ object NuvioToastController {
     fun show(
         message: String,
         durationMillis: Long = 2500L,
+        icon: ImageVector? = null,
     ) {
         nextToastId += 1L
         _currentToast.value = NuvioToastMessage(
             id = nextToastId,
             message = message,
             durationMillis = durationMillis,
+            icon = icon,
         )
     }
 

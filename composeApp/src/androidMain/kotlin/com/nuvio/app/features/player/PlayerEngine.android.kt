@@ -82,6 +82,7 @@ import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -457,11 +458,12 @@ private fun ExoPlayerSurface(
     }
 
     val extractorsFactory = remember(sourceUrl, liveStream) {
-        DefaultExtractorsFactory()
+        fun build(matroskaFlags: Int) = DefaultExtractorsFactory()
             .setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or liveTsExtractorFlags(liveStream),
             )
             .setTsExtractorTimestampSearchBytes(1500 * TsExtractor.TS_PACKET_SIZE)
+            .setMatroskaExtractorFlags(matroskaFlags)
             .let { factory -> // AutoSync hook: no observation while disabled.
                 AutoSyncPreferencesRepository.ensureLoaded()
                 if (AutoSyncPreferencesRepository.preferredSubtitleAutoSyncOnStart.value) {
@@ -475,6 +477,10 @@ private fun ExoPlayerSurface(
                 } else factory
             }
             .let { factory -> aiostreamsAss?.extractors(factory) ?: factory }
+        NoRangeAwareExtractorsFactory(
+            rangeCapable = build(matroskaFlags = 0),
+            noRange = { build(matroskaFlags = MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES) },
+        )
     }
     val networkBytesRead = remember(playerSourceKey) { AtomicLong(0L) }
     val networkSpeedSampler = remember(playerSourceKey) { ByteRateSampler() }
@@ -3035,6 +3041,7 @@ private class NuvioLibmpvView(
         val idle = mpv.getPropertyBoolean("core-idle") ?: false
         val ended = mpv.getPropertyBoolean("eof-reached") ?: false
         val seeking = mpv.getPropertyBoolean("seeking") ?: false
+        val seekable = mpv.getPropertyBoolean("seekable") ?: true
         val cacheBufferingState = mpv.getPropertyInt("cache-buffering-state")
         cacheSpeedBytesPerSecond = mpv.getPropertyInt("cache-speed")
             ?.takeIf { it >= 0 }
@@ -3065,6 +3072,7 @@ private class NuvioLibmpvView(
             isOpening = !fileLoaded,
             isPlaying = !paused && !isLoading && !idle && !ended,
             isEnded = ended,
+            seekable = seekable,
             durationMs = durationMs,
             positionMs = positionMs,
             bufferedPositionMs = maxOf(positionMs, cachePositionMs),
@@ -4136,6 +4144,7 @@ private fun ExoPlayer.snapshot(
         isOpening = isLoading && currentTracks.isEmpty,
         isPlaying = isPlaying,
         isEnded = playbackState == Player.STATE_ENDED,
+        seekable = isCurrentMediaItemSeekable,
         durationMs = duration.coerceAtLeast(0L),
         positionMs = currentPosition.coerceAtLeast(0L),
         bufferedPositionMs = bufferedPosition.coerceAtLeast(0L),

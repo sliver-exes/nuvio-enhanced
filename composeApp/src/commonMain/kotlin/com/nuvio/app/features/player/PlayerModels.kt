@@ -323,7 +323,19 @@ data class PlayerPlaybackSnapshot(
     val activeDiscTitleIndex: Int = -1,
     val discExtraPlaying: Boolean = false,
     val discFeaturePositionMs: Long = 0L,
+    /**
+     * The engine can jump to an arbitrary position (ExoPlayer `isCurrentMediaItemSeekable`, mpv `seekable`).
+     * True until an engine says otherwise; only meaningful once the source is open.
+     */
+    val seekable: Boolean = true,
 ) {
+    /**
+     * The source is open and cannot be seeked, e.g. a server without byte ranges. A seek would be
+     * dropped, or (ExoPlayer) restart the stream from the beginning, so the player must not issue one.
+     */
+    val seekBlocked: Boolean
+        get() = !seekable && !isOpening
+
     val itemPositionMs: Long
         get() = if (discExtraPlaying) discFeaturePositionMs else positionMs
 }

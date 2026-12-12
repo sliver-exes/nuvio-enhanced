@@ -243,7 +243,7 @@ private fun handOffInAppDownloadsNow() {
         if (taskId != UIBackgroundTaskInvalid) application.endBackgroundTask(taskId)
         taskId = UIBackgroundTaskInvalid
     }
-    val handles = handlesRunningInApp()
+    val handles = handlesRunningInApp().filter { it.canHandOffToBackgroundSession }
     InAppLogger.info("Downloads/iOS", "App entered background, handing off ${handles.size} in-app download(s)")
     handles.forEach { it.handOffToBackgroundSession() }
     if (taskId != UIBackgroundTaskInvalid) application.endBackgroundTask(taskId)
@@ -281,7 +281,7 @@ private fun moveInAppDownloadsOffForSuspension() {
     val handles = handlesRunningInApp()
     if (handles.isEmpty()) return
     if (backgroundDownloadsEnabled()) {
-        handles.forEach { it.handOffToBackgroundSession() }
+        handles.filter { it.canHandOffToBackgroundSession }.forEach { it.handOffToBackgroundSession() }
     } else {
         DownloadsRepository.pauseActiveDownloads()
     }
@@ -642,6 +642,10 @@ private class HybridDownloadsTaskHandle(
 
     val isRunningInApp: Boolean
         get() = inApp != null
+
+    /** A background URLSession task cannot skip the bytes already on disk, so no-Range sources stay in-app. */
+    val canHandOffToBackgroundSession: Boolean
+        get() = inApp?.canContinueInBackgroundSession != false
 
     fun startInApp() {
         inApp = startLegacyDownload(request, callbacks.onProgress, callbacks.onSuccess, callbacks.onFailure)
@@ -1664,6 +1668,10 @@ private class LegacyDownloadsTaskHandle(
         this.delegate = delegate
     }
 
+    /** False once the server showed it cannot serve ranges: only an in-app transfer can catch up after a drop. */
+    val canContinueInBackgroundSession: Boolean
+        get() = delegate?.serverIgnoresRanges != true
+
     fun stopForHandoff() {
         delegate?.stopWriting()
         cancelNativeTask()
@@ -1691,6 +1699,7 @@ internal data class IosDownloadResult(
     val contentRange: String?,
     val contentLength: Long?,
     val contentType: String? = null,
+    val acceptRanges: String? = null,
 )
 
 @OptIn(ExperimentalForeignApi::class)
@@ -1699,6 +1708,8 @@ internal class IosDownloadDelegate(
     private val resumeFromBytes: Long,
     private val tempPath: String,
     private val onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    /** Size learned from an earlier response; a catch-up after a dropped no-Range stream needs it. */
+    private val knownTotalBytes: Long? = null,
 ) : NSObject(), NSURLSessionDataDelegateProtocol {
     private val completion = CompletableDeferred<IosDownloadResult>()
     private var result: IosDownloadResult? = null
@@ -1711,6 +1722,13 @@ internal class IosDownloadDelegate(
     private var lastProgressTimestampSeconds = 0.0
     private val writeLock = NSLock()
     private var writingStopped = false
+
+    /** Set while a 200 body that replaces a missing range is still being discarded and checked. */
+    private var catchUp: CatchUpVerifier? = null
+
+    /** True once a successful response showed the server cannot serve byte ranges; null before one. */
+    var serverIgnoresRanges: Boolean? = null
+        private set
 
     suspend fun awaitCompletion(): IosDownloadResult = completion.await()
 
@@ -1757,8 +1775,18 @@ internal class IosDownloadDelegate(
         }
 
         if (nextResult.statusCode in 200..299) {
+            serverIgnoresRanges = !responseSupportsRanges(nextResult.statusCode, nextResult.acceptRanges, nextResult.contentRange)
             val isPartialResume = attemptedRangeRequest && nextResult.statusCode == 206 && resumeFromBytes > 0L
-            startingBytesForResponse = if (isPartialResume) resumeFromBytes else 0L
+            // A 200 to a Range request is the whole file again: keep the partial file and discard its first bytes.
+            val catchUpPlan = if (attemptedRangeRequest && nextResult.statusCode == 200) {
+                planNoRangeCatchUp(resumeFromBytes, nextResult.contentLength, knownTotalBytes, null, null) as? NoRangePlan.CatchUp
+            } else null
+            catchUp = catchUpPlan?.let {
+                val tailLength = catchUpTailLength(it.offset)
+                CatchUpVerifier(it.offset, readLocalBytes(tempPath, it.offset - tailLength, tailLength))
+            }
+            val keepsPartial = isPartialResume || catchUp != null
+            startingBytesForResponse = if (keepsPartial) resumeFromBytes else 0L
             bytesWrittenForResponse = 0L
             totalBytesForResponse = resolveTotalBytes(
                 startingBytes = startingBytesForResponse,
@@ -1770,7 +1798,7 @@ internal class IosDownloadDelegate(
             writeLock.lock()
             try {
                 if (!writingStopped) {
-                    outputFile = fopen(tempPath, if (isPartialResume) "ab" else "wb") ?: run {
+                    outputFile = fopen(tempPath, if (keepsPartial) "ab" else "wb") ?: run {
                         fileError = IllegalStateException(runBlocking { getString(Res.string.downloads_error_open_partial_file_failed) })
                         null
                     }
@@ -1796,6 +1824,8 @@ internal class IosDownloadDelegate(
         } finally {
             writeLock.unlock()
         }
+        // Nothing more can be kept once the file is refused or cannot be written; do not fetch the rest.
+        if (fileError != null) dataTask.cancel()
     }
 
     private fun writeReceivedData(didReceiveData: NSData) {
@@ -1807,6 +1837,28 @@ internal class IosDownloadDelegate(
             return
         }
 
+        var skipped = 0
+        val verifier = catchUp
+        if (verifier != null && !verifier.isDone) {
+            val received = ByteArray(didReceiveData.length.toInt())
+            if (received.isNotEmpty()) received.usePinned { memcpy(it.addressOf(0), didReceiveData.bytes, didReceiveData.length) }
+            while (!verifier.isDone && skipped < received.size) {
+                val chunk = received.copyOfRange(skipped, minOf(received.size, skipped + verifier.nextChunk(received.size - skipped)))
+                verifier.accept(chunk, chunk.size)
+                skipped += chunk.size
+            }
+            if (!verifier.matches) {
+                // The server sent a different file than the partial one; drop it so the retry starts clean.
+                removePathIfExists(tempPath)
+                fileError = IllegalStateException("Server returned a different file")
+                return
+            }
+            if (skipped == received.size) return
+            val fresh = received.size - skipped
+            val written = received.usePinned { fwrite(it.addressOf(skipped), 1.convert(), fresh.convert(), file).toLong() }
+            return finishWrite(file, written, fresh.toLong())
+        }
+
         val bytesToWrite = didReceiveData.length.toLong()
         val wrote = fwrite(
             didReceiveData.bytes,
@@ -1814,6 +1866,10 @@ internal class IosDownloadDelegate(
             bytesToWrite.convert(),
             file,
         ).toLong()
+        finishWrite(file, wrote, bytesToWrite)
+    }
+
+    private fun finishWrite(file: CPointer<FILE>, wrote: Long, bytesToWrite: Long) {
         if (wrote != bytesToWrite) {
             fileError = IllegalStateException(runBlocking { getString(Res.string.downloads_error_write_partial_file_failed) })
             return
@@ -1843,6 +1899,10 @@ internal class IosDownloadDelegate(
 
         if (didCompleteWithError != null) {
             completion.completeExceptionally(IllegalStateException(didCompleteWithError.localizedDescription))
+            return
+        }
+        if (catchUp?.isDone == false) {
+            completion.completeExceptionally(IllegalStateException("Download ended before all bytes were received"))
             return
         }
 
@@ -1897,6 +1957,7 @@ private fun NSURLResponse?.toIosDownloadResult(): IosDownloadResult {
         statusCode = httpResponse?.statusCode?.toInt() ?: 200,
         contentRange = httpResponse?.valueForHTTPHeaderField("Content-Range"),
         contentType = httpResponse?.valueForHTTPHeaderField("Content-Type"),
+        acceptRanges = httpResponse?.valueForHTTPHeaderField("Accept-Ranges"),
         contentLength = httpResponse
             ?.valueForHTTPHeaderField("Content-Length")
             ?.toLongOrNull()
@@ -1933,6 +1994,7 @@ private suspend fun performLegacyDownloadRequest(
         resumeFromBytes = resumeFromBytes,
         tempPath = tempPath,
         onProgress = onProgress,
+        knownTotalBytes = request.item.totalBytes?.takeIf { it > 0L },
     )
     val configuration = NSURLSessionConfiguration.defaultSessionConfiguration().apply {
         timeoutIntervalForRequest = requestTimeoutSeconds

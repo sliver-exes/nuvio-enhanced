@@ -35,8 +35,8 @@ class PlayerSeekGateTest {
     @Test
     fun blockedSeekShowsTheHintOnlyOncePerPlayback() {
         val blocked = open.copy(seekable = false)
-        assertEquals(SeekGateDecision(allowed = false, showHint = true), decideSeek(blocked, hintShown = false))
-        assertEquals(SeekGateDecision(allowed = false, showHint = false), decideSeek(blocked, hintShown = true))
+        assertEquals(SeekGateDecision(allowed = false, showHint = true, refusal = SeekRefusal.Unavailable), decideSeek(blocked, hintShown = false))
+        assertEquals(SeekGateDecision(allowed = false, showHint = false, refusal = SeekRefusal.Unavailable), decideSeek(blocked, hintShown = true))
     }
 
     private val full = SeekCacheView(SeekCacheMode.Full, complete = false, cachedFraction = 0.4f)

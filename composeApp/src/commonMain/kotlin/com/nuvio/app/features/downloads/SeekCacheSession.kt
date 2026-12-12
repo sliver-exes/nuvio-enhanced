@@ -42,11 +42,11 @@ internal interface SeekCacheSource {
 internal class HttpSeekCacheSource(
     private val client: HttpClient,
     private val url: String,
-    private val headers: Map<String, String>,
+    private val requestHeaders: Map<String, String>,
 ) : SeekCacheSource {
     override suspend fun <T> stream(rangeStart: Long, block: suspend (SeekCacheStream) -> T): T =
         client.prepareGet(url) {
-            headers.forEach { (key, value) ->
+            requestHeaders.forEach { (key, value) ->
                 if (!key.equals("Range", true) && !key.equals("If-Range", true) && !key.equals("Accept-Encoding", true)) {
                     header(key, value)
                 }

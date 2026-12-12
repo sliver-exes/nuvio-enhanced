@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.features.downloads.DownloadConcurrencyLimit
 import com.nuvio.app.features.downloads.DownloadPreferredResolution
 import com.nuvio.app.features.downloads.DownloadsSettingsRepository
+import com.nuvio.app.features.downloads.SeekCacheSetting
 import com.nuvio.app.isIos
 import nuvio.composeapp.generated.resources.smart_downloads_description
 import nuvio.composeapp.generated.resources.smart_downloads_title
@@ -41,6 +42,12 @@ import nuvio.composeapp.generated.resources.downloads_allow_mobile_data_descript
 import nuvio.composeapp.generated.resources.downloads_allow_mobile_data_title
 import nuvio.composeapp.generated.resources.downloads_max_concurrent_shows_title
 import nuvio.composeapp.generated.resources.downloads_preferred_resolution_title
+import nuvio.composeapp.generated.resources.downloads_seek_cache_2gb
+import nuvio.composeapp.generated.resources.downloads_seek_cache_5gb
+import nuvio.composeapp.generated.resources.downloads_seek_cache_auto
+import nuvio.composeapp.generated.resources.downloads_seek_cache_description
+import nuvio.composeapp.generated.resources.downloads_seek_cache_off
+import nuvio.composeapp.generated.resources.downloads_seek_cache_title
 import nuvio.composeapp.generated.resources.downloads_show_download_button_description
 import nuvio.composeapp.generated.resources.downloads_show_download_button_title
 import nuvio.composeapp.generated.resources.settings_downloads_location_title
@@ -65,6 +72,8 @@ internal fun LazyListScope.downloadsSettingsContent(
         val preferredResolution by DownloadsSettingsRepository.preferredResolution.collectAsStateWithLifecycle()
         val concurrencyLimits by DownloadsSettingsRepository.concurrencyLimits.collectAsStateWithLifecycle()
         val backgroundDownloads by DownloadsSettingsRepository.backgroundDownloads.collectAsStateWithLifecycle()
+        val seekCache by DownloadsSettingsRepository.seekCache.collectAsStateWithLifecycle()
+        var showSeekCacheDialog by remember { mutableStateOf(false) }
         val smartDownloads by DownloadsSettingsRepository.smartDownloadsPreferences.collectAsStateWithLifecycle()
         var showPicker by remember { mutableStateOf(false) }
         var showResolutionDialog by remember { mutableStateOf(false) }
@@ -144,6 +153,13 @@ internal fun LazyListScope.downloadsSettingsContent(
                     description = stringResource(preferredResolution.label),
                     isTablet = isTablet,
                     onClick = { showResolutionDialog = true },
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.downloads_seek_cache_title),
+                    description = stringResource(seekCache.label),
+                    isTablet = isTablet,
+                    onClick = { showSeekCacheDialog = true },
                 )
                 SettingsGroupDivider(isTablet = isTablet)
                 listOf(
@@ -284,6 +300,20 @@ internal fun LazyListScope.downloadsSettingsContent(
             )
         }
 
+        if (showSeekCacheDialog) {
+            SettingsChoiceDialog(
+                title = stringResource(Res.string.downloads_seek_cache_title),
+                options = SeekCacheSetting.entries,
+                selected = seekCache,
+                label = { stringResource(it.label) },
+                onSelect = {
+                    DownloadsSettingsRepository.setSeekCache(it)
+                    showSeekCacheDialog = false
+                },
+                onDismiss = { showSeekCacheDialog = false },
+            )
+        }
+
         if (showPicker) {
             DownloadLocationPicker(
                 onLocationSelected = { uri ->
@@ -295,6 +325,14 @@ internal fun LazyListScope.downloadsSettingsContent(
         }
     }
 }
+
+private val SeekCacheSetting.label: StringResource
+    get() = when (this) {
+        SeekCacheSetting.Auto -> Res.string.downloads_seek_cache_auto
+        SeekCacheSetting.Gb2 -> Res.string.downloads_seek_cache_2gb
+        SeekCacheSetting.Gb5 -> Res.string.downloads_seek_cache_5gb
+        SeekCacheSetting.Off -> Res.string.downloads_seek_cache_off
+    }
 
 @Composable
 internal expect fun DownloadLocationPicker(

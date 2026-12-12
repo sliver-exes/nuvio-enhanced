@@ -1363,6 +1363,21 @@ private fun adoptPartialFile(fromFileName: String, toFileName: String) {
     }
 }
 
+/** Where the seek cache keeps its files: the app's own downloads folder, so a download can take one over. */
+internal fun seekCacheDirectoryPath(): String = downloadsDirectoryPath()
+
+/**
+ * Moves a seek cache file to the `.part` of the download [fileName] in the downloads folder. Returns the new
+ * path, or null when a `.part` of that name already exists or the move failed.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun moveSeekCacheToPart(cachePath: String, fileName: String): String? =
+    resolveDownloadsBaseDirectory().withAccess { directory ->
+        val to = "$directory/$fileName.part"
+        val manager = NSFileManager.defaultManager
+        if (!manager.fileExistsAtPath(to) && manager.moveItemAtPath(cachePath, to, null)) to else null
+    }
+
 /** Reads exactly [length] bytes at [offset]; an empty array when the file cannot give them. */
 @OptIn(ExperimentalForeignApi::class)
 private fun readLocalBytes(path: String, offset: Long, length: Int): ByteArray {

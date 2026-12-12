@@ -1,5 +1,7 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.downloads.SeekCacheMode
+import com.nuvio.app.features.downloads.SeekCacheView
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,7 +35,45 @@ class PlayerSeekGateTest {
     @Test
     fun blockedSeekShowsTheHintOnlyOncePerPlayback() {
         val blocked = open.copy(seekable = false)
-        assertEquals(SeekGateDecision(allowed = false, showHint = true), decideSeek(blocked, hintShown = false))
-        assertEquals(SeekGateDecision(allowed = false, showHint = false), decideSeek(blocked, hintShown = true))
+        assertEquals(SeekGateDecision(allowed = false, showHint = true, refusal = SeekRefusal.Unavailable), decideSeek(blocked, hintShown = false))
+        assertEquals(SeekGateDecision(allowed = false, showHint = false, refusal = SeekRefusal.Unavailable), decideSeek(blocked, hintShown = true))
+    }
+
+    private val full = SeekCacheView(SeekCacheMode.Full, complete = false, cachedFraction = 0.4f)
+
+    @Test
+    fun aFillingCacheAllowsSeeksIntoCachedDataAndHintsBeyondIt() {
+        assertEquals(SeekGateDecision(allowed = true, showHint = false), decideSeek(open, false, full, targetMs = 20_000L))
+        assertEquals(
+            SeekGateDecision(allowed = false, showHint = true, refusal = SeekRefusal.NotCached),
+            decideSeek(open, false, full, targetMs = 30_000L),
+        )
+        assertEquals(
+            SeekGateDecision(allowed = false, showHint = false, refusal = SeekRefusal.NotCached),
+            decideSeek(open, true, full, targetMs = 30_000L),
+        )
+    }
+
+    @Test
+    fun aSeekWithoutATargetIsNotJudgedAgainstTheCache() {
+        assertTrue(decideSeek(open, false, full, targetMs = null).allowed)
+    }
+
+    @Test
+    fun aCompleteCacheAllowsEverything() {
+        assertTrue(decideSeek(open, false, full.copy(complete = true, cachedFraction = 1f), targetMs = 59_000L).allowed)
+    }
+
+    @Test
+    fun aRollingWindowNeverRefusesASeek() {
+        val window = SeekCacheView(SeekCacheMode.Window(300L * 1024 * 1024), complete = false, cachedFraction = 0.1f)
+        assertTrue(decideSeek(open, false, window, targetMs = 50_000L).allowed)
+    }
+
+    @Test
+    fun anEngineThatCannotSeekStaysBlockedWhileTheCacheFills() {
+        val unseekable = open.copy(seekable = false)
+        assertEquals(SeekRefusal.NotCached, decideSeek(unseekable, false, full, targetMs = 1_000L).refusal)
+        assertEquals(SeekRefusal.Unavailable, decideSeek(unseekable, false, full.copy(complete = true), targetMs = 1_000L).refusal)
     }
 }

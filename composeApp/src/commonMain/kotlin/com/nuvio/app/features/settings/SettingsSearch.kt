@@ -292,6 +292,14 @@ internal fun settingsSearchEntries(
     )
     addRow(
         page = SettingsPage.Downloads,
+        key = "seek-cache",
+        title = stringResource(Res.string.downloads_seek_cache_title),
+        description = stringResource(Res.string.downloads_seek_cache_description),
+        pageLabel = downloadsPage,
+        section = downloadsPage,
+    )
+    addRow(
+        page = SettingsPage.Downloads,
         key = "max-concurrent-downloads",
         title = stringResource(Res.string.downloads_max_concurrent_title),
         description = stringResource(Res.string.downloads_max_concurrent_description),

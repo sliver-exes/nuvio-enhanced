@@ -1,0 +1,133 @@
+package com.nuvio.app.features.webresolver
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import com.nuvio.app.core.ui.NuvioTokens
+import com.nuvio.app.core.ui.PlatformBackHandler
+import com.nuvio.app.core.ui.nuvio
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.action_back
+import nuvio.composeapp.generated.resources.action_close
+import nuvio.composeapp.generated.resources.web_resolver_loading
+import org.jetbrains.compose.resources.stringResource
+
+/** What the platform web view reports to the screen around it. */
+internal class WebResolverBrowserState {
+    var canGoBack by mutableStateOf(false)
+    var title by mutableStateOf<String?>(null)
+    var loading by mutableStateOf(true)
+
+    /** Set by the platform web view; steps back one page when [canGoBack]. */
+    var goBackAction: (() -> Unit)? = null
+
+    fun goBack() {
+        goBackAction?.invoke()
+    }
+}
+
+/**
+ * The platform web view for [request]: pages only (no popups, no non-http(s) schemes). It calls
+ * [onCapture] once, with the file's address and headers, when a navigation turns out to be the file.
+ */
+@Composable
+internal expect fun WebResolverWebView(
+    request: WebResolverRequest,
+    state: WebResolverBrowserState,
+    onCapture: (WebResolverCapture) -> Unit,
+    modifier: Modifier,
+)
+
+/**
+ * Full-screen in-app browser for a source that answered with a landing page. Back steps through the
+ * pages, Close leaves; the first captured file is handed to [onCaptured] and the browser is closed.
+ */
+@Composable
+internal fun WebResolverScreen(
+    request: WebResolverRequest,
+    onCaptured: (WebResolverCapture) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = MaterialTheme.nuvio
+    val state = remember(request) { WebResolverBrowserState() }
+    var captured by remember(request) { mutableStateOf(false) }
+
+    PlatformBackHandler(enabled = true) {
+        if (state.canGoBack) state.goBack() else onClose()
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(tokens.colors.background),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = NuvioTokens.Space.s4),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = { state.goBack() }, enabled = state.canGoBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(Res.string.action_back),
+                    tint = if (state.canGoBack) tokens.colors.textPrimary else tokens.colors.textDisabled,
+                )
+            }
+            Text(
+                text = state.title?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.web_resolver_loading),
+                style = MaterialTheme.typography.titleMedium,
+                color = tokens.colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(Res.string.action_close),
+                    tint = tokens.colors.textPrimary,
+                )
+            }
+        }
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (state.loading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = tokens.colors.accent)
+            }
+        }
+        WebResolverWebView(
+            request = request,
+            state = state,
+            onCapture = { capture ->
+                if (!captured) {
+                    captured = true
+                    onCaptured(capture)
+                }
+            },
+            modifier = Modifier.fillMaxWidth().weight(1f),
+        )
+    }
+}

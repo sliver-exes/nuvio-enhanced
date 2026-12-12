@@ -68,6 +68,16 @@ internal fun PlayerScreenRuntime.showErrorUnlessSourceFallback(message: String?)
     controlsVisible = !playerControlsLocked
 }
 
+/** Shows the engine's final [message], or clears the error when it is null. */
+internal fun PlayerScreenRuntime.showEngineError(message: String?) {
+    errorMessage = message
+    if (message != null) {
+        scrubbingPositionMs = null
+        controlsVisible = !playerControlsLocked
+        removeFailedStreamFromCache()
+    }
+}
+
 /**
  * When the engine gave up on the Usenet release playing now, plays the next release of its
  * automatic Usenet fallback, from the current position. It applies to releases the user picked

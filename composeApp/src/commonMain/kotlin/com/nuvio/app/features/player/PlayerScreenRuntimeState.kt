@@ -23,6 +23,7 @@ import com.nuvio.app.features.player.skip.SkipInterval
 import com.nuvio.app.features.streams.StreamsUiState
 import com.nuvio.app.features.tracking.TrackingMediaReference
 import com.nuvio.app.features.watched.WatchedUiState
+import com.nuvio.app.features.webresolver.WebResolverOffer
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import com.nuvio.app.features.watchprogress.WatchProgressUiState
 import kotlinx.coroutines.CoroutineScope
@@ -196,6 +197,8 @@ internal class PlayerScreenRuntime(
     /** The playback that already showed the "seeking isn't available" hint. */
     var seekHintPlaybackKey by mutableStateOf<PlaybackKey?>(null)
     var errorMessage by mutableStateOf<String?>(null)
+    /** Set when the failed source is a web page the person can click through; see [offerWebResolver]. */
+    var webResolverOffer by mutableStateOf<WebResolverOffer?>(null)
     var isScrubbingTimeline by mutableStateOf(false)
     var isTouchingTimeline by mutableStateOf(false)
     var scrubbingPositionMs by mutableStateOf<Long?>(null)

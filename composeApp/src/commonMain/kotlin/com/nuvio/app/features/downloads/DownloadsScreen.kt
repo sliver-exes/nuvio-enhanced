@@ -51,6 +51,8 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
+import com.nuvio.app.features.webresolver.WebResolverHost
+import com.nuvio.app.features.webresolver.WebResolverRequest
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.action_close
@@ -255,6 +257,13 @@ fun DownloadsScreen(
         onOpenDetails = { actionsItem?.let(onOpenDetails) },
         onShare = {
             actionsItem?.let { shareDownloads(uiState.items, listOf(it.id), shareNothingText, shareFailedText) }
+        },
+        onOpenWebPage = {
+            actionsItem?.let { item ->
+                WebResolverHost.open(WebResolverRequest(item.sourceUrl, item.sourceHeaders), onCaptured = { capture ->
+                    DownloadsRepository.retryWithSource(item.id, capture.url, capture.headers)
+                })
+            }
         },
         onDelete = { deleteItemId = actionsItem?.id },
     )

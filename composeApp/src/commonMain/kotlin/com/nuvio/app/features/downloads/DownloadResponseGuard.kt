@@ -54,21 +54,37 @@ private fun isNonMediaContentType(type: String): Boolean =
         type.endsWith("+json") || type.endsWith("+xml")
 
 private fun startsLikeTextDocument(bytes: ByteArray): Boolean {
-    var index = 0
-    // UTF-8 BOM.
-    if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) index = 3
-    while (index < bytes.size && isWhitespace(bytes[index])) index++
+    val index = firstContentIndex(bytes)
     if (index >= bytes.size) return false
-    if (bytes[index] == '{'.code.toByte()) return true
-    if (bytes[index] != '<'.code.toByte()) return false
+    return bytes[index] == '{'.code.toByte() || startsLikeHtmlDocument(bytes) || leadingMarkup(bytes, index).startsWith("<?xml")
+}
+
+/** True when the body opens with a doctype or an html tag, after any BOM and blanks. */
+internal fun startsLikeHtmlDocument(bytes: ByteArray): Boolean {
+    val index = firstContentIndex(bytes)
+    if (index >= bytes.size) return false
+    val text = leadingMarkup(bytes, index)
+    return text.startsWith("<!doctype") || text.startsWith("<html")
+}
+
+/** Up to 16 lowercased characters from [index], or empty when the body does not open with '<'. */
+private fun leadingMarkup(bytes: ByteArray, index: Int): String {
+    if (index >= bytes.size || bytes[index] != '<'.code.toByte()) return ""
     val head = StringBuilder()
     var cursor = index
     while (cursor < bytes.size && head.length < 16) {
         head.append((bytes[cursor].toInt() and 0xFF).toChar().lowercaseChar())
         cursor++
     }
-    val text = head.toString()
-    return text.startsWith("<!doctype") || text.startsWith("<html") || text.startsWith("<?xml")
+    return head.toString()
+}
+
+/** Index of the first byte after an optional UTF-8 BOM and leading whitespace. */
+private fun firstContentIndex(bytes: ByteArray): Int {
+    var index = 0
+    if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) index = 3
+    while (index < bytes.size && isWhitespace(bytes[index])) index++
+    return index
 }
 
 private fun isWhitespace(byte: Byte): Boolean =

@@ -8,6 +8,7 @@ import com.nuvio.app.features.player.addonSubtitleRequests
 import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -580,6 +581,27 @@ object DownloadsRepository {
         publish(current.map { resetById[it.id] ?: it })
         persist()
         advanceDownloadQueue()
+    }
+
+    /**
+     * Points a failed download at the file a web page led to ([url] with the [headers] its request
+     * needs) and queues it again. The old link was a landing page, so any partial file is dropped and
+     * the file name takes the new link's extension.
+     */
+    fun retryWithSource(downloadId: String, url: String, headers: Map<String, String>) {
+        ensureLoaded()
+        val item = _uiState.value.items.firstOrNull { it.id == downloadId && it.status == DownloadStatus.Failed } ?: return
+        if (!url.isSupportedDownloadUrl()) return
+        DownloadsPlatformDownloader.removePartialFile(item.fileName)
+        val extension = url.fileExtensionFromUrl()?.takeIf { hasMediaFileName("file.$it") } ?: "mp4"
+        replaceItem(
+            item.copy(
+                sourceUrl = url,
+                sourceHeaders = headers,
+                fileName = "${item.fileName.substringBeforeLast('.')}.$extension",
+            ),
+        )
+        resumeDownload(downloadId)
     }
 
     fun pauseDownloads(downloadIds: Collection<String>) {

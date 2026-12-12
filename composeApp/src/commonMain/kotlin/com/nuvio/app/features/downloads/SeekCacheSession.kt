@@ -362,7 +362,8 @@ internal object SeekCaches {
     /**
      * Opens [url] and, when its server ignores Range and the setting and free space allow, starts caching it
      * and registers it as a growing file under [url] so the player reads the cache. Returns the session, or
-     * null when [url] should just be played as it is. Takes one round trip; the connection that answers is
+     * null when [url] should just be played as it is. Takes one round trip, except on an origin already known
+     * to serve ranges, which is not probed at all; the connection that answers is
      * the one the cache goes on reading, so nothing is fetched twice.
      */
     suspend fun prepare(
@@ -373,12 +374,16 @@ internal object SeekCaches {
     ): SeekCacheSession? {
         if (setting == SeekCacheSetting.Off || !(url.startsWith("http://", true) || url.startsWith("https://", true))) return null
         session(url)?.let { return it }
+        // Known to serve ranges: nothing to cache, so no probe and no wait before playing.
+        if (rangeOrigins.isRangeCapable(url)) return null
         val registered = CompletableDeferred<SeekCacheSession?>()
         val job = scope.launch {
             var session: SeekCacheSession? = null
             try {
                 HttpSeekCacheSource(client(), url, headers).let { source ->
                     source.stream(0L) { first ->
+                        rangeVerdict(first.statusCode, first.header("Accept-Ranges"), first.header("Content-Range"))
+                            ?.let { rangeOrigins.record(url, it) }
                         session = open(url, headers, setting, source, first)
                         session?.job = coroutineContext[Job]
                         registered.complete(session)

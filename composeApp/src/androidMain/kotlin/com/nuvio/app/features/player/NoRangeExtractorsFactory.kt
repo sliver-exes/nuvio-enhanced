@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorsFactory
 import com.nuvio.app.features.downloads.SeekCaches
+import com.nuvio.app.features.downloads.observePlayerResponse
 import com.nuvio.app.features.downloads.responseSupportsRanges
 
 /**
@@ -13,11 +14,15 @@ import com.nuvio.app.features.downloads.responseSupportsRanges
  * case-insensitively; an empty map (local files, sources that report nothing) is never "no range".
  */
 internal fun isNoRangeHttpResponse(uri: Uri, responseHeaders: Map<String, List<String>>): Boolean {
-    if (uri.scheme != "http" && uri.scheme != "https") return false
-    if (responseHeaders.isEmpty()) return false
-    fun header(name: String) = responseHeaders.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
-    return !responseSupportsRanges(statusCode = 200, acceptRanges = header("Accept-Ranges"), contentRange = header("Content-Range"))
+    if (!isReportingHttpResponse(uri, responseHeaders)) return false
+    return !responseSupportsRanges(statusCode = 200, acceptRanges = responseHeaders.header("Accept-Ranges"), contentRange = responseHeaders.header("Content-Range"))
 }
+
+private fun isReportingHttpResponse(uri: Uri, responseHeaders: Map<String, List<String>>) =
+    (uri.scheme == "http" || uri.scheme == "https") && responseHeaders.isNotEmpty()
+
+private fun Map<String, List<String>>.header(name: String) =
+    entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
 
 /**
  * Picks [noRange] for a source whose server cannot serve ranges, [rangeCapable] otherwise.
@@ -39,7 +44,11 @@ internal class NoRangeAwareExtractorsFactory(
 
     override fun createExtractors(): Array<Extractor> = rangeCapable.createExtractors()
 
-    override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> =
-        (if (isNoRangeHttpResponse(uri, responseHeaders) || SeekCaches.isGrowing(uri.toString())) noRange else rangeCapable)
+    override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> {
+        if (isReportingHttpResponse(uri, responseHeaders)) {
+            observePlayerResponse(uri.toString(), responseHeaders.header("Accept-Ranges"), responseHeaders.header("Content-Range"))
+        }
+        return (if (isNoRangeHttpResponse(uri, responseHeaders) || SeekCaches.isGrowing(uri.toString())) noRange else rangeCapable)
             .createExtractors(uri, responseHeaders)
+    }
 }

@@ -112,7 +112,10 @@ impl Thumbnails {
                     }
                 };
                 let again = Box::new((options.clone(), settings.clone()));
-                let opened = Session::open(&inner.url, options, settings, ready);
+                let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    Session::open(&inner.url, options, settings, ready)
+                }))
+                .unwrap_or_else(|_| Err(crate::Error::Decode("opening the file panicked".into())));
                 let Ok(mut stage) = inner.stage.lock() else {
                     return;
                 };

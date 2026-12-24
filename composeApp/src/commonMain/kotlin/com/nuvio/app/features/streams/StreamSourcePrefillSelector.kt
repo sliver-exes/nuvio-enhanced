@@ -161,9 +161,10 @@ internal object StreamSourcePrefillSelector {
 
     // Thousands separators ("1,400 MB") are matched first; sizes followed by "/s" are bitrates, not files.
     private val textSize = Regex(
-        """(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?)\s*(GiB|GB|MiB|MB)\b(?!\s*/\s*s)""",
+        """(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?)\s*(GiB|GB|MiB|MB)\b(?!\s*/\s*s(?:ec)?(?![a-z0-9:]))""",
         RegexOption.IGNORE_CASE,
     )
+    private val thousandsGrouped = Regex("""\d{1,3}(,\d{3})+""")
 
     /** Addons often only print the size in the title or description, e.g. "1.4 GB". */
     private fun sizeFromText(stream: StreamItem): Long? {
@@ -171,11 +172,10 @@ internal object StreamSourcePrefillSelector {
         return textSize.findAll(text)
             .mapNotNull { match ->
                 val number = match.groupValues[1]
-                val amount = if (Regex("""\d{1,3}(,\d{3})+""").matches(number)) {
-                    number.replace(",", "").toDoubleOrNull()
-                } else {
-                    number.replace(',', '.').toDoubleOrNull()
-                } ?: return@mapNotNull null
+                val amount = (
+                    if (thousandsGrouped.matches(number)) number.replace(",", "")
+                    else number.replace(',', '.')
+                ).toDoubleOrNull() ?: return@mapNotNull null
                 val unit = if (match.groupValues[2].lowercase().startsWith("g")) 1_000_000_000.0 else 1_000_000.0
                 (amount * unit).toLong()
             }

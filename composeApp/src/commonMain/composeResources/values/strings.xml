@@ -667,6 +667,9 @@
     <string name="settings_licenses_attributions_mpvkit_title">MPVKit</string>
     <string name="settings_licenses_attributions_mpvkit_body">Used for playback on iOS builds.</string>
     <string name="settings_licenses_attributions_mpvkit_license">MPVKit source alone is licensed under LGPL v3.0. MPVKit bundles, including libmpv and FFmpeg libraries, are also licensed under LGPL v3.0.</string>
+    <string name="settings_licenses_attributions_mpv_android_title">mpv-android-lib (libmpv)</string>
+    <string name="settings_licenses_attributions_mpv_android_body">Used for the libmpv playback engine on Android builds.</string>
+    <string name="settings_licenses_attributions_mpv_android_license">libmpv and the FFmpeg libraries bundled with mpv-android-lib are licensed under LGPL v2.1 or later. The mpv-android-lib wrapper is distributed under its own open source license; see the project page.</string>
     <string name="settings_licenses_attributions_exoplayer_title">AndroidX Media3 ExoPlayer 1.8.0</string>
     <string name="settings_licenses_attributions_exoplayer_body">Used for playback on Android builds.</string>
     <string name="settings_licenses_attributions_exoplayer_license">Licensed under the Apache License, Version 2.0.</string>

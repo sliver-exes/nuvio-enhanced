@@ -15,6 +15,8 @@ internal actual object DownloadsLiveStatusPlatform {
     }
 
     private var lastPayload: String? = null
+    // The first call after launch always syncs, so a payload left by a previous process is cleared.
+    private var hasSynced = false
     private var lastStatuses: Map<String, DownloadStatus> = emptyMap()
 
     actual fun onItemsChanged(items: List<DownloadItem>) {
@@ -56,7 +58,8 @@ internal actual object DownloadsLiveStatusPlatform {
             )
         }
 
-        if (payload == lastPayload) return
+        if (hasSynced && payload == lastPayload) return
+        hasSynced = true
         lastPayload = payload
 
         val defaults = NSUserDefaults.standardUserDefaults

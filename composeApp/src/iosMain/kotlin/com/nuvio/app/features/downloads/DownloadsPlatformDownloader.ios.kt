@@ -111,7 +111,7 @@ private val backgroundSessionCompletionHandlers = mutableMapOf<String, () -> Uni
  * tracked per download so cancelling the download cancels it too.
  */
 private val subtitlePreparationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-private val subtitlePreparationJobs = mutableMapOf<String, Job>()
+private val subtitlePreparationJobs = LockedMap<String, Job>()
 
 @OptIn(ExperimentalForeignApi::class)
 private fun prepareDownloadSubtitles(downloadId: String, request: DownloadPlatformRequest) {
@@ -1295,6 +1295,7 @@ private fun appendFile(fromPath: String, toPath: String, append: Boolean): Boole
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 private fun moveOrCopy(fromPath: String, toPath: String): Boolean {
     val manager = NSFileManager.defaultManager
+    val targetExistedBefore = manager.fileExistsAtPath(toPath)
     val moveError = memScoped {
         val error = alloc<ObjCObjectVar<NSError?>>()
         if (manager.moveItemAtPath(fromPath, toPath, error.ptr)) return true
@@ -1316,7 +1317,11 @@ private fun moveOrCopy(fromPath: String, toPath: String): Boolean {
         "Downloads/iOS",
         "copy failed from=$fromPath to=$toPath domain=${copyError?.domain} code=${copyError?.code} ${copyError?.localizedDescription}",
     )
-    return copyByAppending(fromPath, toPath)
+    // A failed move or copy can leave a partial target behind; appending to it would duplicate the head.
+    if (!targetExistedBefore) manager.removeItemAtPath(toPath, null)
+    val copied = copyByAppending(fromPath, toPath)
+    if (!copied && !targetExistedBefore) manager.removeItemAtPath(toPath, null)
+    return copied
 }
 
 @OptIn(ExperimentalForeignApi::class)
@@ -1334,18 +1339,19 @@ private fun copyByAppending(fromPath: String, toPath: String): Boolean {
             while (true) {
                 val read = fread(pinned.addressOf(0), 1uL, buffer.size.convert(), input).toInt()
                 if (read <= 0) break
-                fwrite(pinned.addressOf(0), 1uL, read.convert(), output)
+                val written = fwrite(pinned.addressOf(0), 1uL, read.convert(), output).toLong()
+                if (written != read.toLong()) return@runCatching false
             }
+            true
         }
-        true
     }.getOrDefault(false)
 
     fclose(input)
-    fclose(output)
-    if (ok) {
+    val closed = fclose(output) == 0
+    if (ok && closed) {
         NSFileManager.defaultManager.removeItemAtPath(fromPath, null)
     }
-    return ok
+    return ok && closed
 }
 
 /** Moves another download's partial file to this one's name, and forgets the old one's resume data. */

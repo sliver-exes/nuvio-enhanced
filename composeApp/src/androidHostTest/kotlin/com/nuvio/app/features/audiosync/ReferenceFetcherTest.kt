@@ -104,13 +104,13 @@ class ReferenceFetcherTest {
         val received = mutableListOf<List<String>>()
         fetcher.fetch("english", onReady = { received += it })
         executor.runAll()
-        assertTrue(received.isEmpty())
+        assertEquals(listOf(emptyList<String>()), received)
         assertTrue(parsed["english"] == null)
 
         fetcher.fetch("english", onReady = { received += it })
         executor.runAll()
 
-        assertEquals(listOf(listOf("cue")), received)
+        assertEquals(listOf(emptyList<String>(), listOf("cue")), received)
     }
 
     @Test
@@ -126,7 +126,7 @@ class ReferenceFetcherTest {
 
         executor.runAll()
 
-        assertEquals(listOf("good"), received)
+        assertEquals(listOf("broken", "good"), received)
     }
 
     @Test

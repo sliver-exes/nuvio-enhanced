@@ -391,9 +391,15 @@ internal class SpotAudioSyncEngine(
         if (references.isEmpty()) {
             if (fallbackState == FallbackState.Loading) {
                 asr.expectReferences(REFERENCE_WAIT_MS)
-                synchronized(referenceLock) {
-                    fallbackListeners += { if (session === current) bridgeReferences(current) }
+                val listener = { if (session === current) bridgeReferences(current) }
+                // The lookup drains the listeners under this lock, so checking the state here cannot miss it.
+                val finished = synchronized(referenceLock) {
+                    if (fallbackState == FallbackState.Loading) {
+                        fallbackListeners += listener
+                        false
+                    } else true
                 }
+                if (finished) runCatching(listener)
                 return
             }
             log("no English reference subtitle available; recognition idle")

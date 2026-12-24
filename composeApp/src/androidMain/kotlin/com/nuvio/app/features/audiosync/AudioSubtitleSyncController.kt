@@ -760,14 +760,14 @@ internal class AudioSubtitleSyncController(
         for (alternative in alternatives) {
             if (!poolRequested.add(alternative.url)) continue
             fetchReference(alternative) { dialogue ->
-                if (pool === active) active.addCandidate(alternative.url, dialogue)
+                if (dialogue.isNotEmpty() && pool === active) active.addCandidate(alternative.url, dialogue)
             }
         }
         // English references the recognised words can pin to the audio.
         if (!AsrModel.isReady(appContext)) return
         englishCandidates().take(MAX_REFERENCES).forEach { reference ->
             if (reference.url != current.key && poolRequested.add(reference.url)) {
-                fetchReference(reference) { dialogue -> if (pool === active) active.addReference(reference.url, dialogue) }
+                fetchReference(reference) { dialogue -> if (dialogue.isNotEmpty() && pool === active) active.addReference(reference.url, dialogue) }
             }
         }
     }
@@ -961,7 +961,14 @@ internal class AudioSubtitleSyncController(
             if (fallbackState == FallbackState.Loading) {
                 // English references are still being looked up: recognise speech meanwhile.
                 engine.expectReferences(REFERENCE_WAIT_MS)
-                fallbackListeners += { if (session === current) bridgeReferences(current, engine) }
+                val ran = java.util.concurrent.atomic.AtomicBoolean(false)
+                val listener = { if (ran.compareAndSet(false, true) && session === current) bridgeReferences(current, engine) }
+                fallbackListeners += listener
+                // The lookup may have finished and drained the listeners before this one was added.
+                if (fallbackState != FallbackState.Loading) {
+                    fallbackListeners.remove(listener)
+                    runCatching(listener)
+                }
                 return
             }
             SyncLog.i("no English reference subtitle available; recognition idle")
@@ -987,6 +994,16 @@ internal class AudioSubtitleSyncController(
         for (candidate in references) {
             fetchReference(candidate, urgent = true) { dialogue ->
                 if (session !== current) return@fetchReference
+                if (dialogue.isEmpty()) {
+                    // The download failed: it counts as a finished reference without a match.
+                    val done = finished.incrementAndGet()
+                    if (done == references.size && matched.get() == 0) {
+                        engine.expectReferences(0L)
+                        noUsableReference = true
+                        updateListening()
+                    }
+                    return@fetchReference
+                }
                 val bridgingAt = SystemClock.elapsedRealtime()
                 val referenceTrack = SubtitleSpeechTrack.fromCues(dialogue)
                 val bridge = SubtitleBridge.align(current.track, referenceTrack)

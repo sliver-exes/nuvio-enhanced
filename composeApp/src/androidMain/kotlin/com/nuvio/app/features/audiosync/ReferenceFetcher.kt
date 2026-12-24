@@ -7,7 +7,8 @@ import java.util.concurrent.Executor
  * Downloads each reference subtitle once, however many ask for it, into [parsed] (a failed
  * file is not stored, so it is retried on the next request). Urgent requests, the references recognition waits for, run on [urgent]
  * workers, also when the same file is still queued on [normal]; whichever download finishes first
- * serves everyone waiting. A failure only counts once no other download of that file is running.
+ * serves everyone waiting. A failure only counts once no other download of that file is running,
+ * and then waiters are called with an empty list, so they can tell there is nothing to use.
  */
 internal class ReferenceFetcher<T : Any>(
     private val normal: Executor,
@@ -53,7 +54,7 @@ internal class ReferenceFetcher<T : Any>(
             start.execute { run(url) }
         } catch (_: Exception) {
             // Shut down: the controller is being released.
-            finish(url, emptyList())
+            finish(url, emptyList(), notifyFailure = false)
         }
     }
 
@@ -68,7 +69,7 @@ internal class ReferenceFetcher<T : Any>(
         finish(url, result)
     }
 
-    private fun finish(url: String, result: List<T>) {
+    private fun finish(url: String, result: List<T>, notifyFailure: Boolean = true) {
         var waiters: List<(List<T>) -> Unit> = emptyList()
         pending.compute(url) { _, entry ->
             if (entry != null) entry.running--
@@ -78,7 +79,7 @@ internal class ReferenceFetcher<T : Any>(
             waiters = entry?.waiters?.toList().orEmpty()
             null
         }
-        if (result.isEmpty()) return
+        if (result.isEmpty() && !notifyFailure) return
         waiters.forEach { deliver(url, result, it) }
     }
 

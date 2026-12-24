@@ -95,10 +95,12 @@ internal fun isWatchProgressComplete(
     positionMs: Long,
     durationMs: Long,
     isEnded: Boolean,
+    outroStartMs: Long? = null,
 ): Boolean = isProgressComplete(
     positionMs = positionMs,
     durationMs = durationMs,
     isEnded = isEnded,
+    outroStartMs = outroStartMs,
 )
 
 internal fun List<WatchProgressEntry>.resumeEntryForSeries(metaId: String): WatchProgressEntry? {

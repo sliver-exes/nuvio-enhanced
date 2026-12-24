@@ -4,6 +4,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import com.nuvio.app.features.addons.AddonEventDispatcher
+import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
 import com.nuvio.app.isIos
 import com.nuvio.app.features.addons.AddonPlayerAction
 import com.nuvio.app.features.addons.AddonPlayerEventTarget
@@ -505,7 +506,17 @@ internal fun PlayerScreenRuntime.flushWatchProgress(
     WatchProgressRepository.flushPlaybackProgress(
         session = playbackSession,
         snapshot = playbackSnapshot,
+        outroStartMs = knownOutroStartMs(),
     )
+}
+
+/** Earliest outro/credits start in the current skip intervals, or null when none is known. */
+private fun PlayerScreenRuntime.knownOutroStartMs(): Long? {
+    val durationMs = playbackSnapshot.durationMs
+    if (durationMs <= 0L) return null
+    return skipIntervals
+        .filter { it.type in PlayerNextEpisodeRules.OUTRO_SEGMENT_TYPES && it.startTime * 1_000.0 < durationMs }
+        .minOfOrNull { (it.startTime * 1_000.0).toLong() }
 }
 
 internal fun PlayerScreenRuntime.scheduleProgressSyncAfterSeek() {
@@ -518,6 +529,7 @@ internal fun PlayerScreenRuntime.scheduleProgressSyncAfterSeek() {
         WatchProgressRepository.upsertPlaybackProgress(
             session = playbackSession,
             snapshot = playbackSnapshot,
+            outroStartMs = knownOutroStartMs(),
         )
         notifySmartDownloadsProgress()
         resendAddonPlayerStateAfterSeek()
@@ -574,6 +586,7 @@ internal fun PlayerScreenRuntime.persistPlaybackProgressTick() {
         session = playbackSession,
         snapshot = playbackSnapshot,
         syncRemote = false,
+        outroStartMs = knownOutroStartMs(),
     )
 }
 

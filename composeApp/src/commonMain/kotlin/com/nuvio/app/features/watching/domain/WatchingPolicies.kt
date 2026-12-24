@@ -31,13 +31,25 @@ fun isProgressComplete(
     positionMs: Long,
     durationMs: Long,
     isEnded: Boolean,
+    outroStartMs: Long? = null,
 ): Boolean {
     if (isShortPlaceholderDuration(durationMs)) return false
     if (isEnded) return true
     if (durationMs <= 0L) return false
 
     val watchedFraction = positionMs.toDouble() / durationMs.toDouble()
-    return watchedFraction >= WatchedThresholdSettings.currentPercent() / 100.0
+    if (watchedFraction < WatchedThresholdSettings.currentPercent() / 100.0) return false
+    // The percentage threshold can fire well before the credits begin. Leaving the
+    // player before a known outro start is not finishing the episode.
+    return !isBeforeOutro(positionMs = positionMs, durationMs = durationMs, outroStartMs = outroStartMs)
+}
+
+private const val OutroHoldMaxDurationFraction = 0.99
+
+private fun isBeforeOutro(positionMs: Long, durationMs: Long, outroStartMs: Long?): Boolean {
+    if (outroStartMs == null || outroStartMs <= 0L) return false
+    if (outroStartMs >= durationMs * OutroHoldMaxDurationFraction) return false
+    return positionMs < outroStartMs
 }
 
 /**

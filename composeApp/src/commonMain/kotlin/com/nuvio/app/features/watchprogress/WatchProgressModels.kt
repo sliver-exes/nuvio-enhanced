@@ -72,6 +72,8 @@ data class WatchProgressEntry(
     /** Stable server/storage identity. [videoId] remains the playback identity. */
     val progressKey: String? = null,
     val excludedNextUpSeasons: Set<Int> = emptySet(),
+    /** Start of the known outro/credits at save time; keeps an early 90% from marking the episode watched. */
+    val outroStartMs: Long? = null,
 ) : TrackingAttributedItem {
     override val trackingContentId: String
         get() = parentMetaId
@@ -82,7 +84,7 @@ data class WatchProgressEntry(
     val isEffectivelyCompleted: Boolean
         get() = isCompleted ||
             (normalizedProgressPercent?.let { it >= WatchProgressCompletionPercentThreshold } == true) ||
-            (durationMs > 0L && isWatchProgressComplete(lastPositionMs, durationMs, false))
+            (durationMs > 0L && isWatchProgressComplete(lastPositionMs, durationMs, false, outroStartMs))
 
     val progressFraction: Float
         get() {

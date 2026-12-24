@@ -240,6 +240,12 @@ object ProfileSettingsSync {
         }
     }
 
+    /** Pushes settings that are still marked unsynced, e.g. just before the account's local data is wiped. */
+    suspend fun flushIfDirty() {
+        if (!SyncDirtyStorage.isDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId)) return
+        pushCurrentProfileToRemote()
+    }
+
     @OptIn(FlowPreview::class)
     private fun observeLocalChangesAndPush() {
         val signatureFlows = listOf(

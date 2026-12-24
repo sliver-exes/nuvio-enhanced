@@ -57,6 +57,36 @@ class ProviderCredentialModelsTest {
     }
 
     @Test
+    fun `unpushed local key survives a pull that has no remote row`() {
+        val baseline = ProviderCredentialSnapshot(
+            1,
+            listOf(
+                ProviderCredentialValue("tmdb", "api_key", ""),
+                ProviderCredentialValue("mdblist", "api_key", "synced"),
+            ),
+        )
+        val local = ProviderCredentialSnapshot(
+            1,
+            listOf(
+                ProviderCredentialValue("tmdb", "api_key", "typed-offline"),
+                ProviderCredentialValue("mdblist", "api_key", "synced"),
+            ),
+        )
+        val unpushed = local.unpushedProviders(baseline)
+        val target = local.mergeRemote(emptyList()).withValuesFrom(local, unpushed)
+
+        assertEquals(setOf("tmdb"), unpushed)
+        assertEquals(listOf("typed-offline", ""), target.values.map { it.value })
+    }
+
+    @Test
+    fun `no baseline means nothing is unpushed`() {
+        val local = ProviderCredentialSnapshot(1, listOf(ProviderCredentialValue("tmdb", "api_key", "key")))
+
+        assertEquals(emptySet(), local.unpushedProviders(null))
+    }
+
+    @Test
     fun `missing remote provider clears its cached credential`() {
         val snapshot = ProviderCredentialSnapshot(
             profileId = 1,

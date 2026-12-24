@@ -53,6 +53,37 @@ internal data class ProviderCredentialSnapshot(
     }
 }
 
+/**
+ * Providers whose local value differs from the last value known to be on the server.
+ * With no baseline nothing is considered unpushed.
+ */
+internal fun ProviderCredentialSnapshot.unpushedProviders(baseline: ProviderCredentialSnapshot?): Set<String> {
+    if (baseline == null) return emptySet()
+    val baselineByProvider = baseline.values.associateBy { it.provider }
+    return values.filter { local ->
+        val known = baselineByProvider[local.provider] ?: return@filter false
+        known.value != local.value
+    }.map { it.provider }.toSet()
+}
+
+/** This snapshot, with the value of every provider in [providers] taken from [source]. */
+internal fun ProviderCredentialSnapshot.withValuesFrom(
+    source: ProviderCredentialSnapshot,
+    providers: Set<String>,
+): ProviderCredentialSnapshot {
+    if (providers.isEmpty()) return this
+    val sourceByProvider = source.values.associateBy { it.provider }
+    return copy(
+        values = values.map { current ->
+            if (current.provider in providers) {
+                sourceByProvider[current.provider]?.let { current.copy(value = it.value) } ?: current
+            } else {
+                current
+            }
+        },
+    )
+}
+
 @Serializable
 internal data class SupabaseProviderCredential(
     val provider: String,

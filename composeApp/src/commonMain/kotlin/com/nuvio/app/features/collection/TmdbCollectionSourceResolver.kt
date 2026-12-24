@@ -8,6 +8,7 @@ import com.nuvio.app.features.home.PosterShape
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
 import com.nuvio.app.features.tmdb.buildTmdbUrl
 import com.nuvio.app.features.tmdb.normalizeTmdbLanguage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -365,6 +366,7 @@ object TmdbCollectionSourceResolver {
         return runCatching {
             json.decodeFromString<T>(httpGetText(url))
         }.onFailure { error ->
+            if (error is CancellationException) throw error
             log.w(error) { "TMDB source request failed for $endpoint" }
         }.getOrNull()
     }

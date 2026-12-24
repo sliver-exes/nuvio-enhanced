@@ -283,6 +283,13 @@ object LibraryRepository {
                     }
                 }
                 pullLibraryDelta(serializedToken, profileId)
+                // Retry changes left pending by an offline, failed or interrupted push.
+                if (isActiveOperation(serializedToken)) {
+                    val pendingSnapshot = localState.snapshot()
+                    if (pendingSnapshot.hasPendingPush) {
+                        pushToServer(pendingSnapshot, delayMs = 0L)
+                    }
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {

@@ -451,6 +451,18 @@ class WatchProgressIdentityTest {
     }
 
     @Test
+    fun `snapshot keeps clean local rows that are never synced`() {
+        val cloud = entry(progressKey = "cloud-key").copy(contentType = "cloud", parentMetaType = "cloud")
+        val merged = WatchProgressRepository.mergeWatchProgressEntriesPreservingUnsynced(
+            serverEntries = emptyList(),
+            localEntries = listOf(cloud),
+            dirtyProgressKeys = emptySet(),
+        )
+
+        assertEquals(setOf("cloud-key"), merged.keys)
+    }
+
+    @Test
     fun `snapshot migrates dirty legacy identity to sole opaque server key`() {
         val merged = WatchProgressRepository.mergeWatchProgressEntriesPreservingUnsynced(
             serverEntries = listOf(

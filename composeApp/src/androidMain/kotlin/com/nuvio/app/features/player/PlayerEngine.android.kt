@@ -5849,6 +5849,7 @@ private class SdrToneMapVideoRenderer(
      * is plain HEVC/AVC (profile 8 / 9) is decoded by that base-layer decoder instead; media3 does
      * this itself only when the display lacks DV (MediaCodecVideoRenderer.getDecoderInfos, 1.8.0).
      * The selector only sees the MIME type, so the swap happens here where the Format is known.
+     * HDR-off tracks are restricted to hardware decoders; with none available the stock list is kept.
      */
     override fun getDecoderInfos(
         mediaCodecSelector: MediaCodecSelector,
@@ -5856,21 +5857,34 @@ private class SdrToneMapVideoRenderer(
         requiresSecureDecoder: Boolean,
     ): List<MediaCodecInfo> {
         val infos = super.getDecoderInfos(mediaCodecSelector, format, requiresSecureDecoder)
-        if (format.sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION || hdrOutputProvider()) return infos
-        val base = MediaCodecUtil.getAlternativeDecoderInfos(
-            mediaCodecSelector,
-            format,
-            requiresSecureDecoder,
-            /* requiresTunnelingDecoder = */ false,
-        )
-        if (base.isEmpty()) return infos
-        val sorted = MediaCodecUtil.getDecoderInfosSortedByFormatSupport(base, format)
+        if (hdrOutputProvider() || !format.isHdrVideo()) return infos
+        var candidates = infos
+        if (format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION) {
+            val base = MediaCodecUtil.getAlternativeDecoderInfos(
+                mediaCodecSelector,
+                format,
+                requiresSecureDecoder,
+                /* requiresTunnelingDecoder = */ false,
+            )
+            if (base.isNotEmpty()) candidates = MediaCodecUtil.getDecoderInfosSortedByFormatSupport(base, format)
+        }
+        // HDR off never uses a software decoder: MediaCodecInfo.hardwareAccelerated / softwareOnly
+        // (media3 1.8.0, set in MediaCodecUtil.getDecoderInfo). Decoder fallback only walks this list.
+        val hardware = candidates.filter { it.hardwareAccelerated && !it.softwareOnly }
+        if (hardware.isEmpty()) {
+            InAppLogger.warn(
+                "Player/HDR",
+                "exo hdr=off: no hardware decoder for mime=${format.sampleMimeType}; keeping the stock decoder " +
+                    "list, HDR stays on (${infos.firstOrNull()?.name} hw=${infos.firstOrNull()?.hardwareAccelerated})",
+            )
+            return infos
+        }
         InAppLogger.info(
             "Player/HDR",
-            "exo hdr=off: dolby-vision track decoded by base-layer decoder ${sorted.first().name} " +
-                "(mime=${sorted.first().mimeType}) instead of ${infos.firstOrNull()?.name}",
+            "exo hdr=off: decoder ${hardware.first().name} mime=${hardware.first().mimeType} hw=true " +
+                "(stock first=${infos.firstOrNull()?.name})",
         )
-        return sorted
+        return hardware
     }
 
     override fun getMediaFormat(

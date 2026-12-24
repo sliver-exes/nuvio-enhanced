@@ -966,8 +966,9 @@ object WatchProgressRepository {
             lastStreamSubtitle = cached?.lastStreamSubtitle,
             pauseDescription = cached?.pauseDescription,
             lastSourceUrl = cached?.lastSourceUrl,
-            isCompleted = isWatchProgressComplete(position, duration, false),
+            isCompleted = isWatchProgressComplete(position, duration, false, cached?.outroStartMs),
             progressKey = resolvedProgressKey(),
+            outroStartMs = cached?.outroStartMs,
         )
 
     private fun ProgressDeltaEvent.toProgressSyncRecord(): ProgressSyncRecord =
@@ -1200,18 +1201,32 @@ object WatchProgressRepository {
         session: WatchProgressPlaybackSession,
         snapshot: PlayerPlaybackSnapshot,
         syncRemote: Boolean = true,
+        outroStartMs: Long? = null,
     ) {
         ensureLoaded()
-        upsert(session = session, snapshot = snapshot, persist = true, syncRemote = syncRemote)
+        upsert(
+            session = session,
+            snapshot = snapshot,
+            persist = true,
+            syncRemote = syncRemote,
+            outroStartMs = outroStartMs,
+        )
     }
 
     fun flushPlaybackProgress(
         session: WatchProgressPlaybackSession,
         snapshot: PlayerPlaybackSnapshot,
         syncRemote: Boolean = true,
+        outroStartMs: Long? = null,
     ) {
         ensureLoaded()
-        upsert(session = session, snapshot = snapshot, persist = true, syncRemote = syncRemote)
+        upsert(
+            session = session,
+            snapshot = snapshot,
+            persist = true,
+            syncRemote = syncRemote,
+            outroStartMs = outroStartMs,
+        )
     }
 
     fun applyExternalProgress(entries: List<WatchProgressEntry>) {
@@ -1359,8 +1374,9 @@ object WatchProgressRepository {
         snapshot: PlayerPlaybackSnapshot,
         persist: Boolean,
         syncRemote: Boolean,
+        outroStartMs: Long? = null,
     ) {
-        if (session.isLiveTvSession()) return
+        if (session.isLiveTvSession() || snapshot.isLive) return
 
         val targetProfileId = session.profileId
         val positionMs = snapshot.positionMs.coerceAtLeast(0L)
@@ -1369,6 +1385,7 @@ object WatchProgressRepository {
             positionMs = positionMs,
             durationMs = durationMs,
             isEnded = snapshot.isEnded,
+            outroStartMs = outroStartMs,
         )
         if (!isCompleted && !shouldStoreWatchProgress(positionMs = positionMs, durationMs = durationMs)) {
             return
@@ -1403,6 +1420,7 @@ object WatchProgressRepository {
             pauseDescription = session.pauseDescription,
             lastSourceUrl = session.lastSourceUrl,
             isCompleted = isCompleted,
+            outroStartMs = outroStartMs,
         ).normalizedCompletion()
 
         if (targetProfileId != currentProfileId || ProfileRepository.activeProfileId != targetProfileId) {

@@ -2,7 +2,7 @@ package com.nuvio.app.features.player
 
 import com.nuvio.app.core.i18n.localizedNoSubtitleLinesFound
 import com.nuvio.app.core.i18n.localizedSubtitleLinesLoadError
-import com.nuvio.app.features.addons.httpGetTextWithHeaders
+import com.nuvio.app.features.autosync.AutoSyncSubtitleHttp
 import com.nuvio.app.features.autosync.AutoSyncPlayerController
 import com.nuvio.app.features.streams.StreamLinkCacheRepository
 import kotlinx.coroutines.launch
@@ -68,6 +68,8 @@ internal fun PlayerScreenRuntime.setSubtitleDelay(delayMs: Int) {
     playerController?.setSubtitleDelayMs(clamped)
 }
 
+private const val SUBTITLE_CUE_FETCH_MAX_BYTES = 4 * 1024 * 1024
+
 internal fun PlayerScreenRuntime.loadSubtitleAutoSyncCues(force: Boolean = false) {
     val subtitle = selectedAddonSubtitle ?: return
     if (!force && subtitleAutoSyncState.cues.isNotEmpty()) return
@@ -76,11 +78,15 @@ internal fun PlayerScreenRuntime.loadSubtitleAutoSyncCues(force: Boolean = false
     subtitleAutoSyncState = subtitleAutoSyncState.copy(isLoading = true, errorMessage = null)
     scope.launch {
         val result = runCatching {
-            val body = httpGetTextWithHeaders(
+            // Decode from bytes with charset detection so legacy encodings are not read as UTF-8.
+            val response = AutoSyncSubtitleHttp.get(
                 url = subtitle.url,
-                headers = sanitizePlaybackHeaders(activeSourceHeaders),
+                headers = mapOf("Accept" to "*/*") + sanitizePlaybackHeaders(activeSourceHeaders),
+                maxResponseBodyBytes = SUBTITLE_CUE_FETCH_MAX_BYTES,
+                languageHint = subtitle.language,
             )
-            PlayerSubtitleCueParser.parse(body, subtitle.url)
+            check(response.status in 200..299) { "HTTP ${response.status}" }
+            PlayerSubtitleCueParser.parse(response.body, subtitle.url)
         }
         result.fold(
             onSuccess = { cues ->

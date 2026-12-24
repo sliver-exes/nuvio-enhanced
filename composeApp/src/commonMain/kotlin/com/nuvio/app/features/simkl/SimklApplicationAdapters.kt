@@ -10,6 +10,7 @@ import com.nuvio.app.features.tracking.TrackingProgressSnapshot
 import com.nuvio.app.features.tracking.TrackingRefreshIntent
 import com.nuvio.app.features.tracking.TrackingWatchedProvider
 import com.nuvio.app.features.watched.WatchedItem
+import com.nuvio.app.features.watched.isWholeSeriesMark
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
@@ -178,11 +179,6 @@ internal fun simklExplicitlyCompletedSeries(items: Collection<WatchedItem>): Lis
         .filter { item -> item.isWholeSeriesMark() && item.id in episodeParents }
         .distinctBy { item -> item.id }
 }
-
-private fun WatchedItem.isWholeSeriesMark(): Boolean =
-    season == null && episode == null && type.trim().lowercase() !in MOVIE_LIKE_WATCHED_TYPES
-
-private val MOVIE_LIKE_WATCHED_TYPES = setOf("movie", "film")
 
 object SimklProgressRepository {
     private val log = Logger.withTag("SimklProgress")

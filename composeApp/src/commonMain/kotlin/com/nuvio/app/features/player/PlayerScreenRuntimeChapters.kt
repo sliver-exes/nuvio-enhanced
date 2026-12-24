@@ -42,6 +42,7 @@ internal fun PlayerScreenRuntime.selectChapter(index: Int) {
     if (!seekAllowed(chapter.startMs)) return
     lastManualSkipSeekPositions = playbackSnapshot.positionMs to chapter.startMs
     finishTimelineScrub(chapter.startMs)
+    reachedPlayback.onSeek(chapter.startMs)
     playerController?.seekTo(chapter.startMs)
     scheduleProgressSyncAfterSeek()
     controlsVisible = true

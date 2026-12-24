@@ -84,6 +84,8 @@ fun ProfileSelectionScreen(
     activeProfileIndex: Int? = null,
     contentVisible: Boolean = true,
     onSignInWithAccount: (() -> Unit)? = null,
+    /** The remembered profile that is locked: its PIN entry opens as soon as the screen shows. */
+    startupUnlockProfileIndex: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     val profileState by ProfileRepository.state.collectAsStateWithLifecycle()
@@ -168,6 +170,14 @@ fun ProfileSelectionScreen(
 
     LaunchedEffect(Unit) {
         AvatarRepository.refreshAvatars()
+    }
+
+    LaunchedEffect(startupUnlockProfileIndex) {
+        if (startupUnlockProfileIndex != null && interactionEnabled && !isEditMode) {
+            profileState.profiles
+                .find { it.profileIndex == startupUnlockProfileIndex && it.pinEnabled }
+                ?.let { pendingPinSelection = it to Offset.Unspecified }
+        }
     }
 
     LaunchedEffect(Unit) {

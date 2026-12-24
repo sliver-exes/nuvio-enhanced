@@ -15,6 +15,8 @@ import com.nuvio.app.features.mdblist.MdbListSettingsStorage
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
 import com.nuvio.app.features.player.PlayerSettingsStorage
+import com.nuvio.app.features.plugins.PluginRepository
+import com.nuvio.app.features.plugins.toSyncState
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.core.ui.CardDepthStyleRepository
@@ -83,6 +85,18 @@ object ProfileSettingsSync {
     @Volatile
     private var skipNextPushSignature: String? = null
 
+    /** Signature of the last state known to match the server; moves only after a successful push or pull. */
+    @Volatile
+    private var lastSyncedSignature: String? = null
+
+    /** State when observing began; a publish that leaves it unchanged is not an edit. */
+    @Volatile
+    private var observedBaselineSignature: String? = null
+
+    /** Profile whose dirty marker the observer itself set, so a no-op publish can take it back. */
+    @Volatile
+    private var observerDirtyProfileId: Int? = null
+
     private var observeJob: Job? = null
 
     fun startObserving() {
@@ -97,6 +111,9 @@ object ProfileSettingsSync {
         observeJob?.cancel()
         observeJob = null
         skipNextPushSignature = null
+        lastSyncedSignature = null
+        observedBaselineSignature = null
+        observerDirtyProfileId = null
         ProviderCredentialSync.clearAccountState()
         MediaServerSync.clearAccountState()
     }
@@ -104,6 +121,13 @@ object ProfileSettingsSync {
     fun onProfileChanged() {
         if (observeJob?.isActive != true) return
         skipNextPushSignature = currentObservedStateSignature()
+        lastSyncedSignature = null
+        observedBaselineSignature = skipNextPushSignature
+        if (observerDirtyProfileId == ProfileRepository.activeProfileId) {
+            // A marker the observer set for the reload's own publishes belongs to no edit.
+            SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
+        }
+        observerDirtyProfileId = null
         ProviderCredentialSync.onProfileChanged()
     }
 
@@ -127,6 +151,7 @@ object ProfileSettingsSync {
                         // An edit made while the push ran keeps the marker so it is pushed next.
                         if (ProfileRepository.activeProfileId == profileId && currentObservedStateSignature() == localSignature) {
                             SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
+                            lastSyncedSignature = localSignature
                         }
                         log.i { "pull(profileId=$profileId) — pushed unsynced local settings instead of pulling" }
                     } catch (error: CancellationException) {
@@ -178,6 +203,7 @@ object ProfileSettingsSync {
                     if (ProfileRepository.activeProfileId != profileId) return@withLock false
                     applyRemoteBlob(remoteBlob)
                     skipNextPushSignature = currentObservedStateSignature()
+                    lastSyncedSignature = skipNextPushSignature
                 } finally {
                     isApplyingRemoteBlob = false
                 }
@@ -208,12 +234,20 @@ object ProfileSettingsSync {
                 // An edit made while the push ran keeps the marker so it is pushed next.
                 if (ProfileRepository.activeProfileId == profileId && currentObservedStateSignature() == pushedSignature) {
                     SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
+                    lastSyncedSignature = pushedSignature
+                    observerDirtyProfileId = null
                 }
                 true
             }.onFailure { error ->
                 log.e(error) { "pushCurrentProfileToRemote() — FAILED" }
             }.getOrDefault(false)
         }
+    }
+
+    /** Pushes settings that are still marked unsynced, e.g. just before the account's local data is wiped. */
+    suspend fun flushIfDirty() {
+        if (!SyncDirtyStorage.isDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId)) return
+        pushCurrentProfileToRemote()
     }
 
     @OptIn(FlowPreview::class)
@@ -238,31 +272,50 @@ object ProfileSettingsSync {
             TrackingSettingsRepository.uiState.map { "trakt_settings" },
             TraktCommentsSettings.enabled.map { "trakt_comments" },
             EpisodeReleaseNotificationsRepository.uiState.map { "episode_release_alerts" },
+            // The plugin state also changes while repositories refresh; only the synced choices count.
+            PluginRepository.uiState.map { it.toSyncState() }.distinctUntilChanged().map { "plugins" },
         )
 
+        observedBaselineSignature = currentObservedStateSignature()
         observeJob = scope.launch {
-            combine(signatureFlows) { currentObservedStateSignature() }
-                .distinctUntilChanged()
+            // The repositories publish before their storage is written, so the signature is read only
+            // after the debounce; every emission just marks the profile dirty.
+            combine(signatureFlows) { }
                 .drop(1)
-                .onEach { signature ->
+                .onEach {
                     // Remembered on disk right away, so an edit survives a killed app or a failed push.
                     val authState = AuthRepository.state.value
-                    if (authState is AuthState.Authenticated && !authState.isAnonymous &&
-                        !isApplyingRemoteBlob && signature != skipNextPushSignature
-                    ) {
-                        SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, true)
+                    if (authState is AuthState.Authenticated && !authState.isAnonymous && !isApplyingRemoteBlob) {
+                        val profileId = ProfileRepository.activeProfileId
+                        // Right after a pull or a profile switch the repositories publish what was just
+                        // loaded; that state is the one to skip, so it must not look like an unsynced edit.
+                        val skipSignature = skipNextPushSignature
+                        val isAppliedState = skipSignature != null && skipSignature == currentObservedStateSignature()
+                        if (!isAppliedState && !SyncDirtyStorage.isDirty(SYNC_DIRTY_SETTINGS, profileId)) {
+                            SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, true)
+                            observerDirtyProfileId = profileId
+                        }
                     }
                 }
                 .debounce(PUSH_DEBOUNCE_MS)
-                .collect { signature ->
+                .collect {
                     val authState = AuthRepository.state.value
                     if (authState !is AuthState.Authenticated || authState.isAnonymous) return@collect
                     if (isApplyingRemoteBlob || isServerSyncInFlight) return@collect
-                    if (signature != currentObservedStateSignature()) return@collect
+                    val signature = currentObservedStateSignature()
                     if (signature == skipNextPushSignature) {
                         skipNextPushSignature = null
                         // Just applied from the server: nothing local to push.
                         SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
+                        observerDirtyProfileId = null
+                        return@collect
+                    }
+                    if (signature == (lastSyncedSignature ?: observedBaselineSignature)) {
+                        // Published again without a real change; undo a marker this observer set for it.
+                        if (observerDirtyProfileId == ProfileRepository.activeProfileId) {
+                            SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
+                            observerDirtyProfileId = null
+                        }
                         return@collect
                     }
                     pushCurrentProfileToRemote()
@@ -316,6 +369,7 @@ object ProfileSettingsSync {
                 notificationsSettings = NotificationsSettingsPayload(
                     episodeReleaseAlertsEnabled = EpisodeReleaseNotificationsRepository.uiState.value.isEnabled,
                 ),
+                pluginSettings = PluginRepository.exportSyncState(),
             ),
         )
     }
@@ -398,6 +452,8 @@ object ProfileSettingsSync {
         TraktCommentsSettings.onProfileChanged()
 
         EpisodeReleaseNotificationsRepository.applyFromSyncEnabled(blob.features.notificationsSettings.episodeReleaseAlertsEnabled)
+
+        PluginRepository.applySyncState(blob.features.pluginSettings)
     }
 
     private fun ensureRepositoriesLoaded() {
@@ -449,6 +505,7 @@ private data class MobileProfileSettingsFeatures(
     @SerialName("trakt_settings_payload") val traktSettingsPayload: String = "",
     @SerialName("trakt_comments_settings") val traktCommentsSettings: JsonObject = JsonObject(emptyMap()),
     @SerialName("notifications_settings") val notificationsSettings: NotificationsSettingsPayload = NotificationsSettingsPayload(),
+    @SerialName("plugin_settings") val pluginSettings: JsonObject = JsonObject(emptyMap()),
 )
 
 @Serializable

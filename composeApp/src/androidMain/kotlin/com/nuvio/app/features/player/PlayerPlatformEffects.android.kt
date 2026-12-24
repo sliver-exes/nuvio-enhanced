@@ -43,10 +43,9 @@ actual fun LockPlayerToLandscape() {
     }
 
     DisposableEffect(activity) {
-        val previousOrientation = activity.requestedOrientation
-
         onDispose {
-            activity.requestedOrientation = previousOrientation
+            // Not the value read on entry: after a process or activity restart that is the lock itself.
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             PlayerOrientationPreference.reset()
         }
     }

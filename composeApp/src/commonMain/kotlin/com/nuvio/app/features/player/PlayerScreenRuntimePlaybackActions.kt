@@ -4,6 +4,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import com.nuvio.app.features.addons.AddonEventDispatcher
+import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
 import com.nuvio.app.isIos
 import com.nuvio.app.features.addons.AddonPlayerAction
 import com.nuvio.app.features.addons.AddonPlayerEventTarget
@@ -44,12 +45,19 @@ internal fun PlayerScreenRuntime.updatePlaybackSnapshot(
 ): Boolean {
     if (playbackKey != activePlaybackKey) return false
     val rated = if (partyRateNudge != null) snapshot.copy(playbackSpeed = partyBaseRate()) else snapshot
+    reachedPlayback.onSnapshot(
+        positionMs = rated.positionMs,
+        isPlaying = rated.isPlaying,
+        isLoading = rated.isLoading,
+        isEnded = rated.isEnded,
+    )
     val reported = guardAbruptEnd(rated, playbackKey)
-    playbackSnapshot = if (reported.durationMs <= 0L && playbackSnapshotKey == playbackKey) {
+    val withDuration = if (reported.durationMs <= 0L && playbackSnapshotKey == playbackKey) {
         reported.copy(durationMs = playbackSnapshot.durationMs)
     } else {
         reported
     }
+    playbackSnapshot = withDuration
     playbackSnapshotKey = playbackKey
     playbackSnapshotMark = TimeSource.Monotonic.markNow()
     val targetPositionMs = scrubbingPositionMs ?: return true
@@ -74,7 +82,13 @@ private fun PlayerScreenRuntime.guardAbruptEnd(
     val previous = playbackSnapshot.takeIf { playbackSnapshotKey == playbackKey }
     if (abruptEndPositionMs == null && previous != null && !previous.isEnded) {
         val durationMs = snapshot.durationMs.takeIf { it > 0L } ?: previous.durationMs
-        val lastPositionMs = scrubbingPositionMs ?: previous.positionMs
+        // A seek that never started playing reports its target (or the duration, with keep-open),
+        // so keep the last position that really played instead.
+        val lastPositionMs = reachedPlayback.positionForEnd(
+            reportedMs = scrubbingPositionMs ?: previous.positionMs,
+            durationMs = durationMs,
+            farFromEndMs = AbruptEndMinRemainingMs,
+        )
         if (durationMs > 0L && !isShortPlaceholderDuration(durationMs) &&
             durationMs - lastPositionMs > AbruptEndMinRemainingMs
         ) {
@@ -376,6 +390,12 @@ internal fun PlayerScreenRuntime.emitStopScrobbleForCurrentProgress() {
     }
 }
 
+/** Stop scrobble for a player that went to the background while paused at or above the 80% bar. */
+internal fun PlayerScreenRuntime.emitBackgroundStopScrobble() {
+    if (currentPlaybackProgressPercent() < 80f) return
+    emitStopScrobbleForCurrentProgress()
+}
+
 internal fun shouldSendStopScrobble(
     hasActiveScrobble: Boolean,
     progressPercent: Float,
@@ -505,7 +525,17 @@ internal fun PlayerScreenRuntime.flushWatchProgress(
     WatchProgressRepository.flushPlaybackProgress(
         session = playbackSession,
         snapshot = playbackSnapshot,
+        outroStartMs = knownOutroStartMs(),
     )
+}
+
+/** Earliest outro/credits start in the current skip intervals, or null when none is known. */
+private fun PlayerScreenRuntime.knownOutroStartMs(): Long? {
+    val durationMs = playbackSnapshot.durationMs
+    if (durationMs <= 0L) return null
+    return skipIntervals
+        .filter { it.type in PlayerNextEpisodeRules.OUTRO_SEGMENT_TYPES && it.startTime * 1_000.0 < durationMs }
+        .minOfOrNull { (it.startTime * 1_000.0).toLong() }
 }
 
 internal fun PlayerScreenRuntime.scheduleProgressSyncAfterSeek() {
@@ -518,6 +548,7 @@ internal fun PlayerScreenRuntime.scheduleProgressSyncAfterSeek() {
         WatchProgressRepository.upsertPlaybackProgress(
             session = playbackSession,
             snapshot = playbackSnapshot,
+            outroStartMs = knownOutroStartMs(),
         )
         notifySmartDownloadsProgress()
         resendAddonPlayerStateAfterSeek()
@@ -574,6 +605,7 @@ internal fun PlayerScreenRuntime.persistPlaybackProgressTick() {
         session = playbackSession,
         snapshot = playbackSnapshot,
         syncRemote = false,
+        outroStartMs = knownOutroStartMs(),
     )
 }
 

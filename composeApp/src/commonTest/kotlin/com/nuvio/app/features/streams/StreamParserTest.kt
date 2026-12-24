@@ -335,4 +335,20 @@ class StreamParserTest {
         assertTrue(streams.any { it.playableDirectUrl == "https://example.com/c.mp4" })
         assertTrue(streams.none { it.playableDirectUrl == "https://example.com/b.mp4" })
     }
+
+    @Test
+    fun `parse derives a stable bingeGroup when the addon sends none`() {
+        fun parse(name: String, addonId: String = "addon.id") = StreamParser.parse(
+            payload = """{"streams":[{"url":"https://example.com/v.mkv","name":"$name"}]}""",
+            addonName = "Addon",
+            addonId = addonId,
+        ).single().behaviorHints.bingeGroup
+
+        val first = parse("Show S01E01 1080p WEB-DL x265")
+        assertNotNull(first)
+        assertEquals(first, parse("Show S01E02 1080p WEB-DL x265"))
+        assertTrue(first != parse("Show S01E02 720p WEB-DL x265"))
+        assertTrue(first != parse("Show S01E02 1080p WEB-DL x265", addonId = "other.addon"))
+        assertEquals(null, parse("Plain title"))
+    }
 }

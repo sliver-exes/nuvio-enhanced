@@ -1,9 +1,15 @@
 package com.nuvio.app.features.autosync
 
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import com.nuvio.app.features.addons.AddonHttpClientProvider
 import com.nuvio.app.features.player.PlayerPlaybackNetworking
+import com.nuvio.app.features.player.PlayerSettingsStorage
+import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.Locale
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
@@ -43,6 +49,8 @@ internal actual suspend fun <T> autoSyncHttpGet(
     timeoutMs: Long?,
     block: suspend (AutoSyncHttpResponse) -> T,
 ): T {
+    if (isAutoSyncLocalUrl(url)) return autoSyncLocalGet(url, headers, block)
+
     val requestBuilder = Request.Builder().url(url).get()
     headers.forEach { (name, value) -> requestBuilder.header(name, value) }
 
@@ -102,6 +110,57 @@ internal actual suspend fun <T> autoSyncHttpGet(
         throw cancellationIfCanceled(call, error)
     } finally {
         cancelHandle.dispose()
+    }
+}
+
+/** Serves a local file (file:, content: or a plain path) as the range-capable response AutoSync expects. */
+private suspend fun <T> autoSyncLocalGet(
+    url: String,
+    headers: Map<String, String>,
+    block: suspend (AutoSyncHttpResponse) -> T,
+): T = withContext(Dispatchers.IO) {
+    val uri = Uri.parse(url.trim())
+    var descriptor: ParcelFileDescriptor? = null
+    try {
+        val stream = when (uri.scheme?.lowercase(Locale.US)) {
+            "content" -> {
+                val context = PlayerSettingsStorage.applicationContext()
+                    ?: throw IOException("No application context to open $url")
+                val opened = context.contentResolver.openFileDescriptor(uri, "r")
+                    ?: throw IOException("Cannot open $url")
+                descriptor = opened
+                FileInputStream(opened.fileDescriptor)
+            }
+            "file" -> FileInputStream(File(uri.path ?: throw IOException("Invalid file URI $url")))
+            else -> FileInputStream(File(url.trim()))
+        }
+        stream.use { input ->
+            val channel = input.channel
+            val range = resolveAutoSyncLocalRange(
+                rangeHeader = headers.entries.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value,
+                totalSize = channel.size(),
+            )
+            if (range.length > 0L) channel.position(range.start)
+            var remaining = range.length
+            block(
+                AutoSyncHttpResponse(
+                    status = range.status,
+                    statusText = range.statusText,
+                    finalUrl = url,
+                    headers = range.headers,
+                    body = object : AutoSyncHttpBody {
+                        override suspend fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                            if (remaining <= 0L) return -1
+                            val read = input.read(buffer, offset, minOf(length.toLong(), remaining).toInt())
+                            if (read > 0) remaining -= read
+                            return read
+                        }
+                    },
+                ),
+            )
+        }
+    } finally {
+        descriptor?.close()
     }
 }
 

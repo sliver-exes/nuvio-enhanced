@@ -325,6 +325,7 @@ internal class PlayerScreenRuntime(
     var partyAppInBackground = false
     var playbackSnapshotMark: TimeMark? = null
     var pendingSeekTarget: Pair<Long, TimeMark>? = null
+    val reachedPlayback = ReachedPlaybackPosition()
     var streamMediaInfo by mutableStateOf(PlayerMediaInfo())
     var hdrVideo by mutableStateOf(false)
     var playbackEngineOverride by mutableStateOf<AndroidPlaybackEngine?>(null)

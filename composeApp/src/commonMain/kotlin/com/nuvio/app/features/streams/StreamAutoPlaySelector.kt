@@ -222,7 +222,7 @@ object StreamAutoPlaySelector {
             ) ||
             (debridEnabled && isAddonDebridCandidate && isReadyDebridAutoPlay(activeResolverProviderId)) ||
             // nuvio:// links open a page inside Nuvio, unlike other external links.
-            (shouldOpenExternally && externalOpenUrl?.startsWith("nuvio://", ignoreCase = true) == true)
+            isNuvioLink()
 
     private fun StreamItem.isReadyDebridAutoPlay(activeResolverProviderId: String?): Boolean =
         when {

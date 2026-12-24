@@ -109,3 +109,86 @@ internal expect fun autoSyncDecodeBytes(
     charsetName: String,
     strict: Boolean,
 ): String?
+
+/** True for a file the app can read itself: a file: or content: URI, or an absolute path. */
+internal fun isAutoSyncLocalUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    val scheme = trimmed.substringBefore(':', missingDelimiterValue = "").lowercase()
+    return when {
+        scheme == "file" || scheme == "content" -> true
+        ':' !in trimmed && trimmed.startsWith("/") -> true
+        else -> false
+    }
+}
+
+/** Sources AutoSync can read: remote over HTTP(S) range requests, or a local file. */
+internal fun isAutoSyncReadableSourceUrl(url: String): Boolean =
+    url.startsWith("https://", ignoreCase = true) ||
+        url.startsWith("http://", ignoreCase = true) ||
+        isAutoSyncLocalUrl(url)
+
+/** What a local file answers for a request, shaped like the HTTP response AutoSync expects. */
+internal class AutoSyncLocalRange(
+    val status: Int,
+    val statusText: String,
+    val headers: Map<String, String>,
+    val start: Long,
+    val length: Long,
+)
+
+/**
+ * Resolves an HTTP `Range` header against a local file of [totalSize] bytes. No header (or one that
+ * is not a single byte range) reads the whole file with status 200; a satisfiable range answers 206
+ * with `Content-Range`; a start past the end answers 416.
+ */
+internal fun resolveAutoSyncLocalRange(rangeHeader: String?, totalSize: Long): AutoSyncLocalRange {
+    val size = totalSize.coerceAtLeast(0L)
+    val spec = rangeHeader?.trim()
+        ?.takeIf { it.startsWith("bytes=", ignoreCase = true) }
+        ?.substring(6)
+        ?.trim()
+        ?.takeIf { ',' !in it && '-' in it }
+    if (spec == null) {
+        return AutoSyncLocalRange(
+            status = 200,
+            statusText = "OK",
+            headers = mapOf("content-length" to size.toString(), "accept-ranges" to "bytes"),
+            start = 0L,
+            length = size,
+        )
+    }
+    val first = spec.substringBefore('-').trim()
+    val last = spec.substringAfter('-').trim()
+    val start: Long
+    val endInclusive: Long
+    if (first.isEmpty()) {
+        val suffix = last.toLongOrNull() ?: return resolveAutoSyncLocalRange(null, size)
+        if (suffix <= 0L) return unsatisfiableRange(size)
+        start = (size - suffix).coerceAtLeast(0L)
+        endInclusive = size - 1L
+    } else {
+        start = first.toLongOrNull() ?: return resolveAutoSyncLocalRange(null, size)
+        endInclusive = if (last.isEmpty()) size - 1L else minOf(last.toLongOrNull() ?: (size - 1L), size - 1L)
+    }
+    if (start < 0L || start >= size || endInclusive < start) return unsatisfiableRange(size)
+    val length = endInclusive - start + 1L
+    return AutoSyncLocalRange(
+        status = 206,
+        statusText = "Partial Content",
+        headers = mapOf(
+            "content-length" to length.toString(),
+            "content-range" to "bytes $start-$endInclusive/$size",
+            "accept-ranges" to "bytes",
+        ),
+        start = start,
+        length = length,
+    )
+}
+
+private fun unsatisfiableRange(size: Long) = AutoSyncLocalRange(
+    status = 416,
+    statusText = "Range Not Satisfiable",
+    headers = mapOf("content-range" to "bytes */$size", "content-length" to "0"),
+    start = 0L,
+    length = 0L,
+)

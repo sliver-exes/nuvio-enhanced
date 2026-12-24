@@ -51,16 +51,14 @@ internal object LocalDebridService {
     ): Map<String, LocalDebridCachedItem>? =
         try {
             val response = TorboxApiClient.checkCached(apiKey = apiKey, hashes = hashes)
-            if (!response.isSuccessful || response.body?.success == false) {
-                null
-            } else {
-                response.body?.data.orEmpty().mapKeys { it.key.lowercase() }.mapValues { (_, value) ->
+            validTorboxCachedData(response.isSuccessful, response.body)
+                ?.mapKeys { it.key.lowercase() }
+                ?.mapValues { (_, value) ->
                     LocalDebridCachedItem(
                         name = value.name,
                         size = value.size,
                     )
                 }
-            }
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             null
@@ -99,6 +97,18 @@ internal object LocalDebridService {
 private fun kotlinx.serialization.json.JsonElement?.asLongOrNull(): Long? {
     val primitive = this as? JsonPrimitive ?: return null
     return primitive.longOrNull ?: primitive.content.toLongOrNull()
+}
+
+/**
+ * A TorBox cache answer counts only with a complete envelope. A body that did not decode, a
+ * missing success flag or a missing data field is "unknown", never "nothing is cached".
+ */
+internal fun validTorboxCachedData(
+    isSuccessful: Boolean,
+    body: TorboxEnvelopeDto<Map<String, TorboxCachedItemDto>>?,
+): Map<String, TorboxCachedItemDto>? {
+    if (!isSuccessful || body == null || body.success != true) return null
+    return body.data
 }
 
 /**

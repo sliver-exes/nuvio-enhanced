@@ -285,12 +285,14 @@ fun HomeScreen(
         )
     }
 
-    val activeNextUpSeedContentIds = remember(allNextUpSeedCandidates) {
-        allNextUpSeedCandidates.mapTo(mutableSetOf()) { candidate -> candidate.content.id }
+    // Only seeds inside the continue-watching window keep a Next Up card alive, so shortening the
+    // window also drops the cached cards of older shows.
+    val activeNextUpSeedContentIds = remember(recentNextUpSeedCandidates) {
+        recentNextUpSeedCandidates.mapTo(mutableSetOf()) { candidate -> candidate.content.id }
     }
 
-    val currentNextUpSeedByContentId = remember(allNextUpSeedCandidates) {
-        allNextUpSeedCandidates.associate { candidate ->
+    val currentNextUpSeedByContentId = remember(recentNextUpSeedCandidates) {
+        recentNextUpSeedCandidates.associate { candidate ->
             candidate.content.id to (candidate.seasonNumber to candidate.episodeNumber)
         }.toMap()
     }

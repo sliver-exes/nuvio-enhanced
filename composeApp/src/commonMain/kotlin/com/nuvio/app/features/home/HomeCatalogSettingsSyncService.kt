@@ -18,6 +18,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -39,11 +41,19 @@ data class SyncCatalogItem(
     val key: String = "",
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SyncHomeCatalogPayload(
     @SerialName("show_catalog_type") val showCatalogType: Boolean = true,
     @SerialName("hide_unreleased_content") val hideUnreleasedContent: Boolean = false,
     val items: List<SyncCatalogItem> = emptyList(),
+    /**
+     * Whether each addon catalog feeds the Home hero, by catalog key; every key false is an explicit empty
+     * selection. Absent until the user has chosen, and in settings saved by older versions.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @SerialName("mobile_hero_sources")
+    val heroSources: Map<String, Boolean>? = null,
 )
 
 @Serializable
@@ -139,6 +149,10 @@ object HomeCatalogSettingsSyncService {
             applyRemotePayload(remotePayload)
             log.i { "pullFromServer — applied ${remotePayload.items.size} items from remote" }
             markInitialPullComplete(pullToken)
+            if (remotePayload.heroSources == null && HomeCatalogSettingsRepository.exportToSyncPayload().heroSources != null) {
+                // A hero selection made before it was synced is saved to the account once.
+                pushToRemote(pullToken)
+            }
         }.onFailure { e ->
             isSyncingFromRemote = false
             log.e(e) { "pullFromServer — FAILED" }
@@ -163,6 +177,15 @@ object HomeCatalogSettingsSyncService {
             if (currentPullToken() != requestedToken) return@launch
             pushToRemote(requestedToken)
         }
+    }
+
+    /** Pushes an edit that is still waiting for its debounced push, before the account's local data is wiped. */
+    internal suspend fun flushPendingPush() {
+        val token = currentPullToken() ?: return
+        if (!hasCompletedInitialPull(token)) return
+        if (!SyncDirtyStorage.isDirty(SYNC_DIRTY_HOME_CATALOG, token.profileId)) return
+        pushJob?.cancel()
+        pushToRemote(token)
     }
 
     private suspend fun pushToRemote(token: PullToken) {

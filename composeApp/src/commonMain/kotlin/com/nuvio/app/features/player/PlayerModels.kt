@@ -331,6 +331,8 @@ data class PlayerPlaybackSnapshot(
      * True until an engine says otherwise; only meaningful once the source is open.
      */
     val seekable: Boolean = true,
+    /** A live or DVR stream: no resume point is worth saving for it. */
+    val isLive: Boolean = false,
 ) {
     /**
      * The source is open and cannot be seeked, e.g. a server without byte ranges. A seek would be

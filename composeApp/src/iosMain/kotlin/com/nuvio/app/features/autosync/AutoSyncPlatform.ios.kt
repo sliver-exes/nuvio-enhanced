@@ -13,12 +13,15 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import platform.posix.memcpy
 import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFStringConvertEncodingToNSStringEncoding
 import platform.CoreFoundation.CFStringConvertIANACharSetNameToEncoding
 import platform.CoreFoundation.CFStringCreateWithCString
 import platform.CoreFoundation.kCFStringEncodingUTF8
 import platform.Foundation.NSData
+import platform.Foundation.NSFileHandle
+import platform.Foundation.NSURL
 import platform.Foundation.NSString
 import platform.Foundation.NSStringEncoding
 import platform.Foundation.create
@@ -56,6 +59,8 @@ internal actual suspend fun <T> autoSyncHttpGet(
     timeoutMs: Long?,
     block: suspend (AutoSyncHttpResponse) -> T,
 ): T {
+    if (isAutoSyncLocalUrl(url)) return autoSyncLocalGet(url, headers, block)
+
     val client = when (kind) {
         AutoSyncHttpClientKind.CONTAINER_INDEX -> containerIndexHttpClient
         AutoSyncHttpClientKind.SUBTITLE -> subtitleHttpClient
@@ -84,6 +89,56 @@ internal actual suspend fun <T> autoSyncHttpGet(
                 },
             ),
         )
+    }
+}
+
+/** Serves a local file (file: URL or a plain path) as the range-capable response AutoSync expects. */
+@OptIn(ExperimentalForeignApi::class)
+private suspend fun <T> autoSyncLocalGet(
+    url: String,
+    headers: Map<String, String>,
+    block: suspend (AutoSyncHttpResponse) -> T,
+): T {
+    val trimmed = url.trim()
+    val path = if (trimmed.startsWith("file:", ignoreCase = true)) {
+        NSURL.URLWithString(trimmed)?.path ?: trimmed.removePrefix("file://")
+    } else {
+        trimmed
+    }
+    val handle = NSFileHandle.fileHandleForReadingAtPath(path)
+        ?: throw IllegalStateException("Cannot open local file $path")
+    try {
+        val total = handle.seekToEndOfFile().toLong()
+        val range = resolveAutoSyncLocalRange(
+            rangeHeader = headers.entries.firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value,
+            totalSize = total,
+        )
+        handle.seekToFileOffset(range.start.toULong())
+        var remaining = range.length
+        return block(
+            AutoSyncHttpResponse(
+                status = range.status,
+                statusText = range.statusText,
+                finalUrl = url,
+                headers = range.headers,
+                body = object : AutoSyncHttpBody {
+                    override suspend fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        if (remaining <= 0L) return -1
+                        val wanted = minOf(length.toLong(), remaining)
+                        val data = handle.readDataOfLength(wanted.toULong())
+                        val count = data.length.toInt()
+                        if (count <= 0) return -1
+                        buffer.usePinned { pinned ->
+                            memcpy(pinned.addressOf(offset), data.bytes, data.length)
+                        }
+                        remaining -= count
+                        return count
+                    }
+                },
+            ),
+        )
+    } finally {
+        handle.closeFile()
     }
 }
 

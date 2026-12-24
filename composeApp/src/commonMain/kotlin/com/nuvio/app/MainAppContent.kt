@@ -173,6 +173,7 @@ import com.nuvio.app.features.player.PlayerLaunchStore
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.player.SubtitleLanguageOption
 import com.nuvio.app.features.player.prepareExternalPlayerLaunch
+import com.nuvio.app.features.player.withRuntimeResolvedResume
 import com.nuvio.app.features.player.HostedPlayerRoutePlaceholder
 import com.nuvio.app.features.player.LockPlayerToLandscape
 import com.nuvio.app.features.player.MiniPlayerController
@@ -818,7 +819,12 @@ internal fun MainAppContent(
                 BingeGroupCacheRepository.save(launch.parentMetaId, bingeGroup)
             }
 
-            val baseRequest = launch.toExternalPlayerPlaybackRequest()
+            val baseRequest = withRuntimeResolvedResume(
+                request = launch.toExternalPlayerPlaybackRequest(),
+                progressFraction = launch.initialProgressFraction,
+                metaType = launch.parentMetaType,
+                metaId = launch.parentMetaId,
+            )
             // These two options are Android-only: the iPhone settings page has no switch for them,
             // so a value synced from an Android device must not change what iOS does.
             val forwardSubtitlesEnabled = !isIos && playerSettingsUiState.externalPlayerForwardSubtitles

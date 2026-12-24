@@ -8,6 +8,7 @@ import com.nuvio.app.features.profiles.MAX_PROFILES
 internal actual object DownloadsStorage {
     private const val preferencesName = "nuvio_downloads"
     private const val payloadKey = "downloads_payload"
+    private const val corruptPayloadKey = "downloads_payload_corrupt"
     private const val offlineMetadataKey = "downloads_offline_metadata"
     private const val downloadLocationUriKey = "download_location_uri"
 
@@ -35,6 +36,13 @@ internal actual object DownloadsStorage {
             ?.edit()
             ?.putString(ProfileScopedKey.of(payloadKey, profileId), payload)
             ?.apply()
+    }
+
+    actual fun backupUnreadablePayload(profileId: Int, payload: String) {
+        val prefs = preferences ?: return
+        val key = ProfileScopedKey.of(corruptPayloadKey, profileId)
+        if (prefs.contains(key)) return
+        prefs.edit().putString(key, payload).apply()
     }
 
     actual fun loadOfflineMetadataPayload(): String? =
@@ -79,7 +87,9 @@ internal actual object DownloadsStorage {
         (1..MAX_PROFILES).forEach { profileId ->
             val key = ProfileScopedKey.of(payloadKey, profileId)
             val payload = prefs.getString(key, null) ?: return@forEach
-            val items = DownloadsCodec.decodePayload(payload).items
+            val checked = DownloadsCodec.decodeChecked(payload)
+            if (checked.droppedItems > 0) backupUnreadablePayload(profileId, payload)
+            val items = checked.payload.items
             val unfinished = items.filter { it.status != DownloadStatus.Completed }
             unfinished.forEach { DownloadsPlatformDownloader.removePartialFile(it.fileName) }
             prefs.edit().putString(

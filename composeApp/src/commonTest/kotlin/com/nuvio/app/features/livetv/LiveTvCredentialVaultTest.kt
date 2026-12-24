@@ -57,3 +57,21 @@ class LiveTvCredentialVaultTest {
         assertNull(store.values["k"])
     }
 }
+
+class LiveTvCacheCredentialTest {
+    private val xtream = LiveTvXtreamSettings("http://host", "us er", "p@ss", true)
+
+    @Test
+    fun xtreamLoginIsRemovedFromSavedLinkAndRestored() {
+        val url = "http://host/live/us%20er/p%40ss/12.ts"
+        val saved = url.withoutXtreamCredentials("provider:xtream", xtream)
+        assertEquals("http://host/live/{nuvio-xtream-user}/{nuvio-xtream-password}/12.ts", saved)
+        assertEquals(url, saved.withXtreamCredentials("provider:xtream", xtream))
+    }
+
+    @Test
+    fun otherPlaylistsAreLeftAlone() {
+        val url = "http://host/live/us%20er/p%40ss/12.ts"
+        assertEquals(url, url.withoutXtreamCredentials("m3u", xtream))
+    }
+}

@@ -5,12 +5,24 @@ import androidx.navigation3.runtime.NavKey
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.navigation.DetailRoute
 import com.nuvio.app.navigation.NuvioNavigator
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 
 class OpenPreviewNavigationTest {
     private val ironMan = DetailRoute(type = "movie", id = "tt0371746", title = "Iron Man")
+
+    @BeforeTest
+    fun setMain() = Dispatchers.setMain(StandardTestDispatcher())
+
+    @AfterTest
+    fun resetMain() = Dispatchers.resetMain()
 
     @Test
     fun openingTheTitleAlreadyOnScreenDoesNotPushADuplicateDetailRoute() {

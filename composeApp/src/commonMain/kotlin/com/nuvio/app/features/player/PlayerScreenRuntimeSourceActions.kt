@@ -131,6 +131,7 @@ internal fun PlayerScreenRuntime.prepareUsenetForPlayer(
             return@launchSourceResolve
         }
         if (!isCurrent()) {
+            UsenetPlayback.takeFallback(prepared.playableDirectUrl)
             UsenetPlayback.release(prepared.playableDirectUrl)
             return@launchSourceResolve
         }

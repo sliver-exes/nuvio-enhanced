@@ -17,7 +17,7 @@ internal val pluginDispatcher: CoroutineDispatcher =
         }
     }.asCoroutineDispatcher()
 
-internal // Blocking host calls (the fetch bridge uses runBlocking) must not occupy Dispatchers.Default,
+// Blocking host calls (the fetch bridge uses runBlocking) must not occupy Dispatchers.Default,
 // so the JS runtime and its callbacks run on the dedicated low-priority plugin pool.
 internal suspend fun <T> withPluginThread(block: suspend () -> T): T =
     withContext(pluginDispatcher) { block() }

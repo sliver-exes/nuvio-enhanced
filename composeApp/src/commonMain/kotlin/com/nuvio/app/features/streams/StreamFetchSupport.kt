@@ -111,12 +111,15 @@ internal fun PluginRuntimeResult.toStreamItem(
 
     return StreamItem(
         name = name ?: title,
+        // Kept apart from the label so title-based badge patterns can still match it.
+        title = title.takeIf { name != null && it.isNotBlank() && it != name },
         description = subtitleParts.joinToString(" • ").ifBlank { null },
         url = url,
         infoHash = infoHash,
         sourceName = scraper.name,
         addonName = addonName,
         addonId = addonId,
+        addonLogo = scraper.logo?.trim()?.takeIf { it.isNotEmpty() },
         streamType = normalizeStreamType(type),
         behaviorHints = if (requestHeaders.isEmpty()) {
             StreamBehaviorHints(clearKeys = clearKeys)

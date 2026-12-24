@@ -51,6 +51,7 @@ internal fun ExoPlayer.Builder.buildWithAssSupportCompat(
         assExtractorsFactory
     )
     mediaSourceFactory.setSubtitleParserFactory(assSubtitleParserFactory)
+    mediaSourceFactory.setLoadErrorHandlingPolicy(HlsRenditionFallbackPolicy())
     drmSessionManagerProvider?.let(mediaSourceFactory::setDrmSessionManagerProvider)
 
     // Wrap the renderers factory with AssRenderersFactory to add a

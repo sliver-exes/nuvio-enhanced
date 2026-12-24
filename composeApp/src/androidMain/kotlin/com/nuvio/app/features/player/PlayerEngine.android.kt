@@ -603,9 +603,11 @@ private fun ExoPlayerSurface(
             // addon ASS subtitles render the same way as sources the player builds itself.
             val mediaSourceFactory = aiostreamsAss?.let { ass ->
                 DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+                    .setLoadErrorHandlingPolicy(HlsRenditionFallbackPolicy())
                     .apply { setSubtitleParserFactory(ass.scripts()) }
             } ?: getAssMediaSourceFactoryCompat()
                 ?: DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory).apply {
+                    setLoadErrorHandlingPolicy(HlsRenditionFallbackPolicy())
                     drmSessionManagerProvider?.let(::setDrmSessionManagerProvider)
                 }
             val videoSource = mediaSourceFactory.createMediaSource(videoMediaItem)
@@ -819,6 +821,7 @@ private fun ExoPlayerSurface(
                 dataSourceFactory,
                 extractorsFactory,
             )
+            mediaSourceFactory.setLoadErrorHandlingPolicy(HlsRenditionFallbackPolicy())
             aiostreamsAss?.let { mediaSourceFactory.setSubtitleParserFactory(it.scripts()) }
             drmSessionManagerProvider?.let(mediaSourceFactory::setDrmSessionManagerProvider)
 

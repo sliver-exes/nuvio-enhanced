@@ -108,7 +108,8 @@ internal object PlayerPlaybackNetworking {
             baseClient.newBuilder()
                 .addNetworkInterceptor { chain ->
                     val request = chain.request()
-                    if (request.header("Authorization") == null) {
+                    val sameHostAsOrigin = request.url.host == chain.call().request().url.host
+                    if (request.header("Authorization") == null && sameHostAsOrigin) {
                         chain.proceed(
                             request.newBuilder()
                                 .header("Authorization", authorization)

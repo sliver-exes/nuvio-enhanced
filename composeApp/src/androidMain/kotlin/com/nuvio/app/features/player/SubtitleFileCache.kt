@@ -52,9 +52,9 @@ object SubtitleFileCache {
         // Clean old cached subtitles before downloading new ones
         clearCache()
 
-        val cached = subtitles.mapNotNull { input ->
+        val cached = subtitles.withIndex().mapNotNull { (index, input) ->
             try {
-                val localUri = downloadToCache(context, input)
+                val localUri = downloadToCache(context, input, index)
                 if (localUri != null) {
                     input.copy(url = localUri.toString())
                 } else {
@@ -73,11 +73,11 @@ object SubtitleFileCache {
     /**
      * Downloads a single subtitle file and returns a content:// URI.
      */
-    private suspend fun downloadToCache(context: Context, input: SubtitleInput): Uri? =
+    private suspend fun downloadToCache(context: Context, input: SubtitleInput, index: Int): Uri? =
         withContext(Dispatchers.IO) {
             val dir = cacheDir ?: return@withContext null
             val extension = guessExtension(input.url)
-            val filename = sanitizeFilename("${input.lang}_${input.name}.$extension")
+            val filename = "${index}_${sanitizeFilename("${input.lang}_${input.name}")}.$extension"
             val file = File(dir, filename)
 
             try {
@@ -136,6 +136,6 @@ object SubtitleFileCache {
 
     private fun sanitizeFilename(name: String): String {
         return name.replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
-            .take(100) // Limit filename length
+            .take(80) // Limit filename length; the extension is appended afterwards
     }
 }

@@ -147,7 +147,7 @@ internal object SettingsConfigTransfer {
                 buildJsonObject {
                     put("theme", exportThemeSettings())
                     put("poster_card_style", exportPayload(PosterCardStyleStorage.loadPayload()))
-                    put("custom_poster", exportCustomPosterSettings())
+                    put("custom_poster", exportCustomPosterSettings(includeCredentials))
                     put("card_depth_style", exportPayload(CardDepthStyleStorage.loadPayload()))
                     put("player", exportPlayerSettings(includeCredentials))
                     put("subtitle_auto_sync", exportAutoSyncSettings())
@@ -332,15 +332,20 @@ internal object SettingsConfigTransfer {
     private fun JsonObject.strings(key: String): List<String> =
         (get(key) as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
 
-    private fun exportCustomPosterSettings(): JsonObject = buildJsonObject {
-        put("pattern", CustomPosterUrlStorage.loadPattern().orEmpty().trim())
+    private fun exportCustomPosterSettings(includeCredentials: Boolean): JsonObject = buildJsonObject {
+        // The pattern is an external service URL that can carry an API key.
+        if (includeCredentials) {
+            put("pattern", CustomPosterUrlStorage.loadPattern().orEmpty().trim())
+        }
         CustomPosterUrlStorage.loadEnabledScreens()?.let { screens ->
             put("enabled_screens", buildJsonArray { screens.sorted().forEach { add(JsonPrimitive(it)) } })
         }
     }
 
     private fun importCustomPosterSettings(payload: JsonObject) {
-        CustomPosterUrlStorage.savePattern(payload.string("pattern")?.trim()?.ifBlank { null })
+        if (payload.containsKey("pattern")) {
+            CustomPosterUrlStorage.savePattern(payload.string("pattern")?.trim()?.ifBlank { null })
+        }
         CustomPosterUrlStorage.saveEnabledScreens(
             (payload["enabled_screens"] as? JsonArray)?.let { payload.strings("enabled_screens").toSet() },
         )
@@ -525,8 +530,14 @@ internal object SettingsConfigTransfer {
     }
 
     private fun importP2pSettings(payload: JsonObject) {
-        payload.boolean("p2p_enabled")?.let(P2pSettingsStorage::saveP2pEnabled)
-        payload.boolean("enable_upload")?.let(P2pSettingsStorage::saveEnableUpload)
+        // Turning torrent streaming or seeding on needs the consent dialog, which an import never
+        // shows, so an import may only switch them off or keep what is already on.
+        payload.boolean("p2p_enabled")
+            ?.takeIf { importedP2pFlagAllowed(it, P2pSettingsStorage.loadP2pEnabled()) }
+            ?.let(P2pSettingsStorage::saveP2pEnabled)
+        payload.boolean("enable_upload")
+            ?.takeIf { importedP2pFlagAllowed(it, P2pSettingsStorage.loadEnableUpload()) }
+            ?.let(P2pSettingsStorage::saveEnableUpload)
         payload.boolean("hide_torrent_stats")?.let(P2pSettingsStorage::saveHideTorrentStats)
         payload.string("torrent_profile")?.let(P2pSettingsStorage::saveTorrentProfile)
         payload.string("cache_size")?.let(P2pSettingsStorage::saveCacheSize)
@@ -781,6 +792,7 @@ internal object SettingsConfigTransfer {
         PlayerSettingsStorage.loadDecoderPriority()?.let { put("decoder_priority", encodeSyncInt(it)) }
         PlayerSettingsStorage.loadMapDV7ToHevc()?.let { put("map_d_v7_to_hevc", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadTunnelingEnabled()?.let { put("tunneling_enabled", encodeSyncBoolean(it)) }
+        PlayerSettingsStorage.loadAllowUntrustedHttpsCertificates()?.let { put("allow_untrusted_https_certificates", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadAndroidAudioPassthroughEnabled()?.let { put("android_audio_passthrough_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadNightModeButtonEnabled()?.let { put("night_mode_button_enabled", encodeSyncBoolean(it)) }
         PlayerSettingsStorage.loadNightModeEnabled()?.let { put("night_mode_enabled", encodeSyncBoolean(it)) }
@@ -921,6 +933,7 @@ internal object SettingsConfigTransfer {
         payload.decodeSyncInt("decoder_priority")?.let { PlayerSettingsStorage.saveDecoderPriority(it) }
         payload.decodeSyncBoolean("map_d_v7_to_hevc")?.let { PlayerSettingsStorage.saveMapDV7ToHevc(it) }
         payload.decodeSyncBoolean("tunneling_enabled")?.let { PlayerSettingsStorage.saveTunnelingEnabled(it) }
+        payload.decodeSyncBoolean("allow_untrusted_https_certificates")?.let { PlayerSettingsStorage.saveAllowUntrustedHttpsCertificates(it) }
         payload.decodeSyncBoolean("android_audio_passthrough_enabled")?.let { PlayerSettingsStorage.saveAndroidAudioPassthroughEnabled(it) }
         payload.decodeSyncBoolean("night_mode_button_enabled")?.let { PlayerSettingsStorage.saveNightModeButtonEnabled(it) }
         payload.decodeSyncBoolean("night_mode_enabled")?.let { PlayerSettingsStorage.saveNightModeEnabled(it) }
@@ -1165,3 +1178,5 @@ internal class SettingsConfigImport(
     val settings: JsonObject,
     val includesSensitiveData: Boolean,
 )
+
+internal fun importedP2pFlagAllowed(imported: Boolean, current: Boolean?): Boolean = !imported || current == true

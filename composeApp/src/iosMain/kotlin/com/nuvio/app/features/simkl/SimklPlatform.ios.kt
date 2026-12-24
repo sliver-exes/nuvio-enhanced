@@ -28,6 +28,7 @@ import platform.Foundation.NSUserDefaults
 import platform.Foundation.timeIntervalSince1970
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
+import platform.Security.SecItemUpdate
 import platform.Security.SecItemDelete
 import platform.Security.SecRandomCopyBytes
 import platform.Security.errSecItemNotFound
@@ -122,17 +123,31 @@ internal actual object SimklAuthStorage {
 
     @OptIn(ExperimentalForeignApi::class)
     private fun saveKeychainValue(key: String, value: String?) {
-        deleteKeychainValue(key)
-        if (value.isNullOrBlank()) return
+        if (value.isNullOrBlank()) {
+            deleteKeychainValue(key)
+            return
+        }
+        // Update in place and only add when missing, so a failed write never removes the stored credential.
         withKeychainQuery(key) { query ->
             val bytes = value.encodeToByteArray().toUByteArray()
-            val data = CFDataCreate(null, bytes.refTo(0), bytes.size.toLong())
-                ?: error("Unable to encode Simkl credential")
+            val data = CFDataCreate(null, bytes.refTo(0), bytes.size.toLong()) ?: return@withKeychainQuery
+            val attributes = CFDictionaryCreateMutable(
+                allocator = null,
+                capacity = 0L,
+                keyCallBacks = null,
+                valueCallBacks = null,
+            )
             try {
-                CFDictionarySetValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
-                CFDictionarySetValue(query, kSecValueData, data)
-                check(SecItemAdd(query, null) == errSecSuccess) { "Unable to store Simkl credential" }
+                if (attributes == null) return@withKeychainQuery
+                CFDictionarySetValue(attributes, kSecValueData, data)
+                val update = SecItemUpdate(query, attributes)
+                if (update == errSecItemNotFound) {
+                    CFDictionarySetValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+                    CFDictionarySetValue(query, kSecValueData, data)
+                    SecItemAdd(query, null)
+                }
             } finally {
+                attributes?.let { CFRelease(it) }
                 CFRelease(data)
             }
         }

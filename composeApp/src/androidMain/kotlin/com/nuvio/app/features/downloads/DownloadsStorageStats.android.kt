@@ -19,8 +19,8 @@ actual object DownloadsStoragePlatform {
         val context = appContext ?: return DeviceStorageStats(0L, 0L)
         DownloadsSettingsRepository.ensureLoaded()
         val location = DownloadsSettingsRepository.downloadLocationUri.value
-        val directory = if (location.isNullOrBlank()) context.filesDir else customLocationVolume(context, location)
-        directory ?: return DeviceStorageStats(0L, 0L)
+        // A folder from another provider has no path to measure: show the device's own storage instead of nothing.
+        val directory = if (location.isNullOrBlank()) context.filesDir else customLocationVolume(context, location) ?: context.filesDir
         return runCatching {
             val stat = StatFs(directory.path)
             DeviceStorageStats(

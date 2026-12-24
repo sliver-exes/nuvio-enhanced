@@ -131,11 +131,7 @@ internal object EmbeddedSubtitleTimelineLoader {
         sourceUrl: String,
         sourceHeaders: Map<String, String> = emptyMap(),
     ): IndexedEmbeddedTimeline? {
-        if (!sourceUrl.startsWith("http://", ignoreCase = true) &&
-            !sourceUrl.startsWith("https://", ignoreCase = true)
-        ) {
-            return null
-        }
+        if (!isAutoSyncReadableSourceUrl(sourceUrl)) return null
 
         val cacheKey = "$sourceUrl#${sourceHeaders.hashCode()}"
         val nowNs = autoSyncNanoTime()

@@ -509,14 +509,12 @@ internal class PublicMetaDbRatingsProvider(
         val value = rating.coerceIn(TRACKING_RATING_MIN, TRACKING_RATING_MAX)
         val entry = entry(target, resolved, value)
         val path = pathFor(target)
-        sync.currentProjection().rating(resolved.ref, entry.season, entry.episode)?.id?.let { existingId ->
-            api.delete(authScope, "$path/${PublicMetaDbApiClient.pathSegment(existingId)}")
-        }
         val body = document(target, resolved, value)
+        // Post first: the old rating is only replaced once the server has refused it as a duplicate.
         val response = api.post(authScope, path, body, allowConflict = true)
         val id = if (response.status == 409) {
             findRatingId(authScope, path, target, resolved, value)
-                ?: throw TrackingRatingException("This title already has a different PublicMetaDB rating. Remove it on PublicMetaDB first.")
+                ?: replaceRating(authScope, path, target, resolved, entry, body)
         } else {
             response.itemId()
         }
@@ -529,9 +527,30 @@ internal class PublicMetaDbRatingsProvider(
         val resolved = resolve(target) ?: return
         val entry = entry(target, resolved, TRACKING_RATING_MIN)
         val path = pathFor(target)
+        // Ratings made elsewhere are not in the local projection, so look the id up on the server.
         val id = sync.currentProjection().rating(resolved.ref, entry.season, entry.episode)?.id
+            ?: findRatingId(authScope, path, target, resolved, null)
         if (id != null) api.delete(authScope, "$path/${PublicMetaDbApiClient.pathSegment(id)}")
         sync.applyRating(authScope, entry, null)
+    }
+
+    private suspend fun replaceRating(
+        authScope: PublicMetaDbAuthScope,
+        path: String,
+        target: TrackingRatingTarget,
+        resolved: PublicMetaDbTarget,
+        entry: PublicMetaDbRatingEntry,
+        body: JsonObject,
+    ): String? {
+        val oldId = findRatingId(authScope, path, target, resolved, null)
+            ?: sync.currentProjection().rating(resolved.ref, entry.season, entry.episode)?.id
+            ?: throw TrackingRatingException("This title already has a different PublicMetaDB rating. Remove it on PublicMetaDB first.")
+        api.delete(authScope, "$path/${PublicMetaDbApiClient.pathSegment(oldId)}")
+        val retry = api.post(authScope, path, body, allowConflict = true)
+        if (retry.status == 409) {
+            throw TrackingRatingException("This title already has a different PublicMetaDB rating. Remove it on PublicMetaDB first.")
+        }
+        return retry.itemId()
     }
 
     private suspend fun findRatingId(
@@ -539,7 +558,7 @@ internal class PublicMetaDbRatingsProvider(
         path: String,
         target: TrackingRatingTarget,
         resolved: PublicMetaDbTarget,
-        value: Int,
+        value: Int?,
     ): String? {
         val query = buildList {
             add("tmdb_id" to resolved.tmdbId.toString())
@@ -552,7 +571,7 @@ internal class PublicMetaDbRatingsProvider(
         }
         val response = api.get(scope, path, query, allowNotFound = true)
         if (response.status == 404) return null
-        return response.items().firstOrNull { row -> ratingFrom(row) == value }?.publicMetaDbFirstString("id", "rating_id")
+        return response.items().firstOrNull { row -> value == null || ratingFrom(row) == value }?.publicMetaDbFirstString("id", "rating_id")
     }
 
     private fun ratingFrom(row: JsonObject): Int? {

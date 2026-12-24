@@ -5,6 +5,24 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.profile_already_active
 import org.jetbrains.compose.resources.getString
 
+internal sealed interface RememberedStartup {
+    data object None : RememberedStartup
+    data class Enter(val profile: NuvioProfile) : RememberedStartup
+    data class Unlock(val profile: NuvioProfile) : RememberedStartup
+}
+
+/** What startup does with the remembered profile: open it, ask for its PIN, or show the profile list. */
+internal fun rememberedStartup(
+    profiles: List<NuvioProfile>,
+    rememberLastProfileEnabled: Boolean,
+    hasEverSelectedProfile: Boolean,
+    activeProfileIndex: Int,
+): RememberedStartup {
+    if (!rememberLastProfileEnabled || !hasEverSelectedProfile) return RememberedStartup.None
+    val profile = profiles.find { it.profileIndex == activeProfileIndex } ?: return RememberedStartup.None
+    return if (profile.pinEnabled) RememberedStartup.Unlock(profile) else RememberedStartup.Enter(profile)
+}
+
 internal fun routeProfileSelection(
     profile: NuvioProfile,
     isEditMode: Boolean,
@@ -47,3 +65,11 @@ internal fun profileEditRequiresUnlock(profile: NuvioProfile?): Boolean = profil
 
 internal fun pinChangeMissingCurrentPin(profile: NuvioProfile?, currentPin: String?): Boolean =
     profile?.pinEnabled == true && currentPin.isNullOrBlank()
+
+/**
+ * Finds the profile to edit after the gate was restored with only its saved index. A profile with
+ * a PIN is not returned: the PIN unlock that guards editing ran in the old process, so the user
+ * goes back to the profile list and unlocks again.
+ */
+internal fun restoredEditProfile(index: Int?, profiles: List<NuvioProfile>): NuvioProfile? =
+    index?.let { wanted -> profiles.firstOrNull { it.profileIndex == wanted && !profileEditRequiresUnlock(it) } }

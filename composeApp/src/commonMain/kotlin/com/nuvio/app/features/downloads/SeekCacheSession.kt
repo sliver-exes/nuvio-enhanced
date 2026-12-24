@@ -178,15 +178,40 @@ internal class SeekCacheSession(
     /** Runs the first stream (already open) and every reopening after it, until the file is cached or the session ends. */
     suspend fun run(first: SeekCacheStream) {
         try {
-            runLoop(first)
+            runLoop(pump(first))
         } finally {
             running = false
         }
     }
 
-    private suspend fun runLoop(first: SeekCacheStream) {
+    /**
+     * Pumps the already open [first] stream only, remembering how it ended. The caller returns from the
+     * request that produced it (closing that connection) and then calls [continueRun], so a reopening does
+     * not leave the first response open and unread next to the new one.
+     */
+    suspend fun pumpFirst(first: SeekCacheStream) {
+        try {
+            firstOutcome = pump(first)
+        } catch (error: Throwable) {
+            running = false
+            throw error
+        }
+    }
+
+    /** Carries on after [pumpFirst]: every reopening until the file is cached or the session ends. */
+    suspend fun continueRun() {
+        try {
+            runLoop(firstOutcome ?: PumpOutcome.Reopen)
+        } finally {
+            running = false
+        }
+    }
+
+    private var firstOutcome: PumpOutcome? = null
+
+    private suspend fun runLoop(initial: PumpOutcome) {
         var failures = 0
-        var outcome = pump(first)
+        var outcome = initial
         while (true) {
             when (outcome) {
                 is PumpOutcome.Finished -> break
@@ -255,7 +280,7 @@ internal class SeekCacheSession(
                         val read = stream.read(buffer, 0, minOf(buffer.size.toLong(), step.bytes).toInt())
                         if (read < 0) return failed("body ended at $streamPosition", startFrontier)
                         val kept = synchronized(lock) {
-                            if (claimed) {
+                            if (claimed || closed) {
                                 false
                             } else {
                                 ringSegments(window.frontier, read, window.capacity).fold(0) { done, segment ->
@@ -378,13 +403,13 @@ internal class SeekCacheSession(
 
     /** Ends the session; the cache file is deleted unless a download took it over. */
     fun close() {
-        val keep = synchronized(lock) {
-            closed = true
-            claimed
-        }
         job?.cancel()
-        cacheFile.close()
-        if (!keep) cacheFile.delete()
+        // Closing under the lock keeps a fetcher write that is in flight from touching a closed file.
+        synchronized(lock) {
+            closed = true
+            cacheFile.close()
+            if (!claimed) cacheFile.delete()
+        }
     }
 
     companion object {
@@ -435,8 +460,10 @@ internal object SeekCaches {
                         session = open(url, headers, setting, source, first)
                         session?.job = coroutineContext[Job]
                         registered.complete(session)
-                        session?.run(first)
+                        session?.pumpFirst(first)
                     }
+                    // The first response is closed by now; any reopening uses its own connection.
+                    session?.continueRun()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

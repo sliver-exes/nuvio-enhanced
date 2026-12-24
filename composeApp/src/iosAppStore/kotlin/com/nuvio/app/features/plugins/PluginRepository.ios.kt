@@ -3,6 +3,7 @@ package com.nuvio.app.features.plugins
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonObject
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.plugins_error_unavailable_build
 import org.jetbrains.compose.resources.getString
@@ -36,6 +37,10 @@ actual object PluginRepository {
     actual fun setPluginsEnabled(enabled: Boolean) = Unit
 
     actual fun setGroupStreamsByRepository(enabled: Boolean) = Unit
+
+    actual fun exportSyncState(): JsonObject = JsonObject(emptyMap())
+
+    actual fun applySyncState(state: JsonObject) = Unit
 
     actual fun setLocalPluginSearchPaused(paused: Boolean) = Unit
 

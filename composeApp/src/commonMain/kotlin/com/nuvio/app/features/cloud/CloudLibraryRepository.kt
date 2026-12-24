@@ -116,6 +116,12 @@ object CloudLibraryRepository {
         }
     }
 
+    fun onProfileChanged() {
+        loadedConnectionKeys = emptyList()
+        restoredConnectionKeys = emptyList()
+        _uiState.value = CloudLibraryUiState()
+    }
+
     fun refresh() {
         refreshInternal(cachedKeys = null)
     }

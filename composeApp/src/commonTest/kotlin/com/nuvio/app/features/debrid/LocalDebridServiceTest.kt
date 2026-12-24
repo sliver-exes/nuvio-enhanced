@@ -47,4 +47,28 @@ class LocalDebridServiceTest {
         assertEquals(listOf(requested), asked)
         assertEquals(mapOf("abc123" to exact, canonical to aliased, requested to aliased), resolved)
     }
+
+    @Test
+    fun aFailedAliasLookupMakesTheCheckUnknownInsteadOfAMiss() = runTest {
+        val aliased = LocalDebridCachedItem(name = "aliased.mkv", size = 2L)
+
+        val resolved = resolveTorboxAliasMatches(
+            cached = mapOf(canonical to aliased),
+            requestedHashes = listOf("abc123", requested),
+        ) { null }
+
+        assertEquals(null, resolved)
+    }
+
+    @Test
+    fun cacheAnswerNeedsACompleteEnvelope() {
+        val data = mapOf(canonical to TorboxCachedItemDto(name = "a.mkv", size = 1L))
+        assertEquals(null, validTorboxCachedData(true, null))
+        assertEquals(null, validTorboxCachedData(true, TorboxEnvelopeDto(success = null, data = data)))
+        assertEquals(null, validTorboxCachedData(true, TorboxEnvelopeDto(success = true, data = null)))
+        assertEquals(null, validTorboxCachedData(true, TorboxEnvelopeDto(success = false, data = data)))
+        assertEquals(null, validTorboxCachedData(false, TorboxEnvelopeDto(success = true, data = data)))
+        assertEquals(data, validTorboxCachedData(true, TorboxEnvelopeDto(success = true, data = data)))
+        assertEquals(emptyMap(), validTorboxCachedData(true, TorboxEnvelopeDto(success = true, data = emptyMap<String, TorboxCachedItemDto>())))
+    }
 }

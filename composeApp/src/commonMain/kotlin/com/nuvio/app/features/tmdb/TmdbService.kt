@@ -150,7 +150,7 @@ object TmdbService {
             InAppLogger.info("Metadata/TMDB", "GET endpoint=$endpoint ok chars=${payload.length}")
             json.decodeFromString<T>(payload)
         }.onFailure { error ->
-            log.w { "TMDB request failed for $endpoint: ${error.message}" }
+            log.w { "TMDB request failed for $endpoint: ${InAppLogger.redactSecrets(error.message.orEmpty())}" }
             InAppLogger.warn("Metadata/TMDB", "GET endpoint=$endpoint failed: ${InAppLogger.throwableSummary(error)}")
         }.getOrNull()
     }

@@ -299,6 +299,9 @@ internal class PlayerScreenRuntime(
     /** Automatic Usenet fallback of the release playing now, from the stream screen or a source switch. */
     var usenetFallbackSession: UsenetFallbackSession? = null
     var usenetFallbackJob: Job? = null
+    /** Newest slow source resolve; an older result whose token no longer matches is dropped. */
+    var sourceResolveJob: Job? = null
+    var sourceResolveToken = 0
 
     var showAudioModal by mutableStateOf(false)
     var showSubtitleModal by mutableStateOf(false)
@@ -322,6 +325,7 @@ internal class PlayerScreenRuntime(
     var partyAppInBackground = false
     var playbackSnapshotMark: TimeMark? = null
     var pendingSeekTarget: Pair<Long, TimeMark>? = null
+    val reachedPlayback = ReachedPlaybackPosition()
     var streamMediaInfo by mutableStateOf(PlayerMediaInfo())
     var hdrVideo by mutableStateOf(false)
     var playbackEngineOverride by mutableStateOf<AndroidPlaybackEngine?>(null)
@@ -333,6 +337,7 @@ internal class PlayerScreenRuntime(
     var serverAudioTracks by mutableStateOf<List<AudioTrack>>(emptyList())
     var serverSubtitleTracks by mutableStateOf<List<SubtitleTrack>>(emptyList())
     var serverTrackSwitchJob by mutableStateOf<Job?>(null)
+    var pendingServerTrackSwitch: PendingServerTrackSwitch? = null
     var serverAudioPreferenceKey: String? = null
     var subtitleTracks by mutableStateOf<List<SubtitleTrack>>(emptyList())
     var selectedAudioIndex by mutableStateOf(-1)

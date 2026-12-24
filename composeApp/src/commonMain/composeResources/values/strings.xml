@@ -609,7 +609,7 @@
     <string name="settings_advanced_debugging_no_filter_matches">No logs match the selected filters.</string>
     <string name="settings_advanced_debugging_showing_logs">Showing latest %1$d of %2$d filtered logs · %3$d/%4$d retained</string>
     <string name="settings_advanced_remember_last_profile">Remember Last Profile</string>
-    <string name="settings_advanced_remember_last_profile_description">Remember last selected profile at startup</string>
+    <string name="settings_advanced_remember_last_profile_description">Open the last selected profile at startup. A locked profile still asks for its PIN.</string>
     <string name="settings_advanced_sentry_reports">Sentry Crash Reports</string>
     <string name="settings_advanced_sentry_reports_subtitle">Send crash and ANR reports with safe context. On by default.</string>
     <string name="sentry_enable_dialog_title">Turn on crash reports?</string>
@@ -667,6 +667,9 @@
     <string name="settings_licenses_attributions_mpvkit_title">MPVKit</string>
     <string name="settings_licenses_attributions_mpvkit_body">Used for playback on iOS builds.</string>
     <string name="settings_licenses_attributions_mpvkit_license">MPVKit source alone is licensed under LGPL v3.0. MPVKit bundles, including libmpv and FFmpeg libraries, are also licensed under LGPL v3.0.</string>
+    <string name="settings_licenses_attributions_mpv_android_title">mpv-android-lib (libmpv)</string>
+    <string name="settings_licenses_attributions_mpv_android_body">Used for the libmpv playback engine on Android builds.</string>
+    <string name="settings_licenses_attributions_mpv_android_license">libmpv and the FFmpeg libraries bundled with mpv-android-lib are open source under the LGPL or GPL, depending on how they were built. The mpv-android-lib wrapper is distributed under its own open source license; see the project page.</string>
     <string name="settings_licenses_attributions_exoplayer_title">AndroidX Media3 ExoPlayer 1.8.0</string>
     <string name="settings_licenses_attributions_exoplayer_body">Used for playback on Android builds.</string>
     <string name="settings_licenses_attributions_exoplayer_license">Licensed under the Apache License, Version 2.0.</string>
@@ -767,6 +770,7 @@
     <string name="settings_tracking_device_code_title">Sign in with a code</string>
     <string name="settings_tracking_device_code_instruction">Open %1$s on any device and enter this code.</string>
     <string name="settings_tracking_device_code_requesting">Requesting a code\u2026</string>
+    <string name="settings_tracking_device_code_failed">Could not get a code, or the code expired. Close this and try again.</string>
     <string name="settings_tracking_device_code_waiting">Waiting for approval\u2026</string>
     <string name="settings_tracking_device_code_copy">Copy code</string>
     <string name="settings_tracking_device_code_copied">Code copied</string>
@@ -1203,6 +1207,7 @@
     <string name="settings_fusion_badge_other_group_title">Other Fusion badges</string>
     <string name="settings_debrid_key_valid">API key validated.</string>
     <string name="settings_debrid_key_invalid">Could not validate this API key.</string>
+    <string name="settings_debrid_key_unreachable">Could not reach the service to verify this key. Check your connection and try again.</string>
     <string name="settings_debrid_use_api_key">Use API key instead</string>
     <string name="settings_mdb_add_api_key_first">Add your MDBList API key below before turning ratings on.</string>
     <string name="settings_mdb_api_key_description">Required to fetch ratings from MDBList</string>
@@ -1460,6 +1465,9 @@
     <string name="settings_playback_secondary_audio_language">Secondary Audio Language</string>
     <string name="settings_playback_secondary_subtitle_language">Secondary Preferred Language</string>
     <string name="settings_playback_section_decoder">DECODER</string>
+    <string name="settings_playback_section_network">NETWORK</string>
+    <string name="settings_playback_allow_untrusted_https">Allow untrusted HTTPS certificates</string>
+    <string name="settings_playback_allow_untrusted_https_description">Play from servers with a self-signed or invalid certificate. Only turn this on if you trust the server. Local network addresses always work.</string>
     <string name="settings_playback_engine">Playback Engine</string>
     <string name="settings_playback_engine_auto_description">ExoPlayer for Movies &amp; TV Shows · MPV for Anime</string>
     <string name="settings_playback_engine_exoplayer_description">Use ExoPlayer and Android Media3 decoders.</string>
@@ -2216,6 +2224,7 @@
     <string name="player_error_stream_removed">The stream link has expired or been removed. Try a different source.</string>
     <string name="player_error_stream_rate_limited">Too many requests to the stream source. Wait a moment and try again.</string>
     <string name="player_error_stream_unavailable">The stream server is currently unavailable. Try a different source.</string>
+    <string name="player_error_untrusted_certificate">The server\'s HTTPS certificate is not trusted. If you trust this server, turn on Allow untrusted HTTPS certificates in Settings, Playback, Player.</string>
     <string name="player_error_stream_blocked">The stream source is blocked or restricted. Try a different source.</string>
     <string name="web_resolver_title">This source opens a web page</string>
     <string name="web_resolver_message">The link leads to a page instead of the video. Open it, tap its download or play button, and Nuvio will take the file from there.</string>
@@ -2820,11 +2829,14 @@
     <string name="plugins_test_results_count">Test results (%1$d)</string>
     <string name="search_error_no_results_for_catalog">No search results returned for %1$s.</string>
     <string name="settings_playback_introdb_invalid_key">Invalid API Key or connection failed</string>
+    <string name="settings_playback_introdb_unreachable">Could not verify the key. Check your connection and try again.</string>
     <string name="streams_plugin_repository_fallback">Plugin repository</string>
     <string name="submit_intro_action">Submit Intro</string>
     <string name="submit_intro_button_submit">Submit</string>
     <string name="submit_intro_capture_button">Capture</string>
     <string name="submit_intro_end_time_label">END TIME (MM:SS)</string>
+    <string name="submit_intro_failed">Could not submit timestamps. Please try again.</string>
+    <string name="submit_intro_invalid_time">Enter valid times in MM:SS, with the end after the start.</string>
     <string name="submit_intro_segment_type_label">SEGMENT TYPE</string>
     <string name="submit_intro_start_time_label">START TIME (MM:SS)</string>
     <string name="trakt_connected_status">Connected to Trakt</string>

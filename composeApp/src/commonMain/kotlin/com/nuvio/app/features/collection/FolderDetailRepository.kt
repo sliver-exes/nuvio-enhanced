@@ -18,6 +18,7 @@ import com.nuvio.app.features.home.filterReleasedItems
 import com.nuvio.app.features.home.stableKey
 import com.nuvio.app.features.trakt.TraktPublicListSourceResolver
 import com.nuvio.app.features.watchprogress.CurrentDateProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,6 +100,7 @@ object FolderDetailRepository {
     val uiState: StateFlow<FolderDetailUiState> = _uiState.asStateFlow()
 
     private val loadJobs = mutableMapOf<Int, Job>()
+    private var loadGeneration = 0
     private var activeCollectionId: String? = null
     private var activeFolderId: String? = null
     private var activeShowCatalogType: Boolean? = null
@@ -260,10 +262,11 @@ object FolderDetailRepository {
     }
 
     fun selectTab(index: Int) {
-        _uiState.value = _uiState.value.copy(selectedTabIndex = index)
+        _uiState.update { it.copy(selectedTabIndex = index) }
     }
 
     fun clear() {
+        loadGeneration++
         loadJobs.values.forEach { it.cancel() }
         loadJobs.clear()
         activeCollectionId = null
@@ -332,6 +335,7 @@ object FolderDetailRepository {
         }
 
         loadJobs.remove(index)?.cancel()
+        val generation = loadGeneration
         val job = scope.launch {
             runCatching {
                 val source = currentTab.source
@@ -359,6 +363,7 @@ object FolderDetailRepository {
                     repo.ensureLoaded()
                     repo.patternForScreen(com.nuvio.app.core.poster.CustomPosterScreen.COLLECTIONS)
                 }
+                if (generation != loadGeneration) return@onSuccess
                 updateTab(index) { tab ->
                     val mergedItems = if (reset) {
                         page.items
@@ -386,6 +391,8 @@ object FolderDetailRepository {
                 }
                 rebuildAllTab()
             }.onFailure { error ->
+                if (error is CancellationException) throw error
+                if (generation != loadGeneration) return@onFailure
                 log.e(error) { "Failed to load source ${currentTab.catalogId}" }
                 updateTab(index) { tab ->
                     tab.copy(
@@ -402,8 +409,11 @@ object FolderDetailRepository {
     }
 
     private fun rebuildAllTab() {
-        val current = _uiState.value
-        if (!current.showAllTab) return
+        _uiState.update { current -> withRebuiltAllTab(current) }
+    }
+
+    private fun withRebuiltAllTab(current: FolderDetailUiState): FolderDetailUiState {
+        if (!current.showAllTab) return current
         val sourceTabs = current.tabs.filter { !it.isAllTab }
 
         // Round-robin merge
@@ -437,7 +447,7 @@ object FolderDetailRepository {
                 error = errorMessage.takeIf { merged.isEmpty() },
             )
         }
-        _uiState.value = current.copy(tabs = updatedTabs)
+        return current.copy(tabs = updatedTabs)
     }
 
     fun getCatalogSectionsForRows(): List<HomeCatalogSection> {

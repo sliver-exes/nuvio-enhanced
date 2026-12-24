@@ -195,7 +195,7 @@ internal data class PlaybackReport(
     @SerialName("ItemId") val itemId: String,
     @SerialName("MediaSourceId") val mediaSourceId: String,
     @SerialName("PlaySessionId") val playSessionId: String?,
-    @SerialName("PositionTicks") val positionTicks: Long,
+    @SerialName("PositionTicks") val positionTicks: Long?,
     @SerialName("IsPaused") val isPaused: Boolean,
     @SerialName("PlayMethod") val playMethod: String,
     @SerialName("CanSeek") val canSeek: Boolean = true,

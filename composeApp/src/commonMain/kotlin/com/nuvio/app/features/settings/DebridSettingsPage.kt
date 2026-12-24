@@ -136,6 +136,7 @@ import nuvio.composeapp.generated.resources.settings_debrid_max_results
 import nuvio.composeapp.generated.resources.settings_debrid_max_results_desc
 import nuvio.composeapp.generated.resources.settings_debrid_sort_results
 import nuvio.composeapp.generated.resources.settings_debrid_sort_results_desc
+import nuvio.composeapp.generated.resources.settings_debrid_key_unreachable
 import nuvio.composeapp.generated.resources.settings_debrid_per_resolution_limit
 import nuvio.composeapp.generated.resources.settings_debrid_per_resolution_limit_desc
 import nuvio.composeapp.generated.resources.settings_debrid_per_quality_limit
@@ -205,9 +206,7 @@ import nuvio.composeapp.generated.resources.settings_debrid_rule_required_releas
 import nuvio.composeapp.generated.resources.settings_debrid_rule_required_release_groups_desc
 import nuvio.composeapp.generated.resources.settings_debrid_rule_excluded_release_groups
 import nuvio.composeapp.generated.resources.settings_debrid_rule_excluded_release_groups_desc
-import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
-import kotlinx.coroutines.runBlocking
 
 private const val CLOUD_SERVICES_FAQ_URL = "https://nuvio.tv/faq#common-cloud-library-and-connected-accounts"
 
@@ -493,6 +492,8 @@ internal fun LazyListScope.debridSettingsContent(
     item {
         var activeTemplateField by rememberSaveable { mutableStateOf<DebridTemplateField?>(null) }
 
+        val templateDefaultFormat = stringResource(Res.string.settings_debrid_template_default_format)
+        val templateOriginalFormat = stringResource(Res.string.settings_debrid_template_original_format)
         SettingsSection(
             title = stringResource(Res.string.settings_debrid_section_formatting),
             isTablet = isTablet,
@@ -505,6 +506,8 @@ internal fun LazyListScope.debridSettingsContent(
                     value = templatePreview(
                         value = settings.streamNameTemplate,
                         defaultValue = DebridStreamFormatterDefaults.NAME_TEMPLATE,
+                        defaultFormat = templateDefaultFormat,
+                        originalFormat = templateOriginalFormat,
                     ),
                     enabled = settings.canResolvePlayableLinks,
                     onClick = { activeTemplateField = DebridTemplateField.NAME },
@@ -517,6 +520,8 @@ internal fun LazyListScope.debridSettingsContent(
                     value = templatePreview(
                         value = settings.streamDescriptionTemplate,
                         defaultValue = DebridStreamFormatterDefaults.DESCRIPTION_TEMPLATE,
+                        defaultFormat = templateDefaultFormat,
+                        originalFormat = templateOriginalFormat,
                     ),
                     enabled = settings.canResolvePlayableLinks,
                     onClick = { activeTemplateField = DebridTemplateField.DESCRIPTION },
@@ -590,9 +595,12 @@ private enum class DebridTemplateField {
     DESCRIPTION,
 }
 
-private fun templatePreview(value: String, defaultValue: String): String {
-    val defaultFormat = runBlocking { getString(Res.string.settings_debrid_template_default_format) }
-    val originalFormat = runBlocking { getString(Res.string.settings_debrid_template_original_format) }
+private fun templatePreview(
+    value: String,
+    defaultValue: String,
+    defaultFormat: String,
+    originalFormat: String,
+): String {
     val trimmed = value.trim()
     if (trimmed.isBlank()) return originalFormat
     if (trimmed == defaultValue.trim()) return defaultFormat
@@ -657,7 +665,7 @@ private fun DebridTemplateDialog(
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var draft by rememberSaveable(currentValue) { mutableStateOf(currentValue) }
+    var draft by remember(currentValue) { mutableStateOf(currentValue) }
 
     DialogSurface(
         onDismissRequest = onDismiss,
@@ -765,7 +773,7 @@ private fun DebridStreamPreferenceDialog(
             onDismiss = onDismiss,
         )
         DebridStreamPicker.MAX_PER_RESOLUTION -> DebridIntChoiceDialog(
-            title = stringResource(Res.string.settings_debrid_max_results),
+            title = stringResource(Res.string.settings_debrid_per_resolution_limit),
             selectedValue = preferences.maxPerResolution,
             options = listOf(0, 1, 2, 3, 5),
             label = { streamMaxResultsLabel(it) },
@@ -773,7 +781,7 @@ private fun DebridStreamPreferenceDialog(
             onDismiss = onDismiss,
         )
         DebridStreamPicker.MAX_PER_QUALITY -> DebridIntChoiceDialog(
-            title = stringResource(Res.string.settings_debrid_max_results),
+            title = stringResource(Res.string.settings_debrid_per_quality_limit),
             selectedValue = preferences.maxPerQuality,
             options = listOf(0, 1, 2, 3, 5),
             label = { streamMaxResultsLabel(it) },
@@ -1413,18 +1421,21 @@ private fun DebridDeviceAuthDialog(
                 DebridDeviceAuthorizationTokenResult.Expired -> {
                     clearPendingDeviceAuthorization(provider.id)
                     statusMessage = expiredMessage
+                    session = null
                     return@LaunchedEffect
                 }
 
                 is DebridDeviceAuthorizationTokenResult.Failed -> {
                     clearPendingDeviceAuthorization(provider.id)
                     statusMessage = result.message.toDeviceAuthStatusMessage(failedMessage)
+                    session = null
                     return@LaunchedEffect
                 }
 
                 DebridDeviceAuthorizationTokenResult.Unsupported -> {
                     clearPendingDeviceAuthorization(provider.id)
                     statusMessage = failedMessage
+                    session = null
                     return@LaunchedEffect
                 }
             }
@@ -1615,24 +1626,31 @@ private fun DebridApiKeyDialog(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var draft by rememberSaveable(currentValue) { mutableStateOf(currentValue) }
+    var draft by remember(currentValue) { mutableStateOf(currentValue) }
     var isValidating by rememberSaveable(providerId) { mutableStateOf(false) }
     var validationMessage by rememberSaveable(providerId, currentValue) { mutableStateOf<String?>(null) }
     val normalizedDraft = draft.trim()
     val invalidMessage = stringResource(Res.string.settings_debrid_key_invalid)
+    val unreachableMessage = stringResource(Res.string.settings_debrid_key_unreachable)
     val saveAndDismiss: () -> Unit = {
         scope.launch {
             isValidating = true
             validationMessage = null
-            val valid = normalizedDraft.isNotBlank() && runCatching {
+            var unreachable = false
+            val valid = normalizedDraft.isNotBlank() && try {
                 DebridCredentialValidator.validateProvider(providerId, normalizedDraft)
-            }.getOrDefault(false)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                unreachable = true
+                false
+            }
             if (valid) {
                 onSave(normalizedDraft)
                 isValidating = false
                 onDismiss()
             } else {
-                validationMessage = invalidMessage
+                validationMessage = if (unreachable) unreachableMessage else invalidMessage
                 isValidating = false
             }
         }

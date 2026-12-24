@@ -211,7 +211,7 @@ object CatalogRepository {
                     _uiState.value = current.copy(
                         items = if (reset) emptyList() else current.items,
                         isLoading = false,
-                        nextSkip = null,
+                        nextSkip = if (reset) null else current.nextSkip,
                         errorMessage = error.serverMessage() ?: error.message ?: getString(Res.string.catalog_load_failed),
                     )
                 },

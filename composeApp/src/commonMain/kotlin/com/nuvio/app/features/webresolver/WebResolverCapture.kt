@@ -111,18 +111,45 @@ internal fun cookieHeaderFor(host: String, cookies: List<Triple<String, String, 
     return matching.joinToString("; ") { (_, name, value) -> "$name=$value" }
 }
 
+/** Headers that identify the person to one server; they must never reach another host. */
+private val CREDENTIAL_HEADERS = setOf("authorization", "proxy-authorization", "cookie")
+
+/** Lower-cased host of an http(s) address, or null when it has none. */
+internal fun urlHost(url: String?): String? {
+    val afterScheme = url?.trim()?.substringAfter("://", "")?.takeIf { it.isNotEmpty() } ?: return null
+    val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        .substringAfterLast('@')
+    val host = if (authority.startsWith("[")) {
+        authority.substringBefore(']').trimStart('[')
+    } else {
+        authority.substringBefore(':')
+    }
+    return host.trim().trimEnd('.').lowercase().takeIf { it.isNotEmpty() }
+}
+
 /**
  * Headers for fetching a captured file: the page's own request headers first, then what the web view
  * itself would send (user agent, the page as Referer, the session cookies) without overriding them.
+ * When [sourceUrl] and [targetUrl] name different hosts, the source's Authorization and Cookie headers
+ * stay behind; User-Agent, Referer, Origin and other headers still go along.
  */
 internal fun captureHeaders(
     pageHeaders: Map<String, String>,
     userAgent: String?,
     referer: String?,
     cookie: String?,
+    sourceUrl: String? = null,
+    targetUrl: String? = null,
 ): Map<String, String> {
+    val sourceHost = urlHost(sourceUrl)
+    val targetHost = urlHost(targetUrl)
+    val dropCredentials = sourceHost == null || targetHost == null || sourceHost != targetHost
     val result = LinkedHashMap<String, String>()
-    pageHeaders.forEach { (key, value) -> if (key.isNotBlank() && value.isNotBlank()) result[key] = value }
+    pageHeaders.forEach { (key, value) ->
+        if (key.isBlank() || value.isBlank()) return@forEach
+        if (dropCredentials && key.trim().lowercase() in CREDENTIAL_HEADERS) return@forEach
+        result[key] = value
+    }
     fun putIfAbsent(name: String, value: String?) {
         if (value.isNullOrBlank()) return
         if (result.keys.none { it.equals(name, ignoreCase = true) }) result[name] = value

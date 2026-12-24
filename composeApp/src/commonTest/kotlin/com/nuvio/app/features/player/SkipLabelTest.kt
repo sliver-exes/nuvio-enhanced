@@ -12,6 +12,7 @@ import com.nuvio.app.features.player.skip.withoutRecapOnFirstEpisode
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Fixtures are the real API responses for High School DxD S1E1 (MAL 11617, tt2230051), fetched 2026-12-05. */
@@ -81,5 +82,12 @@ class SkipLabelTest {
         // The entry sits at index 2, but an OVA sits at index 1, so it is season 2, not 3.
         assertEquals(2, entries.imdbSeasonOf(15451))
         assertEquals(3, entries.imdbSeasonOf(24703))
+    }
+
+    @Test
+    fun armSeasonIsUnknownWhenEntryIsMissing() {
+        val entries = json.decodeFromString<List<ArmEntry>>(armDxd)
+        assertNull(entries.imdbSeasonOf(999999))
+        assertNull(entries.imdbSeasonOf(null))
     }
 }

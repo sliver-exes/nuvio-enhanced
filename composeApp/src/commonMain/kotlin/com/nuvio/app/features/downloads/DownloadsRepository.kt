@@ -7,6 +7,8 @@ import com.nuvio.app.features.player.SubtitleRequestExtras
 import com.nuvio.app.features.player.addonSubtitleRequests
 import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
+import com.nuvio.app.features.profiles.MAX_PROFILES
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
@@ -21,11 +23,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -44,6 +48,9 @@ object DownloadsRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val activeHandles = mutableMapOf<String, DownloadsTaskHandle>()
     private var hasLoaded = false
+
+    /** The profile whose list is in [_uiState]; a transfer remembers the one it started under. */
+    private var loadedProfileId = 0
     private var isObservingInputs = false
     private var nextDownloadOrdinal = 0L
     private val lastProgressPersistAt = mutableMapOf<String, Long>()
@@ -100,6 +107,11 @@ object DownloadsRepository {
             .launchIn(scope)
     }
 
+    /**
+     * Shows the new profile's list. Transfers stay with the profile that started them: they keep
+     * running, and when one ends while another profile is loaded its result goes to its own list
+     * (see [mutateOwned]).
+     */
     fun onProfileChanged() {
         loadFromDisk()
     }
@@ -635,13 +647,7 @@ object DownloadsRepository {
         val current = _uiState.value.items
         val targets = current.filter { it.id in ids }
         if (targets.isEmpty()) return
-        targets.forEach { item ->
-            dropHandle(item.id)?.cancel()
-            val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) ?: item.localFileUri
-            DownloadsPlatformDownloader.partialFileLocation(item.fileName)?.let { GrowingLocalFiles.remove(it.finalUri) }
-            DownloadsPlatformDownloader.removeFile(uri)
-            DownloadsPlatformDownloader.removePartialFile(item.fileName)
-        }
+        targets.forEach { item -> dropHandle(item.id)?.cancel() }
         // A cancelled re-download gives its old, still playable file back.
         val restored = targets.mapNotNull { it.replaces }
             .filter { old -> current.none { it.id == old.id } }
@@ -652,8 +658,20 @@ object DownloadsRepository {
         val wasDownloading = targets.any { it.status == DownloadStatus.Downloading }
         publish(remainingItems)
         persist()
-        if (wasDownloading) {
-            advanceDownloadQueue()
+        // File and document-provider deletes can be slow: they run off the main thread, and the queue only
+        // moves on once they are done so a next download never meets a file that is still being removed.
+        scope.launch {
+            withContext(Dispatchers.Default) {
+                targets.forEach { item ->
+                    val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) ?: item.localFileUri
+                    DownloadsPlatformDownloader.partialFileLocation(item.fileName)?.let { GrowingLocalFiles.remove(it.finalUri) }
+                    DownloadsPlatformDownloader.removeFile(uri)
+                    DownloadsPlatformDownloader.removePartialFile(item.fileName)
+                }
+            }
+            if (wasDownloading) {
+                advanceDownloadQueue()
+            }
         }
     }
 
@@ -661,28 +679,48 @@ object DownloadsRepository {
         OfflineMetadataRepository.reload()
         _hasUnseenCompleted.value = false
         hasLoaded = true
+        loadedProfileId = ProfileRepository.activeProfileId
         val payload = DownloadsStorage.loadPayload().orEmpty().trim()
         if (payload.isEmpty()) {
             OfflineMetadataRepository.ensureLoaded()
             _uiState.value = DownloadsUiState()
             OfflineMetadataRepository.setDownloads(emptyList())
             notifyLiveStatusPlatform()
+            DownloadsPlatformDownloader.discardStaleTransferFiles(otherProfilesItems())
             return
         }
 
-        val decoded = DownloadsCodec.decodePayload(payload)
+        val checked = DownloadsCodec.decodeChecked(payload)
+        // Anything that did not decode would be gone after the next save; keep the raw text once.
+        if (checked.droppedItems > 0) {
+            DownloadsStorage.backupUnreadablePayload(loadedProfileId, payload)
+        }
+        val decoded = checked.payload
         OfflineMetadataRepository.migrateLegacy(decoded.showMetadata)
 
         var shouldPersistNormalized = false
         val normalized = decoded.items
             .map { item ->
-                val statusNormalized = DownloadsPlatformDownloader.restoreItem(item)
+                // A transfer that kept running while another profile was loaded is still ours.
+                val statusNormalized = if (item.status == DownloadStatus.Downloading && item.id in activeHandles) {
+                    item
+                } else {
+                    DownloadsPlatformDownloader.restoreItem(item)
+                }
 
                 val localUriNormalized = normalizeCompletedLocalFileUri(statusNormalized)
-                if (localUriNormalized != item) {
+                // A re-download that finished while its profile was not loaded never got to remove the file it replaced.
+                val finishedReplacement = localUriNormalized.takeIf {
+                    it.status == DownloadStatus.Completed && it.replaces != null && it.hasPlayableLocalFile()
+                }
+                val replacementDone = finishedReplacement?.let { done ->
+                    deleteReplacedFile(checkNotNull(done.replaces), keepUri = done.localFileUri)
+                    done.copy(replaces = null, resumeFromFileName = null)
+                } ?: localUriNormalized
+                if (replacementDone != item) {
                     shouldPersistNormalized = true
                 }
-                localUriNormalized
+                replacementDone
             }
 
         val restorePolicy = DownloadQueuePolicy.current()
@@ -690,7 +728,10 @@ object DownloadsRepository {
 
         val queuedNormalized = normalized.map { item ->
             if (item.status == DownloadStatus.Downloading) {
-                if (restorePolicy.canStart(item.showKey, keptDownloading)) {
+                if (item.id in activeHandles) {
+                    keptDownloading += item
+                    item
+                } else if (restorePolicy.canStart(item.showKey, keptDownloading)) {
                     keptDownloading += item
                     item
                 } else {
@@ -705,7 +746,7 @@ object DownloadsRepository {
 
         _uiState.value = DownloadsUiState(queuedNormalized)
         OfflineMetadataRepository.setDownloads(queuedNormalized)
-        DownloadsPlatformDownloader.discardStaleTransferFiles(queuedNormalized)
+        DownloadsPlatformDownloader.discardStaleTransferFiles(queuedNormalized + otherProfilesItems())
         notifyLiveStatusPlatform()
         if (shouldPersistNormalized) {
             persist()
@@ -716,15 +757,53 @@ object DownloadsRepository {
         advanceDownloadQueue()
     }
 
+    /** Unfinished items stored for the profiles that are not loaded; their transfers must survive the sweep. */
+    private fun otherProfilesItems(): List<DownloadItem> =
+        (1..MAX_PROFILES)
+            .filter { it != loadedProfileId }
+            .flatMap { profileId ->
+                val payload = DownloadsStorage.loadPayload(profileId).orEmpty().trim()
+                if (payload.isEmpty()) emptyList() else DownloadsCodec.decodePayload(payload).items
+            }
+
+    /**
+     * Applies [transform] to a download of [owner]. While [owner] is loaded that is the live list;
+     * otherwise its own stored list, so a transfer that ends under another profile still lands in
+     * the right place.
+     */
+    private fun mutateOwned(owner: Int, downloadId: String, transform: (DownloadItem) -> DownloadItem) {
+        if (owner == loadedProfileId) {
+            mutateItem(downloadId, transform)
+            return
+        }
+        val payload = DownloadsStorage.loadPayload(owner).orEmpty().trim()
+        if (payload.isEmpty()) return
+        var changed = false
+        val checked = DownloadsCodec.decodeChecked(payload)
+        if (checked.droppedItems > 0) DownloadsStorage.backupUnreadablePayload(owner, payload)
+        val items = checked.payload.items.map { stored ->
+            if (stored.id == downloadId) {
+                changed = true
+                transform(stored)
+            } else {
+                stored
+            }
+        }
+        if (changed) DownloadsStorage.savePayload(owner, DownloadsCodec.encodePayload(items))
+    }
+
     private fun startDownload(item: DownloadItem) {
         val request = DownloadPlatformRequest(item)
+        val owner = loadedProfileId
 
         val handle = DownloadsPlatformDownloader.start(
             request = request,
             onProgress = { downloadedBytes, totalBytes ->
                 scope.launch {
+                    // Another profile is on screen; the transfer's own store keeps its progress.
+                    if (owner != loadedProfileId) return@launch
                     val stampMs = DownloadsClock.nowEpochMs()
-                    mutateItem(item.id) { current ->
+                    mutateOwned(owner, item.id) { current ->
                         if (current.status != DownloadStatus.Downloading) {
                             current
                         } else {
@@ -743,8 +822,8 @@ object DownloadsRepository {
                 scope.launch {
                     dropHandle(item.id)
                     var replacedOld: DownloadItem? = null
-                    mutateItem(item.id) { current ->
-                        if (current.status != DownloadStatus.Downloading) return@mutateItem current
+                    mutateOwned(owner, item.id) { current ->
+                        if (current.status != DownloadStatus.Downloading) return@mutateOwned current
                         replacedOld = current.replaces
                         current.copy(
                             replaces = null,
@@ -772,7 +851,7 @@ object DownloadsRepository {
             onFailure = { message ->
                 scope.launch {
                     dropHandle(item.id)
-                    mutateItem(item.id) { current ->
+                    mutateOwned(owner, item.id) { current ->
                         if (current.status != DownloadStatus.Downloading) {
                             current
                         } else {
@@ -789,8 +868,8 @@ object DownloadsRepository {
             onPaused = {
                 scope.launch {
                     dropHandle(item.id)
-                    mutateItem(item.id) { current ->
-                        if (current.status != DownloadStatus.Downloading) return@mutateItem current
+                    mutateOwned(owner, item.id) { current ->
+                        if (current.status != DownloadStatus.Downloading) return@mutateOwned current
                         current.copy(status = DownloadStatus.Paused, errorMessage = null)
                     }
                     advanceDownloadQueue()
@@ -799,7 +878,7 @@ object DownloadsRepository {
             onQueued = {
                 scope.launch {
                     dropHandle(item.id)
-                    mutateItem(item.id) { current ->
+                    mutateOwned(owner, item.id) { current ->
                         if (current.status == DownloadStatus.Downloading) current.copy(status = DownloadStatus.Queued, errorMessage = null) else current
                     }
                     // The platform bounced the start (e.g. Android 14 refuses user-initiated jobs from the
@@ -977,22 +1056,44 @@ internal data class StoredDownloadsPayload(
 @Serializable
 private data class StoredDownloadItemsPayload(val items: List<DownloadItem> = emptyList())
 
+/** A decoded downloads store plus how many stored items could not be read back. */
+internal data class DecodedDownloads(
+    val payload: StoredDownloadsPayload,
+    /** Items that failed to decode; an unreadable store counts as one. */
+    val droppedItems: Int,
+)
+
 internal object DownloadsCodec {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        coerceInputValues = true
     }
 
-    fun decodePayload(payload: String): StoredDownloadsPayload = runCatching {
-        val root = json.parseToJsonElement(payload) as? kotlinx.serialization.json.JsonObject
-            ?: return StoredDownloadsPayload()
+    fun decodePayload(payload: String): StoredDownloadsPayload = decodeChecked(payload).payload
+
+    fun decodeChecked(payload: String): DecodedDownloads {
+        val parsed = try {
+            json.parseToJsonElement(payload) as? kotlinx.serialization.json.JsonObject
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        val root = parsed ?: return DecodedDownloads(StoredDownloadsPayload(), droppedItems = 1)
+        var dropped = 0
         val items = (root["items"] as? kotlinx.serialization.json.JsonArray).orEmpty()
-            .mapNotNull { element -> runCatching { json.decodeFromJsonElement<DownloadItem>(element) }.getOrNull() }
+            .mapNotNull { element ->
+                runCatching { json.decodeFromJsonElement<DownloadItem>(element) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+                    .also { if (it == null) dropped += 1 }
+            }
         val metadata = runCatching {
             root["showMetadata"]?.let { json.decodeFromJsonElement<Map<String, StoredOfflineMeta>>(it) }.orEmpty()
         }.getOrDefault(emptyMap())
-        StoredDownloadsPayload(items = items, showMetadata = metadata)
-    }.getOrDefault(StoredDownloadsPayload())
+        return DecodedDownloads(StoredDownloadsPayload(items = items, showMetadata = metadata), dropped)
+    }
 
     fun encodePayload(items: Collection<DownloadItem>): String =
         json.encodeToString(StoredDownloadItemsPayload(items = items.toList()))

@@ -16,8 +16,11 @@ import nuvio.composeapp.generated.resources.player_error_stream_rate_limited
 import nuvio.composeapp.generated.resources.player_error_stream_removed
 import nuvio.composeapp.generated.resources.player_error_stream_unavailable
 import nuvio.composeapp.generated.resources.player_error_unsupported_format
+import nuvio.composeapp.generated.resources.player_error_untrusted_certificate
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLException
 
 // Ported from NuvioTV (PlayerRuntimeControllerErrorRecovery.kt and
 // PlayerRuntimeControllerMpvEvents.kt) so both apps word playback errors the same way.
@@ -76,6 +79,12 @@ internal suspend fun PlaybackException.toDisplayMessage(): String {
         return getString(Res.string.player_error_source_invalid_content, errorCodeName)
     }
 
+    // A TLS failure is only worth explaining when the certificate is the problem; a plain
+    // SSLException (reset, protocol) is reported with its own message below.
+    if (isCertificateFailure()) {
+        return "${getString(Res.string.player_error_untrusted_certificate)} [$errorCodeName]"
+    }
+
     val decoderInit = findCause<MediaCodecRenderer.DecoderInitializationException>()
     if (decoderInit != null) {
         val decoderMessage = decoderInit.message?.trim()?.takeIf { it.isNotBlank() }
@@ -85,6 +94,27 @@ internal suspend fun PlaybackException.toDisplayMessage(): String {
 
     val meaningfulMessage = findMostRelevantCauseMessage() ?: cause?.message ?: message
     return if (meaningfulMessage != null) "$meaningfulMessage [$errorCodeName]" else errorCodeName
+}
+
+/** True when the failure is a rejected server certificate or hostname, not a dropped connection. */
+internal fun Throwable.isCertificateFailure(): Boolean {
+    var current: Throwable? = this
+    var depth = 0
+    while (current != null && depth < 12) {
+        if (current is CertificateException) return true
+        if (current is SSLException &&
+            current.message?.contains("Hostname", ignoreCase = true) == true &&
+            current.message?.contains("not verified", ignoreCase = true) == true
+        ) {
+            return true
+        }
+        if (current is SSLException && current.message?.contains("Trust anchor", ignoreCase = true) == true) {
+            return true
+        }
+        current = current.cause
+        depth++
+    }
+    return false
 }
 
 private fun Throwable.findMostRelevantCauseMessage(): String? {

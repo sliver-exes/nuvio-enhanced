@@ -2,6 +2,7 @@ package com.nuvio.app.features.search
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.i18n.localizedMediaTypeLabel
+import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.addons.AddonCatalog
 import com.nuvio.app.features.addons.AddonExtraProperty
 import com.nuvio.app.features.addons.ManagedAddon
@@ -533,7 +534,7 @@ object SearchRepository {
         log.d {
             "Discover request reset=$reset addon=${selectedCatalog.addonName} type=${selectedCatalog.type} " +
                 "catalogId=${selectedCatalog.catalogId} catalogKey=${selectedCatalog.key} " +
-                "genre=${current.selectedGenre ?: "<all>"} skip=$requestedSkip url=$requestUrl"
+                "genre=${current.selectedGenre ?: "<all>"} skip=$requestedSkip url=${InAppLogger.redactUrl(requestUrl)}"
         }
 
         _discoverUiState.value = current.copy(
@@ -617,12 +618,12 @@ object SearchRepository {
                     log.e(error) {
                         "Discover request failed catalogKey=${selectedCatalog.key} addon=${selectedCatalog.addonName} " +
                             "type=${selectedCatalog.type} catalogId=${selectedCatalog.catalogId} " +
-                            "genre=${current.selectedGenre ?: "<all>"} skip=$requestedSkip url=$requestUrl"
+                            "genre=${current.selectedGenre ?: "<all>"} skip=$requestedSkip url=${InAppLogger.redactUrl(requestUrl)}"
                     }
                     _discoverUiState.value = latest.copy(
                         items = if (reset) emptyList() else latest.items,
                         isLoading = false,
-                        nextSkip = null,
+                        nextSkip = if (reset) null else latest.nextSkip,
                         emptyStateReason = DiscoverEmptyStateReason.RequestFailed,
                         errorMessage = error.message ?: getString(Res.string.discover_empty_load_failed_message),
                     )

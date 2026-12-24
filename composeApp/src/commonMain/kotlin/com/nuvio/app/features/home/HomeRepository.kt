@@ -3,6 +3,8 @@ package com.nuvio.app.features.home
 import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.enabledAddons
+import com.nuvio.app.features.addons.canBeRequestedWith
+import com.nuvio.app.features.addons.requiredGenreDefault
 import com.nuvio.app.features.catalog.CatalogTarget
 import com.nuvio.app.features.catalog.fetchCatalogPage
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
@@ -368,6 +370,7 @@ object HomeRepository {
             manifestUrl = manifestUrl,
             type = type,
             catalogId = catalogId,
+            genre = genre,
             maxItems = HOME_CATALOG_PREVIEW_FETCH_LIMIT,
             forceRefresh = forceRefresh,
         )
@@ -386,6 +389,7 @@ object HomeRepository {
                     manifestUrl = manifestUrl,
                     contentType = type,
                     catalogId = catalogId,
+                    genre = genre,
                     supportsPagination = supportsPagination,
                 ),
                 items = emptyList(),
@@ -403,6 +407,7 @@ object HomeRepository {
                 manifestUrl = manifestUrl,
                 contentType = type,
                 catalogId = catalogId,
+                genre = genre,
                 supportsPagination = supportsPagination,
             ),
             items = items,
@@ -434,11 +439,13 @@ object HomeRepository {
     ) {
         if (!lastPublishedCatalogHeroEmpty) return
         val snapshot = HomeCatalogSettingsRepository.snapshot()
-        if (!snapshot.heroEnabled) return
+        if (!snapshot.heroEnabled) {
+            stopCollectionHeroResolve(requestKey)
+            return
+        }
         val collections = enabledCollectionsForHero(snapshot)
         if (collections.isEmpty()) {
-            cachedCollectionHeroItems = emptyList()
-            collectionHeroRequestKey = null
+            stopCollectionHeroResolve(requestKey)
             return
         }
 
@@ -471,12 +478,29 @@ object HomeRepository {
                     }.getOrDefault(emptyList())
                 }
             }.awaitAll()
+            // A newer request, or removed collections, made this result stale.
+            if (collectionHeroRequestKey != nextRequestKey) return@launch
             val random = Random((nextRequestKey.hashCode()).absoluteValue + 7)
             cachedCollectionHeroItems = roundRobinCollectionHeroItems(sourceResults)
                 .distinctBy { item -> item.stableKey() }
                 .shuffled(random)
                 .take(HOME_HERO_ITEM_LIMIT)
             collectionHeroResolving = false
+            publishCurrentState(
+                isLoading = _uiState.value.isLoading,
+                requestKey = requestKey,
+            )
+        }
+    }
+
+    private fun stopCollectionHeroResolve(requestKey: String?) {
+        val wasResolving = collectionHeroResolving
+        collectionHeroJob?.cancel()
+        collectionHeroJob = null
+        collectionHeroResolving = false
+        cachedCollectionHeroItems = emptyList()
+        collectionHeroRequestKey = null
+        if (wasResolving) {
             publishCurrentState(
                 isLoading = _uiState.value.isLoading,
                 requestKey = requestKey,
@@ -512,11 +536,14 @@ object HomeRepository {
             else -> {
                 val catalogSource = addonCatalogSource() ?: return emptyList()
                 val resolvedCatalog = addons.findCollectionCatalog(catalogSource) ?: return emptyList()
+                val genre = catalogSource.genre?.takeIf { it.isNotBlank() }
+                    ?: resolvedCatalog.catalog.requiredGenreDefault()
+                if (!resolvedCatalog.catalog.canBeRequestedWith(genre)) return emptyList()
                 fetchCatalogPage(
                     manifestUrl = resolvedCatalog.addon.manifestUrl,
                     type = catalogSource.type,
                     catalogId = catalogSource.catalogId,
-                    genre = catalogSource.genre,
+                    genre = genre,
                     maxItems = HOME_COLLECTION_HERO_SOURCE_ITEM_LIMIT,
                     forceRefresh = forceRefresh,
                 )

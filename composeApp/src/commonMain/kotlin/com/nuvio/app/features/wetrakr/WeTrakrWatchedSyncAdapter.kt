@@ -6,6 +6,7 @@ import com.nuvio.app.features.tracking.TrackingRefreshIntent
 import com.nuvio.app.features.tracking.TrackingWatchedProvider
 import com.nuvio.app.features.tracking.buildTrackingMediaReference
 import com.nuvio.app.features.watched.WatchedItem
+import com.nuvio.app.features.watched.isWholeSeriesMark
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,6 +66,3 @@ class WeTrakrWatchedSyncAdapter internal constructor(
         episodeNumber = episode,
     )
 }
-
-private fun WatchedItem.isWholeSeriesMark(): Boolean =
-    season == null && episode == null && type.trim().lowercase() !in setOf("movie", "film")

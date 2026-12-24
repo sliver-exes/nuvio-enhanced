@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
@@ -50,11 +52,11 @@ fun PluginSettingsDialog(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             layout.forEach { element ->
-                val field = element.jsonObject
-                val type = field["type"]?.jsonPrimitive?.content ?: "info"
-                val key = field["key"]?.jsonPrimitive?.content ?: ""
-                val label = field["label"]?.jsonPrimitive?.content ?: ""
-                val description = field["description"]?.jsonPrimitive?.content
+                val field = element as? JsonObject ?: return@forEach
+                val type = field.str("type") ?: "info"
+                val key = field.str("key") ?: ""
+                val label = field.str("label") ?: ""
+                val description = field.str("description")
 
                 when (type) {
                     "header" -> {
@@ -73,14 +75,15 @@ fun PluginSettingsDialog(
                         )
                     }
                     "text" -> {
-                        val value = currentSettings[key]?.jsonPrimitive?.content ?: ""
-                        val isPassword = field["isPassword"]?.jsonPrimitive?.boolean ?: false
+                        val value = currentSettings[key].asString() ?: ""
+                        val isPassword = (field["isPassword"] as? JsonPrimitive)?.booleanOrNull ?: false
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(text = label, style = MaterialTheme.typography.labelLarge)
                             NuvioInputField(
                                 value = value,
                                 onValueChange = { currentSettings[key] = JsonPrimitive(it) },
-                                placeholder = field["placeholder"]?.jsonPrimitive?.content ?: ""
+                                placeholder = field.str("placeholder") ?: "",
+                                visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
                             )
                             description?.let {
                                 Text(
@@ -92,9 +95,9 @@ fun PluginSettingsDialog(
                         }
                     }
                     "select" -> {
-                        val options = field["options"]?.jsonArray ?: JsonArray(emptyList())
-                        val defaultValue = field["defaultValue"]?.jsonPrimitive?.content ?: ""
-                        val currentValue = currentSettings[key]?.jsonPrimitive?.content ?: defaultValue
+                        val options = (field["options"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
+                        val defaultValue = field.str("defaultValue") ?: ""
+                        val currentValue = currentSettings[key].asString() ?: defaultValue
                         
                         var expanded by remember { mutableStateOf(false) }
 
@@ -112,9 +115,9 @@ fun PluginSettingsDialog(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        val selectedLabel = options.find { 
-                                            it.jsonObject["value"]?.jsonPrimitive?.content == currentValue 
-                                        }?.jsonObject?.get("label")?.jsonPrimitive?.content ?: currentValue
+                                        val selectedLabel = options.find {
+                                            it.str("value") == currentValue
+                                        }?.str("label") ?: currentValue
                                         
                                         Text(text = selectedLabel.ifBlank { "Select option" })
                                         Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
@@ -125,10 +128,9 @@ fun PluginSettingsDialog(
                                     onDismissRequest = { expanded = false },
                                     modifier = Modifier.fillMaxWidth(0.8f)
                                 ) {
-                                    options.forEach { optionElement ->
-                                        val option = optionElement.jsonObject
-                                        val optionLabel = option["label"]?.jsonPrimitive?.content ?: ""
-                                        val optionValue = option["value"]?.jsonPrimitive?.content ?: ""
+                                    options.forEach { option ->
+                                        val optionLabel = option.str("label") ?: ""
+                                        val optionValue = option.str("value") ?: ""
                                         MenuItem(
                                             text = optionLabel,
                                             selected = optionValue == currentValue,
@@ -150,7 +152,9 @@ fun PluginSettingsDialog(
                         }
                     }
                     "toggle" -> {
-                        val value = currentSettings[key]?.jsonPrimitive?.boolean ?: field["defaultValue"]?.jsonPrimitive?.boolean ?: false
+                        val value = (currentSettings[key] as? JsonPrimitive)?.booleanOrNull
+                            ?: (field["defaultValue"] as? JsonPrimitive)?.booleanOrNull
+                            ?: false
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -194,3 +198,7 @@ fun PluginSettingsDialog(
         }
     }
 }
+
+private fun JsonElement?.asString(): String? = (this as? JsonPrimitive)?.contentOrNull
+
+private fun JsonObject.str(name: String): String? = this[name].asString()

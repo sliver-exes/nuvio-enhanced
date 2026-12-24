@@ -71,6 +71,8 @@ data class TraktListTab(
     val privacy: TraktListPrivacy? = null,
     val sortBy: String? = null,
     val sortHow: String? = null,
+    /** Trakt's `updated_at` and item count of a personal list, to tell a changed list from an unchanged one. */
+    val revision: String? = null,
 )
 
 data class TraktMembershipSnapshot(

@@ -53,6 +53,48 @@ class SimklScrobbleReconciliationTest {
     }
 
     @Test
+    fun `pausing one episode keeps the playback rows of other episodes`() {
+        val media = showMedia(simklId = 2090L, imdb = "tt1520211")
+        val snapshot = SimklSyncSnapshot(
+            isInitialized = true,
+            watermark = "v1",
+            playback = listOf(
+                SimklPlaybackSession(
+                    id = 1L,
+                    progress = 20.0,
+                    pausedAt = "2023-11-14T21:00:00Z",
+                    type = "episode",
+                    episode = SimklPlaybackEpisode(season = 1, number = 1),
+                    show = media,
+                ),
+                SimklPlaybackSession(
+                    id = 2L,
+                    progress = 30.0,
+                    pausedAt = "2023-11-14T21:10:00Z",
+                    type = "episode",
+                    episode = SimklPlaybackEpisode(season = 1, number = 2),
+                    show = media,
+                ),
+            ),
+        )
+
+        val updated = snapshot.applyScrobbleResult(
+            result = SimklScrobbleResult(
+                outcome = SimklScrobbleOutcome.PAUSE,
+                playbackId = 3L,
+                progress = 50.0,
+                mediaType = SimklMediaType.SHOWS,
+                media = media,
+                episode = SimklPlaybackEpisode(season = 1, number = 3),
+            ),
+            committedAtEpochMs = 1_700_000_000_000L,
+        )
+
+        assertEquals(setOf(1L, 2L, 3L), updated.playback.mapNotNull { it.id }.toSet())
+        assertEquals(3, updated.playback.size)
+    }
+
+    @Test
     fun `completed stop records the exact episode and removes its playback`() {
         val media = showMedia(simklId = 2090L, imdb = "tt1520211")
         val snapshot = SimklSyncSnapshot(

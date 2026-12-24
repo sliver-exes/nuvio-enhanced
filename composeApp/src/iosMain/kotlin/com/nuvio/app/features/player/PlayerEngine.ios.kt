@@ -37,6 +37,7 @@ import com.nuvio.app.features.autosync.AutoSyncMpvCoordinator
 import com.nuvio.app.features.autosync.AutoSyncMpvEngineController
 import com.nuvio.app.features.audiosync.createIosAudioSyncFallback
 import com.nuvio.app.features.downloads.GrowingLocalFiles
+import com.nuvio.app.features.downloads.rangeOrigins
 import com.nuvio.app.features.autosync.IosAutoSyncMpvPlatform
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
@@ -642,9 +643,12 @@ actual fun PlatformPlayerSurface(
         )
     }
 
+    val latestSourceUrl = rememberUpdatedState(sourceUrl)
+
     // Polling for snapshots
     LaunchedEffect(bridge) {
         var lastReportedError: String? = null
+        var seekabilityCheckedFor: String? = null
         var chapters = emptyList<PlayerChapter>()
         var chaptersDurationMs = 0L
         while (isActive) {
@@ -652,6 +656,12 @@ actual fun PlatformPlayerSurface(
             if (durationMs > 0L && durationMs != chaptersDurationMs) {
                 chaptersDurationMs = durationMs
                 chapters = PlayerChapters.normalize(mpvChapters { name -> bridge.getProperty(name).ifBlank { null } })
+            }
+            val currentUrl = latestSourceUrl.value
+            if (durationMs > 0L && seekabilityCheckedFor != currentUrl && !bridge.getIsLoading() && !bridge.getIsOpening()) {
+                seekabilityCheckedFor = currentUrl
+                // An origin remembered as range-capable whose file cannot seek is stale: probe it again next time.
+                if (!bridge.getIsSeekable()) rangeOrigins.invalidate(currentUrl)
             }
             val videoWidth = bridge.getVideoWidth().coerceAtLeast(0)
             val videoHeight = bridge.getVideoHeight().coerceAtLeast(0)

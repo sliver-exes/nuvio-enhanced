@@ -17,6 +17,15 @@ class ProfilePinGuardTest {
     }
 
     @Test
+    fun `restored edit looks the profile up by saved index and skips locked ones`() {
+        val all = listOf(locked, open)
+        assertEquals(open, restoredEditProfile(3, all))
+        assertEquals(null, restoredEditProfile(2, all))
+        assertEquals(null, restoredEditProfile(9, all))
+        assertEquals(null, restoredEditProfile(null, all))
+    }
+
+    @Test
     fun `only a locked existing profile needs unlock before editing`() {
         assertTrue(profileEditRequiresUnlock(locked))
         assertFalse(profileEditRequiresUnlock(open))
@@ -50,5 +59,33 @@ class ProfilePinGuardTest {
         var state = PinAttemptState()
         repeat(60) { state = state.afterFailure(nowMs = 0L) }
         assertEquals(PIN_MAX_LOCK_SECONDS, state.remainingLockSeconds(nowMs = 0L))
+    }
+
+    private fun lockedState(nowMs: Long, uptimeMs: Long): PinAttemptState {
+        var state = PinAttemptState()
+        repeat(PIN_FREE_ATTEMPTS) { state = state.afterFailure(nowMs, uptimeMs) }
+        return state
+    }
+
+    @Test
+    fun `moving the clock forward does not end a lock within the same boot`() {
+        val state = lockedState(nowMs = 1_000_000L, uptimeMs = 50_000L)
+        // The date jumps a day ahead but only ten seconds of uptime passed.
+        val remaining = state.remainingLockSeconds(nowMs = 1_000_000L + 86_400_000L, uptimeMs = 60_000L)
+        assertEquals(PIN_BASE_LOCK_SECONDS - 10, remaining)
+        assertEquals(0, state.remainingLockSeconds(nowMs = 1_000_000L + 86_400_000L, uptimeMs = 50_000L + PIN_BASE_LOCK_SECONDS * 1000L))
+    }
+
+    @Test
+    fun `turning the clock back does not shorten a lock`() {
+        val state = lockedState(nowMs = 1_000_000L, uptimeMs = -1L)
+        assertEquals(PIN_BASE_LOCK_SECONDS, state.remainingLockSeconds(nowMs = 0L))
+    }
+
+    @Test
+    fun `after a reboot the lock falls back to the wall clock`() {
+        val state = lockedState(nowMs = 1_000_000L, uptimeMs = 500_000L)
+        assertEquals(10, state.remainingLockSeconds(nowMs = 1_020_000L, uptimeMs = 1_000L))
+        assertEquals(0, state.remainingLockSeconds(nowMs = 1_030_000L, uptimeMs = 1_000L))
     }
 }

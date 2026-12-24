@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.StopCircle
 import com.nuvio.app.core.ui.DialogSurface
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
+import com.nuvio.app.core.ui.NuvioToastController
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_cancel
@@ -56,12 +58,15 @@ import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.submit_intro_button_submit
 import nuvio.composeapp.generated.resources.submit_intro_capture_button
 import nuvio.composeapp.generated.resources.submit_intro_end_time_label
+import nuvio.composeapp.generated.resources.submit_intro_failed
+import nuvio.composeapp.generated.resources.submit_intro_invalid_time
 import nuvio.composeapp.generated.resources.submit_intro_segment_intro
 import nuvio.composeapp.generated.resources.submit_intro_segment_outro
 import nuvio.composeapp.generated.resources.submit_intro_segment_recap
 import nuvio.composeapp.generated.resources.submit_intro_segment_type_label
 import nuvio.composeapp.generated.resources.submit_intro_start_time_label
 import nuvio.composeapp.generated.resources.submit_intro_title
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.floor
 
@@ -202,18 +207,31 @@ fun SubmitIntroDialog(
                             if (start != null && end != null && end > start) {
                                 isSubmitting = true
                                 scope.launch {
-                                    val result = SkipIntroRepository.submitIntro(
-                                        imdbId = imdbId,
-                                        season = season,
-                                        episode = episode,
-                                        startSec = start,
-                                        endSec = end,
-                                        segmentType = segmentType,
-                                    )
-                                    isSubmitting = false
+                                    val result = try {
+                                        SkipIntroRepository.submitIntro(
+                                            imdbId = imdbId,
+                                            season = season,
+                                            episode = episode,
+                                            startSec = start,
+                                            endSec = end,
+                                            segmentType = segmentType,
+                                        )
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        false
+                                    } finally {
+                                        isSubmitting = false
+                                    }
                                     if (result) {
                                         onSuccess()
+                                    } else {
+                                        NuvioToastController.show(getString(Res.string.submit_intro_failed))
                                     }
+                                }
+                            } else {
+                                scope.launch {
+                                    NuvioToastController.show(getString(Res.string.submit_intro_invalid_time))
                                 }
                             }
                         },
@@ -357,28 +375,35 @@ private fun formatSecondsToMMSS(seconds: Double): String {
     return "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
 }
 
-private fun parseTimeToSeconds(input: String): Double? {
-    if (input.isBlank()) return null
+/**
+ * Accepts `h:mm:ss`, `m:ss` (seconds may be decimal), `MM.SS` (two digits after the dot, so
+ * 1.24 is 1m 24s) and plain seconds with a decimal point or comma (`83.5`, `83,5`, `1.5`).
+ */
+internal fun parseTimeToSeconds(input: String): Double? {
+    val text = input.trim().replace(',', '.')
+    if (text.isEmpty()) return null
 
-    // Check for separator (colon or dot)
-    val separator = when {
-        input.contains(':') -> ":"
-        input.contains('.') -> "."
-        else -> null
+    if (text.contains(':')) {
+        val parts = text.split(':')
+        if (parts.size !in 2..3) return null
+        val secs = parts.last().toDoubleOrNull() ?: return null
+        if (secs < 0.0 || secs >= 60.0) return null
+        val whole = parts.dropLast(1).map { it.toIntOrNull() ?: return null }
+        if (whole.any { it < 0 }) return null
+        if (whole.size == 2 && whole[1] > 59) return null
+        val total = whole.fold(0L) { acc, value -> acc * 60L + value }
+        return total * 60.0 + secs
     }
 
-    if (separator != null) {
-        val parts = input.split(separator)
-        if (parts.size == 2) {
-            val mins = parts[0].toIntOrNull() ?: return null
-            val secs = parts[1].toIntOrNull() ?: return null
-            // If the user uses a dot, we assume they mean MM.SS (e.g. 1.24 = 1m 24s)
-            // But we only treat it as minutes if seconds are 0-59.
-            if (secs in 0..59) {
-                return (mins * 60 + secs).toDouble()
-            }
+    val dot = text.indexOf('.')
+    if (dot >= 0) {
+        val mins = text.substring(0, dot).toIntOrNull()
+        val fraction = text.substring(dot + 1)
+        if (mins != null && mins in 0..59 && fraction.length == 2 && fraction.all { it.isDigit() }) {
+            val secs = fraction.toInt()
+            if (secs in 0..59) return (mins * 60 + secs).toDouble()
         }
     }
 
-    return input.toDoubleOrNull()
+    return text.toDoubleOrNull()?.takeIf { it >= 0.0 }
 }

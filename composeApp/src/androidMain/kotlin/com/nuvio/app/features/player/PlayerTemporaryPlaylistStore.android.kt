@@ -8,3 +8,17 @@ internal actual fun writeTemporaryHlsPlaylist(playlistText: String): String? = r
     file.deleteOnExit()
     "file://${file.absolutePath}"
 }.getOrNull()
+
+internal actual fun deleteStaleTemporaryHlsPlaylists(maxAgeMs: Long) {
+    runCatching {
+        val directory = File(System.getProperty("java.io.tmpdir") ?: return)
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        directory.listFiles()?.forEach { file ->
+            if (file.name.startsWith("nuvio_player_quality_") && file.name.endsWith(".m3u8") &&
+                file.lastModified() < cutoff
+            ) {
+                file.delete()
+            }
+        }
+    }
+}

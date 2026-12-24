@@ -59,6 +59,9 @@ class PublicMetaDbSyncRepository internal constructor(
     private val mutableLocalPlayback = MutableStateFlow<List<WatchProgressEntry>>(emptyList())
     private var localPlaybackScope: PublicMetaDbAuthScope? = null
     private var persistJob: Job? = null
+    // Bumped under the mutex whenever a local write changes the snapshot, so a refresh that
+    // fetched without the lock can tell that its data may be older than the local state.
+    private var mutationGeneration = 0L
     val state: StateFlow<PublicMetaDbSyncState> = mutableState.asStateFlow()
     internal val projectionState: StateFlow<PublicMetaDbProjectionState> = mutableProjection.asStateFlow()
     internal val localPlayback: StateFlow<List<WatchProgressEntry>> = mutableLocalPlayback.asStateFlow()
@@ -112,59 +115,74 @@ class PublicMetaDbSyncRepository internal constructor(
         gate.runIfNeeded(scope.generation, shouldRun = {
             auth.state.value.isAuthenticated && matchesCurrent(scope) && shouldRefresh(intent)
         }) {
-            mutex.withLock {
-                checkScope(scope)
-                val attemptedAt = now()
-                try {
-                    val previous = loadCurrent() ?: return@withLock
+            checkScope(scope)
+            val attemptedAt = now()
+            try {
+                // Only the bookkeeping runs under the mutex. The network round trips below can
+                // take minutes on a large account and must not block local writes.
+                val (previous, startGeneration) = mutex.withLock {
+                    checkScope(scope)
+                    val loaded = loadCurrent() ?: return@runIfNeeded
                     mutableState.value = mutableState.value.copy(isLoading = true, error = null, attemptedAtEpochMs = attemptedAt)
-                    val lists = fetchLists(scope)
+                    loaded to mutationGeneration
+                }
+                val lists = fetchLists(scope)
+                checkScope(scope)
+                val listItems = linkedMapOf<String, List<PublicMetaDbListItem>>()
+                lists.forEach { list ->
+                    listItems[list.id] = fetchListItems(scope, list.id)
                     checkScope(scope)
-                    val listItems = linkedMapOf<String, List<PublicMetaDbListItem>>()
-                    lists.forEach { list ->
-                        listItems[list.id] = fetchListItems(scope, list.id)
-                        checkScope(scope)
+                }
+                val watched = fetchWatched(scope)
+                checkScope(scope)
+                val resume = fetchResume(scope) ?: previous.resume
+                checkScope(scope)
+                val media = enrichMedia(
+                    scope = scope,
+                    previous = previous.media,
+                    wanted = wantedMedia(listItems.values.flatten(), watched, resume, previous.ratings),
+                )
+                checkScope(scope)
+                val liveShowKeys = watched
+                    .filterNot { isPublicMetaDbMovieType(it.mediaType) }
+                    .mapTo(mutableSetOf()) { publicMetaDbShowKey(it.tmdbId) }
+                mutex.withLock {
+                    checkScope(scope)
+                    val current = loadCurrent() ?: return@runIfNeeded
+                    if (mutationGeneration != startGeneration) {
+                        // A local write landed while this fetch was in flight, so the fetched
+                        // lists may predate it. Keep the newer local state and try again on the
+                        // next refresh instead of overwriting it.
+                        mutableState.value = mutableState.value.copy(isLoading = false, attemptedAtEpochMs = attemptedAt)
+                        return@runIfNeeded
                     }
-                    val watched = fetchWatched(scope)
-                    checkScope(scope)
-                    val resume = fetchResume(scope) ?: previous.resume
-                    checkScope(scope)
-                    val media = enrichMedia(
-                        scope = scope,
-                        previous = previous.media,
-                        wanted = wantedMedia(listItems.values.flatten(), watched, resume, previous.ratings),
-                    )
-                    checkScope(scope)
-                    val liveShowKeys = watched
-                        .filterNot { isPublicMetaDbMovieType(it.mediaType) }
-                        .mapTo(mutableSetOf()) { publicMetaDbShowKey(it.tmdbId) }
                     commit(
                         scope,
-                        previous.copy(
+                        current.copy(
                             accountKey = auth.state.value.keyHint.orEmpty(),
                             lists = lists,
                             listItems = listItems,
                             watched = watched,
                             resume = resume,
                             media = media,
-                            dismissed = previous.dismissed.filterKeys(liveShowKeys::contains),
+                            dismissed = current.dismissed.filterKeys(liveShowKeys::contains),
                             checkedAtEpochMs = attemptedAt,
                         ),
                     )
                     mutableState.value = mutableState.value.copy(isLoading = false, attemptedAtEpochMs = attemptedAt)
-                } catch (error: CancellationException) {
-                    if (matchesCurrent(scope)) mutableState.value = mutableState.value.copy(isLoading = false)
-                    throw error
-                } catch (error: Exception) {
-                    if (matchesCurrent(scope)) {
-                        mutableState.value = mutableState.value.copy(
-                            scope = scope,
-                            isLoading = false,
-                            error = error.toPublicMetaDbSyncError(),
-                            retryAtEpochMs = (error as? PublicMetaDbApiException)?.retryAtEpochMs,
-                            attemptedAtEpochMs = attemptedAt,
-                        )
-                    }
+                }
+            } catch (error: CancellationException) {
+                if (matchesCurrent(scope)) mutableState.value = mutableState.value.copy(isLoading = false)
+                throw error
+            } catch (error: Exception) {
+                if (matchesCurrent(scope)) {
+                    mutableState.value = mutableState.value.copy(
+                        scope = scope,
+                        isLoading = false,
+                        error = error.toPublicMetaDbSyncError(),
+                        retryAtEpochMs = (error as? PublicMetaDbApiException)?.retryAtEpochMs,
+                        attemptedAtEpochMs = attemptedAt,
+                    )
                 }
             }
         }
@@ -179,7 +197,10 @@ class PublicMetaDbSyncRepository internal constructor(
             checkScope(scope)
             val previous = loadCurrent() ?: throw PublicMetaDbAuthException(PublicMetaDbAuthError.AUTHORIZATION_REVOKED)
             val (next, result) = block(previous)
-            if (next != previous) commit(scope, next)
+            if (next != previous) {
+                commit(scope, next)
+                mutationGeneration++
+            }
             result
         }
     }

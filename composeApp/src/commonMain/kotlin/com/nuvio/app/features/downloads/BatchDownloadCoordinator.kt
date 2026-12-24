@@ -19,6 +19,8 @@ import com.nuvio.app.features.streams.runCatchingUnlessCancelled
 import com.nuvio.app.features.watched.releasedEpisodesForSeason
 import com.nuvio.app.features.watchprogress.CurrentDateProvider
 import com.nuvio.app.features.watchprogress.buildPlaybackVideoId
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -234,7 +236,7 @@ object BatchDownloadCoordinator {
                     episode = null,
                 )
             val targetSeason = singleVideo.season ?: season
-            matchReferences.clear()
+            synchronized(matchReferencesLock) { matchReferences.clear() }
             _activePlan.value = BatchDownloadPlan(
                 meta = meta,
                 availableSeasons = listOf(targetSeason),
@@ -263,7 +265,7 @@ object BatchDownloadCoordinator {
                 .sortedBy { it.episode }
         }
 
-        matchReferences.clear()
+        synchronized(matchReferencesLock) { matchReferences.clear() }
         _activePlan.value = BatchDownloadPlan(
             meta = meta,
             availableSeasons = allSeasonNumbers,
@@ -402,7 +404,7 @@ object BatchDownloadCoordinator {
                                     timeoutMs = SOURCE_LOAD_TIMEOUT_MS,
                                 )
                             }.getOrElse { emptyList() }
-                            val reference = matchReferences[season]
+                            val reference = synchronized(matchReferencesLock) { matchReferences[season] }
                                 ?.takeIf { (episode.episode ?: 0) > (it.anchor.episode ?: 0) }
                             val matched = reference?.let {
                                 StreamSourcePrefillSelector.selectMatching(it.stream, streams, torrentDownloadsSupported())
@@ -448,7 +450,7 @@ object BatchDownloadCoordinator {
             it.withSelectedStream(stream, facts, StreamSourcePrefillSelector.sizeBytes(stream))
         }
         if (!matchRest) return
-        matchReferences[season] = MatchReference(episode, stream)
+        synchronized(matchReferencesLock) { matchReferences[season] = MatchReference(episode, stream) }
         updateSeasonPlan(plan.meta.id, season) { seasonPlan ->
             seasonPlan?.copy(
                 episodes = matchSeasonEpisodes(
@@ -462,6 +464,7 @@ object BatchDownloadCoordinator {
     private class MatchReference(val anchor: MetaVideo, val stream: StreamItem)
 
     /** The pick the user chose as a season's reference, keyed by season. */
+    private val matchReferencesLock = SynchronizedObject()
     private val matchReferences = mutableMapOf<Int, MatchReference>()
 
     /** A source pick waiting to open the stream screen; consumed by the navigation host. */
@@ -616,7 +619,7 @@ object BatchDownloadCoordinator {
         _activePlan.value = null
         _pickRequest.value = null
         _picking.value = false
-        matchReferences.clear()
+        synchronized(matchReferencesLock) { matchReferences.clear() }
     }
 
     fun clearLocalState() {

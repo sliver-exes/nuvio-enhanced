@@ -157,6 +157,23 @@ class WatchedRepositoryTest {
     }
 
     @Test
+    fun snapshot_keepsLocallyRemovedItemRemovedWhileDeleteIsPending() {
+        val removedRemote = watchedItem(id = "removed", markedAtEpochMs = 1_000L)
+        val keptRemote = watchedItem(id = "kept", markedAtEpochMs = 1_000L)
+        val removedKey = watchedItemKey(removedRemote.type, removedRemote.id)
+        val keptKey = watchedItemKey(keptRemote.type, keptRemote.id)
+
+        val merged = mergeWatchedSnapshot(
+            serverItems = listOf(removedRemote, keptRemote),
+            localItems = listOf(keptRemote),
+            dirtyKeys = emptySet(),
+            pendingDeleteKeys = setOf(removedKey),
+        )
+
+        assertEquals(setOf(keptKey), merged.items.keys)
+    }
+
+    @Test
     fun snapshot_acknowledgesOnlyDirtyKeyWithEqualOrNewerRemoteItem() {
         val acknowledgedLocal = watchedItem(id = "acknowledged", markedAtEpochMs = 1_000L)
         val stillPendingLocal = watchedItem(id = "still-pending", markedAtEpochMs = 2_000L)

@@ -318,6 +318,21 @@ class WatchProgressIdentityTest {
     }
 
     @Test
+    fun `snapshot skips a row whose delete is still pending`() {
+        val merged = WatchProgressRepository.mergeWatchProgressEntriesPreservingUnsynced(
+            serverEntries = listOf(
+                record(contentId = "show-a", progressKey = "opaque-a", lastWatched = 10L),
+                record(contentId = "show-b", progressKey = "opaque-b", lastWatched = 20L),
+            ),
+            localEntries = emptyList(),
+            dirtyProgressKeys = emptySet(),
+            pendingDeleteKeys = setOf("opaque-a"),
+        )
+
+        assertEquals(setOf("opaque-b"), merged.keys)
+    }
+
+    @Test
     fun `snapshot same-key winner is newest and independent of input order`() {
         val older = record(
             contentId = "show",
@@ -448,6 +463,18 @@ class WatchProgressIdentityTest {
         )
 
         assertTrue(merged.isEmpty())
+    }
+
+    @Test
+    fun `snapshot keeps clean local rows that are never synced`() {
+        val cloud = entry(progressKey = "cloud-key").copy(contentType = "cloud", parentMetaType = "cloud")
+        val merged = WatchProgressRepository.mergeWatchProgressEntriesPreservingUnsynced(
+            serverEntries = emptyList(),
+            localEntries = listOf(cloud),
+            dirtyProgressKeys = emptySet(),
+        )
+
+        assertEquals(setOf("cloud-key"), merged.keys)
     }
 
     @Test

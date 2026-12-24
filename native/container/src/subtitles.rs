@@ -228,7 +228,7 @@ fn language(mdhd: &[u8]) -> Option<String> {
 
 fn sample_lines(trak: &[u8], mdia: &[u8], movie_scale: u64, empty: u64) -> Option<Vec<(u64, u64)>> {
     let mdhd = child(mdia, b"mdhd")?;
-    let scale = u32be(mdhd, if mdhd[0] == 1 { 20 } else { 12 }).filter(|&s| s > 0)?;
+    let scale = u32be(mdhd, if mdhd.first() == Some(&1) { 20 } else { 12 }).filter(|&s| s > 0)?;
     let stbl = path(mdia, &[b"minf", b"stbl"])?;
     let stsz = child(stbl, b"stsz")?;
     let (fixed, count) = (u32be(stsz, 4)?, u32be(stsz, 8)?);

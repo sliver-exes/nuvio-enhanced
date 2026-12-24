@@ -233,17 +233,42 @@ private fun StreamInfoSecondaryText(
     )
 }
 
-private fun formatResolution(width: Int, height: Int): String {
-    val maxDimension = maxOf(width, height)
-    val label = when {
-        maxDimension >= 3600 -> "4K"
-        maxDimension >= 2400 -> "1440p"
-        maxDimension >= 1800 -> "1080p"
-        maxDimension >= 1200 -> "720p"
-        maxDimension >= 800 -> "480p"
-        else -> "${minOf(width, height)}p"
+private fun formatResolution(width: Int, height: Int): String =
+    "$width × $height (${resolutionLabel(width, height)})"
+
+/**
+ * Names the class of a video from both axes. Height alone misses cropped wide films (1920x800 is
+ * a 1080p release) and width alone misses 4:3 video (1440x1080 is 1080p), so the larger class wins.
+ * Portrait video is measured the other way round.
+ */
+internal fun resolutionLabel(width: Int, height: Int): String {
+    val long = maxOf(width, height)
+    val short = minOf(width, height)
+    val byHeight = when {
+        short >= 2000 -> 2160
+        short >= 1300 -> 1440
+        short >= 1000 -> 1080
+        short >= 680 -> 720
+        short >= 460 -> 480
+        else -> 0
     }
-    return "$width × $height ($label)"
+    val byWidth = when {
+        long >= 3600 -> 2160
+        // 2560 wide with a 1080 frame is ultra-wide 1080p, not 1440p.
+        long >= 2500 && short >= 1200 -> 1440
+        long >= 1800 -> 1080
+        long >= 1200 -> 720
+        long >= 800 -> 480
+        else -> 0
+    }
+    return when (maxOf(byHeight, byWidth)) {
+        2160 -> "4K"
+        1440 -> "1440p"
+        1080 -> "1080p"
+        720 -> "720p"
+        480 -> "480p"
+        else -> "${short}p"
+    }
 }
 
 private fun formatBitrate(bitsPerSecond: Int): String =

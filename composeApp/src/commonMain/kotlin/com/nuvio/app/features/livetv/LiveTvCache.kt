@@ -3,6 +3,7 @@ package com.nuvio.app.features.livetv
 import com.nuvio.app.core.storage.AppFileCache
 import com.nuvio.app.features.player.PlaybackDrm
 import com.nuvio.app.features.player.PlaybackDrmScheme
+import io.ktor.http.encodeURLParameter
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -94,7 +95,7 @@ internal class LiveTvCachedEpg(
 )
 
 internal object LiveTvCacheStore {
-    fun loadChannels(): LiveTvCachedChannels? = runCatching {
+    fun loadChannels(xtream: LiveTvXtreamSettings): LiveTvCachedChannels? = runCatching {
         val payload = AppFileCache.read(ChannelsCachePath)?.takeIf(String::isNotBlank) ?: return null
         val decoded = liveTvCacheJson.decodeFromString<CachedLiveTvChannelsPayload>(payload)
         LiveTvCachedChannels(
@@ -105,7 +106,7 @@ internal object LiveTvCacheStore {
                 LiveTvChannel(
                     id = channel.id,
                     name = channel.name,
-                    streamUrl = channel.streamUrl,
+                    streamUrl = channel.streamUrl.withXtreamCredentials(channel.playlistId, xtream),
                     logoUrl = channel.logoUrl,
                     group = channel.group,
                     playlistId = channel.playlistId,
@@ -120,7 +121,13 @@ internal object LiveTvCacheStore {
         )
     }.getOrNull()
 
-    fun saveChannels(signature: String, savedAtMillis: Long, epgUrls: List<String>, channels: List<LiveTvChannel>) {
+    fun saveChannels(
+        signature: String,
+        savedAtMillis: Long,
+        epgUrls: List<String>,
+        channels: List<LiveTvChannel>,
+        xtream: LiveTvXtreamSettings,
+    ) {
         runCatching {
             val payload = CachedLiveTvChannelsPayload(
                 signature = signature,
@@ -130,12 +137,12 @@ internal object LiveTvCacheStore {
                     CachedLiveTvChannel(
                         id = channel.id,
                         name = channel.name,
-                        streamUrl = channel.streamUrl,
+                        streamUrl = channel.streamUrl.withoutXtreamCredentials(channel.playlistId, xtream),
                         logoUrl = channel.logoUrl,
                         group = channel.group,
                         playlistId = channel.playlistId,
                         playlistName = channel.playlistName,
-                        headers = channel.headers,
+                        headers = channel.cacheSafeHeaders(channel.playlistId),
                         streamType = channel.streamType,
                         stalkerCommand = channel.stalkerCommand,
                         epgId = channel.epgId,
@@ -191,9 +198,10 @@ internal object LiveTvCacheStore {
 
 /**
  * Bumped when the channel list is read differently, so lists saved by an older version are
- * loaded again (3: VLC's user agent by default, Xtream panel links in the account's format).
+ * loaded again (3: VLC's user agent by default, Xtream panel links in the account's format,
+ * 5: provider logins are no longer written into the saved list).
  */
-private const val ChannelsCacheFormat = 4
+private const val ChannelsCacheFormat = 5
 
 internal fun liveTvChannelSourceSignature(state: LiveTvUiState): String = buildString {
     append("v").append(ChannelsCacheFormat).append(';')
@@ -212,3 +220,27 @@ internal fun liveTvChannelSourceSignature(state: LiveTvUiState): String = buildS
         append(stalker.username).append(';')
     }
 }.let { raw -> "${raw.length}:${raw.hashCode()}" }
+
+private const val XtreamCachedUser = "{nuvio-xtream-user}"
+private const val XtreamCachedPassword = "{nuvio-xtream-password}"
+
+private fun xtreamCredentialSegment(xtream: LiveTvXtreamSettings): String? =
+    if (xtream.username.isBlank() || xtream.password.isBlank()) null
+    else "/${xtream.username.encodeURLParameter()}/${xtream.password.encodeURLParameter()}/"
+
+/** Xtream links carry the account login in their path; the saved list keeps placeholders instead. */
+internal fun String.withoutXtreamCredentials(playlistId: String?, xtream: LiveTvXtreamSettings): String {
+    if (playlistId != XTREAM_PLAYLIST_ID) return this
+    val segment = xtreamCredentialSegment(xtream) ?: return this
+    return replace(segment, "/$XtreamCachedUser/$XtreamCachedPassword/")
+}
+
+internal fun String.withXtreamCredentials(playlistId: String?, xtream: LiveTvXtreamSettings): String {
+    if (playlistId != XTREAM_PLAYLIST_ID) return this
+    val segment = xtreamCredentialSegment(xtream) ?: return this
+    return replace("/$XtreamCachedUser/$XtreamCachedPassword/", segment)
+}
+
+/** Stalker session tokens are short lived and replaced when a channel is opened, so they are not saved. */
+private fun LiveTvChannel.cacheSafeHeaders(playlistId: String?): Map<String, String> =
+    if (playlistId == STALKER_PLAYLIST_ID) headers.filterKeys { !it.equals("Authorization", ignoreCase = true) } else headers

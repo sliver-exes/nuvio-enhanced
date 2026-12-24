@@ -8,19 +8,26 @@ import platform.Foundation.NSHomeDirectory
 import platform.Foundation.NSNumber
 
 actual object DownloadsStoragePlatform {
-    @OptIn(ExperimentalForeignApi::class)
+    /** Total and free space of the volume holding the download folder, falling back to the app's own volume. */
     actual fun getDeviceStorageStats(): DeviceStorageStats {
-        return runCatching {
-            val fileManager = NSFileManager.defaultManager
-            val attrs = fileManager.attributesOfFileSystemForPath(NSHomeDirectory(), null)
-            val total = (attrs?.get(NSFileSystemSize) as? NSNumber)?.longLongValue ?: 0L
-            val free = (attrs?.get(NSFileSystemFreeSize) as? NSNumber)?.longLongValue ?: 0L
-            DeviceStorageStats(
-                totalBytes = total.coerceAtLeast(0L),
-                freeBytes = free.coerceAtLeast(0L),
-            )
-        }.getOrElse {
-            DeviceStorageStats(totalBytes = 0L, freeBytes = 0L)
-        }
+        val chosen = runCatching { withDownloadsDirectory { path -> volumeStats(path) } }.getOrNull()
+        return chosen ?: internalVolumeStats()
+    }
+
+    /** Space on the app's own volume, where the seek cache lives whatever download folder is chosen. */
+    internal fun internalVolumeStats(): DeviceStorageStats =
+        runCatching { volumeStats(NSHomeDirectory()) }.getOrNull()
+            ?: DeviceStorageStats(totalBytes = 0L, freeBytes = 0L)
+
+    @OptIn(ExperimentalForeignApi::class)
+    private fun volumeStats(path: String): DeviceStorageStats? {
+        val attrs = NSFileManager.defaultManager.attributesOfFileSystemForPath(path, null) ?: return null
+        val total = (attrs[NSFileSystemSize] as? NSNumber)?.longLongValue ?: 0L
+        val free = (attrs[NSFileSystemFreeSize] as? NSNumber)?.longLongValue ?: 0L
+        if (total <= 0L) return null
+        return DeviceStorageStats(
+            totalBytes = total.coerceAtLeast(0L),
+            freeBytes = free.coerceAtLeast(0L),
+        )
     }
 }

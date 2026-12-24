@@ -374,7 +374,7 @@ object HomeCatalogSettingsRepository {
             heroSourcesChosen = true
             persist()
         }
-        updatePreference(key, pushRemote = false, heroSourcesChanged = true) { preference ->
+        updatePreference(key, heroSourcesChanged = true) { preference ->
             if (!enabled) {
                 preference.copy(heroSourceEnabled = false)
             } else if (selectedHeroSourceCount(excludingKey = key) >= HERO_SOURCE_SELECTION_LIMIT) {
@@ -803,10 +803,18 @@ object HomeCatalogSettingsRepository {
                 )
             }
         }
+        val heroSources = if (heroSourcesChosen) {
+            items.filterNot { it.isCollection }
+                .associate { it.key to (preferences[it.key]?.heroSourceEnabled == true) }
+                .takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
         return SyncHomeCatalogPayload(
             showCatalogType = showCatalogType,
             hideUnreleasedContent = hideUnreleasedContent,
             items = items,
+            heroSources = heroSources,
         )
     }
 
@@ -817,13 +825,17 @@ object HomeCatalogSettingsRepository {
         if (payload.items.isNotEmpty()) {
             val existingHeroState = preferences.mapValues { it.value.heroSourceEnabled }
             val hasHeroChoice = existingHeroState.any { (key, enabled) -> enabled && !key.startsWith("collection_") }
+            val remoteHeroSources = payload.heroSources?.takeIf { it.isNotEmpty() }
             val remotePreferences = payload.items.associate { item ->
                 val key = item.preferenceKey()
+                val remoteHeroChoice = remoteHeroSources
+                    ?.takeIf { !item.isCollection && !key.startsWith("collection_") }
+                    ?.get(key)
                 key to StoredHomeCatalogPreference(
                     key = key,
                     customTitle = item.customTitle,
                     enabled = item.enabled,
-                    heroSourceEnabled = existingHeroState[key] ?: !hasHeroChoice,
+                    heroSourceEnabled = remoteHeroChoice ?: existingHeroState[key] ?: !hasHeroChoice,
                     order = item.order,
                     rowPlacement = preferences[key]?.rowPlacement
                         ?: HomeCatalogRowPlacement.NORMAL.storageValue,
@@ -835,6 +847,8 @@ object HomeCatalogSettingsRepository {
                 key !in remoteKeys && (knownKeys.isEmpty() || key in knownKeys || key.requiresExplicitSyncKey())
             }
             preferences = preservedPreferences + remotePreferences
+            // The account has a saved hero selection, an empty one included.
+            if (remoteHeroSources != null) heroSourcesChosen = true
             normalizePreferences()
         }
         hasLoaded = true

@@ -202,7 +202,7 @@ internal fun LazyListScope.downloadsSettingsContent(
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsNavigationRow(
                     title = stringResource(Res.string.settings_downloads_location_title),
-                    description = downloadLocationUri?.let { formatUriForDisplay(it) } ?: stringResource(Res.string.settings_downloads_location_private),
+                    description = downloadLocationUri?.let { remember(it) { formatUriForDisplay(it) } } ?: stringResource(Res.string.settings_downloads_location_private),
                     isTablet = isTablet,
                     onClick = { showPicker = true },
                 )

@@ -51,6 +51,15 @@ internal object SubtitleLanguageMatching {
         "eng" to "en",
         "swe" to "sv",
         "nor" to "no",
+        "nob" to "no",
+        "nno" to "no",
+        "nb" to "no",
+        "nn" to "no",
+        "cmn" to "zh",
+        "yue" to "zh",
+        "kur" to "ku",
+        "lat" to "la",
+        "mo" to "ro",
         "dan" to "da",
         "fin" to "fi",
         "tur" to "tr",
@@ -244,7 +253,8 @@ internal object SubtitleLanguageMatching {
         }
 
         if (containsAny("spanish", "espanol", "español", "castellano")) {
-            return if (containsAny(
+            // "la" only counts as a whole word; as a substring it also matches "Castellano".
+            return if (tokenized.split(' ').contains("la") || containsAny(
                     "latin",
                     "latino",
                     "latinoamerica",
@@ -253,7 +263,6 @@ internal object SubtitleLanguageMatching {
                     "latam",
                     "es 419",
                     "es419",
-                    "la",
                     "(419)",
                 )
             ) {

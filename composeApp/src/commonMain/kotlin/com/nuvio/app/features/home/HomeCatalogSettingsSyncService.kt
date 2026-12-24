@@ -5,6 +5,8 @@ import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.core.sync.HOME_CATALOG_SHARED_SYNC_PLATFORM
+import com.nuvio.app.core.sync.SYNC_DIRTY_HOME_CATALOG
+import com.nuvio.app.core.sync.SyncDirtyStorage
 import com.nuvio.app.core.sync.putSyncOriginClientId
 import com.nuvio.app.features.profiles.ProfileRepository
 import io.github.jan.supabase.postgrest.postgrest
@@ -16,6 +18,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -37,11 +41,19 @@ data class SyncCatalogItem(
     val key: String = "",
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SyncHomeCatalogPayload(
     @SerialName("show_catalog_type") val showCatalogType: Boolean = true,
     @SerialName("hide_unreleased_content") val hideUnreleasedContent: Boolean = false,
     val items: List<SyncCatalogItem> = emptyList(),
+    /**
+     * Whether each addon catalog feeds the Home hero, by catalog key; every key false is an explicit empty
+     * selection. Absent until the user has chosen, and in settings saved by older versions.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @SerialName("mobile_hero_sources")
+    val heroSources: Map<String, Boolean>? = null,
 )
 
 @Serializable
@@ -90,6 +102,10 @@ object HomeCatalogSettingsSyncService {
     @Volatile
     private var cachedSharedSettings: CachedSharedSettings? = null
 
+    // Set when a local change was made before the first pull finished, so it is pushed after the pull instead of being overwritten.
+    @Volatile
+    private var pendingLocalChange: PullToken? = null
+
     suspend fun pullFromServer(profileId: Int) {
         runCatching {
             val pullToken = currentPullToken(profileId) ?: return
@@ -99,6 +115,14 @@ object HomeCatalogSettingsSyncService {
                 token = pullToken,
                 settingsJson = remoteBlob?.settingsJson ?: buildJsonObject { },
             )
+            if (pendingLocalChange == pullToken || SyncDirtyStorage.isDirty(SYNC_DIRTY_HOME_CATALOG, profileId)) {
+                // Edits that never reached the server win: push them, keep them if the push fails.
+                pendingLocalChange = null
+                log.i { "pullFromServer — local changes made before the first pull; pushing local over remote" }
+                markInitialPullComplete(pullToken)
+                pushToRemote(pullToken)
+                return
+            }
             val remotePayload = remoteBlob?.let { blob ->
                 decodePayloadPreservingLocalDefaults(blob.settingsJson, localPayload)
             }
@@ -125,6 +149,10 @@ object HomeCatalogSettingsSyncService {
             applyRemotePayload(remotePayload)
             log.i { "pullFromServer — applied ${remotePayload.items.size} items from remote" }
             markInitialPullComplete(pullToken)
+            if (remotePayload.heroSources == null && HomeCatalogSettingsRepository.exportToSyncPayload().heroSources != null) {
+                // A hero selection made before it was synced is saved to the account once.
+                pushToRemote(pullToken)
+            }
         }.onFailure { e ->
             isSyncingFromRemote = false
             log.e(e) { "pullFromServer — FAILED" }
@@ -133,8 +161,13 @@ object HomeCatalogSettingsSyncService {
 
     fun triggerPush() {
         val requestedToken = currentPullToken()
+        // Remembered on disk until a push succeeds, so a later pull cannot replace this edit.
+        if (requestedToken != null) {
+            SyncDirtyStorage.setDirty(SYNC_DIRTY_HOME_CATALOG, requestedToken.profileId, true)
+        }
         if (requestedToken == null || !hasCompletedInitialPull(requestedToken)) {
-            log.d { "triggerPush — skipped before initial home catalog pull completed" }
+            log.d { "triggerPush — deferred until initial home catalog pull completes" }
+            if (requestedToken != null) pendingLocalChange = requestedToken
             return
         }
         pushJob?.cancel()
@@ -144,6 +177,15 @@ object HomeCatalogSettingsSyncService {
             if (currentPullToken() != requestedToken) return@launch
             pushToRemote(requestedToken)
         }
+    }
+
+    /** Pushes an edit that is still waiting for its debounced push, before the account's local data is wiped. */
+    internal suspend fun flushPendingPush() {
+        val token = currentPullToken() ?: return
+        if (!hasCompletedInitialPull(token)) return
+        if (!SyncDirtyStorage.isDirty(SYNC_DIRTY_HOME_CATALOG, token.profileId)) return
+        pushJob?.cancel()
+        pushToRemote(token)
     }
 
     private suspend fun pushToRemote(token: PullToken) {
@@ -159,6 +201,10 @@ object HomeCatalogSettingsSyncService {
             }
             SupabaseProvider.client.postgrest.rpc("sync_push_home_catalog_settings", params)
             cachedSharedSettings = CachedSharedSettings(token = token, settingsJson = jsonElement)
+            // An edit made while the push ran keeps the marker so it is pushed next.
+            if (HomeCatalogSettingsRepository.exportToSyncPayload() == payload) {
+                SyncDirtyStorage.setDirty(SYNC_DIRTY_HOME_CATALOG, token.profileId, false)
+            }
             log.d { "pushToRemote — success" }
         }.onFailure { e ->
             log.e(e) { "pushToRemote — FAILED" }

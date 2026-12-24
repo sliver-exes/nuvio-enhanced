@@ -16,7 +16,7 @@ import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.ui.SubtitleView
 import com.nuvio.app.R
-import com.nuvio.app.features.addons.httpGetTextWithHeaders
+import com.nuvio.app.features.autosync.AutoSyncSubtitleHttp
 import com.nuvio.app.features.autosync.AutoSyncSyncedSubtitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,6 +108,7 @@ internal class SidecarSubtitleController(
         headers: Map<String, String> = emptyMap(),
         useLibass: Boolean = false,
         rawBodyLoader: (suspend () -> String)? = null,
+        languageHint: String? = null,
     ): Boolean {
         if (!canAttachAddonSubtitleViaSidecar(url, useLibass)) return false
 
@@ -132,7 +133,7 @@ internal class SidecarSubtitleController(
         sidecarSubtitleJob = scope.launch(Dispatchers.Main.immediate) {
             try {
                 val rawBody = rawBodyLoader?.invoke() ?: withContext(Dispatchers.IO) {
-                    httpGetTextWithHeaders(url = url, headers = headers)
+                    loadSidecarSubtitleText(url = url, headers = headers, languageHint = languageHint)
                 }
                 if (!isCurrent()) return@launch
 
@@ -513,4 +514,26 @@ private fun normalizeSidecarCuePosition(cue: Cue): Cue {
         .setLine(Cue.DIMEN_UNSET, Cue.TYPE_UNSET)
         .setLineAnchor(Cue.TYPE_UNSET)
         .build()
+}
+
+private const val SIDECAR_SUBTITLE_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * Downloads a sidecar subtitle as bytes and decodes it with charset detection, so legacy
+ * encodings (Windows-1250, Windows-1251, ...) are not read as UTF-8 and turned into U+FFFD.
+ */
+private suspend fun loadSidecarSubtitleText(
+    url: String,
+    headers: Map<String, String>,
+    languageHint: String?,
+): String {
+    val response = AutoSyncSubtitleHttp.get(
+        url = url,
+        headers = mapOf("Accept" to "*/*") + headers,
+        maxResponseBodyBytes = SIDECAR_SUBTITLE_MAX_BYTES,
+        languageHint = languageHint,
+    )
+    if (response.status !in 200..299) error("subtitle HTTP ${response.status}")
+    if (response.body.isBlank()) error("empty subtitle response")
+    return response.body
 }

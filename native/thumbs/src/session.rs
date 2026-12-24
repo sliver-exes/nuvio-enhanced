@@ -88,7 +88,11 @@ impl Session {
                             }
                         }
                     };
-                    let packet = source.packet(index);
+                    // A panic on a corrupt file must fail this keyframe, not end the fetch thread.
+                    let packet = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        source.packet(index)
+                    }))
+                    .unwrap_or_else(|_| Err(crate::Error::Decode("keyframe read panicked".into())));
                     let mut s = shared.state.lock().unwrap();
                     match packet {
                         Ok(packet) => s.fetched.push((asked, index, packet)),

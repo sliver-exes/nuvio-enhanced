@@ -374,15 +374,13 @@ object CalendarRepository {
     }
 
     private suspend fun save(profileId: Int, snapshot: CalendarSnapshot) {
-        val changed = loadMutex.withLock {
+        loadMutex.withLock {
             val previous = loaded.value
             if (previous == null || previous.profileId != profileId || previous.snapshot == snapshot) {
-                false
-            } else {
-                loaded.value = Loaded(profileId, snapshot)
-                true
+                return@withLock
             }
+            loaded.value = Loaded(profileId, snapshot)
+            CalendarStorage.savePayload(profileId, json.encodeToString(CalendarSnapshot.serializer(), snapshot))
         }
-        if (changed) CalendarStorage.savePayload(profileId, json.encodeToString(CalendarSnapshot.serializer(), snapshot))
     }
 }

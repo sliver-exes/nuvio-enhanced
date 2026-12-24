@@ -30,6 +30,8 @@ internal class HlsParameterSetInitDataSource(
 
     private var playlist: ByteArray? = null
     private var playlistReadPosition = 0
+    private var head: ByteArray? = null
+    private var headReadPosition = 0
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
@@ -38,10 +40,21 @@ internal class HlsParameterSetInitDataSource(
     override fun open(dataSpec: DataSpec): Long {
         playlist = null
         playlistReadPosition = 0
+        head = null
+        headReadPosition = 0
         val length = upstream.open(dataSpec)
         if (dataSpec.position != 0L || !isPlaylist(dataSpec.uri, upstream.responseHeaders)) return length
 
-        val body = readAll(upstream)
+        // A server may answer a playlist address with the video file itself. Reading that whole
+        // would take very long, so anything not starting like a playlist is handed on untouched.
+        val start = readUpTo(upstream, SNIFF_BYTES)
+        if (!startsLikePlaylist(start)) {
+            Log.w(TAG, "${upstream.uri ?: dataSpec.uri} is named as a playlist but is not one, passing it through")
+            head = start
+            return length
+        }
+
+        val body = start + readAll(upstream)
         val baseUri = (upstream.uri ?: dataSpec.uri).toString()
         // Healthy streams pay for this check too, so a slow segment host must not hold up the start.
         val rewritten = resultWithin(CHECK_TIMEOUT_MS) {
@@ -54,7 +67,7 @@ internal class HlsParameterSetInitDataSource(
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        val data = playlist ?: return upstream.read(buffer, offset, length)
+        val data = playlist ?: return readPassThrough(buffer, offset, length)
         if (length == 0) return 0
         val remaining = data.size - playlistReadPosition
         if (remaining <= 0) return C.RESULT_END_OF_INPUT
@@ -64,12 +77,25 @@ internal class HlsParameterSetInitDataSource(
         return count
     }
 
+    private fun readPassThrough(buffer: ByteArray, offset: Int, length: Int): Int {
+        val start = head
+        if (start != null && headReadPosition < start.size) {
+            if (length == 0) return 0
+            val count = minOf(length, start.size - headReadPosition)
+            start.copyInto(buffer, offset, headReadPosition, headReadPosition + count)
+            headReadPosition += count
+            return count
+        }
+        return upstream.read(buffer, offset, length)
+    }
+
     override fun getUri(): Uri? = upstream.uri
 
     override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
 
     override fun close() {
         playlist = null
+        head = null
         upstream.close()
     }
 
@@ -108,6 +134,7 @@ internal class HlsParameterSetInitDataSource(
     private companion object {
         const val CHECK_TIMEOUT_MS = 3_000L
         const val SEGMENT_HEAD_STEP_BYTES = 4 * 1024
+        const val SNIFF_BYTES = 64
 
         fun isPlaylist(uri: Uri, headers: Map<String, List<String>>): Boolean {
             val path = uri.path.orEmpty().lowercase()
@@ -115,6 +142,17 @@ internal class HlsParameterSetInitDataSource(
             return headers.entries.any { (name, values) ->
                 name.equals("Content-Type", ignoreCase = true) && values.any { it.contains("mpegurl", ignoreCase = true) }
             }
+        }
+
+        fun readUpTo(source: DataSource, max: Int): ByteArray {
+            val buffer = ByteArray(max)
+            var total = 0
+            while (total < max) {
+                val read = source.read(buffer, total, max - total)
+                if (read == C.RESULT_END_OF_INPUT) break
+                total += read
+            }
+            return buffer.copyOf(total)
         }
 
         fun readAll(source: DataSource): ByteArray {
@@ -131,6 +169,21 @@ internal class HlsParameterSetInitDataSource(
 }
 
 private const val TAG = "HlsParameterSetInit"
+
+private val PLAYLIST_TAG = "#EXTM3U".toByteArray(Charsets.US_ASCII)
+
+/**
+ * True when [start] begins with `#EXTM3U`, after an optional UTF-8 byte order mark and whitespace.
+ * A short or empty start counts as a playlist, so tiny or odd answers keep the old handling.
+ */
+internal fun startsLikePlaylist(start: ByteArray): Boolean {
+    var index = 0
+    if (start.size >= 3 && start[0] == 0xEF.toByte() && start[1] == 0xBB.toByte() && start[2] == 0xBF.toByte()) index = 3
+    while (index < start.size && start[index].toInt().toChar() in " \t\r\n") index++
+    val count = minOf(start.size - index, PLAYLIST_TAG.size)
+    for (i in 0 until count) if (start[index + i] != PLAYLIST_TAG[i]) return false
+    return true
+}
 
 /**
  * Runs [block] on its own thread and returns its result, or null when it fails or [timeoutMs]

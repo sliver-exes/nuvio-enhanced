@@ -157,6 +157,7 @@ internal object PlayerQualityResolver {
             return PlayerQualitySelectionState(sourceUrl = normalizedUrl)
         }
 
+        runCatching { deleteStaleTemporaryHlsPlaylists(TEMPORARY_HLS_PLAYLIST_MAX_AGE_MS) }
         val variants = parsed.variants.mapIndexedNotNull { index, variant ->
             val sanitized = parsed.buildSanitizedMasterPlaylist(variant)
             val playbackUrl = writeTemporaryHlsPlaylist(sanitized)
@@ -335,6 +336,15 @@ private data class HlsVariant(
 
 internal expect fun writeTemporaryHlsPlaylist(playlistText: String): String?
 
+/**
+ * The sanitized playlists carry the variant urls, which usually hold access tokens, and nothing
+ * else removes them. Called before new ones are written; the age keeps playlists of a source that
+ * is still playing.
+ */
+internal expect fun deleteStaleTemporaryHlsPlaylists(maxAgeMs: Long)
+
+private const val TEMPORARY_HLS_PLAYLIST_MAX_AGE_MS = 12L * 60L * 60L * 1000L
+
 private fun looksLikeHlsPlaylist(url: String): Boolean {
     val path = url.substringBefore('?').substringBefore('#').lowercase()
     return path.endsWith(".m3u8") || url.contains(".m3u8", ignoreCase = true)
@@ -404,7 +414,9 @@ private fun rewriteAttribute(line: String, attributeName: String, value: String)
     }
 }
 
-private fun absolutizeHlsUri(baseUrl: String, uri: String): String {
+internal fun absolutizeHlsUri(rawBaseUrl: String, uri: String): String {
+    // The query and fragment may contain '/', which must not be read as a path separator.
+    val baseUrl = rawBaseUrl.substringBefore('#').substringBefore('?')
     val trimmed = uri.trim().trim('"')
     if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
         return trimmed

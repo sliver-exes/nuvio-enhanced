@@ -35,6 +35,8 @@ private fun PlayerScreenRuntime.pickAutoShowSubtitleTrackIndex(): Int? {
         subtitleTracks.firstOrNull { SubtitleLanguageMatching.matchesLanguageCode(it.language, target) }
             ?.let { return it.index }
     }
+    // A preference exists but nothing matched: showing an arbitrary track would be the wrong language.
+    if (targets.isNotEmpty()) return null
     return (subtitleTracks.firstOrNull { it.isSelected } ?: subtitleTracks.first()).index
 }
 

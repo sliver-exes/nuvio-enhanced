@@ -63,6 +63,35 @@ internal class DomBridge : HostModule {
             }
         }
 
+        runtime.function("__cheerio_matches") { args ->
+            val elementId = args.getOrNull(1)?.toString() ?: ""
+            val selector = (args.getOrNull(2)?.toString() ?: "").replace(containsRegex, ":contains($1)")
+            val element = elementCache[elementId] ?: return@function "0"
+            try {
+                if (selector.isNotEmpty() && element.`is`(selector)) "1" else "0"
+            } catch (_: Exception) {
+                "0"
+            }
+        }
+
+        runtime.function("__cheerio_children") { args ->
+            val docId = args.getOrNull(0)?.toString() ?: ""
+            val elementId = args.getOrNull(1)?.toString() ?: ""
+            val selector = (args.getOrNull(2)?.toString() ?: "").replace(containsRegex, ":contains($1)")
+            val element = elementCache[elementId] ?: return@function "[]"
+            try {
+                val children = element.children().filter { selector.isEmpty() || it.`is`(selector) }
+                val ids = children.mapIndexed { index, el ->
+                    val id = "$docId:child:$elementId:$index:${el.hashCode()}"
+                    elementCache[id] = el
+                    id
+                }
+                "[" + ids.joinToString(",") { "\"${it.replace("\"", "\\\"")}\"" } + "]"
+            } catch (_: Exception) {
+                "[]"
+            }
+        }
+
         runtime.function("__cheerio_text") { args ->
             val elementIds = args.getOrNull(1)?.toString() ?: ""
             elementIds.split(",")
@@ -77,7 +106,7 @@ internal class DomBridge : HostModule {
             if (elementId.isEmpty()) {
                 documentCache[docId]?.html() ?: ""
             } else {
-                elementCache[elementId]?.html() ?: ""
+                elementCache[elementId]?.outerHtml() ?: ""
             }
         }
 
@@ -130,6 +159,6 @@ internal class DomBridge : HostModule {
     }
 
     private companion object {
-        const val MAX_CACHED_DOCUMENTS = 8
+        const val MAX_CACHED_DOCUMENTS = 32
     }
 }

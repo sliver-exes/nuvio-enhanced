@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.auth.AuthRepository
@@ -45,8 +46,11 @@ import com.nuvio.app.features.profiles.ProfileBiometricAuth
 import com.nuvio.app.features.profiles.ProfileBiometricResult
 import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.features.profiles.ProfileEditScreen
+import com.nuvio.app.features.profiles.restoredEditProfile
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.profiles.ProfileUnlockSession
+import com.nuvio.app.features.profiles.RememberedStartup
+import com.nuvio.app.features.profiles.rememberedStartup
 import com.nuvio.app.features.profiles.shouldResetRestoredGate
 import com.nuvio.app.features.profiles.ProfileSelectionScreen
 import com.nuvio.app.features.profiles.profileAvatarImageUrl
@@ -129,7 +133,10 @@ internal fun AppGate() {
         introHoldElapsed = true
     }
     var editingProfile by remember { mutableStateOf<NuvioProfile?>(null) }
+    // NuvioProfile is not saveable, so only its index survives recreation or process death.
+    var editingProfileIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var profileEditReturnScreen by rememberSaveable { mutableStateOf(AppGateScreen.ProfileSelection.name) }
+    var startupUnlockProfileIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var autoSkipProfileSelection by rememberSaveable { mutableStateOf(false) }
     var profileSelectionLoading by rememberSaveable { mutableStateOf(false) }
     var profileSelectionTransitionActive by rememberSaveable { mutableStateOf(false) }
@@ -207,18 +214,14 @@ internal fun AppGate() {
         profileSelectionTransitionActive = false
     }
 
-    fun rememberedStartupProfile(profiles: List<NuvioProfile>): NuvioProfile? {
+    fun rememberedStartupOf(profiles: List<NuvioProfile>): RememberedStartup {
         val currentProfileState = ProfileRepository.state.value
-        if (
-            !currentProfileState.rememberLastProfileEnabled ||
-            !currentProfileState.hasEverSelectedProfile
-        ) {
-            return null
-        }
-
-        return profiles
-            .find { it.profileIndex == ProfileRepository.activeProfileId }
-            ?.takeUnless { it.pinEnabled }
+        return rememberedStartup(
+            profiles = profiles,
+            rememberLastProfileEnabled = currentProfileState.rememberLastProfileEnabled,
+            hasEverSelectedProfile = currentProfileState.hasEverSelectedProfile,
+            activeProfileIndex = ProfileRepository.activeProfileId,
+        )
     }
 
     fun selectProfile(profile: NuvioProfile, sync: Boolean) {
@@ -237,25 +240,18 @@ internal fun AppGate() {
             return
         }
 
-        rememberedStartupProfile(profiles)?.let { profile ->
-            selectProfile(profile, sync = syncOnEnter)
+        val startup = rememberedStartupOf(profiles)
+        if (startup is RememberedStartup.Enter) {
+            startupUnlockProfileIndex = null
+            selectProfile(startup.profile, sync = syncOnEnter)
             gateScreen = AppGateScreen.Main.name
             autoSkipProfileSelection = false
             return
         }
 
-        if (
-            !startupBiometricInProgress &&
-            ProfileRepository.state.value.rememberLastProfileEnabled &&
-            ProfileRepository.state.value.hasEverSelectedProfile
-        ) {
-            val rememberedLockedProfile = profiles.find {
-                it.profileIndex == ProfileRepository.activeProfileId
-            }
-            if (
-                rememberedLockedProfile?.pinEnabled == true &&
-                rememberedLockedProfile.profileIndex == 1
-            ) {
+        if (!startupBiometricInProgress && startup is RememberedStartup.Unlock) {
+            val rememberedLockedProfile = startup.profile
+            if (rememberedLockedProfile.profileIndex == 1) {
                 startupBiometricInProgress = true
                 try {
                     val biometricResult = try {
@@ -289,6 +285,13 @@ internal fun AppGate() {
         }
 
         autoSkipProfileSelection = true
+        if (startup is RememberedStartup.Unlock) {
+            // No biometric unlock (or it did not pass): go straight to the PIN entry of the remembered profile.
+            if (!startupBiometricInProgress) startupUnlockProfileIndex = startup.profile.profileIndex
+            gateScreen = AppGateScreen.ProfileSelection.name
+            return
+        }
+        startupUnlockProfileIndex = null
         if (profiles.size == 1) {
             val onlyProfile = profiles.first()
             if (onlyProfile.pinEnabled) {
@@ -363,11 +366,21 @@ internal fun AppGate() {
             autoSkipProfileSelection &&
             gateScreen == AppGateScreen.ProfileSelection.name
         ) {
-            rememberedStartupProfile(profileState.profiles)?.let { profile ->
-                selectProfile(profile, sync = true)
-                gateScreen = AppGateScreen.Main.name
-                autoSkipProfileSelection = false
-                return@LaunchedEffect
+            when (val startup = rememberedStartupOf(profileState.profiles)) {
+                is RememberedStartup.Enter -> {
+                    startupUnlockProfileIndex = null
+                    selectProfile(startup.profile, sync = true)
+                    gateScreen = AppGateScreen.Main.name
+                    autoSkipProfileSelection = false
+                    return@LaunchedEffect
+                }
+                is RememberedStartup.Unlock -> {
+                    if (!startupBiometricInProgress && startupUnlockProfileIndex == null) {
+                        startupUnlockProfileIndex = startup.profile.profileIndex
+                    }
+                    return@LaunchedEffect
+                }
+                RememberedStartup.None -> Unit
             }
 
             if (profileState.profiles.size != 1) return@LaunchedEffect
@@ -379,6 +392,11 @@ internal fun AppGate() {
             gateScreen = AppGateScreen.Main.name
             autoSkipProfileSelection = false
         }
+    }
+
+    LaunchedEffect(gateScreen) {
+        // The startup PIN prompt belongs to the first profile screen only, not to a later profile switch.
+        if (gateScreen != AppGateScreen.ProfileSelection.name) startupUnlockProfileIndex = null
     }
 
     val profileOverlayVisible =
@@ -416,6 +434,20 @@ internal fun AppGate() {
                     )
                 }
                 AppGateScreen.ProfileEdit.name -> {
+                    // After a restore the profile object is gone but its index is saved. Look it
+                    // up again; without this the screen would open as an empty "Add profile" form.
+                    val awaitingRestoredProfile = editingProfile == null && editingProfileIndex != null
+                    LaunchedEffect(awaitingRestoredProfile, profileState.isLoaded, profileState.profiles) {
+                        if (awaitingRestoredProfile && profileState.isLoaded) {
+                            val restored = restoredEditProfile(editingProfileIndex, profileState.profiles)
+                            if (restored != null) {
+                                editingProfile = restored
+                            } else {
+                                editingProfileIndex = null
+                                gateScreen = AppGateScreen.ProfileSelection.name
+                            }
+                        }
+                    }
                     // A brand-new anonymous guest with no profiles yet lands here straight from
                     // "Continue Without Account" — creating a profile is mandatory before this
                     // point, so profileEditReturnScreen is ProfileSelection, but that screen has
@@ -437,12 +469,20 @@ internal fun AppGate() {
                     PlatformBackHandler(enabled = gateScreen == AppGateScreen.ProfileEdit.name) {
                         returnFromProfileEdit()
                     }
-                    ProfileEditScreen(
-                        profile = editingProfile,
-                        onBack = returnFromProfileEdit,
-                        onSaved = { gateScreen = profileEditReturnScreen },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    if (awaitingRestoredProfile) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.nuvio.colors.background),
+                        )
+                    } else {
+                        ProfileEditScreen(
+                            profile = editingProfile,
+                            onBack = returnFromProfileEdit,
+                            onSaved = { gateScreen = profileEditReturnScreen },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
                 AppGateScreen.Main.name -> {
                     StartAppRuntime()
@@ -497,7 +537,8 @@ internal fun AppGate() {
                             !profileSelectionLoading &&
                             (autoSkipProfileSelection || profile.profileIndex != ProfileRepository.state.value.activeProfile?.profileIndex)
                         ) {
-                            beginProfileTransition(profile, tapCenter)
+                            startupUnlockProfileIndex = null
+                            beginProfileTransition(profile, tapCenter.takeIf { it.isSpecified })
                             skipProfileSelectionEnterAnimation = false
                             afterProfilePreload(profile) {
                                 selectProfile(
@@ -510,12 +551,14 @@ internal fun AppGate() {
                     },
                     onEditProfile = { profile ->
                         editingProfile = profile
+                        editingProfileIndex = profile.profileIndex
                         skipProfileSelectionEnterAnimation = false
                         profileEditReturnScreen = AppGateScreen.ProfileSelection.name
                         gateScreen = AppGateScreen.ProfileEdit.name
                     },
                     onAddProfile = {
                         editingProfile = null
+                        editingProfileIndex = null
                         skipProfileSelectionEnterAnimation = false
                         profileEditReturnScreen = AppGateScreen.ProfileSelection.name
                         gateScreen = AppGateScreen.ProfileEdit.name
@@ -525,6 +568,7 @@ internal fun AppGate() {
                     } else {
                         null
                     },
+                    startupUnlockProfileIndex = startupUnlockProfileIndex,
                     interactionEnabled = !profileSelectionLoading,
                     onBack = onBack,
                     activeProfileIndex = if (autoSkipProfileSelection) null else profileState.activeProfile?.profileIndex,

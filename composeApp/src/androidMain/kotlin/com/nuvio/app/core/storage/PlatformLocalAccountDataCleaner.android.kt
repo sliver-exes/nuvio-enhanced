@@ -44,8 +44,16 @@ internal actual object PlatformLocalAccountDataCleaner {
         "nuvio_discover_selection",
         "nuvio_collection_mobile_settings",
         "nuvio_collections",
+        "nuvio_sync_dirty",
         "nuvio_plugins",
         "nuvio_member_access",
+        "nuvio_tmdb_settings",
+        "nuvio_omdb_settings",
+        "nuvio_omdb_episode_ratings",
+        "nuvio_user_ratings",
+        "nuvio_custom_poster_url",
+        "nuvio_card_depth_style",
+        "nuvio_search_history",
     )
 
     private var appContext: Context? = null
@@ -71,5 +79,6 @@ internal actual object PlatformLocalAccountDataCleaner {
         com.nuvio.app.features.downloads.DownloadsStorage.clearUnfinishedDownloads()
         com.nuvio.app.features.downloads.DownloadsPlatformDownloader.clearUnfinishedTransfers()
         context.filesDir.resolve("nuvio_plugin_scrapers").deleteRecursively()
+        AppFileCache.clear()
     }
 }

@@ -581,6 +581,11 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             showParentalGuide = false
         }
     }
+    // The fold layout has no guide overlay. A guide that starts after the fold (warnings arriving
+    // late) would keep the controls from ever dimming, so it is closed again; it counts as shown.
+    LaunchedEffect(folded, showParentalGuide) {
+        if (folded && showParentalGuide) showParentalGuide = false
+    }
     AnimatedVisibility(
         visible = (controlsVisible || folded || showParentalGuide) && !playerControlsLocked && !isInPip &&
             !(folded && isPanelOpen),
@@ -830,6 +835,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                     scrubbingPositionMs = null
                 } else {
                     finishTimelineScrub(targetMs)
+                    reachedPlayback.onSeek(targetMs)
                     playerController?.seekTo(targetMs)
                     scheduleProgressSyncAfterSeek()
                     publishPartyPlayback(positionMs = targetMs)
@@ -943,6 +949,7 @@ private fun BoxScope.RenderPlaybackOverlays(
                             "postCredits=${action.skipsToPostCredits} " +
                             "startSec=${interval.startTime} endSec=${interval.endTime}",
                     )
+                    reachedPlayback.onSeek(seekMs)
                     playerController?.seekTo(seekMs)
                     scheduleProgressSyncAfterSeek()
                     publishPartyPlayback(positionMs = seekMs)

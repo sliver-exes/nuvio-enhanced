@@ -76,7 +76,9 @@ object PlayerLaunchStore {
 
     private val exitClock = TimeSource.Monotonic
 
-    private var nextLaunchId = 1L
+    // Seeded per process: routes are restored from saved state after process death, so ids
+    // restarting at 1 would let a stale restored route resolve to an unrelated new launch.
+    private var nextLaunchId = kotlin.random.Random.nextLong(1L, 1L shl 40)
     private val launches = mutableMapOf<Long, LaunchEntry>()
 
     private data class LaunchEntry(
@@ -112,7 +114,6 @@ object PlayerLaunchStore {
     }
 
     fun clear() {
-        nextLaunchId = 1L
         launches.clear()
     }
 
@@ -330,6 +331,8 @@ data class PlayerPlaybackSnapshot(
      * True until an engine says otherwise; only meaningful once the source is open.
      */
     val seekable: Boolean = true,
+    /** A live or DVR stream: no resume point is worth saving for it. */
+    val isLive: Boolean = false,
 ) {
     /**
      * The source is open and cannot be seeked, e.g. a server without byte ranges. A seek would be

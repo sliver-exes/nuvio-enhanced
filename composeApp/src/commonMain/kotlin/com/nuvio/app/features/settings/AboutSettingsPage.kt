@@ -82,7 +82,7 @@ internal fun LazyListScope.aboutSettingsContent(
                     description = stringResource(Res.string.about_source_code_description),
                     icon = Icons.Rounded.Code,
                     isTablet = isTablet,
-                    onClick = { uriHandler.openUri(ProjectLinks.repository) },
+                    onClick = { runCatching { uriHandler.openUri(ProjectLinks.repository) } },
                 )
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsNavigationRow(
@@ -90,7 +90,7 @@ internal fun LazyListScope.aboutSettingsContent(
                     description = stringResource(Res.string.about_report_bug_description),
                     icon = Icons.Default.BugReport,
                     isTablet = isTablet,
-                    onClick = { uriHandler.openUri(ProjectLinks.newIssue) },
+                    onClick = { runCatching { uriHandler.openUri(ProjectLinks.newIssue) } },
                 )
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsNavigationRow(
@@ -98,7 +98,7 @@ internal fun LazyListScope.aboutSettingsContent(
                     description = stringResource(Res.string.compose_settings_root_privacy_policy_description),
                     icon = Icons.Rounded.Policy,
                     isTablet = isTablet,
-                    onClick = { uriHandler.openUri(PRIVACY_POLICY_URL) },
+                    onClick = { runCatching { uriHandler.openUri(PRIVACY_POLICY_URL) } },
                 )
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsNavigationRow(

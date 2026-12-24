@@ -61,7 +61,7 @@ internal object HiddenWebResolverHost {
                 val fresh = rankCandidateUrls(refs, pageUrl).filter { probed.add(it) }
                 if (fresh.isEmpty()) continue
                 val cookie = state.cookieHeader(pageUrl)
-                probeCandidates(fresh, current.request.headers, pageUrl, cookie, current.http)
+                probeCandidates(fresh, current.request.headers, pageUrl, cookie, current.http, current.request.url)
                     ?.let { current.result.complete(it) }
             }
         }

@@ -5,10 +5,12 @@ import com.nuvio.app.features.addons.httpGetText
 import com.nuvio.app.features.player.PlaybackDrm
 import com.nuvio.app.features.player.PlaybackDrmRegistry
 import com.nuvio.app.features.player.parseKodiDrm
+import com.nuvio.app.features.profiles.ProfileRepository
 import io.ktor.http.decodeURLQueryComponent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -17,6 +19,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -38,6 +42,12 @@ object LiveTvRepository {
     private var restoredEpg: LiveTvCachedEpg? = null
     private var epgJob: Job? = null
     private var detectedEpgUrls: List<String> = emptyList()
+    private var persistedLocalFiles: Set<String> = emptySet()
+    private val savedLocalFileFingerprints = mutableMapOf<String, Pair<Int, Int>>()
+    // Local playlists whose saved file could not be read. They stay in the list with empty text and
+    // keep their file reference, so saving the list never drops the reference or deletes the file.
+    private val unreadableLocalPlaylistIds = mutableSetOf<String>()
+    private val persistMutex = Mutex()
     private val epgGuideCache = mutableMapOf<String, LiveTvCachedEpgGuide>()
 
     fun ensureLoaded() {
@@ -83,7 +93,7 @@ object LiveTvRepository {
         val signature = liveTvChannelSourceSignature(state)
         _uiState.value = state.copy(isLoading = true, errorMessage = null)
         refreshJob = scope.launch {
-            val cachedChannels = withContext(Dispatchers.Default) { LiveTvCacheStore.loadChannels() }
+            val cachedChannels = withContext(Dispatchers.Default) { LiveTvCacheStore.loadChannels(state.xtreamSettings) }
                 ?.takeIf { it.signature == signature && it.channels.isNotEmpty() }
             restoredEpg = withContext(Dispatchers.Default) { LiveTvCacheStore.loadEpg() }
             if (cachedChannels != null && liveTvChannelSourceSignature(_uiState.value) == signature) {
@@ -305,6 +315,8 @@ object LiveTvRepository {
 
     fun refresh() {
         ensureLoaded()
+        refreshJob?.cancel()
+        epgJob?.cancel()
         val currentState = _uiState.value
         val playlists = currentState.playlists
         if (!currentState.hasPlaylist) {
@@ -314,6 +326,8 @@ object LiveTvRepository {
                 channels = emptyList(),
                 isLoading = false,
                 errorMessage = null,
+                epgPrograms = emptyMap(),
+                isEpgLoading = false,
             )
             return
         }
@@ -328,6 +342,8 @@ object LiveTvRepository {
                 channels = emptyList(),
                 isLoading = false,
                 errorMessage = null,
+                epgPrograms = emptyMap(),
+                isEpgLoading = false,
             )
             return
         }
@@ -340,16 +356,23 @@ object LiveTvRepository {
             val loadedChannels = mutableListOf<LiveTvChannel>()
             val failedPlaylistNames = mutableListOf<String>()
             val playlistEpgUrls = mutableListOf<String>()
+            val legacyChannelIds = HashMap<String, String>()
 
             val playlistResults = enabledPlaylists.map { playlist ->
                 async {
                     runCatching {
                         val payload = when (playlist.type) {
-                            LiveTvPlaylistType.Url -> httpGetText(playlist.source)
-                            LiveTvPlaylistType.LocalFile -> playlist.source
+                            LiveTvPlaylistType.Url -> httpGetText(playlist.source).also { text ->
+                                if (text.endsWith(TRUNCATED_RESPONSE_MARKER)) {
+                                    error("Playlist is too large to load completely.")
+                                }
+                            }
+                            LiveTvPlaylistType.LocalFile -> playlist.source.ifBlank {
+                                error("The saved playlist file could not be read.")
+                            }
                         }
                         withContext(Dispatchers.Default) {
-                            parseM3uEpgUrls(payload) to parseM3uPlaylist(payload, playlist)
+                            parseM3uEpgUrls(payload) to parseM3uPlaylistEntries(payload, playlist)
                         }
                     }
                 }
@@ -367,9 +390,12 @@ object LiveTvRepository {
 
             enabledPlaylists.zip(playlistResults.awaitAll()).forEach { (playlist, result) ->
                 result.fold(
-                    onSuccess = { (epgUrls, channels) ->
+                    onSuccess = { (epgUrls, entries) ->
                         playlistEpgUrls += epgUrls
-                        loadedChannels += channels
+                        entries.forEach { entry ->
+                            loadedChannels += entry.channel
+                            legacyChannelIds.getOrPut(entry.legacyId) { entry.channel.id }
+                        }
                     },
                     onFailure = { error ->
                         if (error is CancellationException) throw error
@@ -416,6 +442,7 @@ object LiveTvRepository {
                 },
             )
             if (!keepPrevious) {
+                migrateLegacyChannelIds(legacyChannelIds)
                 val channelsChanged = previousChannels.isNotEmpty() &&
                     withContext(Dispatchers.Default) { previousChannels != fetchedChannels }
                 if (channelsChanged) restoredEpg = null
@@ -425,7 +452,7 @@ object LiveTvRepository {
                     val epgUrls = detectedEpgUrls
                     val savedAt = Clock.System.now().toEpochMilliseconds()
                     withContext(Dispatchers.Default) {
-                        LiveTvCacheStore.saveChannels(signature, savedAt, epgUrls, fetchedChannels)
+                        LiveTvCacheStore.saveChannels(signature, savedAt, epgUrls, fetchedChannels, currentState.xtreamSettings)
                     }
                 }
             }
@@ -625,6 +652,35 @@ object LiveTvRepository {
         _uiState.value = _uiState.value.copy(recentChannelIds = emptyList())
     }
 
+    /**
+     * Moves favorites, recents and the last watched channel saved under the old position based
+     * ids onto the new ids. Safe to run on every refresh: ids that are already new are not in the map.
+     */
+    private fun migrateLegacyChannelIds(legacyToCurrent: Map<String, String>) {
+        if (legacyToCurrent.isEmpty()) return
+        val state = _uiState.value
+        fun remap(id: String): String = legacyToCurrent[id] ?: id
+
+        val favorites = state.favoriteChannelIds.mapTo(LinkedHashSet<String>(), ::remap)
+        val recents = state.recentChannelIds.map(::remap).distinct()
+        val lastWatched = state.lastWatchedChannelId?.let(::remap)
+        if (favorites == state.favoriteChannelIds &&
+            recents == state.recentChannelIds &&
+            lastWatched == state.lastWatchedChannelId
+        ) {
+            return
+        }
+
+        persistFavoriteChannelIds(favorites)
+        LiveTvStorage.saveRecentChannelIdsBlob(recents.joinToString("\n"))
+        lastWatched?.let(LiveTvStorage::saveLastWatchedChannelId)
+        _uiState.value = state.copy(
+            favoriteChannelIds = favorites,
+            recentChannelIds = recents,
+            lastWatchedChannelId = lastWatched,
+        )
+    }
+
     private fun loadRecentChannelIds(): List<String> =
         LiveTvStorage.loadRecentChannelIdsBlob()
             .orEmpty()
@@ -636,16 +692,97 @@ object LiveTvRepository {
             .toList()
 
     private fun loadSavedPlaylists(): List<LiveTvPlaylist> {
-        val saved = decodePlaylists(LiveTvStorage.loadPlaylistsBlob().orEmpty())
-        if (saved.isNotEmpty()) return saved
+        persistedLocalFiles = emptySet()
+        savedLocalFileFingerprints.clear()
+        unreadableLocalPlaylistIds.clear()
+        val decoded = decodePlaylists(LiveTvStorage.loadPlaylistsBlob().orEmpty())
+        if (decoded.isNotEmpty()) {
+            var hasInlineLocalText = false
+            val readableFiles = mutableSetOf<String>()
+            val saved = decoded.map { playlist ->
+                if (playlist.type != LiveTvPlaylistType.LocalFile) return@map playlist
+                val fileName = parseLocalPlaylistReference(playlist.source)
+                if (fileName == null) {
+                    hasInlineLocalText = true
+                    return@map playlist
+                }
+                readableFiles += fileName
+                val text = LiveTvLocalPlaylistFiles.read(fileName)?.takeIf(String::isNotBlank)
+                if (text == null) {
+                    unreadableLocalPlaylistIds += playlist.id
+                    return@map playlist.copy(source = "")
+                }
+                savedLocalFileFingerprints[fileName] = text.length to text.hashCode()
+                playlist.copy(source = text)
+            }
+            persistedLocalFiles = readableFiles
+            // Playlists saved by older versions hold their whole text in the preferences; move it
+            // into files now. Each one stays inline unless its file reads back exactly.
+            if (hasInlineLocalText) persistPlaylists(saved)
+            return saved
+        }
 
         val legacyUrl = LiveTvStorage.loadPlaylistUrl()?.trim().orEmpty()
         return if (legacyUrl.isBlank()) emptyList() else listOf(createUrlPlaylist(legacyUrl))
     }
 
+    /**
+     * Saves the playlists. Local playlist text goes to files, and writing, reading back and hashing
+     * it runs on the IO dispatcher; saves are applied one at a time in the order they were made.
+     */
     private fun persistPlaylists(playlists: List<LiveTvPlaylist>) {
-        LiveTvStorage.savePlaylistsBlob(encodePlaylists(playlists))
-        LiveTvStorage.savePlaylistUrl(playlists.firstUrlSource())
+        val profileId = ProfileRepository.activeProfileId
+        val fileNames = playlists.map { playlist ->
+            if (playlist.type == LiveTvPlaylistType.LocalFile) localPlaylistFileName(playlist.id) else null
+        }
+        scope.launch {
+            persistMutex.withLock {
+                if (ProfileRepository.activeProfileId != profileId) return@withLock
+                val known = savedLocalFileFingerprints.toMap()
+                val unresolved = playlists.map { playlist ->
+                    playlist.type == LiveTvPlaylistType.LocalFile &&
+                        playlist.source.isBlank() &&
+                        playlist.id in unreadableLocalPlaylistIds
+                }
+                val results = withContext(Dispatchers.IO) {
+                    playlists.indices.map { index ->
+                        val fileName = fileNames[index]
+                        if (fileName == null || unresolved[index]) return@map null
+                        val text = playlists[index].source
+                        val fingerprint = text.length to text.hashCode()
+                        val saved = known[fileName] == fingerprint ||
+                            (LiveTvLocalPlaylistFiles.write(fileName, text) && LiveTvLocalPlaylistFiles.read(fileName) == text)
+                        if (saved) fingerprint else null
+                    }
+                }
+                // The profile can change while the files are written; its blob must not get this list.
+                if (ProfileRepository.activeProfileId != profileId) return@withLock
+                val stored = playlists.mapIndexed { index, playlist ->
+                    val fileName = fileNames[index] ?: return@mapIndexed playlist
+                    when {
+                        unresolved[index] -> playlist.copy(source = localPlaylistReference(fileName))
+                        results[index] != null -> {
+                            savedLocalFileFingerprints[fileName] = results[index]!!
+                            unreadableLocalPlaylistIds -= playlist.id
+                            playlist.copy(source = localPlaylistReference(fileName))
+                        }
+                        else -> playlist
+                    }
+                }
+                LiveTvStorage.savePlaylistsBlob(encodePlaylists(stored))
+                LiveTvStorage.savePlaylistUrl(playlists.firstUrlSource())
+
+                val keep = stored.mapNotNull { playlist ->
+                    if (playlist.type == LiveTvPlaylistType.LocalFile) parseLocalPlaylistReference(playlist.source) else null
+                }.toSet()
+                val obsolete = persistedLocalFiles - keep
+                obsolete.forEach { savedLocalFileFingerprints.remove(it) }
+                persistedLocalFiles = keep
+                if (obsolete.isNotEmpty()) {
+                    withContext(Dispatchers.IO) { obsolete.forEach { LiveTvLocalPlaylistFiles.delete(it) } }
+                }
+            }
+        }
     }
 
     private fun loadFavoriteChannelIds(): Set<String> =
@@ -679,8 +816,10 @@ internal class LiveTvEpgRequest(
     val load: suspend (Long) -> LiveTvEpgGuide,
 )
 
+private const val TRUNCATED_RESPONSE_MARKER = "...[truncated]"
+
 internal fun parseM3uEpgUrls(payload: String): List<String> {
-    val header = payload.lineSequence()
+    val header = payload.removePrefix("\uFEFF").lineSequence()
         .map(String::trim)
         .firstOrNull(String::isNotBlank)
         ?: return emptyList()
@@ -696,14 +835,28 @@ internal fun parseM3uEpgUrls(payload: String): List<String> {
 internal fun parseM3uPlaylist(
     payload: String,
     playlist: LiveTvPlaylist? = null,
-): List<LiveTvChannel> {
-    val channels = mutableListOf<LiveTvChannel>()
+): List<LiveTvChannel> = parseM3uPlaylistEntries(payload, playlist).map { it.channel }
+
+/** A parsed channel plus the id older versions gave it, so saved favorites can follow the channel. */
+internal class M3uParsedChannel(
+    val channel: LiveTvChannel,
+    val legacyId: String,
+)
+
+internal fun parseM3uPlaylistEntries(
+    payload: String,
+    playlist: LiveTvPlaylist? = null,
+): List<M3uParsedChannel> {
+    val channels = mutableListOf<M3uParsedChannel>()
+    val seenStreamUrls = HashSet<String>()
+    val idCounts = HashMap<String, Int>()
+    var legacyIndex = 0
     var pendingInfo: M3uInfo? = null
     val pendingHeaders = LinkedHashMap<String, String>()
     var pendingStreamType: String? = null
     val pendingDrm = PendingKodiDrm()
 
-    payload.lineSequence()
+    payload.removePrefix("\uFEFF").lineSequence()
         .map(String::trim)
         .filter(String::isNotBlank)
         .forEach { line ->
@@ -728,25 +881,39 @@ internal fun parseM3uPlaylist(
                 line.startsWith("#") -> Unit
                 else -> {
                     val (streamUrl, urlHeaders) = splitM3uStreamUrl(line)
+                    // Only links are channels; stray text (for example a cut-off download) is not.
                     if (streamUrl.isBlank()) return@forEach
+                    // Older versions numbered every non-blank line, so count stray text too.
+                    val legacyPosition = legacyIndex++
+                    if (!isM3uStreamUrl(streamUrl)) return@forEach
                     urlHeaders.forEach { (key, value) -> pendingHeaders.putM3uHeader(key, value) }
                     val info = pendingInfo
                     val name = info?.name?.takeIf(String::isNotBlank)
                         ?: streamUrl.substringAfterLast('/').substringBefore('?').ifBlank { "Channel" }
-                    channels += LiveTvChannel(
-                        id = stableChannelId(streamUrl, channels.size),
-                        name = name,
-                        streamUrl = streamUrl,
-                        logoUrl = info?.logoUrl?.takeIf(String::isNotBlank),
-                        group = info?.group?.takeIf(String::isNotBlank),
-                        playlistId = playlist?.id,
-                        playlistName = playlist?.name,
-                        // The playlist's own headers win; otherwise the channel opens as VLC does.
-                        headers = defaultLiveTvStreamHeaders(streamUrl) + pendingHeaders,
-                        streamType = pendingStreamType,
-                        epgId = info?.epgId?.takeIf(String::isNotBlank),
-                        drm = pendingDrm.build(),
-                    )
+                    val legacyId = legacyStableChannelId(streamUrl, legacyPosition)
+                    if (seenStreamUrls.add(streamUrl)) {
+                        val epgId = info?.epgId?.takeIf(String::isNotBlank)
+                        val baseId = stableChannelId(playlist?.id, epgId, streamUrl, name)
+                        val occurrence = (idCounts[baseId] ?: 0) + 1
+                        idCounts[baseId] = occurrence
+                        channels += M3uParsedChannel(
+                            channel = LiveTvChannel(
+                                id = if (occurrence == 1) baseId else "$baseId#$occurrence",
+                                name = name,
+                                streamUrl = streamUrl,
+                                logoUrl = info?.logoUrl?.takeIf(String::isNotBlank),
+                                group = info?.group?.takeIf(String::isNotBlank),
+                                playlistId = playlist?.id,
+                                playlistName = playlist?.name,
+                                // The playlist's own headers win; otherwise the channel opens as VLC does.
+                                headers = defaultLiveTvStreamHeaders(streamUrl) + pendingHeaders,
+                                streamType = pendingStreamType,
+                                epgId = epgId,
+                                drm = pendingDrm.build(),
+                            ),
+                            legacyId = legacyId,
+                        )
+                    }
                     pendingInfo = null
                     pendingHeaders.clear()
                     pendingStreamType = null
@@ -755,8 +922,10 @@ internal fun parseM3uPlaylist(
             }
         }
 
-    return channels.distinctBy { it.streamUrl }
+    return channels
 }
+
+private fun isM3uStreamUrl(value: String): Boolean = "://" in value
 
 private data class M3uInfo(
     val name: String,
@@ -1046,8 +1215,26 @@ private fun epgSourceNameFromUrl(url: String): String {
 private fun stableEpgSourceId(source: String, index: Int): String =
     "epg:${source.hashCode().toUInt().toString(16)}:$index"
 
-private fun stableChannelId(streamUrl: String, index: Int): String =
+/**
+ * The channel id depends only on the playlist, the guide id (or link) and the name, never on the
+ * position in the list, so favorites survive the provider adding or moving channels.
+ */
+private fun stableChannelId(playlistId: String?, epgId: String?, streamUrl: String, name: String): String {
+    val identity = "${playlistId.orEmpty()}\u001F${epgId ?: streamUrl}\u001F$name"
+    return "m3u:${fnv1a64(identity).toString(16)}"
+}
+
+/** The id used before ids became position independent; only read to move saved ids over. */
+private fun legacyStableChannelId(streamUrl: String, index: Int): String =
     "live:${streamUrl.hashCode().toUInt().toString(16)}:$index"
+
+private fun fnv1a64(value: String): ULong {
+    var hash = 0xcbf29ce484222325UL
+    for (char in value) {
+        hash = (hash xor char.code.toULong()) * 0x100000001b3UL
+    }
+    return hash
+}
 
 private fun stablePlaylistId(source: String, index: Int): String =
     "playlist:${source.hashCode().toUInt().toString(16)}:$index"

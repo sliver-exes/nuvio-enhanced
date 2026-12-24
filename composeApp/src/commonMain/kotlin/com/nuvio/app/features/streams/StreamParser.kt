@@ -67,7 +67,7 @@ object StreamParser {
                     proxyHeaders = proxyHeaders,
                     clearKeys = hintsObj?.get("clearKeys").toStreamClearKeys(),
                 ),
-            )
+            ).withDerivedBingeGroup()
         }
     }
 

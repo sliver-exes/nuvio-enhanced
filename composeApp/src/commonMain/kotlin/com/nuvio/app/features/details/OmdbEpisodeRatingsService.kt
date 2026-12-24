@@ -1,6 +1,7 @@
 package com.nuvio.app.features.details
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.addons.httpGetText
 import com.nuvio.app.features.player.skip.SimklIdResolver
 import com.nuvio.app.features.tmdb.TmdbSettings
@@ -298,7 +299,7 @@ internal object OmdbEpisodeRatingsService {
             json.decodeFromString<OmdbSeasonResponse>(httpGetText(url))
         }.onFailure { error ->
             if (error is CancellationException) throw error
-            log.w { "OMDb season request failed for $imdbId season $season: ${error.message}" }
+            log.w { "OMDb season request failed for $imdbId season $season: ${InAppLogger.redactSecrets(error.message.orEmpty())}" }
         }.getOrNull() ?: return cached?.ratings.orEmpty()
 
         if (!response.response.equals("True", ignoreCase = true)) {

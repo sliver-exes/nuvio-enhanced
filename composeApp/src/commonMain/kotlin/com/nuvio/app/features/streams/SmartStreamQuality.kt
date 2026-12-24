@@ -146,13 +146,15 @@ internal object SmartStreamQuality {
             stream.badges.forEach { add(it.name) }
         }.joinToString(" ").lowercase()
         val text = raw.replace(separators, " ")
+        // A size such as "2.0 GB" or "5.1 GB" must not read as 2.0 or 5.1 audio channels.
+        val audioText = sizePattern.replace(raw, " ").replace(separators, " ")
         val parsed = stream.clientResolve?.stream?.raw?.parsed
 
         return SmartStreamInfo(
             resolution = readResolution(text, parsed?.resolution),
             hdr = readHdr(text, parsed?.hdr.orEmpty()),
             codec = readCodec(text, parsed?.codec),
-            audio = readAudio(text),
+            audio = readAudio(audioText),
             source = readSource(text, parsed?.quality),
             sizeBytes = stream.behaviorHints.videoSize?.takeIf { it > 0 } ?: readSize(raw),
             instant = readInstant(stream, raw),

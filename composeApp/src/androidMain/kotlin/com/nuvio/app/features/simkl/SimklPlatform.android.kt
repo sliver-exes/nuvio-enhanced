@@ -9,6 +9,7 @@ import com.nuvio.app.core.storage.ProfileScopedKey
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -77,7 +78,16 @@ internal actual object SimklAuthStorage {
         val scopedKey = ProfileScopedKey.of(key)
         val stored = preferences?.getString(scopedKey, null) ?: return null
         return runCatching { decrypt(stored) }
-            .onFailure { preferences?.edit()?.remove(scopedKey)?.apply() }
+            .onFailure { error ->
+                // Only drop the value when it can never decrypt again (corrupt data or a lost key);
+                // a transient Keystore failure reads as signed out but keeps the stored credentials.
+                if (error is AEADBadTagException ||
+                    error is java.security.InvalidKeyException ||
+                    error is IllegalArgumentException
+                ) {
+                    preferences?.edit()?.remove(scopedKey)?.apply()
+                }
+            }
             .getOrNull()
     }
 
@@ -87,7 +97,9 @@ internal actual object SimklAuthStorage {
         if (value.isNullOrBlank()) {
             editor.remove(scopedKey).apply()
         } else {
-            editor.putString(scopedKey, encrypt(value)).apply()
+            // A Keystore failure must not crash the caller; keep the previously stored value instead.
+            val encrypted = runCatching { encrypt(value) }.getOrNull() ?: return
+            editor.putString(scopedKey, encrypted).apply()
         }
     }
 

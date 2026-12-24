@@ -164,11 +164,12 @@ internal actual object DownloadsLiveStatusPlatform {
         lastPostById.remove(downloadId)
         iconById.remove(downloadId)
         val context = appContext ?: return
-        NotificationManagerCompat.from(context).apply {
-            cancel(notificationId(downloadId))
-            cancel(notificationId("inactive:$downloadId"))
-            cancel(notificationId("done:$downloadId"))
-        }
+        val manager = NotificationManagerCompat.from(context)
+        manager.cancel(notificationId(downloadId))
+        manager.cancel(notificationId("inactive:$downloadId"))
+        manager.cancel(notificationId("done:$downloadId"))
+        // The last active download may be the one just removed: drop the summary with it.
+        updateGroupSummary(context, manager)
     }
 
     internal fun buildNotification(context: Context, item: DownloadItem): android.app.Notification {

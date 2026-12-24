@@ -14,7 +14,11 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.darwin.Darwin
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
+import io.ktor.http.contentLength
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +84,17 @@ private const val DiskCacheDirectoryName = "nuvio-animated-sources"
 
 internal const val AnimatedImageProbeLogging = false
 
-private val animatedSourceHttpClient by lazy { HttpClient(Darwin) }
+private const val MaxDownloadBytes = 24L * 1024 * 1024
+
+private val animatedSourceHttpClient by lazy {
+    HttpClient(Darwin) {
+        install(HttpTimeout) {
+            requestTimeoutMillis = 30_000
+            connectTimeoutMillis = 15_000
+            socketTimeoutMillis = 30_000
+        }
+    }
+}
 private val loadSemaphore = Semaphore(MaxConcurrentLoads)
 private const val MaxConcurrentDecodes = 2
 private val decodeSemaphore = Semaphore(MaxConcurrentDecodes)
@@ -236,9 +250,19 @@ private suspend fun fetchSourceBytes(url: String): ByteArray? = loadSemaphore.wi
     }
 
     val downloaded = withContext(Dispatchers.Default) {
-        runCatching {
-            animatedSourceHttpClient.get(url).body<ByteArray>().takeIf { it.isNotEmpty() }
-        }.getOrNull()
+        try {
+            val response = animatedSourceHttpClient.get(url)
+            val declaredLength = response.contentLength()
+            if (!response.status.isSuccess() || (declaredLength != null && declaredLength > MaxDownloadBytes)) {
+                null
+            } else {
+                response.body<ByteArray>().takeIf { it.isNotEmpty() && it.size <= MaxDownloadBytes }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
     } ?: return@withPermit null
 
     storeSourceBytes(url, downloaded)

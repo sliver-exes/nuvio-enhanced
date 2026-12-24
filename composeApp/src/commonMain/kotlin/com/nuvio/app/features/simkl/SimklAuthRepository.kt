@@ -59,6 +59,7 @@ object SimklAuthRepository : TrackingAuthProvider {
     )
 
     private var hasLoaded = false
+    private var profileGeneration = 0L
     private var storedState = SimklStoredAuthState()
     private var accessToken: String? = null
     private var refreshToken: String? = null
@@ -78,7 +79,11 @@ object SimklAuthRepository : TrackingAuthProvider {
         loadFromDisk()
     }
 
+    /** Changes whenever the active profile's credentials are reloaded or cleared. */
+    internal fun currentProfileGeneration(): Long = profileGeneration
+
     override fun clearLocalState() {
+        profileGeneration += 1L
         hasLoaded = false
         pinPollingJob?.cancel()
         pinPollingJob = null
@@ -389,6 +394,7 @@ object SimklAuthRepository : TrackingAuthProvider {
         if (current != null && current != rejectedToken && !isAccessTokenExpired()) {
             return@withLock current
         }
+        val generation = profileGeneration
         val storedRefreshToken = refreshToken?.takeIf(String::isNotBlank)
         if (storedRefreshToken == null) {
             // Legacy AUTH V1 tokens (or a lost refresh token) cannot be refreshed: re-authorize.
@@ -421,6 +427,8 @@ object SimklAuthRepository : TrackingAuthProvider {
         } catch (error: CancellationException) {
             throw error
         } catch (error: SimklApiException) {
+            // The profile changed while the request was in flight; leave the new profile's credentials alone.
+            if (generation != profileGeneration) return@withLock null
             val status = error.status
             if (isSimklDefinitiveTokenRejection(status, error.errorCode)) {
                 log.w { "Simkl token refresh rejected: HTTP $status ${error.errorCode}" }
@@ -431,10 +439,15 @@ object SimklAuthRepository : TrackingAuthProvider {
             }
             return@withLock null
         } catch (error: Throwable) {
+            if (generation != profileGeneration) return@withLock null
             log.w { "Simkl token refresh failed: ${error.message}" }
             markAccessTokenStale(rejectedToken)
             return@withLock null
         }
+
+        // The profile changed while the request was in flight; drop the result instead of storing it
+        // under the new profile.
+        if (generation != profileGeneration) return@withLock null
 
         val token = parseTokenResponse(response.body)
         if (token == null) {
@@ -624,6 +637,7 @@ object SimklAuthRepository : TrackingAuthProvider {
     }
 
     private fun loadFromDisk() {
+        profileGeneration += 1L
         hasLoaded = true
         storedState = SimklAuthStorage.loadMetadataPayload()
             ?.trim()

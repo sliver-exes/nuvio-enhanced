@@ -51,6 +51,7 @@ private const val IntroDbUrl = "https://introdb.app/"
 private const val NuvioRepositoryUrl = "https://github.com/NuvioMedia/NuvioMobile"
 private const val EnhancedBaseUrl = "https://github.com/luqmanfadlli/NuvioMobile-Enhanced"
 private const val MpvKitUrl = "https://github.com/mpvkit/MPVKit"
+private const val MpvAndroidUrl = "https://github.com/abdallahmehiz/mpv-android-lib"
 private const val FidelityFxMpvUrl = "https://gist.github.com/agyild/82219c545228d70c5604f865ce0b0ce5"
 private const val ApacheLicenseUrl = "https://www.apache.org/licenses/LICENSE-2.0"
 private const val BackdropLicenseUrl = "https://github.com/Kyant0/AndroidLiquidGlass/blob/kmp/LICENSE"
@@ -235,7 +236,7 @@ private fun AttributionRow(
             }
             else -> null
         },
-        onOpen = { uriHandler.openUri(item.link) },
+        onOpen = { runCatching { uriHandler.openUri(item.link) } },
     )
 }
 
@@ -257,7 +258,7 @@ private fun LicenseRow(
         body = body,
         link = item.link,
         isTablet = isTablet,
-        onOpen = { uriHandler.openUri(item.link) },
+        onOpen = { runCatching { uriHandler.openUri(item.link) } },
     )
 }
 
@@ -461,6 +462,12 @@ private fun playerLicenseItems(): List<LicenseItem> =
         )
     } else {
         listOf(
+            LicenseItem(
+                titleRes = Res.string.settings_licenses_attributions_mpv_android_title,
+                bodyRes = Res.string.settings_licenses_attributions_mpv_android_body,
+                licenseRes = Res.string.settings_licenses_attributions_mpv_android_license,
+                link = MpvAndroidUrl,
+            ),
             LicenseItem(
                 titleRes = Res.string.settings_licenses_attributions_exoplayer_title,
                 bodyRes = Res.string.settings_licenses_attributions_exoplayer_body,

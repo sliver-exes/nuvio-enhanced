@@ -35,6 +35,7 @@ import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.settings_tracking_device_code_cancel
+import nuvio.composeapp.generated.resources.settings_tracking_device_code_failed
 import nuvio.composeapp.generated.resources.settings_tracking_device_code_copied
 import nuvio.composeapp.generated.resources.settings_tracking_device_code_copy
 import nuvio.composeapp.generated.resources.settings_tracking_device_code_instruction
@@ -50,6 +51,7 @@ internal fun TrackingDeviceCodeSheet(
     userCode: String?,
     verificationUrl: String,
     isConnected: Boolean,
+    requestFailed: Boolean = false,
     onOpenVerificationPage: (String) -> Unit,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
@@ -98,7 +100,15 @@ internal fun TrackingDeviceCodeSheet(
                 textAlign = TextAlign.Center,
             )
 
-            if (userCode.isNullOrBlank()) {
+            if (userCode.isNullOrBlank() && requestFailed && !isConnected) {
+                Text(
+                    text = stringResource(Res.string.settings_tracking_device_code_failed),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            } else if (userCode.isNullOrBlank()) {
                 CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp))
                 Text(
                     text = stringResource(Res.string.settings_tracking_device_code_requesting),

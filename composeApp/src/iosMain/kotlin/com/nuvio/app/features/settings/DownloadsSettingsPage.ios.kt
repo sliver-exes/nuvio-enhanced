@@ -54,7 +54,7 @@ internal actual fun DownloadLocationPicker(
 }
 
 internal actual fun formatUriForDisplay(uri: String): String {
-    val url = resolveDownloadLocationBookmark(uri) ?: return uri
+    val url = resolveDownloadLocationBookmark(uri, refreshIfStale = false) ?: return uri
     return url.lastPathComponent ?: uri
 }
 

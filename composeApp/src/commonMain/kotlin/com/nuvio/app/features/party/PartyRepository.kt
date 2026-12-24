@@ -136,7 +136,7 @@ object PartyRepository {
             mutex.withLock {
                 val party = _state.value.party ?: return@withLock
                 stopSession()
-                runRemote { PartyApi.leave(party.id, deviceId()) }
+                runRemoteWithRetry { PartyApi.leave(party.id, deviceId()) }
             }
         }
     }
@@ -145,8 +145,12 @@ object PartyRepository {
         scope.launch {
             mutex.withLock {
                 val party = _state.value.party ?: return@withLock
-                val result = runRemote { PartyApi.end(party.id, deviceId()) } ?: return@withLock
-                if (result.error == null) stopSession()
+                val result = runRemoteWithRetry { PartyApi.end(party.id, deviceId()) }
+                if (result != null && result.error == null) {
+                    stopSession()
+                } else {
+                    _events.tryEmit(PartyEvent.EndFailed)
+                }
             }
         }
     }
@@ -640,6 +644,15 @@ object PartyRepository {
             null
         }
 
+    /** For calls that are safe to repeat: a dropped request is tried again before giving up. */
+    private suspend fun <T> runRemoteWithRetry(block: suspend () -> T): T? {
+        repeat(REMOTE_RETRIES) {
+            runRemote(block)?.let { return it }
+            delay(REMOTE_RETRY_DELAY_MS)
+        }
+        return runRemote(block)
+    }
+
     private suspend fun identity(): PartyIdentity {
         val profile = ProfileRepository.state.value.activeProfile
         return PartyIdentity(
@@ -693,6 +706,8 @@ object PartyRepository {
     }
 
     private const val DEFAULT_NAME = "Nuvio"
+    private const val REMOTE_RETRIES = 2
+    private const val REMOTE_RETRY_DELAY_MS = 1_000L
     private val COLOR_PATTERN = Regex("^#[0-9A-Fa-f]{6}$")
     private val HEARTBEAT_INTERVAL = 2.minutes
     private val PERSIST_DELAY = 1.5.seconds

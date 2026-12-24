@@ -7,6 +7,8 @@ import platform.Foundation.NSFileManager
 import platform.Foundation.NSHomeDirectory
 import com.nuvio.app.features.profiles.MAX_PROFILES
 import com.nuvio.app.core.storage.ProfileScopedKey
+import com.nuvio.app.features.p2p.P2pSettingsStorage
+import com.nuvio.app.features.player.PlayerSettingsStorage
 
 internal actual object PlatformLocalAccountDataCleaner {
     private val plainKeys = listOf(
@@ -14,10 +16,17 @@ internal actual object PlatformLocalAccountDataCleaner {
         "avatar_catalog_payload",
         "anonymous_user_id",
         "member_access_payload",
+        "omdb_api_key",
+        "omdb_episode_ratings_cache",
+        "tmdb_imdb_id_cache",
     )
     private val profilePinCachePrefixes = listOf("profile_pin_cache_")
     private val profileIndexedPrefixes = listOf(
         "synced_manifest_urls_",
+        "sync_dirty_collections_",
+        "sync_dirty_addons_",
+        "sync_dirty_settings_",
+        "sync_dirty_home_catalog_",
         "plugins_state_",
         "library_payload_",
         "watched_payload_",
@@ -93,7 +102,35 @@ internal actual object PlatformLocalAccountDataCleaner {
         "pending_watch_progress_source",
         "collection_mobile_settings_payload",
         "collections_payload",
+        "tmdb_enabled",
+        "tmdb_api_key",
+        "tmdb_language",
+        "tmdb_title_language",
+        "tmdb_use_trailers",
+        "tmdb_use_artwork",
+        "tmdb_use_basic_info",
+        "tmdb_use_details",
+        "tmdb_use_credits",
+        "tmdb_use_productions",
+        "tmdb_use_networks",
+        "tmdb_use_episodes",
+        "tmdb_use_episode_ratings",
+        "tmdb_use_season_posters",
+        "tmdb_use_more_like_this",
+        "tmdb_use_collections",
+        "user_ratings_disabled_providers",
+        "user_ratings_in_app_enabled",
+        "animeskip_client_id",
+        "custom_poster_url_pattern",
+        "custom_poster_enabled_screens",
+        "card_depth_style_payload",
+        "search_history_payload",
+        "recent_searches_enabled",
     )
+
+    // Player and torrent settings hold ~140 profile-scoped keys; Android clears whole files, so use the storage's own lists.
+    private val playerKeyBases get() = PlayerSettingsStorage.profileScopedKeyBases
+    private val p2pKeyBases get() = P2pSettingsStorage.profileScopedKeyBases
 
     actual fun wipe() {
         val defaults = NSUserDefaults.standardUserDefaults
@@ -101,6 +138,7 @@ internal actual object PlatformLocalAccountDataCleaner {
         com.nuvio.app.features.downloads.DownloadsStorage.clearUnfinishedDownloads()
 
         plainKeys.forEach(defaults::removeObjectForKey)
+        defaults.removeObjectForKey(PlayerSettingsStorage.pendingExternalPlaybackStorageKey)
 
         (1..MAX_PROFILES).forEach { profileId ->
             profileIndexedPrefixes.forEach { prefix ->
@@ -109,8 +147,8 @@ internal actual object PlatformLocalAccountDataCleaner {
             profilePinCachePrefixes.forEach { prefix ->
                 defaults.removeObjectForKey("$prefix$profileId")
             }
-            profileScopedBaseKeys.forEach { baseKey ->
-                defaults.removeObjectForKey("${baseKey}_$profileId")
+            (profileScopedBaseKeys + playerKeyBases + p2pKeyBases).forEach { baseKey ->
+                defaults.removeObjectForKey(ProfileScopedKey.of(baseKey, profileId))
             }
         }
 
@@ -132,5 +170,6 @@ internal actual object PlatformLocalAccountDataCleaner {
         if (NSFileManager.defaultManager.fileExistsAtPath(membershipPath)) {
             NSFileManager.defaultManager.removeItemAtPath(membershipPath, null)
         }
+        AppFileCache.clear()
     }
 }

@@ -235,6 +235,7 @@ sealed interface PartyEvent {
     data class MemberLeft(val name: String) : PartyEvent
     data object Removed : PartyEvent
     data object Ended : PartyEvent
+    data object EndFailed : PartyEvent
     data class MediaChanged(val media: PartyMedia) : PartyEvent
     data class ControlChanged(val hostOnly: Boolean) : PartyEvent
 }

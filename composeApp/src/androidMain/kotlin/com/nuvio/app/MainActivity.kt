@@ -113,6 +113,7 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         restoredFromState = savedInstanceState != null
+        com.nuvio.app.core.ui.ExitActivityHolder.bind(this)
         installSplashScreen().setKeepOnScreenCondition { !contentReady }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(
@@ -134,6 +135,7 @@ open class MainActivity : AppCompatActivity() {
         AudioSyncFallback.initialize(applicationContext)
         window.setBackgroundDrawableResource(R.color.nuvio_background)
         SyncClientIdentityStorage.initialize(applicationContext)
+        com.nuvio.app.core.sync.SyncDirtyStorage.initialize(applicationContext)
         AddonHttpClientProvider.initialize(applicationContext)
         AddonStorage.initialize(applicationContext)
         AuthStorage.initialize(applicationContext)
@@ -261,6 +263,7 @@ open class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         startupScope.cancel()
+        com.nuvio.app.core.ui.ExitActivityHolder.unbind(this)
         EpisodeReleaseNotificationPlatform.unbindActivity(this)
         DownloadsLiveStatusPlatform.unbindActivity(this)
         super.onDestroy()

@@ -64,6 +64,7 @@ actual object PlayerSettingsStorage {
     private const val streamAutoPlayFallbackMaxSourcesKey = "stream_auto_play_fallback_max_sources"
     private const val streamAutoPlayFallbackStartupTimeoutSecondsKey = "stream_auto_play_fallback_startup_timeout_seconds"
     private const val androidExoChaptersEnabledKey = "android_exo_chapters_enabled"
+    private const val allowUntrustedHttpsCertificatesKey = "allow_untrusted_https_certificates"
     private const val androidLibmpvHardwareDecodingEnabledKey = "android_libmpv_hardware_decoding_enabled"
     private const val androidLibmpvVideoOutputKey = "android_libmpv_video_output"
     private const val androidLibmpvYuv420pEnabledKey = "android_libmpv_yuv420p_enabled"
@@ -158,6 +159,152 @@ actual object PlayerSettingsStorage {
     private const val tunnelingEnabledKey = "tunneling_enabled"
     private const val useLibassKey = "use_libass"
     private const val useLibmpvAssKey = "use_libmpv_ass"
+    /** Every profile-scoped base key, so an account wipe can clear them all like Android clears the whole file. */
+    internal val profileScopedKeyBases: List<String> = listOf(
+        playbackBrightnessKey,
+        useLegacyPlayerLayoutKey,
+        showPlayerTitleLogoKey,
+        showLoadingOverlayKey,
+        showPlayerLoadingStatusKey,
+        pauseOverlayEnabledKey,
+        showParentalGuideKey,
+        resizeModeKey,
+        holdToSpeedEnabledKey,
+        holdToSpeedValueKey,
+        skipBackwardSecondsKey,
+        skipIntroOffsetSecondsKey,
+        toolbarLayoutKey,
+        legacyBottomButtonsKey,
+        legacyTopButtonsKey,
+        skipForwardSecondsKey,
+        touchGesturesEnabledKey,
+        swipeToSeekEnabledKey,
+        playerControlGlassEnabledKey,
+        avoidDisplayCutoutKey,
+        showSkipButtonsKey,
+        showEndTimeKey,
+        seekPreviewEnabledKey,
+        titleAccentEnabledKey,
+        movieRecommendationsEnabledKey,
+        autoShowSubtitlesOnRewindEnabledKey,
+        autoShowSubtitlesOnMuteEnabledKey,
+        rememberBrightnessKey,
+        externalPlayerEnabledKey,
+        externalPlayerForwardSubtitlesKey,
+        externalPlayerSendSkipSegmentsKey,
+        externalPlayerIdKey,
+        preferredAudioLanguageKey,
+        secondaryPreferredAudioLanguageKey,
+        preferredSubtitleLanguageKey,
+        secondaryPreferredSubtitleLanguageKey,
+        subtitleTextColorKey,
+        subtitleAppearanceKey,
+        assSubtitleStyleKey,
+        subtitleBackgroundColorKey,
+        androidAudioPassthroughEnabledKey,
+        streamAutoPlayFallbackOnFailureKey,
+        streamAutoPlayFallbackMaxSourcesKey,
+        streamAutoPlayFallbackStartupTimeoutSecondsKey,
+        androidExoChaptersEnabledKey,
+        allowUntrustedHttpsCertificatesKey,
+        androidLibmpvHardwareDecodingEnabledKey,
+        androidLibmpvVideoOutputKey,
+        androidLibmpvYuv420pEnabledKey,
+        androidAnimeUpscaleEnabledKey,
+        androidAnimeLineSharpenEnabledKey,
+        animePresetIndexKey,
+        animeAllMediaKey,
+        videoEnhanceModeKey,
+        iosInterpolationAllMediaKey,
+        androidPlaybackEngineKey,
+        chapterTitleEnabledKey,
+        rememberAudioDelayPerDeviceKey,
+        persistAudioAmplificationKey,
+        audioAmplificationDbKey,
+        downmixEnabledKey,
+        audioOutputChannelsKey,
+        maintainOriginalAudioOnDownmixKey,
+        centerMixLevelDbKey,
+        nightModeKey,
+        exoNativeMemoryEnabledKey,
+        vodCacheEnabledKey,
+        vodCacheSizeModeKey,
+        vodCacheSizeMbKey,
+        bufferEngineEnabledKey,
+        minBufferMsKey,
+        maxBufferMsKey,
+        bufferForPlaybackMsKey,
+        bufferForPlaybackAfterRebufferMsKey,
+        backBufferDurationMsKey,
+        targetBufferSizeMbKey,
+        animeSkipClientIdKey,
+        animeSkipEnabledKey,
+        autoSkipMovieCreditsKey,
+        autoSkipPostCreditsKey,
+        autoSkipSegmentTypesKey,
+        autoSwitchPlaybackEngineOnErrorKey,
+        decoderPriorityKey,
+        introDbApiKeyKey,
+        introSubmitEnabledKey,
+        iosAudioOutputModeKey,
+        iosBrightnessKey,
+        iosContrastKey,
+        iosDebandEnabledKey,
+        iosExtendedDynamicRangeEnabledKey,
+        iosGammaKey,
+        iosHardwareDecoderModeKey,
+        iosHdrComputePeakEnabledKey,
+        iosInterpolationEnabledKey,
+        iosSaturationKey,
+        iosTargetColorspaceHintEnabledKey,
+        iosTargetPrimariesKey,
+        iosTargetTransferKey,
+        iosToneMappingModeKey,
+        iosVideoOutputPresetKey,
+        libassRenderTypeKey,
+        mapDV7ToHevcKey,
+        miniPlayerEnabledKey,
+        nextEpisodeThresholdMinutesBeforeEndKey,
+        nextEpisodeThresholdModeKey,
+        nextEpisodeThresholdPercentKey,
+        nightModeButtonEnabledKey,
+        nightModeEnabledKey,
+        hdrEnabledKey,
+        hdrRestorePresetKey,
+        preloadNextEpisodeSourcesKey,
+        privateViewingEnabledKey,
+        skipIntroEnabledKey,
+        stillWatchingEnabledKey,
+        stillWatchingEpisodeThresholdKey,
+        nextEpisodeCountdownSecondsKey,
+        streamAutoPlayModeKey,
+        streamAutoPlayNextEpisodeEnabledKey,
+        streamAutoPlayNextEpisodeFallbackEnabledKey,
+        streamAutoPlayPreferBingeGroupKey,
+        streamAutoPlayRegexKey,
+        streamAutoPlayReuseBingeGroupKey,
+        streamAutoPlaySelectedAddonsKey,
+        streamAutoPlaySelectedPluginsKey,
+        streamAutoPlaySourceKey,
+        streamAutoPlayTimeoutSecondsKey,
+        streamReuseLastLinkCacheHoursKey,
+        streamReuseLastLinkEnabledKey,
+        subtitleBoldKey,
+        subtitleBottomOffsetKey,
+        subtitleFontSizeSpKey,
+        subtitleOutlineColorKey,
+        subtitleOutlineEnabledKey,
+        subtitleOutlineWidthKey,
+        subtitleShowOnlyPreferredLanguagesKey,
+        subtitleStripSdhKey,
+        subtitleUseForcedSubtitlesKey,
+        tunnelingEnabledKey,
+        useLibassKey,
+        useLibmpvAssKey,
+    )
+
+    internal val pendingExternalPlaybackStorageKey: String get() = pendingExternalPlaybackKey
+
     private val syncKeys = listOf(
         showPlayerTitleLogoKey,
         showLoadingOverlayKey,
@@ -187,6 +334,7 @@ actual object PlayerSettingsStorage {
         androidLibmpvHardwareDecodingEnabledKey,
         androidLibmpvYuv420pEnabledKey,
         androidExoChaptersEnabledKey,
+        allowUntrustedHttpsCertificatesKey,
         chapterTitleEnabledKey,
         rememberAudioDelayPerDeviceKey,
         persistAudioAmplificationKey,
@@ -242,6 +390,10 @@ actual object PlayerSettingsStorage {
         iosSaturationKey,
         iosGammaKey,
         autoSwitchPlaybackEngineOnErrorKey,
+        swipeToSeekEnabledKey,
+        movieRecommendationsEnabledKey,
+        autoShowSubtitlesOnRewindEnabledKey,
+        autoShowSubtitlesOnMuteEnabledKey,
     )
     actual fun loadPendingExternalPlayback(): String? = NSUserDefaults.standardUserDefaults.stringForKey(pendingExternalPlaybackKey)
 
@@ -873,6 +1025,20 @@ actual object PlayerSettingsStorage {
 
     actual fun saveAndroidAnimeLineSharpenEnabled(enabled: Boolean) {
         NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(androidAnimeLineSharpenEnabledKey))
+    }
+
+    actual fun loadAllowUntrustedHttpsCertificates(): Boolean? {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val key = ProfileScopedKey.of(allowUntrustedHttpsCertificatesKey)
+        return if (defaults.objectForKey(key) != null) {
+            defaults.boolForKey(key)
+        } else {
+            null
+        }
+    }
+
+    actual fun saveAllowUntrustedHttpsCertificates(enabled: Boolean) {
+        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(allowUntrustedHttpsCertificatesKey))
     }
 
     actual fun saveAndroidExoChaptersEnabled(enabled: Boolean) {
@@ -1643,6 +1809,7 @@ actual object PlayerSettingsStorage {
         loadMovieRecommendationsEnabled()?.let { put(movieRecommendationsEnabledKey, encodeSyncBoolean(it)) }
         loadAutoShowSubtitlesOnRewindEnabled()?.let { put(autoShowSubtitlesOnRewindEnabledKey, encodeSyncBoolean(it)) }
         loadAutoShowSubtitlesOnMuteEnabled()?.let { put(autoShowSubtitlesOnMuteEnabledKey, encodeSyncBoolean(it)) }
+        loadExternalPlayerSendSkipSegments()?.let { put(externalPlayerSendSkipSegmentsKey, encodeSyncBoolean(it)) }
         loadRememberBrightness()?.let { put(rememberBrightnessKey, encodeSyncBoolean(it)) }
         loadExternalPlayerEnabled()?.let { put(externalPlayerEnabledKey, encodeSyncBoolean(it)) }
         loadExternalPlayerForwardSubtitles()?.let { put(externalPlayerForwardSubtitlesKey, encodeSyncBoolean(it)) }
@@ -1672,6 +1839,7 @@ actual object PlayerSettingsStorage {
         }
         loadAndroidLibmpvYuv420pEnabled()?.let { put(androidLibmpvYuv420pEnabledKey, encodeSyncBoolean(it)) }
         loadAndroidExoChaptersEnabled()?.let { put(androidExoChaptersEnabledKey, encodeSyncBoolean(it)) }
+        loadAllowUntrustedHttpsCertificates()?.let { put(allowUntrustedHttpsCertificatesKey, encodeSyncBoolean(it)) }
         loadChapterTitleEnabled()?.let { put(chapterTitleEnabledKey, encodeSyncBoolean(it)) }
         loadRememberAudioDelayPerDevice()?.let { put(rememberAudioDelayPerDeviceKey, encodeSyncBoolean(it)) }
         loadPersistAudioAmplification()?.let { put(persistAudioAmplificationKey, encodeSyncBoolean(it)) }
@@ -1746,6 +1914,7 @@ actual object PlayerSettingsStorage {
         payload.decodeSyncBoolean(movieRecommendationsEnabledKey)?.let(::saveMovieRecommendationsEnabled)
         payload.decodeSyncBoolean(autoShowSubtitlesOnRewindEnabledKey)?.let(::saveAutoShowSubtitlesOnRewindEnabled)
         payload.decodeSyncBoolean(autoShowSubtitlesOnMuteEnabledKey)?.let(::saveAutoShowSubtitlesOnMuteEnabled)
+        payload.decodeSyncBoolean(externalPlayerSendSkipSegmentsKey)?.let(::saveExternalPlayerSendSkipSegments)
         payload.decodeSyncBoolean(rememberBrightnessKey)?.let(::saveRememberBrightness)
         payload.decodeSyncBoolean(externalPlayerEnabledKey)?.let(::saveExternalPlayerEnabled)
         payload.decodeSyncBoolean(externalPlayerForwardSubtitlesKey)?.let(::saveExternalPlayerForwardSubtitles)
@@ -1767,6 +1936,7 @@ actual object PlayerSettingsStorage {
             ?.let(::saveAndroidLibmpvHardwareDecodingEnabled)
         payload.decodeSyncBoolean(androidLibmpvYuv420pEnabledKey)?.let(::saveAndroidLibmpvYuv420pEnabled)
         payload.decodeSyncBoolean(androidExoChaptersEnabledKey)?.let(::saveAndroidExoChaptersEnabled)
+        payload.decodeSyncBoolean(allowUntrustedHttpsCertificatesKey)?.let(::saveAllowUntrustedHttpsCertificates)
         payload.decodeSyncBoolean(chapterTitleEnabledKey)?.let(::saveChapterTitleEnabled)
         payload.decodeSyncBoolean(rememberAudioDelayPerDeviceKey)?.let(::saveRememberAudioDelayPerDevice)
         payload.decodeSyncBoolean(persistAudioAmplificationKey)?.let(::savePersistAudioAmplification)

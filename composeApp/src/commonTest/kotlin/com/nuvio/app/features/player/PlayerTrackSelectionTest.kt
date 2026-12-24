@@ -297,6 +297,21 @@ class PlayerTrackSelectionTest {
     }
 
     @Test
+    fun declaredAddonLanguageIsNotOverriddenByUrlOrId() {
+        val polish = addonSubtitle(id = "pl-1", language = "pl", url = "https://example.com/en/spanish/file.srt")
+        assertEquals(false, addonSubtitleMatchesLanguage(polish, "en"))
+        assertEquals(false, addonSubtitleMatchesLanguage(polish, "es"))
+        assertEquals(true, addonSubtitleMatchesLanguage(polish, "pl"))
+    }
+
+    @Test
+    fun undeclaredAddonLanguageFallsBackToFileName() {
+        val english = addonSubtitle(id = "x", language = "und", url = "https://example.com/dir/movie.english.srt")
+        assertEquals(true, addonSubtitleMatchesLanguage(english, "en"))
+        assertEquals(false, addonSubtitleMatchesLanguage(english, "fr"))
+    }
+
+    @Test
     fun preferredOnlyFilteringRemovesNonPreferredAddons() {
         val subtitles = listOf(
             addonSubtitle(id = "english", language = "en"),

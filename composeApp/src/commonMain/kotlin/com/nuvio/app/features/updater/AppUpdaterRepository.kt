@@ -60,6 +60,8 @@ internal fun githubApiHeaders(token: String = UpdaterConfig.TOKEN): Map<String, 
 
 internal fun isGithubApiUrl(url: String): Boolean = url.startsWith("$GITHUB_API_BASE/")
 
+private const val MAX_RELEASES_RESPONSE_BYTES = 4 * 1024 * 1024
+
 internal object AppUpdaterRepository {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -72,11 +74,15 @@ internal object AppUpdaterRepository {
             url = "$GITHUB_API_BASE/repos/$GITHUB_OWNER/$GITHUB_REPO/${releasePath(channel)}",
             headers = githubApiHeaders(),
             body = "",
+            maxResponseBodyBytes = MAX_RELEASES_RESPONSE_BYTES,
         )
         currentCoroutineContext().ensureActive()
         if (response.status == 404) throw NoChannelReleaseException()
         if (response.status !in 200..299) {
             error(getString(Res.string.updates_github_api_error, response.status))
+        }
+        if (response.body.endsWith("...[truncated]")) {
+            error("The release list was too large to read.")
         }
         selectUpdate(response.body, channel, AppUpdaterPlatform.getSupportedAbis())
             ?: throw NoChannelReleaseException()

@@ -16,12 +16,14 @@ internal data class BridgeFit(val scale: Double, val shiftSec: Double, val peak:
 internal object SubtitleBridge {
     private const val MIN_PROMINENCE = 0.15
     private const val MIN_PEAK = 0.35
+    private const val MAX_REFERENCE_MS = 6L * 3_600_000L
 
     fun align(target: SubtitleSpeechTrack, reference: SubtitleSpeechTrack): BridgeFit? {
         if (target.size == 0 || reference.size == 0) return null
         val frameMs = SpeechTimeline.FRAME_DURATION_MS
         val endMs = reference.endsMs.max()
-        val frames = (endMs / frameMs).toInt() + 1
+        // A stray cue far past the end of the film must not size the arrays.
+        val frames = (endMs / frameMs).coerceAtMost(MAX_REFERENCE_MS / frameMs).toInt() + 1
         // The reference's on-screen coverage stands in for "speech" in the audio aligner.
         val coverage = reference.render(0, frames, 1.0)
         val probabilities = FloatArray(frames) { coverage[it].toFloat() }

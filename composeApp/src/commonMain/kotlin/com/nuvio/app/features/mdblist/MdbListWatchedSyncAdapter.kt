@@ -8,6 +8,7 @@ import com.nuvio.app.features.tracking.TrackingRefreshIntent
 import com.nuvio.app.features.tracking.TrackingWatchedProvider
 import com.nuvio.app.features.tracking.buildTrackingMediaReference
 import com.nuvio.app.features.watched.WatchedItem
+import com.nuvio.app.features.watched.isWholeSeriesMark
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -57,13 +58,17 @@ class MdbListWatchedSyncAdapter(
 
     override suspend fun push(profileId: Int, items: Collection<WatchedItem>) {
         val scope = scope(profileId)
-        val result = history.add(scope, items.map { TrackingHistoryItem(it.reference().inMdbListNumbering(), it.markedAtEpochMs) })
+        val episodes = items.filterNot(WatchedItem::isWholeSeriesMark)
+        if (episodes.isEmpty()) return
+        val result = history.add(scope, episodes.map { TrackingHistoryItem(it.reference().inMdbListNumbering(), it.markedAtEpochMs) })
         check(result.isComplete) { "MDBList could not match ${result.notFoundCount} watched items" }
     }
 
     override suspend fun delete(profileId: Int, items: Collection<WatchedItem>) {
         val scope = scope(profileId)
-        val result = history.remove(scope, items.map { it.reference().inMdbListNumbering() })
+        val episodes = items.filterNot(WatchedItem::isWholeSeriesMark)
+        if (episodes.isEmpty()) return
+        val result = history.remove(scope, episodes.map { it.reference().inMdbListNumbering() })
         check(result.isComplete) { "MDBList could not match ${result.notFoundCount} watched items" }
     }
 

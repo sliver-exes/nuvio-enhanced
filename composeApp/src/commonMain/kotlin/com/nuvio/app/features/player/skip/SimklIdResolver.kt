@@ -32,9 +32,9 @@ internal object SimklIdResolver {
         val tvdbEpisode: Int
     )
 
-    private val idsCache = HashMap<String, ResolvedIds?>()
-    private val episodeCache = HashMap<Long, List<EpisodeMapping>>()
-    private val animeSeasonCache = HashMap<String, List<AnimeSeasonEntry>>()
+    private val idsCache = SynchronizedCache<String, ResolvedIds?>()
+    private val episodeCache = SynchronizedCache<Long, List<EpisodeMapping>>()
+    private val animeSeasonCache = SynchronizedCache<String, List<AnimeSeasonEntry>>()
 
     private fun commonParams(): String {
         val clientId = SimklConfig.CLIENT_ID

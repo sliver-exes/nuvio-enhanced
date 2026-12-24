@@ -3,7 +3,6 @@ package com.nuvio.app.features.trakt
 import com.nuvio.app.core.memory.PlaybackActivity
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.RawHttpResponse
-import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaDetailsRepository
@@ -92,6 +91,7 @@ object TraktProgressRepository {
 
     private var hasLoaded = false
     private var refreshRequestId: Long = 0L
+    private var accountGeneration: Long = 0L
     private val refreshJobMutex = Mutex()
     private var inFlightRefresh: Deferred<Unit>? = null
     private var metadataHydrationJob: Job? = null
@@ -156,6 +156,7 @@ object TraktProgressRepository {
     }
 
     fun onProfileChanged() {
+        accountGeneration += 1L
         invalidateInFlightRefreshes()
         hasLoaded = false
         remoteEntriesSnapshot = emptyList()
@@ -168,6 +169,7 @@ object TraktProgressRepository {
     }
 
     fun clearLocalState() {
+        accountGeneration += 1L
         invalidateInFlightRefreshes()
         hasLoaded = false
         remoteEntriesSnapshot = emptyList()
@@ -222,7 +224,9 @@ object TraktProgressRepository {
         ensureLoaded()
         val normalizedContentId = contentId.trim()
         if (normalizedContentId.isBlank()) return
+        val generation = accountGeneration
         val headers = TraktAuthRepository.authorizedHeaders() ?: return
+        if (generation != accountGeneration) return
         val cacheKey = canonicalLookupKey(normalizedContentId)
         val now = TraktPlatformClock.nowEpochMs()
 
@@ -244,6 +248,8 @@ object TraktProgressRepository {
 
         try {
             val entries = fetchEpisodeProgressEntries(headers = headers, contentId = normalizedContentId)
+            // The profile changed or the account was cleared while fetching; drop the stale result.
+            if (generation != accountGeneration) return
             remoteEntriesSnapshot = mergeNewestByVideoId(remoteEntriesSnapshot + entries)
             reconcileOptimisticProgress(remoteEntriesSnapshot)
             publishProgressState(entries = remoteEntriesSnapshot)
@@ -270,7 +276,7 @@ object TraktProgressRepository {
     private suspend fun hasActivityChanged(headers: Map<String, String>): Boolean {
         val activities = runCatching {
             val endpoint = "$BASE_URL/sync/last_activities"
-            val payload = httpGetTextWithHeaders(
+            val payload = traktGetText(
                 url = endpoint,
                 headers = headers,
             )
@@ -597,7 +603,7 @@ object TraktProgressRepository {
 
         val playbackMovies = runCatching {
             json.decodeFromString<List<TraktPlaybackItem>>(
-                httpGetTextWithHeaders(
+                traktGetText(
                     url = "$BASE_URL/sync/playback/movies",
                     headers = headers,
                 ),
@@ -605,7 +611,7 @@ object TraktProgressRepository {
         }.getOrDefault(emptyList())
         val playbackEpisodes = runCatching {
             json.decodeFromString<List<TraktPlaybackItem>>(
-                httpGetTextWithHeaders(
+                traktGetText(
                     url = "$BASE_URL/sync/playback/episodes",
                     headers = headers,
                 ),
@@ -664,7 +670,7 @@ object TraktProgressRepository {
         val items = readAllTraktPages(
             pageLimit = 1000,
             fetchPage = { page, limit ->
-                httpGetTextWithHeaders(
+                traktGetText(
                     url = "$BASE_URL/users/hidden/dropped?type=show&page=$page&limit=$limit",
                     headers = headers,
                 )
@@ -687,13 +693,13 @@ object TraktProgressRepository {
         val episodesEndpoint = "$BASE_URL/sync/playback/episodes"
         val payloads = coroutineScope {
             val moviesPayload = async {
-                httpGetTextWithHeaders(
+                traktGetText(
                     url = moviesEndpoint,
                     headers = headers,
                 )
             }
             val episodesPayload = async {
-                httpGetTextWithHeaders(
+                traktGetText(
                     url = episodesEndpoint,
                     headers = headers,
                 )
@@ -764,7 +770,7 @@ object TraktProgressRepository {
             append("$BASE_URL/sync/history/movies?limit=$HISTORY_PAGE_LIMIT")
             cutoffMs?.let { append("&start_at=").append(epochMsToTraktIso(it)) }
         }
-        val payload = httpGetTextWithHeaders(url = url, headers = headers)
+        val payload = traktGetText(url = url, headers = headers)
         val mapped = json.decodeFromString<List<TraktHistoryMovieItem>>(payload)
             .mapIndexedNotNull { index, item -> mapHistoryMovie(item = item, fallbackIndex = index) }
             .filter { entry -> cutoffMs == null || entry.lastUpdatedEpochMs >= cutoffMs }
@@ -1451,11 +1457,8 @@ object TraktProgressRepository {
     private fun normalizeTraktProgressPercent(rawProgress: Float?): Float? {
         val value = rawProgress ?: return null
         if (!value.isFinite()) return null
-        val normalized = when {
-            value <= 1f -> value * 100f
-            else -> value
-        }
-        return normalized.coerceIn(0f, 100f)
+        // Trakt reports playback progress as a 0-100 percentage, so 1.0 means 1 percent.
+        return value.coerceIn(0f, 100f)
     }
 
     private fun recentWatchCutoffMs(): Long? {

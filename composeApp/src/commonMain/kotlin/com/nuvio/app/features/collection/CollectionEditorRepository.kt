@@ -4,12 +4,15 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.features.home.PosterShape
 import com.nuvio.app.features.trakt.TraktPublicListSearchResult
 import com.nuvio.app.features.trakt.TraktPublicListSourceResolver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.collections_editor_media_movies_suffix
@@ -92,8 +95,12 @@ object CollectionEditorRepository {
     private val _uiState = MutableStateFlow(CollectionEditorUiState())
     val uiState: StateFlow<CollectionEditorUiState> = _uiState.asStateFlow()
 
+    private var tmdbSearchJob: Job? = null
+    private var editorSession = 0
+
     @OptIn(ExperimentalUuidApi::class)
     fun initialize(collectionId: String?) {
+        resetTmdbSearch()
         val catalogs = CollectionRepository.getAvailableCatalogs()
 
         if (collectionId != null) {
@@ -130,6 +137,7 @@ object CollectionEditorRepository {
     }
 
     fun clear() {
+        resetTmdbSearch()
         _uiState.value = CollectionEditorUiState()
     }
 
@@ -252,7 +260,11 @@ object CollectionEditorRepository {
 
     fun addCatalogSource(catalog: AvailableCatalog) {
         val folder = _uiState.value.editingFolder ?: return
-        val defaultGenre = if (catalog.genreRequired) catalog.genreOptions.firstOrNull() else null
+        val defaultGenre = if (catalog.genreRequired) {
+            catalog.defaultGenre ?: catalog.genreOptions.firstOrNull()
+        } else {
+            null
+        }
         val source = CollectionCatalogSource(
             addonId = catalog.addonId,
             type = catalog.type,
@@ -573,35 +585,56 @@ object CollectionEditorRepository {
         addTmdbSource(source)
     }
 
+    private fun resetTmdbSearch() {
+        editorSession++
+        tmdbSearchJob?.cancel()
+        tmdbSearchJob = null
+    }
+
     fun searchTmdbCompanies() {
         val query = _uiState.value.tmdbInput.trim()
         if (query.isBlank()) return
-        scope.launch {
+        val session = editorSession
+        tmdbSearchJob?.cancel()
+        tmdbSearchJob = scope.launch {
             val results = runCatching { TmdbCollectionSourceResolver.searchCompanies(query) }
-            _uiState.value = _uiState.value.copy(
-                tmdbCompanyResults = results.getOrDefault(emptyList()),
-                tmdbSearchError = results.exceptionOrNull()?.message,
-            )
+            results.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            if (session != editorSession) return@launch
+            _uiState.update {
+                it.copy(
+                    tmdbCompanyResults = results.getOrDefault(emptyList()),
+                    tmdbSearchError = results.exceptionOrNull()?.message,
+                )
+            }
         }
     }
 
     fun searchTmdbCollections() {
         val query = _uiState.value.tmdbInput.trim()
         if (query.isBlank()) return
-        scope.launch {
+        val session = editorSession
+        tmdbSearchJob?.cancel()
+        tmdbSearchJob = scope.launch {
             val results = runCatching { TmdbCollectionSourceResolver.searchCollections(query) }
-            _uiState.value = _uiState.value.copy(
-                tmdbCollectionResults = results.getOrDefault(emptyList()),
-                tmdbSearchError = results.exceptionOrNull()?.message,
-            )
+            results.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            if (session != editorSession) return@launch
+            _uiState.update {
+                it.copy(
+                    tmdbCollectionResults = results.getOrDefault(emptyList()),
+                    tmdbSearchError = results.exceptionOrNull()?.message,
+                )
+            }
         }
     }
 
     fun addTmdbSource(source: CollectionSource) {
         val sourceType = source.tmdbType()
         if (source.tmdbId != null && sourceType in coverMetadataSourceTypes) {
+            val folderId = _uiState.value.editingFolder?.id
             scope.launch {
                 val metadata = runCatching { TmdbCollectionSourceResolver.importMetadata(sourceType, source.tmdbId) }
+                if (metadata.exceptionOrNull() is CancellationException) throw metadata.exceptionOrNull()!!
+                if (!isEditingFolder(folderId)) return@launch
                 val resolved = metadata.getOrNull()
                 addTmdbSources(
                     sources = listOf(
@@ -624,9 +657,12 @@ object CollectionEditorRepository {
             it.tmdbId != null && it.tmdbType() in coverMetadataSourceTypes
         }
         if (metadataSource != null) {
+            val folderId = _uiState.value.editingFolder?.id
             scope.launch {
                 val sourceType = metadataSource.tmdbType()
                 val metadata = runCatching { TmdbCollectionSourceResolver.importMetadata(sourceType, metadataSource.tmdbId!!) }
+                if (metadata.exceptionOrNull() is CancellationException) throw metadata.exceptionOrNull()!!
+                if (!isEditingFolder(folderId)) return@launch
                 addTmdbSources(sources, metadata.getOrNull()?.coverImageUrl)
             }
             return
@@ -657,6 +693,7 @@ object CollectionEditorRepository {
             return
         }
         val mediaTypes = selectedMediaTypes(state, sourceType)
+        val folderId = state.editingFolder?.id
         scope.launch {
             val moviesSuffix = getString(Res.string.collections_editor_media_movies_suffix)
             val seriesSuffix = getString(Res.string.collections_editor_media_series_suffix)
@@ -684,6 +721,8 @@ object CollectionEditorRepository {
             }
             if (sourceType == TmdbCollectionSourceType.LIST || sourceType == TmdbCollectionSourceType.COLLECTION) {
                 val metadata = runCatching { TmdbCollectionSourceResolver.importMetadata(sourceType, id!!) }
+                if (metadata.exceptionOrNull() is CancellationException) throw metadata.exceptionOrNull()!!
+                if (!isEditingFolder(folderId)) return@launch
                 val resolved = metadata.getOrNull()
                 if (metadata.isFailure) {
                     _uiState.value = _uiState.value.copy(
@@ -703,6 +742,10 @@ object CollectionEditorRepository {
             }
         }
     }
+
+    /** True while the folder the request was started for is still the one being edited. */
+    private fun isEditingFolder(folderId: String?): Boolean =
+        folderId != null && _uiState.value.editingFolder?.id == folderId
 
     private fun addTmdbSources(sources: List<CollectionSource>, coverImageUrl: String? = null) {
         val folder = _uiState.value.editingFolder ?: return
@@ -742,10 +785,13 @@ object CollectionEditorRepository {
             return
         }
 
+        val folderId = state.editingFolder?.id
         scope.launch {
             val moviesSuffix = getString(Res.string.collections_editor_media_movies_suffix)
             val seriesSuffix = getString(Res.string.collections_editor_media_series_suffix)
             val metadata = runCatching { TraktPublicListSourceResolver.listImportMetadata(input) }
+            if (metadata.exceptionOrNull() is CancellationException) throw metadata.exceptionOrNull()!!
+            if (!isEditingFolder(folderId)) return@launch
             val resolved = metadata.getOrNull()
             val listId = resolved?.traktListId
             if (metadata.isFailure || listId == null) {

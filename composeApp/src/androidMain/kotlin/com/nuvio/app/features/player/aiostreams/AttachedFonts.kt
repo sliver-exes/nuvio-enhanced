@@ -64,6 +64,8 @@ internal class AttachedFonts(
             Thread.currentThread().interrupt()
         } catch (e: Exception) {
             if (!closed) Log.w(TAG, "couldn't read the attached fonts", e)
+        } catch (e: OutOfMemoryError) {
+            if (!closed) Log.w(TAG, "out of memory reading the attached fonts", e)
         }
     }
 
@@ -95,7 +97,7 @@ internal class AttachedFonts(
             when (id) {
                 FILE_NAME -> name = input.text(size)
                 FILE_MIME_TYPE -> mime = input.text(size)
-                FILE_DATA -> bytes = input.bytes(size)
+                FILE_DATA -> if (size > MAX_ATTACHMENT_BYTES) input.skip(size) else bytes = input.bytes(size)
                 else -> input.skip(size)
             }
         }
@@ -171,6 +173,8 @@ internal class AttachedFonts(
     companion object {
         private const val TAG = "attached-fonts"
         private const val WAIT_MS = 250L
+        /** Larger attachments are not fonts worth holding in memory; they are skipped. */
+        private const val MAX_ATTACHMENT_BYTES = 32L * 1024 * 1024
         private val UNSAFE = Regex("[^A-Za-z0-9._-]")
 
         /** An element's id and size. */

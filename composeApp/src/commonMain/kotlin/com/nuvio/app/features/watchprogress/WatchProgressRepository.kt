@@ -1483,7 +1483,11 @@ object WatchProgressRepository {
                 lastSuccessfulPushEpochMs = storedPayload.lastSuccessfulPushEpochMs,
                 deltaCursorEventId = storedPayload.deltaCursorEventId,
                 deltaInitialized = storedPayload.deltaInitialized,
-                dirtyProgressKeys = storedPayload.dirtyProgressKeys + progressKey,
+                dirtyProgressKeys = if (resolvedEntry.isNuvioSyncEligible()) {
+                    storedPayload.dirtyProgressKeys + progressKey
+                } else {
+                    storedPayload.dirtyProgressKeys
+                },
             ),
         )
         return resolvedEntry
@@ -1513,6 +1517,7 @@ object WatchProgressRepository {
         val pending = synchronized(entriesLock) {
             dirtyProgressKeys.mapNotNull { key -> entriesByProgressKey[key] }
         }.filterNot { ServerItemRef.isServerId(it.parentMetaId) }
+            .filter { it.isNuvioSyncEligible() }
         if (pending.isEmpty()) return
         try {
             pending.chunked(DIRTY_PUSH_BATCH_SIZE).forEach { batch ->
@@ -1784,6 +1789,7 @@ object WatchProgressRepository {
     }
 
     private fun markProgressDirty(entry: WatchProgressEntry) {
+        if (!entry.isNuvioSyncEligible()) return
         synchronized(entriesLock) {
             dirtyProgressKeys += entry.resolvedProgressKey()
         }

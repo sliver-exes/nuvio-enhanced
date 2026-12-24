@@ -75,6 +75,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
@@ -5842,6 +5843,35 @@ private class SdrToneMapVideoRenderer(
     private val hdrOutputProvider: () -> Boolean,
 ) : MediaCodecVideoRenderer(builder) {
     private var requestedSdr = false
+
+    /**
+     * The Dolby Vision decoder may ignore the SDR request. With HDR off, a DV track whose base layer
+     * is plain HEVC/AVC (profile 8 / 9) is decoded by that base-layer decoder instead; media3 does
+     * this itself only when the display lacks DV (MediaCodecVideoRenderer.getDecoderInfos, 1.8.0).
+     * The selector only sees the MIME type, so the swap happens here where the Format is known.
+     */
+    override fun getDecoderInfos(
+        mediaCodecSelector: MediaCodecSelector,
+        format: Format,
+        requiresSecureDecoder: Boolean,
+    ): List<MediaCodecInfo> {
+        val infos = super.getDecoderInfos(mediaCodecSelector, format, requiresSecureDecoder)
+        if (format.sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION || hdrOutputProvider()) return infos
+        val base = MediaCodecUtil.getAlternativeDecoderInfos(
+            mediaCodecSelector,
+            format,
+            requiresSecureDecoder,
+            /* requiresTunnelingDecoder = */ false,
+        )
+        if (base.isEmpty()) return infos
+        val sorted = MediaCodecUtil.getDecoderInfosSortedByFormatSupport(base, format)
+        InAppLogger.info(
+            "Player/HDR",
+            "exo hdr=off: dolby-vision track decoded by base-layer decoder ${sorted.first().name} " +
+                "(mime=${sorted.first().mimeType}) instead of ${infos.firstOrNull()?.name}",
+        )
+        return sorted
+    }
 
     override fun getMediaFormat(
         format: Format,

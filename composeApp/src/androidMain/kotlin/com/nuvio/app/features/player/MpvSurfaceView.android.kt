@@ -1,6 +1,7 @@
 package com.nuvio.app.features.player
 
 import android.content.Context
+import com.nuvio.app.core.logging.InAppLogger
 import android.graphics.SurfaceTexture
 import android.os.Build
 import android.util.Log
@@ -35,6 +36,9 @@ internal abstract class MpvSurfaceView(context: Context, private val vo: String)
 
     protected abstract fun initOptions()
     protected abstract fun observeProperties()
+
+    /** Called on the mpv thread once libmpv is closed. */
+    protected open fun onMpvClosed() {}
 
     fun initialize(configDir: String, cacheDir: String) {
         mpv.setConfigDir(configDir)
@@ -87,11 +91,13 @@ internal abstract class MpvSurfaceView(context: Context, private val vo: String)
 
     fun releaseMpv() {
         if (!released.compareAndSet(false, true)) return
+        InAppLogger.info("MPV/Android", "release libmpv")
         surfaceReady.cancel()
         destroyJob = mpvScope.launch {
             try {
                 detachSurface()
                 if (mpvInstance.isInitialized()) runCatching { mpv.close() }.onFailure(::logFailure)
+                onMpvClosed()
             } finally {
                 mpvDispatcher.close()
             }

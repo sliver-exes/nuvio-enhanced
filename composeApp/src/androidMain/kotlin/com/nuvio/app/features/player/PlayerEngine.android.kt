@@ -13,6 +13,7 @@ import android.util.TypedValue
 import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -1570,6 +1571,14 @@ private fun ExoPlayerSurface(
                     exoPlayer.pause()
                 }
 
+                override fun releaseForExit() {
+                    if (exoPlayer.isPlaying || exoPlayer.playWhenReady) {
+                        InAppLogger.info("ExoPlayer/Android", "releaseForExit pause positionMs=${exoPlayer.currentPosition.coerceAtLeast(0L)}")
+                    }
+                    exoPlayer.playWhenReady = false
+                    exoPlayer.pause()
+                }
+
                 override fun seekTo(positionMs: Long) {
                     val targetMs = positionMs.coerceAtLeast(0L)
                     InAppLogger.info(
@@ -2243,7 +2252,11 @@ private fun LibmpvPlayerSurface(
                                     "durationMs=${snapshot.durationMs} eof=${snapshot.isEnded} " +
                                     "data=${diagnosticPlayerMessage(endFileJson)}",
                             )
-                            InAppLogger.info("MPV/Android", "event=end-file")
+                            InAppLogger.info(
+                                "MPV/Android",
+                                "event=end-file reason=${endReason ?: "none"} error=${fileError ?: "none"}" +
+                                    (capturedLogLine?.let { " last=$it" } ?: ""),
+                            )
                             if (endReason.equals("error", ignoreCase = true)) {
                                 val logLine = capturedLogLine ?: errorLog.logLine()
                                 val httpCode = mpvHttpStatusCode(logLine)
@@ -2305,10 +2318,23 @@ private fun LibmpvPlayerSurface(
                 }
             }
         }
+        val mpvLogWindowStart = AtomicLong(0L)
+        val mpvLogWindowCount = AtomicInteger(0)
         val logObserver = object : MPV.LogObserver {
             override fun logMessage(prefix: String, level: Int, text: String) {
                 if (prefix == "af" || prefix == "lavfi" || prefix.startsWith("af/") || text.contains("acompressor")) {
                     InAppLogger.warn("Player/NightMode", "mpv $prefix: ${text.trim()}")
+                }
+                if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_WARN) {
+                    val now = SystemClock.elapsedRealtime()
+                    // At most 5 lines per second so a noisy stream cannot flood the in-app log.
+                    if (now - mpvLogWindowStart.get() > 1000L) {
+                        mpvLogWindowStart.set(now)
+                        mpvLogWindowCount.set(0)
+                    }
+                    if (mpvLogWindowCount.incrementAndGet() <= 5) {
+                        InAppLogger.warn("MPV/Android", "mpv [${prefix.trim()}] ${text.trim().take(300)}")
+                    }
                 }
                 Log.w(
                     PLAYER_DIAGNOSTIC_TAG,
@@ -2913,6 +2939,7 @@ private class NuvioLibmpvView(
 
     private fun loadCurrentSourceNow(playWhenReady: Boolean, resumePositionMs: Long = 0L) {
         val sourceUrl = currentSourceUrl ?: return
+        val fdMark = synchronized(openedFds) { openedFds.size }
         startupAttemptId.incrementAndGet()
         applyRequestHeadersNow(currentRequestHeaders)
         applyDrmNow(sourceUrl)
@@ -2936,6 +2963,8 @@ private class NuvioLibmpvView(
         currentSourceAudioUrl?.takeIf { it.isNotBlank() }?.let { sourceAudioUrl ->
             mpv.command("audio-add", sourceAudioUrl.toMpvSource(), "auto")
         }
+        // Earlier loads are replaced by now; keep only the descriptors opened for this one.
+        closeOpenedFds(fdMark)
         setPausedNow(!playWhenReady)
     }
 
@@ -3005,9 +3034,38 @@ private class NuvioLibmpvView(
         }
     }
 
-    private fun String.toMpvSource(): String {
+    private val openedFds = mutableListOf<Int>()
+
+    /** Opens a content:// URI (SAF downloads) for mpv, which cannot read that scheme itself. The fd is closed on the next load or on release. */
+    private fun openContentFd(uri: String): String? {
+        val pfd = runCatching { context.contentResolver.openFileDescriptor(Uri.parse(uri), "r") }
+            .onFailure { InAppLogger.warn("MPV/Android", "content open failed uri=${InAppLogger.redactUrl(uri)} error=${InAppLogger.throwableSummary(it)}") }
+            .getOrNull() ?: return null
+        val fd = pfd.detachFd()
+        synchronized(openedFds) { openedFds += fd }
+        InAppLogger.info("MPV/Android", "content uri opened as fd://$fd uri=${InAppLogger.redactUrl(uri)}")
+        return "fd://$fd"
+    }
+
+    /** Closes the first [count] descriptors, or all of them. */
+    private fun closeOpenedFds(count: Int = Int.MAX_VALUE) {
+        synchronized(openedFds) {
+            var left = count
+            while (left-- > 0 && openedFds.isNotEmpty()) {
+                val fd = openedFds.removeAt(0)
+                runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
+            }
+        }
+    }
+
+    override fun onMpvClosed() = closeOpenedFds()
+
+    private fun String.toMpvSource(openFd: Boolean = true): String {
         // A download still running is played through a loopback server that waits at the end of the downloaded part.
         GrowingLocalFiles.mpvSource(this)?.let { return it }
+        if (startsWith("content:", ignoreCase = true)) {
+            return if (openFd) openContentFd(this) ?: this else this
+        }
         return if (!startsWith("file:", ignoreCase = true)) {
             this
         } else {
@@ -3363,6 +3421,11 @@ private class NuvioLibmpvView(
                 setPaused(true)
             }
 
+            override fun releaseForExit() {
+                InAppLogger.info("MPV/Android", "releaseForExit pause positionMs=${latestSnapshot.positionMs}")
+                setPaused(true)
+            }
+
             override fun seekTo(positionMs: Long) {
                 val targetMs = positionMs.coerceAtLeast(0L)
                 InAppLogger.info("MPV/Android", "control seekTo targetMs=$targetMs")
@@ -3635,7 +3698,7 @@ private class NuvioLibmpvView(
             fun externalSubtitleTracks() = mpv.getPropertyNode("track-list")?.asArray()?.toList().orEmpty()
                 .filter { node -> node.nodeString("type") == "sub" && node.nodeBoolean("external") == true }
 
-            val replacedSource = replacedUrl.toMpvSource()
+            val replacedSource = replacedUrl.toMpvSource(openFd = false)
             val earlierCopyPrefix = "${path.substringBeforeLast('/')}/$LIBMPV_AUTOSYNC_FILE_PREFIX"
             val replaced = externalSubtitleTracks()
                 .lastOrNull { node -> node.nodeString("external-filename") == replacedSource }
@@ -3693,7 +3756,7 @@ private class NuvioLibmpvView(
                     .filter { node -> node.nodeString("type") == "sub" && node.nodeBoolean("external") == true }
 
                 val wasPaused = mpv.getPropertyBoolean("pause") ?: false
-                val replacedSource = replacedUrl?.toMpvSource()
+                val replacedSource = replacedUrl?.toMpvSource(openFd = false)
                 val replaced = replacedSource?.let { source ->
                     externalSubtitleTracks()
                         .lastOrNull { node -> node.nodeString("external-filename") == source }

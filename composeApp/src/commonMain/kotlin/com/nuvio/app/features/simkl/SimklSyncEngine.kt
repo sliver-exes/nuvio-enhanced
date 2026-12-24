@@ -47,6 +47,9 @@ internal class SimklSyncEngine(
     }
 
     private suspend fun initialSync(): SimklSyncSnapshot {
+        // Read the activities first so a change made while the items download is newer than the
+        // watermark and the next delta picks it up.
+        val activities = remote.fetchActivities()
         val entries = buildList {
             SimklMediaType.entries.forEach { type ->
                 addAll(
@@ -56,7 +59,6 @@ internal class SimklSyncEngine(
             }
         }
         val playback = remote.fetchPlayback()
-        val activities = remote.fetchActivities()
         val now = nowEpochMs()
         return SimklSyncSnapshot(
             isInitialized = true,

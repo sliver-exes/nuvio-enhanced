@@ -24,9 +24,10 @@ internal object PlaybackTrustPolicy {
     private val localSuffixes = listOf(".local", ".lan", ".home.arpa")
     private val ipv4Literal = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
 
+    // Read from storage on purpose: this runs on OkHttp threads, and the repository's lazy load
+    // is not safe to start from there. SharedPreferences reads are thread-safe and always current.
     private fun allowAnyHost(): Boolean = runCatching {
-        PlayerSettingsRepository.ensureLoaded()
-        PlayerSettingsRepository.uiState.value.allowUntrustedHttpsCertificates
+        PlayerSettingsStorage.loadAllowUntrustedHttpsCertificates() == true
     }.getOrDefault(false)
 
     fun mayBeUntrusted(host: String?, allowAll: Boolean = allowAnyHost()): Boolean {

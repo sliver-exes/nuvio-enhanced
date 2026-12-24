@@ -299,6 +299,9 @@ internal class PlayerScreenRuntime(
     /** Automatic Usenet fallback of the release playing now, from the stream screen or a source switch. */
     var usenetFallbackSession: UsenetFallbackSession? = null
     var usenetFallbackJob: Job? = null
+    /** Newest slow source resolve; an older result whose token no longer matches is dropped. */
+    var sourceResolveJob: Job? = null
+    var sourceResolveToken = 0
 
     var showAudioModal by mutableStateOf(false)
     var showSubtitleModal by mutableStateOf(false)

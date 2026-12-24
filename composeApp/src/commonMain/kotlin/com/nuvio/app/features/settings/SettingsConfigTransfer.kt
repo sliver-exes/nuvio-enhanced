@@ -147,7 +147,7 @@ internal object SettingsConfigTransfer {
                 buildJsonObject {
                     put("theme", exportThemeSettings())
                     put("poster_card_style", exportPayload(PosterCardStyleStorage.loadPayload()))
-                    put("custom_poster", exportCustomPosterSettings())
+                    put("custom_poster", exportCustomPosterSettings(includeCredentials))
                     put("card_depth_style", exportPayload(CardDepthStyleStorage.loadPayload()))
                     put("player", exportPlayerSettings(includeCredentials))
                     put("subtitle_auto_sync", exportAutoSyncSettings())
@@ -332,15 +332,20 @@ internal object SettingsConfigTransfer {
     private fun JsonObject.strings(key: String): List<String> =
         (get(key) as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
 
-    private fun exportCustomPosterSettings(): JsonObject = buildJsonObject {
-        put("pattern", CustomPosterUrlStorage.loadPattern().orEmpty().trim())
+    private fun exportCustomPosterSettings(includeCredentials: Boolean): JsonObject = buildJsonObject {
+        // The pattern is an external service URL that can carry an API key.
+        if (includeCredentials) {
+            put("pattern", CustomPosterUrlStorage.loadPattern().orEmpty().trim())
+        }
         CustomPosterUrlStorage.loadEnabledScreens()?.let { screens ->
             put("enabled_screens", buildJsonArray { screens.sorted().forEach { add(JsonPrimitive(it)) } })
         }
     }
 
     private fun importCustomPosterSettings(payload: JsonObject) {
-        CustomPosterUrlStorage.savePattern(payload.string("pattern")?.trim()?.ifBlank { null })
+        if (payload.containsKey("pattern")) {
+            CustomPosterUrlStorage.savePattern(payload.string("pattern")?.trim()?.ifBlank { null })
+        }
         CustomPosterUrlStorage.saveEnabledScreens(
             (payload["enabled_screens"] as? JsonArray)?.let { payload.strings("enabled_screens").toSet() },
         )

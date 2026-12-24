@@ -183,7 +183,13 @@ internal class PlayerCastBridge(private val hostContext: Context) {
         snapshotSink: (PlayerPlaybackSnapshot) -> Unit,
         controllerSink: (PlayerEngineController) -> Unit,
     ) {
-        val changed = this.source?.url != source.url
+        val previousUrl = this.source?.url
+        val changed = previousUrl != source.url
+        if (changed && previousUrl != null) {
+            // Position and metadata belong to the previous item; do not carry them into the new load.
+            latestLocal = PlayerPlaybackSnapshot()
+            nowPlaying = null
+        }
         this.source = source
         this.snapshotSink = snapshotSink
         this.controllerSink = controllerSink

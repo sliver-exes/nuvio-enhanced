@@ -665,7 +665,7 @@ private fun DebridTemplateDialog(
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var draft by rememberSaveable(currentValue) { mutableStateOf(currentValue) }
+    var draft by remember(currentValue) { mutableStateOf(currentValue) }
 
     DialogSurface(
         onDismissRequest = onDismiss,
@@ -1626,7 +1626,7 @@ private fun DebridApiKeyDialog(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var draft by rememberSaveable(currentValue) { mutableStateOf(currentValue) }
+    var draft by remember(currentValue) { mutableStateOf(currentValue) }
     var isValidating by rememberSaveable(providerId) { mutableStateOf(false) }
     var validationMessage by rememberSaveable(providerId, currentValue) { mutableStateOf<String?>(null) }
     val normalizedDraft = draft.trim()

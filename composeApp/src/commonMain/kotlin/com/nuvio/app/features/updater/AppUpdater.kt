@@ -238,6 +238,11 @@ class AppUpdaterController internal constructor(
             return
         }
 
+        // A check still in flight would overwrite the download state when it finishes.
+        if (updateCheckJob?.isActive == true) {
+            updateCheckJob?.cancel()
+            _uiState.update { it.copy(isChecking = false) }
+        }
         val previousDownload = downloadJob
         previousDownload?.cancel()
         val channel = preferences.channel.value

@@ -69,7 +69,16 @@ internal actual object MemberAssetStorage {
             attributes = null,
             error = null,
         )
-        return bytes.writeToFile(path)
+        // Write beside the target and rename, so a half-written image is never picked up as cached.
+        val tempPath = "$path.tmp"
+        if (!bytes.writeToFile(tempPath)) {
+            NSFileManager.defaultManager.removeItemAtPath(tempPath, null)
+            return false
+        }
+        NSFileManager.defaultManager.removeItemAtPath(path, null)
+        val moved = NSFileManager.defaultManager.moveItemAtPath(tempPath, toPath = path, error = null)
+        if (!moved) NSFileManager.defaultManager.removeItemAtPath(tempPath, null)
+        return moved
     }
 
     private fun ByteArray.writeToFile(path: String): Boolean {

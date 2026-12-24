@@ -4,6 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.convert
+import kotlinx.cinterop.usePinned
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplication
 import platform.UIKit.UIDocumentPickerDelegateProtocol
@@ -11,6 +14,11 @@ import platform.UIKit.UIDocumentPickerMode
 import platform.UIKit.UIDocumentPickerViewController
 import platform.UIKit.UIViewController
 import platform.darwin.NSObject
+import platform.posix.SEEK_END
+import platform.posix.fread
+import platform.posix.fseek
+import platform.posix.ftell
+import platform.posix.rewind
 
 @Composable
 internal actual fun rememberLiveTvPlaylistFilePicker(
@@ -65,19 +73,27 @@ internal actual fun rememberLiveTvPlaylistFilePicker(
     }
 }
 
+private const val MAX_PLAYLIST_FILE_BYTES = 32L * 1024 * 1024
+
 @OptIn(ExperimentalForeignApi::class)
 private fun readUtf8File(path: String): String {
     val file = platform.posix.fopen(path, "rb")
         ?: error("Unable to open selected M3U file.")
 
     return try {
-        val bytes = mutableListOf<Byte>()
-        while (true) {
-            val value = platform.posix.fgetc(file)
-            if (value < 0) break
-            bytes += value.toByte()
+        if (fseek(file, 0, SEEK_END) != 0) error("Unable to read selected M3U file.")
+        val size = ftell(file)
+        if (size < 0L) error("Unable to read selected M3U file.")
+        if (size > MAX_PLAYLIST_FILE_BYTES) error("M3U file is too large.")
+        rewind(file)
+        val bytes = ByteArray(size.toInt())
+        if (bytes.isNotEmpty()) {
+            val read = bytes.usePinned { pinned ->
+                fread(pinned.addressOf(0), 1.convert(), bytes.size.convert(), file)
+            }
+            if (read.toLong() != bytes.size.toLong()) error("Unable to read selected M3U file.")
         }
-        bytes.toByteArray().decodeToString().removePrefix("\uFEFF")
+        bytes.decodeToString().removePrefix("\uFEFF")
     } finally {
         platform.posix.fclose(file)
     }

@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.6.0",
+          "buildVersion": "206",
+          "date": "2026-12-24T17:33:28Z",
+          "localizedDescription": "## New\n- Movie and series pages show the full release date, with clear states for upcoming and not-yet-announced titles.\n- Player: an HDR button turns HDR and Dolby Vision on or off. Off gives a normal picture and uses hardware decoding only.\n- Player: an optional setting remembers the brightness you set.\n- Library: tapping a downloaded movie offers Play or Details.\n\n## Fixed\n- The mpv player now plays downloaded files, and Back pauses playback at once.\n- Back works when you reopen the movie you are already on.\n- Resuming no longer flashes the first frame on Android.\n- The saved resume position is kept when the watched mark is behind it.\n- Skip: opening and ending chapters with song titles and longer end credits are matched, outro times past the end of the file are ignored, and the skip button stays on screen when system animations are off.\n- iPhone: the mpv player is more stable.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.6.0/nuvio-3.6.0-enhanced-release.ipa",
+          "size": 83873972,
+          "sha256": "db01a41a94ad0bc969361964f4fd2db0d1e23d4928449a85f9592b6b88da1810",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.5.1",
           "buildVersion": "204",
           "date": "2026-12-12T12:34:02Z",

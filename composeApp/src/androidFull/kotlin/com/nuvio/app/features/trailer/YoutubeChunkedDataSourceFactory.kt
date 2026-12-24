@@ -9,6 +9,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.nuvio.app.core.network.SharedOkHttpClient
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import androidx.media3.datasource.TransferListener
 import kotlinx.coroutines.runBlocking
@@ -131,10 +132,17 @@ class YoutubeChunkedDataSourceFactory(
 
                 return try {
                     openNextChunk()
-                    upstream.read(buffer, offset, length)
+                    upstream.read(buffer, offset, length).also { if (it > 0) bytesReadInChunk += it }
+                } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                    // 416 means the range starts past the end of the stream: a clean end.
+                    if (e.responseCode != 416) throw e
+                    C.RESULT_END_OF_INPUT
+                } catch (e: IOException) {
+                    Log.w(TAG, "Failed to open next chunk at $currentChunkStart: ${e.message}")
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to open next chunk at $currentChunkStart: ${e.message}")
-                    C.RESULT_END_OF_INPUT
+                    throw IOException(e)
                 }
             }
 

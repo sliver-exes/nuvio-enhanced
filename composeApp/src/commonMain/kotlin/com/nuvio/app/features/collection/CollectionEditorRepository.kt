@@ -626,8 +626,11 @@ object CollectionEditorRepository {
     fun addTmdbSource(source: CollectionSource) {
         val sourceType = source.tmdbType()
         if (source.tmdbId != null && sourceType in coverMetadataSourceTypes) {
+            val folderId = _uiState.value.editingFolder?.id
             scope.launch {
                 val metadata = runCatching { TmdbCollectionSourceResolver.importMetadata(sourceType, source.tmdbId) }
+                if (metadata.exceptionOrNull() is CancellationException) throw metadata.exceptionOrNull()!!
+                if (!isEditingFolder(folderId)) return@launch
                 val resolved = metadata.getOrNull()
                 addTmdbSources(
                     sources = listOf(
@@ -650,9 +653,12 @@ object CollectionEditorRepository {
             it.tmdbId != null && it.tmdbType() in coverMetadataSourceTypes
         }
         if (metadataSource != null) {
+            val folderId = _uiState.value.editingFolder?.id
             scope.launch {
                 val sourceType = metadataSource.tmdbType()
                 val metadata = runCatching { TmdbCollectionSourceResolver.importMetadata(sourceType, metadataSource.tmdbId!!) }
+                if (metadata.exceptionOrNull() is CancellationException) throw metadata.exceptionOrNull()!!
+                if (!isEditingFolder(folderId)) return@launch
                 addTmdbSources(sources, metadata.getOrNull()?.coverImageUrl)
             }
             return
@@ -683,6 +689,7 @@ object CollectionEditorRepository {
             return
         }
         val mediaTypes = selectedMediaTypes(state, sourceType)
+        val folderId = state.editingFolder?.id
         scope.launch {
             val moviesSuffix = getString(Res.string.collections_editor_media_movies_suffix)
             val seriesSuffix = getString(Res.string.collections_editor_media_series_suffix)
@@ -710,6 +717,8 @@ object CollectionEditorRepository {
             }
             if (sourceType == TmdbCollectionSourceType.LIST || sourceType == TmdbCollectionSourceType.COLLECTION) {
                 val metadata = runCatching { TmdbCollectionSourceResolver.importMetadata(sourceType, id!!) }
+                if (metadata.exceptionOrNull() is CancellationException) throw metadata.exceptionOrNull()!!
+                if (!isEditingFolder(folderId)) return@launch
                 val resolved = metadata.getOrNull()
                 if (metadata.isFailure) {
                     _uiState.value = _uiState.value.copy(
@@ -729,6 +738,10 @@ object CollectionEditorRepository {
             }
         }
     }
+
+    /** True while the folder the request was started for is still the one being edited. */
+    private fun isEditingFolder(folderId: String?): Boolean =
+        folderId != null && _uiState.value.editingFolder?.id == folderId
 
     private fun addTmdbSources(sources: List<CollectionSource>, coverImageUrl: String? = null) {
         val folder = _uiState.value.editingFolder ?: return
@@ -768,10 +781,13 @@ object CollectionEditorRepository {
             return
         }
 
+        val folderId = state.editingFolder?.id
         scope.launch {
             val moviesSuffix = getString(Res.string.collections_editor_media_movies_suffix)
             val seriesSuffix = getString(Res.string.collections_editor_media_series_suffix)
             val metadata = runCatching { TraktPublicListSourceResolver.listImportMetadata(input) }
+            if (metadata.exceptionOrNull() is CancellationException) throw metadata.exceptionOrNull()!!
+            if (!isEditingFolder(folderId)) return@launch
             val resolved = metadata.getOrNull()
             val listId = resolved?.traktListId
             if (metadata.isFailure || listId == null) {

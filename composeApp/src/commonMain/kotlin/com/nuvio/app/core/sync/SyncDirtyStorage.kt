@@ -13,3 +13,4 @@ internal expect object SyncDirtyStorage {
 internal const val SYNC_DIRTY_COLLECTIONS = "collections"
 internal const val SYNC_DIRTY_ADDONS = "addons"
 internal const val SYNC_DIRTY_SETTINGS = "settings"
+internal const val SYNC_DIRTY_HOME_CATALOG = "home_catalog"

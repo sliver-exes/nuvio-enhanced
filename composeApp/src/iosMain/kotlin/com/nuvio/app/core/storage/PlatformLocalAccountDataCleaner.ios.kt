@@ -24,6 +24,7 @@ internal actual object PlatformLocalAccountDataCleaner {
         "sync_dirty_collections_",
         "sync_dirty_addons_",
         "sync_dirty_settings_",
+        "sync_dirty_home_catalog_",
         "plugins_state_",
         "library_payload_",
         "watched_payload_",
@@ -156,5 +157,6 @@ internal actual object PlatformLocalAccountDataCleaner {
         if (NSFileManager.defaultManager.fileExistsAtPath(membershipPath)) {
             NSFileManager.defaultManager.removeItemAtPath(membershipPath, null)
         }
+        AppFileCache.clear()
     }
 }

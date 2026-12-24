@@ -16,16 +16,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.collections_editor_tmdb_discover
-import nuvio.composeapp.generated.resources.collections_tmdb_collection_not_found
-import nuvio.composeapp.generated.resources.collections_tmdb_company_not_found
-import nuvio.composeapp.generated.resources.collections_tmdb_discover_no_data
-import nuvio.composeapp.generated.resources.collections_tmdb_list_not_found
 import nuvio.composeapp.generated.resources.collections_tmdb_missing_collection_id
 import nuvio.composeapp.generated.resources.collections_tmdb_missing_list_id
 import nuvio.composeapp.generated.resources.collections_tmdb_missing_person_id
-import nuvio.composeapp.generated.resources.collections_tmdb_network_not_found
-import nuvio.composeapp.generated.resources.collections_tmdb_person_credits_not_found
-import nuvio.composeapp.generated.resources.collections_tmdb_person_not_found
 import org.jetbrains.compose.resources.getString
 import kotlin.math.roundToInt
 
@@ -57,20 +50,20 @@ object TmdbCollectionSourceResolver {
             val language = normalizeTmdbLanguage(settings.language)
             when (sourceType) {
                 TmdbCollectionSourceType.LIST -> {
-                    val body = fetch<TmdbListResponse>(
+                    val body = fetchOrThrow<TmdbListResponse>(
                         endpoint = "list/$id",
                         apiKey = apiKey,
                         query = mapOf("language" to language, "page" to "1"),
-                    ) ?: error(getString(Res.string.collections_tmdb_list_not_found))
+                    )
                     TmdbSourceImportMetadata(title = body.name?.takeIf { it.isNotBlank() })
                 }
 
                 TmdbCollectionSourceType.COLLECTION -> {
-                    val body = fetch<TmdbCollectionResponse>(
+                    val body = fetchOrThrow<TmdbCollectionResponse>(
                         endpoint = "collection/$id",
                         apiKey = apiKey,
                         query = mapOf("language" to language),
-                    ) ?: error(getString(Res.string.collections_tmdb_collection_not_found))
+                    )
                     TmdbSourceImportMetadata(
                         title = body.name?.takeIf { it.isNotBlank() },
                         coverImageUrl = imageUrl(body.posterPath, "w500") ?: imageUrl(body.backdropPath, "w1280"),
@@ -78,10 +71,10 @@ object TmdbCollectionSourceResolver {
                 }
 
                 TmdbCollectionSourceType.COMPANY -> {
-                    val body = fetch<TmdbCompanyResponse>(
+                    val body = fetchOrThrow<TmdbCompanyResponse>(
                         endpoint = "company/$id",
                         apiKey = apiKey,
-                    ) ?: error(getString(Res.string.collections_tmdb_company_not_found))
+                    )
                     TmdbSourceImportMetadata(
                         title = body.name?.takeIf { it.isNotBlank() },
                         coverImageUrl = imageUrl(body.logoPath, "w500"),
@@ -89,10 +82,10 @@ object TmdbCollectionSourceResolver {
                 }
 
                 TmdbCollectionSourceType.NETWORK -> {
-                    val body = fetch<TmdbNetworkResponse>(
+                    val body = fetchOrThrow<TmdbNetworkResponse>(
                         endpoint = "network/$id",
                         apiKey = apiKey,
-                    ) ?: error(getString(Res.string.collections_tmdb_network_not_found))
+                    )
                     TmdbSourceImportMetadata(
                         title = body.name?.takeIf { it.isNotBlank() },
                         coverImageUrl = imageUrl(body.logoPath, "w500"),
@@ -101,11 +94,11 @@ object TmdbCollectionSourceResolver {
 
                 TmdbCollectionSourceType.PERSON,
                 TmdbCollectionSourceType.DIRECTOR -> {
-                    val body = fetch<TmdbPersonResponse>(
+                    val body = fetchOrThrow<TmdbPersonResponse>(
                         endpoint = "person/$id",
                         apiKey = apiKey,
                         query = mapOf("language" to language),
-                    ) ?: error(getString(Res.string.collections_tmdb_person_not_found))
+                    )
                     TmdbSourceImportMetadata(
                         title = body.name?.takeIf { it.isNotBlank() },
                         coverImageUrl = imageUrl(body.profilePath, "w500"),
@@ -207,11 +200,11 @@ object TmdbCollectionSourceResolver {
         page: Int,
     ): CatalogPage {
         val id = source.tmdbId ?: error(getString(Res.string.collections_tmdb_missing_list_id))
-        val body = fetch<TmdbListResponse>(
+        val body = fetchOrThrow<TmdbListResponse>(
             endpoint = "list/$id",
             apiKey = apiKey,
             query = mapOf("language" to language, "page" to page.toString()),
-        ) ?: error(getString(Res.string.collections_tmdb_list_not_found))
+        )
         val items = body.items.orEmpty()
             .mapNotNull { it.toPreview() }
             .sortedFor(source.sortBy)
@@ -229,11 +222,11 @@ object TmdbCollectionSourceResolver {
         language: String,
     ): CatalogPage {
         val id = source.tmdbId ?: error(getString(Res.string.collections_tmdb_missing_collection_id))
-        val body = fetch<TmdbCollectionResponse>(
+        val body = fetchOrThrow<TmdbCollectionResponse>(
             endpoint = "collection/$id",
             apiKey = apiKey,
             query = mapOf("language" to language),
-        ) ?: error(getString(Res.string.collections_tmdb_collection_not_found))
+        )
         val items = body.parts.orEmpty()
             .mapNotNull { it.toPreview(TmdbCollectionMediaType.MOVIE) }
             .sortedFor(source.sortBy)
@@ -248,11 +241,11 @@ object TmdbCollectionSourceResolver {
     ): CatalogPage {
         val id = source.tmdbId ?: error(getString(Res.string.collections_tmdb_missing_person_id))
         val mediaType = source.tmdbMediaType()
-        val body = fetch<TmdbPersonCreditsResponse>(
+        val body = fetchOrThrow<TmdbPersonCreditsResponse>(
             endpoint = "person/$id/combined_credits",
             apiKey = apiKey,
             query = mapOf("language" to language),
-        ) ?: error(getString(Res.string.collections_tmdb_person_credits_not_found))
+        )
         val items = when (source.tmdbType()) {
             TmdbCollectionSourceType.DIRECTOR -> body.crew.orEmpty()
                 .filter { it.job.equals("Director", ignoreCase = true) }
@@ -289,11 +282,11 @@ object TmdbCollectionSourceResolver {
             TmdbCollectionMediaType.MOVIE -> "discover/movie"
             TmdbCollectionMediaType.TV -> "discover/tv"
         }
-        val body = fetch<TmdbDiscoverResponse>(
+        val body = fetchOrThrow<TmdbDiscoverResponse>(
             endpoint = endpoint,
             apiKey = apiKey,
             query = query,
-        ) ?: error(getString(Res.string.collections_tmdb_discover_no_data))
+        )
         val items = body.results.orEmpty()
             .mapNotNull { it.toPreview(mediaType) }
             .distinctBy { it.id }
@@ -369,6 +362,26 @@ object TmdbCollectionSourceResolver {
             if (error is CancellationException) throw error
             log.w(error) { "TMDB source request failed for $endpoint" }
         }.getOrNull()
+    }
+
+    /**
+     * Like [fetch], but keeps the real failure (network, key, rate limit) instead of turning it
+     * into a missing result, so callers do not report a "not found" for a request that never completed.
+     */
+    private suspend inline fun <reified T> fetchOrThrow(
+        endpoint: String,
+        apiKey: String,
+        query: Map<String, String> = emptyMap(),
+    ): T {
+        val url = buildTmdbUrl(endpoint = endpoint, apiKey = apiKey, query = query)
+        try {
+            return json.decodeFromString<T>(httpGetText(url))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            log.w(error) { "TMDB source request failed for $endpoint" }
+            throw error
+        }
     }
 
     private fun List<MetaPreview>.sortedFor(sortBy: String?): List<MetaPreview> =

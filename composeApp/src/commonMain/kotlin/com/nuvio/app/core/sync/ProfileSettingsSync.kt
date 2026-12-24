@@ -38,6 +38,7 @@ import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepositor
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -155,9 +156,12 @@ object ProfileSettingsSync {
 
                 log.i { "pull(profileId=$profileId) — applied remote settings blob" }
                 true
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 log.e(error) { "pull(profileId=$profileId) — FAILED" }
-                false
+                AuthRepository.signOutIfSessionInvalid(error, "Profile settings pull")
+                throw error
             } finally {
                 isServerSyncInFlight = false
             }

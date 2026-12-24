@@ -59,22 +59,31 @@ class AniListTrackingWrites internal constructor(
         items: Collection<TrackingMediaReference>,
     ): TrackingMutationResult {
         val scope = scope(profileId)
-        val targets = mutableMapOf<Long, Int>()
+        val targets = mutableMapOf<Long, IntRange>()
         var notFound = 0
         items.forEach { media ->
             val target = resolve(media)
             if (target == null) {
                 notFound += 1
             } else {
-                targets[target.mediaId] = minOf(targets[target.mediaId] ?: Int.MAX_VALUE, target.episode)
+                val known = targets[target.mediaId]
+                targets[target.mediaId] = if (known == null) {
+                    target.episode..target.episode
+                } else {
+                    minOf(known.first, target.episode)..maxOf(known.last, target.episode)
+                }
             }
         }
         writeLock.withLock {
-            targets.forEach { (mediaId, episode) ->
+            targets.forEach { (mediaId, unmarked) ->
+                val episode = unmarked.first
                 val (media, current) = currentEntry(scope, mediaId) ?: return@forEach
                 current ?: return@forEach
                 val progress = current.effectiveProgress()
                 if (progress < episode) return@forEach
+                // AniList only keeps a counter. Rewinding for an episode in the middle would wipe every
+                // later episode, so only rewind when the latest watched episode is among those unmarked.
+                if (unmarked.last < progress) return@forEach
                 val nextProgress = (episode - 1).coerceAtLeast(0)
                 val nextStatus = when {
                     current.status == AniListListStatus.COMPLETED && nextProgress > 0 -> AniListListStatus.CURRENT

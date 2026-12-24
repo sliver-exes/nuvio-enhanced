@@ -25,9 +25,7 @@ private fun SimklSyncSnapshot.withPausedScrobble(
     committedAt: String,
 ): SimklSyncSnapshot {
     val existingEntry = entries.matchingEntry(result)
-    val existingSession = playback.firstOrNull { session ->
-        session.media?.matchesTarget(result.media) == true
-    }
+    val existingSession = playback.firstOrNull { session -> session.matchesScrobble(result) }
     val media = result.media
         .mergeMissing(existingEntry?.media)
         .mergeMissing(existingSession?.media)
@@ -45,9 +43,7 @@ private fun SimklSyncSnapshot.withPausedScrobble(
         movie = media.takeIf { mediaType == SimklMediaType.MOVIES || isAnimeMovie },
     )
     return copy(
-        playback = playback.filterNot { candidate ->
-            candidate.media?.matchesTarget(result.media) == true
-        } + session,
+        playback = playback.filterNot { candidate -> candidate.matchesScrobble(result) } + session,
     )
 }
 
@@ -75,9 +71,7 @@ private fun SimklSyncSnapshot.withCompletedScrobble(
     }
     return copy(
         entries = updatedEntries,
-        playback = playback.filterNot { session ->
-            session.media?.matchesTarget(result.media) == true
-        },
+        playback = playback.filterNot { session -> session.matchesScrobble(result) },
     )
 }
 
@@ -239,6 +233,25 @@ private fun List<SimklLibraryEntry>.indexOfMatchingEntry(
     } else {
         indexOfFirst { entry -> entry.media?.matchesTarget(result.media) == true }
     }
+}
+
+/**
+ * A playback row belongs to a scrobble when it is the same title and, for episodes, the same episode.
+ * Other episodes of the show are separate playbacks and must be left alone.
+ */
+internal fun SimklPlaybackSession.matchesScrobble(result: SimklScrobbleResult): Boolean {
+    if (media?.matchesTarget(result.media) != true) return false
+    val target = result.episode ?: return true
+    val own = episode ?: return true
+    if (own.tvdbSeason != null && own.tvdbNumber != null &&
+        target.tvdbSeason != null && target.tvdbNumber != null
+    ) {
+        return own.tvdbSeason == target.tvdbSeason && own.tvdbNumber == target.tvdbNumber
+    }
+    val ownNumber = own.number ?: return true
+    val targetNumber = target.number ?: return true
+    if (ownNumber != targetNumber) return false
+    return own.season == null || target.season == null || own.season == target.season
 }
 
 internal fun SimklMedia.matchesTarget(target: SimklMedia): Boolean {

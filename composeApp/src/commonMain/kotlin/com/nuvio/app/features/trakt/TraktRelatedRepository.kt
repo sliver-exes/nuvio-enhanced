@@ -73,9 +73,11 @@ object TraktRelatedRepository {
         return result
     }
 
-    fun clearCache() {
-        cache.clear()
-        resolvedTargets.clear()
+    suspend fun clearCache() {
+        cacheMutex.withLock {
+            cache.clear()
+            resolvedTargets.clear()
+        }
     }
 
     private suspend fun fetchRelated(
@@ -130,7 +132,7 @@ object TraktRelatedRepository {
         resolveDirectPathId(fallbackItemId)?.let { return ResolvedRelatedTarget(type, it) }
 
         val memoKey = "${type.apiValue}|$itemId|${fallbackItemId.orEmpty()}"
-        resolvedTargets[memoKey]?.let { return it }
+        cacheMutex.withLock { resolvedTargets[memoKey] }?.let { return it }
 
         val tmdbId = resolveTmdbCandidate(itemId)
             ?: resolveTmdbCandidate(fallbackItemId)
@@ -139,7 +141,7 @@ object TraktRelatedRepository {
             ?: return null
 
         return resolveViaTraktSearch(type = type, tmdbId = tmdbId, headers = headers)
-            ?.also { resolvedTargets[memoKey] = it }
+            ?.also { target -> cacheMutex.withLock { resolvedTargets[memoKey] = target } }
     }
 
     private fun normalizeRelatedType(value: String?): TraktRelatedType? =

@@ -700,8 +700,12 @@ object AddonRepository {
         if (!shouldPushAddonsToServer(AuthRepository.state.value)) return false
         pushJobsByProfile[profileId]?.cancel()
         return try {
-            sendAddonsToServer(profileId, buildPushItems())
-            SyncDirtyStorage.setDirty(SYNC_DIRTY_ADDONS, profileId, false)
+            val items = buildPushItems()
+            sendAddonsToServer(profileId, items)
+            // An edit made while the push ran keeps the marker so its own push can clear it.
+            if (currentProfileId == profileId && buildPushItems() == items) {
+                SyncDirtyStorage.setDirty(SYNC_DIRTY_ADDONS, profileId, false)
+            }
             true
         } catch (error: CancellationException) {
             throw error

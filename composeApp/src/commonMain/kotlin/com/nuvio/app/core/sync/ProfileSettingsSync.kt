@@ -124,7 +124,10 @@ object ProfileSettingsSync {
                     // Local edits that never reached the server win: push them, and only pull once that worked.
                     try {
                         pushToRemoteLocked(profileId, localBlob)
-                        SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
+                        // An edit made while the push ran keeps the marker so it is pushed next.
+                        if (ProfileRepository.activeProfileId == profileId && currentObservedStateSignature() == localSignature) {
+                            SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
+                        }
                         log.i { "pull(profileId=$profileId) — pushed unsynced local settings instead of pulling" }
                     } catch (error: CancellationException) {
                         throw error

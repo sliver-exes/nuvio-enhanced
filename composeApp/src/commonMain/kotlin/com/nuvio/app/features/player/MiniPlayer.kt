@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
 import com.nuvio.app.core.ui.PlatformBackHandler
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.profiles.ProfileRepository
@@ -333,9 +334,12 @@ private fun MiniPlayerFrame(
                 val seasonNumber = runtime.activeSeasonNumber
                 val episodeNumber = runtime.activeEpisodeNumber
                 title = if (isLive) runtime.activeStreamTitle else runtime.title
+                val episodeCode = remember(seasonNumber, episodeNumber) {
+                    localizedSeasonEpisodeCode(seasonNumber, episodeNumber)
+                }
                 subtitle = if (seasonNumber != null && episodeNumber != null) {
                     listOfNotNull(
-                        "S$seasonNumber E$episodeNumber",
+                        episodeCode ?: "S$seasonNumber E$episodeNumber",
                         runtime.activeEpisodeTitle?.takeIf { it.isNotBlank() },
                     ).joinToString(" · ")
                 } else if (isLive) {

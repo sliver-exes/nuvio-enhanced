@@ -36,7 +36,9 @@ class StreamPick(
 )
 
 object StreamLaunchStore {
-    private var nextLaunchId = 1L
+    // Seeded per process: routes are restored from saved state after process death, so ids
+    // restarting at 1 would let a stale restored route resolve to an unrelated new launch.
+    private var nextLaunchId = kotlin.random.Random.nextLong(1L, 1L shl 40)
     private val launches = mutableMapOf<Long, StreamLaunch>()
 
     fun put(launch: StreamLaunch): Long {
@@ -52,7 +54,6 @@ object StreamLaunchStore {
     }
 
     fun clear() {
-        nextLaunchId = 1L
         launches.clear()
     }
 }

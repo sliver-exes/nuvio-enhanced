@@ -1,7 +1,10 @@
 package com.nuvio.app.core.time
 
+import platform.Foundation.NSCalendar
+import platform.Foundation.NSCalendarIdentifierGregorian
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
+import platform.Foundation.NSLocale
 import platform.Foundation.dateWithTimeIntervalSince1970
 import platform.Foundation.timeIntervalSince1970
 
@@ -10,6 +13,8 @@ internal actual object EpisodeReleaseDatePlatform {
 
     actual fun localIsoDateAtEpochMs(epochMs: Long): String? {
         val formatter = NSDateFormatter().apply {
+            locale = NSLocale(localeIdentifier = "en_US_POSIX")
+            calendar = NSCalendar(calendarIdentifier = NSCalendarIdentifierGregorian)
             dateFormat = "yyyy-MM-dd"
         }
         return formatter.stringFromDate(
@@ -19,6 +24,8 @@ internal actual object EpisodeReleaseDatePlatform {
 
     actual fun localDateTimeToEpochMs(normalizedIsoDateTime: String): Long? {
         val formatter = NSDateFormatter().apply {
+            locale = NSLocale(localeIdentifier = "en_US_POSIX")
+            calendar = NSCalendar(calendarIdentifier = NSCalendarIdentifierGregorian)
             dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS"
         }
         return formatter.dateFromString(normalizedIsoDateTime)

@@ -10,6 +10,14 @@ internal actual object P2pSettingsStorage {
     private const val torrentProfileKey = "torrent_profile"
     private const val cacheSizeKey = "cache_size"
 
+    internal val profileScopedKeyBases: List<String> = listOf(
+        p2pEnabledKey,
+        enableUploadKey,
+        hideTorrentStatsKey,
+        torrentProfileKey,
+        cacheSizeKey,
+    )
+
     actual fun loadP2pEnabled(): Boolean? =
         loadBoolean(p2pEnabledKey)
 

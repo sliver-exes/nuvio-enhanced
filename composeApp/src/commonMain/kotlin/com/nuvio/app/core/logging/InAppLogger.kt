@@ -144,9 +144,14 @@ object InAppLogger {
         return keys.joinToString(separator = ",").ifBlank { "none" }
     }
 
+    private val secretQueryParam = Regex("""([?&](?:api_?key|token|access_token)=)[^&\s"]+""", RegexOption.IGNORE_CASE)
+
+    /** [text] with the value of api key and token query parameters replaced, as in a request URL. */
+    fun redactSecrets(text: String): String = text.replace(secretQueryParam, "$1…")
+
     fun throwableSummary(error: Throwable): String {
         val type = error::class.simpleName ?: "Throwable"
-        val message = error.message?.trim().orEmpty()
+        val message = redactSecrets(error.message?.trim().orEmpty())
         return if (message.isBlank()) type else "$type: $message"
     }
 

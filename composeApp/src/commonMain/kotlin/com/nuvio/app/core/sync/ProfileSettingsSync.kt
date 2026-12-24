@@ -93,9 +93,9 @@ object ProfileSettingsSync {
     @Volatile
     private var observedBaselineSignature: String? = null
 
-    /** True while the dirty marker was set by the observer itself, so a no-op publish can take it back. */
+    /** Profile whose dirty marker the observer itself set, so a no-op publish can take it back. */
     @Volatile
-    private var observerSetDirty: Boolean = false
+    private var observerDirtyProfileId: Int? = null
 
     private var observeJob: Job? = null
 
@@ -113,7 +113,7 @@ object ProfileSettingsSync {
         skipNextPushSignature = null
         lastSyncedSignature = null
         observedBaselineSignature = null
-        observerSetDirty = false
+        observerDirtyProfileId = null
         ProviderCredentialSync.clearAccountState()
         MediaServerSync.clearAccountState()
     }
@@ -123,7 +123,11 @@ object ProfileSettingsSync {
         skipNextPushSignature = currentObservedStateSignature()
         lastSyncedSignature = null
         observedBaselineSignature = skipNextPushSignature
-        observerSetDirty = false
+        if (observerDirtyProfileId == ProfileRepository.activeProfileId) {
+            // A marker the observer set for the reload's own publishes belongs to no edit.
+            SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
+        }
+        observerDirtyProfileId = null
         ProviderCredentialSync.onProfileChanged()
     }
 
@@ -231,7 +235,7 @@ object ProfileSettingsSync {
                 if (ProfileRepository.activeProfileId == profileId && currentObservedStateSignature() == pushedSignature) {
                     SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
                     lastSyncedSignature = pushedSignature
-                    observerSetDirty = false
+                    observerDirtyProfileId = null
                 }
                 true
             }.onFailure { error ->
@@ -283,9 +287,13 @@ object ProfileSettingsSync {
                     val authState = AuthRepository.state.value
                     if (authState is AuthState.Authenticated && !authState.isAnonymous && !isApplyingRemoteBlob) {
                         val profileId = ProfileRepository.activeProfileId
-                        if (!SyncDirtyStorage.isDirty(SYNC_DIRTY_SETTINGS, profileId)) {
+                        // Right after a pull or a profile switch the repositories publish what was just
+                        // loaded; that state is the one to skip, so it must not look like an unsynced edit.
+                        val skipSignature = skipNextPushSignature
+                        val isAppliedState = skipSignature != null && skipSignature == currentObservedStateSignature()
+                        if (!isAppliedState && !SyncDirtyStorage.isDirty(SYNC_DIRTY_SETTINGS, profileId)) {
                             SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, true)
-                            observerSetDirty = true
+                            observerDirtyProfileId = profileId
                         }
                     }
                 }
@@ -299,14 +307,14 @@ object ProfileSettingsSync {
                         skipNextPushSignature = null
                         // Just applied from the server: nothing local to push.
                         SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
-                        observerSetDirty = false
+                        observerDirtyProfileId = null
                         return@collect
                     }
                     if (signature == (lastSyncedSignature ?: observedBaselineSignature)) {
                         // Published again without a real change; undo a marker this observer set for it.
-                        if (observerSetDirty) {
+                        if (observerDirtyProfileId == ProfileRepository.activeProfileId) {
                             SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
-                            observerSetDirty = false
+                            observerDirtyProfileId = null
                         }
                         return@collect
                     }

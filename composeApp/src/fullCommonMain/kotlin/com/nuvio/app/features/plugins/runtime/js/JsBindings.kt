@@ -304,6 +304,7 @@ internal object JsBindings {
             }
             var parsed = __native_parse_url(fullUrl);
             var data = JSON.parse(parsed);
+            if (data.error) throw new TypeError('Invalid URL: ' + urlString);
             this.href = fullUrl;
             this.protocol = data.protocol;
             this.host = data.host;
@@ -1072,9 +1073,22 @@ internal object JsBindings {
                         }
                         return createCheerioWrapperFromIds(docId, filteredIds);
                     }
+                    if (typeof selectorOrCallback === 'string') {
+                        var matchedIds = [];
+                        for (var j = 0; j < ids.length; j++) {
+                            if (__cheerio_matches(docId, ids[j], selectorOrCallback) === '1') matchedIds.push(ids[j]);
+                        }
+                        return createCheerioWrapperFromIds(docId, matchedIds);
+                    }
                     return wrapper;
                 },
-                children: function(sel) { return this.find(sel || '*'); },
+                children: function(sel) {
+                    var childIds = [];
+                    for (var i = 0; i < ids.length; i++) {
+                        childIds = childIds.concat(JSON.parse(__cheerio_children(docId, ids[i], sel || '')));
+                    }
+                    return createCheerioWrapperFromIds(docId, childIds);
+                },
                 parent: function() { return createCheerioWrapperFromIds(docId, []); },
                 toArray: function() { return ids.map(function(id) { return createCheerioWrapperFromIds(docId, [id]); }); }
             };

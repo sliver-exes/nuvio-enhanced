@@ -3,6 +3,7 @@ package com.nuvio.app.features.plugins.runtime.network
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.binding.function
 import com.nuvio.app.features.plugins.runtime.host.HostModule
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -36,18 +37,11 @@ internal class UrlBridge : HostModule {
                     "hash" to JsonPrimitive(parsed.encodedFragment?.let { "#$it" } ?: ""),
                 ),
             ).toString()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
-            JsonObject(
-                mapOf(
-                    "protocol" to JsonPrimitive(""),
-                    "host" to JsonPrimitive(""),
-                    "hostname" to JsonPrimitive(""),
-                    "port" to JsonPrimitive(""),
-                    "pathname" to JsonPrimitive("/"),
-                    "search" to JsonPrimitive(""),
-                    "hash" to JsonPrimitive(""),
-                ),
-            ).toString()
+            // The polyfill turns this marker into the TypeError a real JS runtime throws for an invalid URL.
+            JsonObject(mapOf("error" to JsonPrimitive(true))).toString()
         }
     }
 }

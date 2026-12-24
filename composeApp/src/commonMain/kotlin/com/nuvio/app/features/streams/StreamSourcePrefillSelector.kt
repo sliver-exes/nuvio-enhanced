@@ -159,15 +159,28 @@ internal object StreamSourcePrefillSelector {
             ?: stream.behaviorHints.videoSize?.takeIf(::isPlausibleFileSize)
             ?: sizeFromText(stream)?.takeIf(::isPlausibleFileSize)
 
-    private val textSize = Regex("""(\d+(?:[.,]\d+)?)\s*(GiB|GB|MiB|MB)\b""", RegexOption.IGNORE_CASE)
+    // Thousands separators ("1,400 MB") are matched first; sizes followed by "/s" are bitrates, not files.
+    private val textSize = Regex(
+        """(\d{1,3}(?:,\d{3})+|\d+(?:[.,]\d+)?)\s*(GiB|GB|MiB|MB)\b(?!\s*/\s*s(?:ec)?(?![a-z0-9:]))""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val thousandsGrouped = Regex("""\d{1,3}(,\d{3})+""")
 
     /** Addons often only print the size in the title or description, e.g. "1.4 GB". */
     private fun sizeFromText(stream: StreamItem): Long? {
         val text = listOfNotNull(stream.name, stream.title, stream.description).joinToString(" ")
-        val match = textSize.find(text) ?: return null
-        val amount = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
-        val unit = if (match.groupValues[2].lowercase().startsWith("g")) 1_000_000_000.0 else 1_000_000.0
-        return (amount * unit).toLong()
+        return textSize.findAll(text)
+            .mapNotNull { match ->
+                val number = match.groupValues[1]
+                val amount = (
+                    if (thousandsGrouped.matches(number)) number.replace(",", "")
+                    else number.replace(',', '.')
+                ).toDoubleOrNull() ?: return@mapNotNull null
+                val unit = if (match.groupValues[2].lowercase().startsWith("g")) 1_000_000_000.0 else 1_000_000.0
+                (amount * unit).toLong()
+            }
+            .filter(::isPlausibleFileSize)
+            .maxOrNull()
     }
 }
 

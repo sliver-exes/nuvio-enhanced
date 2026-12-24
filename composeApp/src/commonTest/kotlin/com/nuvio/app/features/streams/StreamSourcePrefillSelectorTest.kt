@@ -148,4 +148,24 @@ class StreamSourcePrefillSelectorTest {
             sorted.map { it.name },
         )
     }
+
+    private fun textStream(description: String) = StreamItem(
+        name = "x",
+        url = "https://example.test/x.mkv",
+        description = description,
+        addonName = "Test",
+        addonId = "test",
+    )
+
+    @Test fun `size text with thousands separator is read as an integer`() {
+        assertEquals(1_400_000_000L, StreamSourcePrefillSelector.sizeBytes(textStream("1,400 MB")))
+    }
+
+    @Test fun `size text ignores bitrates and reads the file size`() {
+        assertEquals(2_900_000_000L, StreamSourcePrefillSelector.sizeBytes(textStream("8 MB/s 2.9 GB")))
+    }
+
+    @Test fun `size text with decimal comma still works`() {
+        assertEquals(1_500_000_000L, StreamSourcePrefillSelector.sizeBytes(textStream("1,5 GB")))
+    }
 }

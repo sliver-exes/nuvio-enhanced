@@ -272,6 +272,13 @@ internal fun PluginProviderTestPage(
     fun stopRun() {
         runJob?.cancel()
         runJob = null
+        // Rows that never finished would otherwise keep a spinner or Queued label forever.
+        rows.keys.toList().forEach { id ->
+            val status = rows[id]?.status
+            if (status == PluginTestStatus.Queued || status == PluginTestStatus.Running) {
+                rows.remove(id)
+            }
+        }
     }
 
     fun buildReport(): String = buildString {

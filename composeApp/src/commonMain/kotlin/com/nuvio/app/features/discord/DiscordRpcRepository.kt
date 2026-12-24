@@ -206,7 +206,9 @@ internal object DiscordRpcRepository {
         scope.launch {
             val user = fetchUser(normalized)
             if (user == null) {
-                _uiState.update { it.copy(isLoggingIn = false, tokenExpired = true) }
+                // Only a rejected token means it is bad; offline or a Discord outage keeps it for a retry.
+                val rejected = userLookupRejected
+                _uiState.update { it.copy(isLoggingIn = false, tokenExpired = rejected) }
                 return@launch
             }
             val enabledSettings = _uiState.value.settings.copy(enabled = true)
@@ -520,12 +522,16 @@ internal object DiscordRpcRepository {
         }
     }
 
-    private suspend fun fetchUser(candidateToken: String): DiscordRpcUser? =
-        try {
+    private var userLookupRejected = false
+
+    private suspend fun fetchUser(candidateToken: String): DiscordRpcUser? {
+        userLookupRejected = false
+        return try {
             val response = httpClient.get("${DiscordRpcConfig.DISCORD_API_URL}/users/@me") {
                 header(HttpHeaders.Authorization, candidateToken)
             }
             if (response.status.value !in 200..299) {
+                userLookupRejected = response.status.value == 401 || response.status.value == 403
                 InAppLogger.warn(TAG, "User lookup failed with ${response.status.value}")
                 _uiState.update { it.copy(lastError = "Discord login check failed (HTTP ${response.status.value})") }
                 null
@@ -539,6 +545,7 @@ internal object DiscordRpcRepository {
             _uiState.update { it.copy(lastError = error.message ?: "Discord login check failed") }
             null
         }
+    }
 
     private fun signOut(expired: Boolean) {
         testJob?.cancel()

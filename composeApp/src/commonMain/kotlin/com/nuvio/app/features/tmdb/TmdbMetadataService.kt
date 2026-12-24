@@ -45,7 +45,7 @@ object TmdbMetadataService {
         }
     }
 
-    private val enrichmentCache = mutableMapOf<String, TmdbEnrichment>()
+    private val enrichmentCache = BoundedCache<TmdbEnrichment>(128)
     private val enrichmentCacheLock = SynchronizedObject()
 
     internal fun clearEnrichmentCache() {
@@ -53,14 +53,14 @@ object TmdbMetadataService {
     }
     // Guards the plain maps below; they are read and written from parallel coroutines.
     private val cacheLock = SynchronizedObject()
-    private val episodeCache = mutableMapOf<String, Map<Pair<Int, Int>, TmdbEpisodeEnrichment>>()
-    private val moreLikeThisCache = mutableMapOf<String, MoreLikeThisPage>()
-    private val collectionCache = mutableMapOf<String, Pair<String?, List<MetaPreview>>>()
-    private val trailerCache = mutableMapOf<String, List<MetaTrailer>>()
-    private val personCache = mutableMapOf<String, PersonDetail>()
-    private val entityBrowseCache = mutableMapOf<String, TmdbEntityBrowseData>()
-    private val entityHeaderCache = mutableMapOf<String, TmdbEntityHeader>()
-    private val entityRailCache = mutableMapOf<String, List<MetaPreview>>()
+    private val episodeCache = BoundedCache<Map<Pair<Int, Int>, TmdbEpisodeEnrichment>>(64)
+    private val moreLikeThisCache = BoundedCache<MoreLikeThisPage>(64)
+    private val collectionCache = BoundedCache<Pair<String?, List<MetaPreview>>>(64)
+    private val trailerCache = BoundedCache<List<MetaTrailer>>(128)
+    private val personCache = BoundedCache<PersonDetail>(64)
+    private val entityBrowseCache = BoundedCache<TmdbEntityBrowseData>(64)
+    private val entityHeaderCache = BoundedCache<TmdbEntityHeader>(64)
+    private val entityRailCache = BoundedCache<List<MetaPreview>>(64)
     private val backdropCache = linkedMapOf<String, String?>()
     private val backdropCacheMutex = Mutex()
     private val backdropRequests = Semaphore(4)
@@ -2393,4 +2393,21 @@ private fun originalImagePath(images: List<TmdbImage>?, originalLanguage: String
         .firstOrNull { !it.filePath.isNullOrBlank() && it.iso6391.equals(originalLanguage, ignoreCase = true) }
         ?.filePath
         ?.trim()
+}
+
+/** Insertion-ordered cache that drops the oldest entries past [maxEntries]. Callers hold their own lock. */
+private class BoundedCache<V>(private val maxEntries: Int) {
+    private val map = LinkedHashMap<String, V>()
+
+    val entries: Set<Map.Entry<String, V>> get() = map.entries
+
+    operator fun get(key: String): V? = map[key]
+
+    operator fun set(key: String, value: V) {
+        map.remove(key)
+        map[key] = value
+        while (map.size > maxEntries) map.remove(map.keys.first())
+    }
+
+    fun clear() = map.clear()
 }

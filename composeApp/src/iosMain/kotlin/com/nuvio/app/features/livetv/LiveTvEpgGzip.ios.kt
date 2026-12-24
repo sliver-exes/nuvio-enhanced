@@ -12,6 +12,7 @@ import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import platform.posix.memset
 import platform.zlib.MAX_WBITS
+import platform.zlib.Z_BUF_ERROR
 import platform.zlib.Z_NO_FLUSH
 import platform.zlib.Z_OK
 import platform.zlib.Z_STREAM_END
@@ -52,7 +53,9 @@ internal actual fun liveTvGunzip(bytes: ByteArray, maxOutputBytes: Int): ByteArr
                             chunks += chunk.copyOf(allowed)
                             total += allowed
                         }
-                        if (result != Z_OK) break
+                        if (result == Z_STREAM_END) break
+                        if (result == Z_BUF_ERROR && stream.avail_in.toInt() == 0) break
+                        check(result == Z_OK) { "Unable to decompress guide data." }
                     }
                 }
             }

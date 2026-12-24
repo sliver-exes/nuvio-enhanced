@@ -30,6 +30,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
@@ -176,6 +177,7 @@ actual object PluginRepository {
                 groupStreamsByRepository = _uiState.value.groupStreamsByRepository,
                 repositories = nextRepos,
                 scrapers = nextScrapers,
+                scraperStateOverrides = _uiState.value.scraperStateOverrides,
             )
             persist()
 
@@ -206,6 +208,7 @@ actual object PluginRepository {
             val (repo, scrapers) = fetchRepositoryData(
                 manifestUrl = manifestUrl,
                 previousScrapers = previousById,
+                stateOverrides = _uiState.value.scraperStateOverrides,
             )
             _uiState.update { state ->
                 state.copy(
@@ -262,7 +265,7 @@ actual object PluginRepository {
                 val launchProfileId = currentProfileId
                 val result = try {
                     val previous = _uiState.value.scrapers.associateBy { it.id }
-                    Result.success(fetchRepositoryData(manifestUrl, previous))
+                    Result.success(fetchRepositoryData(manifestUrl, previous, _uiState.value.scraperStateOverrides))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -325,8 +328,25 @@ actual object PluginRepository {
                         scraper
                     }
                 },
+                scraperStateOverrides = if (state.scrapers.any { it.id == scraperId && it.manifestEnabled }) {
+                    state.scraperStateOverrides + (scraperId to enabled)
+                } else {
+                    state.scraperStateOverrides
+                },
             )
         }
+        persist()
+    }
+
+    actual fun exportSyncState(): JsonObject {
+        ensureStateLoadedForProfile(resolveEffectiveProfileId(ProfileRepository.activeProfileId))
+        return _uiState.value.toSyncState()
+    }
+
+    actual fun applySyncState(state: JsonObject) {
+        if (state.isEmpty()) return
+        ensureStateLoadedForProfile(resolveEffectiveProfileId(ProfileRepository.activeProfileId))
+        _uiState.update { it.withSyncState(state) }
         persist()
     }
 
@@ -429,6 +449,7 @@ actual object PluginRepository {
     private suspend fun fetchRepositoryData(
         manifestUrl: String,
         previousScrapers: Map<String, PluginScraper>,
+        stateOverrides: Map<String, Boolean>,
     ): Pair<PluginRepositoryItem, List<PluginScraper>> {
         val storageProfileId = currentProfileId
         return withContext(Dispatchers.Default) {
@@ -460,6 +481,7 @@ actual object PluginRepository {
                         val enabled = when {
                             !info.enabled -> false
                             previous != null -> previous.enabled
+                            stateOverrides[scraperId] != null -> stateOverrides.getValue(scraperId)
                             else -> info.enabled
                         }
 
@@ -663,6 +685,7 @@ actual object PluginRepository {
                     }
                     ?: emptyList(),
                 scrapers = scrapers,
+                scraperStateOverrides = stored?.scraperStateOverrides ?: emptyMap(),
             ),
             requiresMigration = requiresMigration,
         )

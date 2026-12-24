@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -645,13 +646,7 @@ object DownloadsRepository {
         val current = _uiState.value.items
         val targets = current.filter { it.id in ids }
         if (targets.isEmpty()) return
-        targets.forEach { item ->
-            dropHandle(item.id)?.cancel()
-            val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) ?: item.localFileUri
-            DownloadsPlatformDownloader.partialFileLocation(item.fileName)?.let { GrowingLocalFiles.remove(it.finalUri) }
-            DownloadsPlatformDownloader.removeFile(uri)
-            DownloadsPlatformDownloader.removePartialFile(item.fileName)
-        }
+        targets.forEach { item -> dropHandle(item.id)?.cancel() }
         // A cancelled re-download gives its old, still playable file back.
         val restored = targets.mapNotNull { it.replaces }
             .filter { old -> current.none { it.id == old.id } }
@@ -662,8 +657,20 @@ object DownloadsRepository {
         val wasDownloading = targets.any { it.status == DownloadStatus.Downloading }
         publish(remainingItems)
         persist()
-        if (wasDownloading) {
-            advanceDownloadQueue()
+        // File and document-provider deletes can be slow: they run off the main thread, and the queue only
+        // moves on once they are done so a next download never meets a file that is still being removed.
+        scope.launch {
+            withContext(Dispatchers.Default) {
+                targets.forEach { item ->
+                    val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) ?: item.localFileUri
+                    DownloadsPlatformDownloader.partialFileLocation(item.fileName)?.let { GrowingLocalFiles.remove(it.finalUri) }
+                    DownloadsPlatformDownloader.removeFile(uri)
+                    DownloadsPlatformDownloader.removePartialFile(item.fileName)
+                }
+            }
+            if (wasDownloading) {
+                advanceDownloadQueue()
+            }
         }
     }
 

@@ -4,7 +4,7 @@ import com.nuvio.app.features.audiosync.asr.SpeechSegmenter
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-class SpeechSegmenterTest {
+class SpeechSegmenterMinLengthTest {
     private fun feed(segmenter: SpeechSegmenter, from: Int, frames: Int, probability: Float) {
         val chunk = FloatArray(SileroVad.CHUNK_SAMPLES)
         for (i in 0 until frames) segmenter.onChunk(from + i, chunk, probability)

@@ -998,7 +998,8 @@ object WatchProgressRepository {
 
         localByProgressKey.forEach { (progressKey, localEntry) ->
             val remoteEntry = merged[progressKey]
-            if (progressKey !in effectiveDirtyKeys) return@forEach
+            // Items that are never sent to Nuvio Sync (for example cloud library) are only ever local, so keep them.
+            if (progressKey !in effectiveDirtyKeys && localEntry.isNuvioSyncEligible()) return@forEach
             if (remoteEntry == null || localEntry.isFresherThan(remoteEntry)) {
                 merged[progressKey] = localEntry
             }

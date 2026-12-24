@@ -242,6 +242,10 @@ actual object PlayerSettingsStorage {
         iosSaturationKey,
         iosGammaKey,
         autoSwitchPlaybackEngineOnErrorKey,
+        swipeToSeekEnabledKey,
+        movieRecommendationsEnabledKey,
+        autoShowSubtitlesOnRewindEnabledKey,
+        autoShowSubtitlesOnMuteEnabledKey,
     )
     actual fun loadPendingExternalPlayback(): String? = NSUserDefaults.standardUserDefaults.stringForKey(pendingExternalPlaybackKey)
 

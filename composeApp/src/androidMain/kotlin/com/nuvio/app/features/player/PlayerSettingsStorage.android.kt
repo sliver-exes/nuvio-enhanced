@@ -256,6 +256,10 @@ actual object PlayerSettingsStorage {
         iosSaturationKey,
         iosGammaKey,
         autoSwitchPlaybackEngineOnErrorKey,
+        swipeToSeekEnabledKey,
+        movieRecommendationsEnabledKey,
+        autoShowSubtitlesOnRewindEnabledKey,
+        autoShowSubtitlesOnMuteEnabledKey,
     )
     private var preferences: SharedPreferences? = null
     private var appContext: Context? = null

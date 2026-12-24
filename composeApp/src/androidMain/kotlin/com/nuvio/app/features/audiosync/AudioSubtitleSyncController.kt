@@ -961,7 +961,14 @@ internal class AudioSubtitleSyncController(
             if (fallbackState == FallbackState.Loading) {
                 // English references are still being looked up: recognise speech meanwhile.
                 engine.expectReferences(REFERENCE_WAIT_MS)
-                fallbackListeners += { if (session === current) bridgeReferences(current, engine) }
+                val ran = java.util.concurrent.atomic.AtomicBoolean(false)
+                val listener = { if (ran.compareAndSet(false, true) && session === current) bridgeReferences(current, engine) }
+                fallbackListeners += listener
+                // The lookup may have finished and drained the listeners before this one was added.
+                if (fallbackState != FallbackState.Loading) {
+                    fallbackListeners.remove(listener)
+                    runCatching(listener)
+                }
                 return
             }
             SyncLog.i("no English reference subtitle available; recognition idle")

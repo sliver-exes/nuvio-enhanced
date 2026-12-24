@@ -45,6 +45,7 @@ import com.nuvio.app.features.profiles.ProfileBiometricAuth
 import com.nuvio.app.features.profiles.ProfileBiometricResult
 import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.features.profiles.ProfileEditScreen
+import com.nuvio.app.features.profiles.restoredEditProfile
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.profiles.ProfileUnlockSession
 import com.nuvio.app.features.profiles.shouldResetRestoredGate
@@ -129,6 +130,8 @@ internal fun AppGate() {
         introHoldElapsed = true
     }
     var editingProfile by remember { mutableStateOf<NuvioProfile?>(null) }
+    // NuvioProfile is not saveable, so only its index survives recreation or process death.
+    var editingProfileIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var profileEditReturnScreen by rememberSaveable { mutableStateOf(AppGateScreen.ProfileSelection.name) }
     var autoSkipProfileSelection by rememberSaveable { mutableStateOf(false) }
     var profileSelectionLoading by rememberSaveable { mutableStateOf(false) }
@@ -416,6 +419,20 @@ internal fun AppGate() {
                     )
                 }
                 AppGateScreen.ProfileEdit.name -> {
+                    // After a restore the profile object is gone but its index is saved. Look it
+                    // up again; without this the screen would open as an empty "Add profile" form.
+                    val awaitingRestoredProfile = editingProfile == null && editingProfileIndex != null
+                    LaunchedEffect(awaitingRestoredProfile, profileState.isLoaded, profileState.profiles) {
+                        if (awaitingRestoredProfile && profileState.isLoaded) {
+                            val restored = restoredEditProfile(editingProfileIndex, profileState.profiles)
+                            if (restored != null) {
+                                editingProfile = restored
+                            } else {
+                                editingProfileIndex = null
+                                gateScreen = AppGateScreen.ProfileSelection.name
+                            }
+                        }
+                    }
                     // A brand-new anonymous guest with no profiles yet lands here straight from
                     // "Continue Without Account" — creating a profile is mandatory before this
                     // point, so profileEditReturnScreen is ProfileSelection, but that screen has
@@ -437,12 +454,20 @@ internal fun AppGate() {
                     PlatformBackHandler(enabled = gateScreen == AppGateScreen.ProfileEdit.name) {
                         returnFromProfileEdit()
                     }
-                    ProfileEditScreen(
-                        profile = editingProfile,
-                        onBack = returnFromProfileEdit,
-                        onSaved = { gateScreen = profileEditReturnScreen },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    if (awaitingRestoredProfile) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.nuvio.colors.background),
+                        )
+                    } else {
+                        ProfileEditScreen(
+                            profile = editingProfile,
+                            onBack = returnFromProfileEdit,
+                            onSaved = { gateScreen = profileEditReturnScreen },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
                 AppGateScreen.Main.name -> {
                     StartAppRuntime()
@@ -510,12 +535,14 @@ internal fun AppGate() {
                     },
                     onEditProfile = { profile ->
                         editingProfile = profile
+                        editingProfileIndex = profile.profileIndex
                         skipProfileSelectionEnterAnimation = false
                         profileEditReturnScreen = AppGateScreen.ProfileSelection.name
                         gateScreen = AppGateScreen.ProfileEdit.name
                     },
                     onAddProfile = {
                         editingProfile = null
+                        editingProfileIndex = null
                         skipProfileSelectionEnterAnimation = false
                         profileEditReturnScreen = AppGateScreen.ProfileSelection.name
                         gateScreen = AppGateScreen.ProfileEdit.name

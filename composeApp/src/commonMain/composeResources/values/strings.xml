@@ -2826,6 +2826,7 @@
     <string name="plugins_test_results_count">Test results (%1$d)</string>
     <string name="search_error_no_results_for_catalog">No search results returned for %1$s.</string>
     <string name="settings_playback_introdb_invalid_key">Invalid API Key or connection failed</string>
+    <string name="settings_playback_introdb_unreachable">Could not verify the key. Check your connection and try again.</string>
     <string name="streams_plugin_repository_fallback">Plugin repository</string>
     <string name="submit_intro_action">Submit Intro</string>
     <string name="submit_intro_button_submit">Submit</string>

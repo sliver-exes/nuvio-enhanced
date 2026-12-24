@@ -297,6 +297,8 @@ private fun JoinContent(
     var preview by remember { mutableStateOf<PartyPreview?>(null) }
     var previewing by remember { mutableStateOf(false) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
+    // True while the link code is being typed in for the user; their own edits wait until it is done.
+    var prefillAnimating by remember { mutableStateOf(false) }
     val blockedError = when {
         !available -> PartyError.Unavailable
         !PartyRepository.canUse -> PartyError.SignInRequired
@@ -356,12 +358,17 @@ private fun JoinContent(
         if (blockedError != null) return@LaunchedEffect
         if (prefilled) {
             val target = normalizePartyCode(initialCode).take(PARTY_CODE_LENGTH)
-            delay(250)
-            target.indices.forEach { index ->
-                delay(60)
-                code = target.take(index + 1)
+            prefillAnimating = true
+            try {
+                delay(250)
+                target.indices.forEach { index ->
+                    delay(60)
+                    code = target.take(index + 1)
+                }
+            } finally {
+                prefillAnimating = false
             }
-            lookUp(target)
+            if (code == target) lookUp(target)
         } else {
             delay(650)
             runCatching { focusRequester.requestFocus() }
@@ -428,7 +435,7 @@ private fun JoinContent(
         CodeField(
             code = code,
             onCodeChange = { value ->
-                if (state.busy) return@CodeField
+                if (state.busy || prefillAnimating) return@CodeField
                 if (value.length > code.length) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 code = value
                 error = null

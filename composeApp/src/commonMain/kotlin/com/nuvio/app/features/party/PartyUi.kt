@@ -121,7 +121,7 @@ internal fun PartyAvatar(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = name.trim().take(1).uppercase(),
+                text = firstCharacter(name.trim()).uppercase(),
                 color = Color.White,
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = (size.value * 0.4f).sp),
                 fontWeight = FontWeight.SemiBold,
@@ -372,3 +372,11 @@ internal fun PartyMedia.displayTitle(): String {
     val label = stringResource(Res.string.party_episode_format, season, episode)
     return if (title.isBlank()) label else "$title · $label"
 }
+
+/** First visible character; keeps an emoji or other surrogate pair whole instead of cutting it in half. */
+internal fun firstCharacter(text: String): String =
+    if (text.length >= 2 && text[0].isHighSurrogate() && text[1].isLowSurrogate()) {
+        text.substring(0, 2)
+    } else {
+        text.take(1)
+    }

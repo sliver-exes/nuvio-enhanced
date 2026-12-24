@@ -634,11 +634,11 @@ object SkipIntroRepository {
         }
     }
 
-    suspend fun verifyIntroDbApiKey(apiKey: String): Boolean {
+    suspend fun verifyIntroDbApiKey(apiKey: String): IntroDbKeyCheck {
         InAppLogger.debug("Player/SkipIntro", "verify IntroDB api key requested hasKey=${apiKey.isNotBlank()}")
         return try {
             SkipIntroApi.verifyIntroDbApiKey(apiKey).also { success ->
-                InAppLogger.info("Player/SkipIntro", "verify IntroDB api key result success=$success")
+                InAppLogger.info("Player/SkipIntro", "verify IntroDB api key result=$success")
             }
         } catch (error: Exception) {
             InAppLogger.warn("Player/SkipIntro", "verify IntroDB api key failed error=${InAppLogger.throwableSummary(error)}")

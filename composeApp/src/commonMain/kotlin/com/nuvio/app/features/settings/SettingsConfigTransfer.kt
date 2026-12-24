@@ -530,8 +530,14 @@ internal object SettingsConfigTransfer {
     }
 
     private fun importP2pSettings(payload: JsonObject) {
-        payload.boolean("p2p_enabled")?.let(P2pSettingsStorage::saveP2pEnabled)
-        payload.boolean("enable_upload")?.let(P2pSettingsStorage::saveEnableUpload)
+        // Turning torrent streaming or seeding on needs the consent dialog, which an import never
+        // shows, so an import may only switch them off or keep what is already on.
+        payload.boolean("p2p_enabled")
+            ?.takeIf { importedP2pFlagAllowed(it, P2pSettingsStorage.loadP2pEnabled()) }
+            ?.let(P2pSettingsStorage::saveP2pEnabled)
+        payload.boolean("enable_upload")
+            ?.takeIf { importedP2pFlagAllowed(it, P2pSettingsStorage.loadEnableUpload()) }
+            ?.let(P2pSettingsStorage::saveEnableUpload)
         payload.boolean("hide_torrent_stats")?.let(P2pSettingsStorage::saveHideTorrentStats)
         payload.string("torrent_profile")?.let(P2pSettingsStorage::saveTorrentProfile)
         payload.string("cache_size")?.let(P2pSettingsStorage::saveCacheSize)
@@ -1172,3 +1178,5 @@ internal class SettingsConfigImport(
     val settings: JsonObject,
     val includesSensitiveData: Boolean,
 )
+
+internal fun importedP2pFlagAllowed(imported: Boolean, current: Boolean?): Boolean = !imported || current == true

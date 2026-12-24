@@ -97,6 +97,17 @@ class MdbListHttpClientTest {
     }
 
     @Test
+    fun `any transport exception is wrapped and reads are retried`() = runTest {
+        val harness = MdbListTestHarness()
+        harness.engine.intercept = { throw IllegalStateException("socket closed") }
+
+        val error = expectMdbListFailure<MdbListApiException> { harness.http.execute(get()) }
+
+        assertEquals("transport_failure", error.code)
+        assertEquals(3, harness.engine.requests.size)
+    }
+
+    @Test
     fun `cancellation is propagated without retry`() = runTest {
         val harness = MdbListTestHarness()
         harness.engine.intercept = { throw CancellationException("cancelled") }

@@ -46,6 +46,12 @@ fun MetaPreview.toWatchedItem(markedAtEpochMs: Long): WatchedItem =
 val WatchedItem.isEpisode: Boolean
     get() = season != null && episode != null
 
+/** The app's own whole-show marker: a series entry with no season or episode. Trackers only take episodes. */
+internal fun WatchedItem.isWholeSeriesMark(): Boolean =
+    season == null && episode == null && type.trim().lowercase() !in MOVIE_LIKE_WATCHED_TYPES
+
+private val MOVIE_LIKE_WATCHED_TYPES = setOf("movie", "film")
+
 internal fun WatchedItem.normalizedMarkedAt(): WatchedItem {
     val normalized = normalizeWatchedMarkedAtEpochMs(markedAtEpochMs)
     return if (normalized == markedAtEpochMs) this else copy(markedAtEpochMs = normalized)

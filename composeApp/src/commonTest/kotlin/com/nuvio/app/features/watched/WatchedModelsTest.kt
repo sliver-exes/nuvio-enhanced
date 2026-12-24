@@ -28,4 +28,14 @@ class WatchedModelsTest {
         assertEquals(TrackingProviderId.SIMKL, WatchProgressSource.SIMKL.providerId)
         assertEquals(null, WatchProgressSource.NUVIO_SYNC.providerId)
     }
+
+    @Test
+    fun `whole show marker is told apart from episodes and movies`() {
+        fun item(type: String, season: Int? = null, episode: Int? = null) =
+            WatchedItem(id = "tt1", type = type, name = "x", season = season, episode = episode, markedAtEpochMs = 1L)
+
+        assertTrue(item("series").isWholeSeriesMark())
+        assertFalse(item("series", season = 1, episode = 2).isWholeSeriesMark())
+        assertFalse(item("movie").isWholeSeriesMark())
+    }
 }

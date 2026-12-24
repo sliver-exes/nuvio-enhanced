@@ -3020,9 +3020,9 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func appendPlaybackLog(prefix: String, level: String, text: String) {
+        guard level == "warn" || level == "error" || level == "fatal" else { return }
         let trimmed = Self.redactUrls(in: text.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !trimmed.isEmpty else { return }
-        guard level == "warn" || level == "error" || level == "fatal" else { return }
 
         if !sawDeviceLossInLog, trimmed.contains("VK_ERROR_DEVICE_LOST") {
             sawDeviceLossInLog = true

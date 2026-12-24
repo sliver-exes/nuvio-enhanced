@@ -49,6 +49,7 @@ object ServerRepository {
 
     @Volatile
     private var loadedProfileId: Int? = null
+    @Volatile
     private var connectionsReadFailed = false
 
     @Volatile
@@ -424,12 +425,16 @@ object ServerRepository {
         }
     }
 
-    private fun readConnectionsResult(profileId: Int): Result<List<ServerConnection>> =
-        runCatching {
-            ServerStorage.read(connectionsKey(profileId))
-                ?.let { json.decodeFromString(ListSerializer(ServerConnection.serializer()), it) }
-                .orEmpty()
+    // Only a failed storage read is a failure. Text that reads fine but does not decode can
+    // never be recovered, so it counts as an empty list and may be overwritten.
+    private fun readConnectionsResult(profileId: Int): Result<List<ServerConnection>> {
+        val stored = runCatching { ServerStorage.read(connectionsKey(profileId)) }
+            .getOrElse { return Result.failure(it) }
+        val connections = stored?.let {
+            runCatching { json.decodeFromString(ListSerializer(ServerConnection.serializer()), it) }.getOrNull()
         }
+        return Result.success(connections.orEmpty())
+    }
 
     private fun readConnections(profileId: Int): List<ServerConnection> =
         readConnectionsResult(profileId).getOrDefault(emptyList())

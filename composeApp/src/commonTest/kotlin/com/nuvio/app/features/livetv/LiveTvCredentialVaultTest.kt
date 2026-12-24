@@ -1,0 +1,59 @@
+package com.nuvio.app.features.livetv
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class LiveTvCredentialVaultTest {
+    private class FakeStore(var broken: Boolean = false) : LiveTvSecretStore {
+        val values = mutableMapOf<String, String>()
+        override fun read(key: String): String? {
+            if (broken) error("keystore unavailable")
+            return values[key]
+        }
+        override fun write(key: String, value: String?) {
+            if (broken) error("keystore unavailable")
+            if (value == null) values.remove(key) else values[key] = value
+        }
+    }
+
+    @Test
+    fun plainPasswordIsMovedToSecureStoreAndCleared() {
+        val store = FakeStore()
+        val result = LiveTvCredentialVault.load(store, "k", "secret")
+        assertEquals("secret", result.password)
+        assertEquals("", result.plainToKeep)
+        assertEquals("secret", store.values["k"])
+    }
+
+    @Test
+    fun plainPasswordStaysWhenSecureStoreFails() {
+        val store = FakeStore(broken = true)
+        val result = LiveTvCredentialVault.load(store, "k", "secret")
+        assertEquals("secret", result.password)
+        assertEquals("secret", result.plainToKeep)
+    }
+
+    @Test
+    fun securedPasswordIsReadBack() {
+        val store = FakeStore()
+        store.values["k"] = "secret"
+        val result = LiveTvCredentialVault.load(store, "k", "")
+        assertEquals("secret", result.password)
+        assertEquals("", result.plainToKeep)
+    }
+
+    @Test
+    fun saveKeepsPlainOnlyWhenSecureWriteFails() {
+        assertEquals("", LiveTvCredentialVault.save(FakeStore(), "k", "pw"))
+        assertEquals("pw", LiveTvCredentialVault.save(FakeStore(broken = true), "k", "pw"))
+    }
+
+    @Test
+    fun emptyPasswordRemovesSecuredValue() {
+        val store = FakeStore()
+        store.values["k"] = "old"
+        assertEquals("", LiveTvCredentialVault.save(store, "k", ""))
+        assertNull(store.values["k"])
+    }
+}

@@ -83,7 +83,7 @@ object LiveTvRepository {
         val signature = liveTvChannelSourceSignature(state)
         _uiState.value = state.copy(isLoading = true, errorMessage = null)
         refreshJob = scope.launch {
-            val cachedChannels = withContext(Dispatchers.Default) { LiveTvCacheStore.loadChannels() }
+            val cachedChannels = withContext(Dispatchers.Default) { LiveTvCacheStore.loadChannels(state.xtreamSettings) }
                 ?.takeIf { it.signature == signature && it.channels.isNotEmpty() }
             restoredEpg = withContext(Dispatchers.Default) { LiveTvCacheStore.loadEpg() }
             if (cachedChannels != null && liveTvChannelSourceSignature(_uiState.value) == signature) {
@@ -440,7 +440,7 @@ object LiveTvRepository {
                     val epgUrls = detectedEpgUrls
                     val savedAt = Clock.System.now().toEpochMilliseconds()
                     withContext(Dispatchers.Default) {
-                        LiveTvCacheStore.saveChannels(signature, savedAt, epgUrls, fetchedChannels)
+                        LiveTvCacheStore.saveChannels(signature, savedAt, epgUrls, fetchedChannels, currentState.xtreamSettings)
                     }
                 }
             }

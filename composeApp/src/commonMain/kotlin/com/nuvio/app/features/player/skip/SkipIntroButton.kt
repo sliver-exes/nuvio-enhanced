@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -46,6 +47,11 @@ import nuvio.composeapp.generated.resources.player_skip_movie_credits
 import nuvio.composeapp.generated.resources.player_skip_to_post_credits
 import org.jetbrains.compose.resources.stringResource
 import com.nuvio.app.core.ui.glass.ambientLiquidGlass
+import kotlinx.coroutines.withContext
+
+private object FixedMotionDurationScale : MotionDurationScale {
+    override val scaleFactor: Float = 1f
+}
 
 @Composable
 fun SkipIntroButton(
@@ -92,13 +98,15 @@ fun SkipIntroButton(
 
     LaunchedEffect(shouldShow, autoHidden, controlsVisible) {
         if (shouldShow && !autoHidden && !controlsVisible) {
-            progress.animateTo(
-                1f,
-                animationSpec = tween(
-                    durationMillis = ((1f - progress.value) * 10000).toInt().coerceAtLeast(1),
-                    easing = LinearEasing,
-                ),
-            )
+            withContext(FixedMotionDurationScale) {
+                progress.animateTo(
+                    1f,
+                    animationSpec = tween(
+                        durationMillis = ((1f - progress.value) * 10000).toInt().coerceAtLeast(1),
+                        easing = LinearEasing,
+                    ),
+                )
+            }
             autoHidden = true
         }
     }

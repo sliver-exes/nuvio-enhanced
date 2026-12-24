@@ -83,6 +83,10 @@ object DebridSettingsRepository {
         }
         normalizePreferredResolverProviderId(save = true)
         disableIfNoResolver()
+        // Credentials that arrive after the settings were loaded bring back a switch that was on.
+        if (!enabled && hasResolverProvider() && DebridSettingsStorage.loadEnabled() == true) {
+            enabled = true
+        }
         publish()
         DebridSettingsStorage.saveProviderApiKey(provider.id, normalized)
     }
@@ -259,6 +263,9 @@ object DebridSettingsRepository {
     private fun normalizePreferredResolverProviderId(save: Boolean = false) {
         val providerId = DebridProviders.byId(preferredResolverProviderId)?.id.orEmpty()
         val connectedResolverIds = connectedResolverProviderIds()
+        // Before the account's credentials have arrived nothing is connected; the saved choice must
+        // stay as it is so it is still there once they do.
+        if (connectedResolverIds.isEmpty()) return
         val normalized = if (providerId in connectedResolverIds) {
             providerId
         } else {

@@ -1,9 +1,12 @@
 package com.nuvio.app.features.collection
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.sync.SYNC_DIRTY_COLLECTIONS
+import com.nuvio.app.core.sync.SyncDirtyStorage
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.addons.enabledAddons
+import com.nuvio.app.features.profiles.ProfileRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -234,6 +237,8 @@ object CollectionRepository {
         runCatching {
             CollectionStorage.savePayload(mergedCollectionsJson().toString())
             if (sync) {
+                // Remembered on disk until a push succeeds, so a pull cannot replace this edit.
+                SyncDirtyStorage.setDirty(SYNC_DIRTY_COLLECTIONS, ProfileRepository.activeProfileId, true)
                 _localChangeEvents.tryEmit(Unit)
             }
         }.onFailure { e ->

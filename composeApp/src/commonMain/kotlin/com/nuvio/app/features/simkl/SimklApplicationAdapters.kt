@@ -132,7 +132,8 @@ object SimklWatchedSyncAdapter : TrackingWatchedProvider {
 
     override suspend fun delete(profileId: Int, items: Collection<WatchedItem>) {
         if (profileId != ProfileRepository.activeProfileId || items.isEmpty()) return
-        val episodeItems = items.filter { item -> item.season != null && item.episode != null }
+        // Movies and episodes are removed; whole-series reconciliation markers are never sent.
+        val episodeItems = simklHistoryPushItems(items)
         if (episodeItems.isEmpty()) return
         episodeItems.forEach { item -> item.videoId?.let(SimklAnimeWatchedFallback::markOptimisticallyRemoved) }
         SimklSyncRepository.ensureLoaded()

@@ -37,6 +37,13 @@ class SimklHistoryPushGuardTest {
     }
 
     @Test
+    fun `an unmark keeps movies and drops whole-series markers`() {
+        val kept = simklHistoryPushItems(listOf(mark("movie"), mark("series"), mark("series", 1, 2)))
+        assertEquals(listOf("movie", "series"), kept.map { it.type })
+        assertEquals(listOf(null, 1), kept.map { it.season })
+    }
+
+    @Test
     fun `films need no episode`() {
         assertEquals(1, simklHistoryPushItems(listOf(mark("movie"))).size)
         assertEquals(1, simklHistoryPushItems(listOf(mark("film"))).size)

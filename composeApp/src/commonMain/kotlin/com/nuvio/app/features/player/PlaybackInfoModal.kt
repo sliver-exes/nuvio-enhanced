@@ -324,7 +324,7 @@ private fun PlaybackInfoContent(
             if (audioSampleRate.isNotBlank() && audioSampleRate != "0") {
                 val rateLabel = runCatching {
                     val rate = audioSampleRate.toIntOrNull() ?: audioSampleRate.toDouble().toInt()
-                    if (rate >= 1000) "${rate / 1000} kHz" else "$rate Hz"
+                    formatSampleRate(rate)
                 }.getOrDefault("$audioSampleRate Hz")
                 InfoRow(label = "Sample Rate", value = rateLabel)
             }
@@ -403,3 +403,12 @@ private fun Long.formatPlaybackBitrate(): String {
 
 private fun Double.formatPlaybackNumber(): String =
     if (this % 1.0 == 0.0) toInt().toString() else toString().take(6).trimEnd('0').trimEnd('.')
+
+/** 44100 reads as "44.1 kHz", 48000 as "48 kHz"; integer division would show 44100 as "44 kHz". */
+internal fun formatSampleRate(rate: Int): String {
+    if (rate < 1000) return "$rate Hz"
+    val tenths = (rate + 50) / 100
+    val whole = tenths / 10
+    val fraction = tenths % 10
+    return if (fraction == 0) "$whole kHz" else "$whole.$fraction kHz"
+}

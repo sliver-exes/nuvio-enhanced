@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -119,6 +120,23 @@ object ProfileSettingsSync {
                 if (ProfileRepository.activeProfileId != profileId) return@withLock false
                 val localSignature = buildSignature(localBlob)
 
+                if (SyncDirtyStorage.isDirty(SYNC_DIRTY_SETTINGS, profileId)) {
+                    // Local edits that never reached the server win: push them, and only pull once that worked.
+                    try {
+                        pushToRemoteLocked(profileId, localBlob)
+                        // An edit made while the push ran keeps the marker so it is pushed next.
+                        if (ProfileRepository.activeProfileId == profileId && currentObservedStateSignature() == localSignature) {
+                            SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
+                        }
+                        log.i { "pull(profileId=$profileId) — pushed unsynced local settings instead of pulling" }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        log.e(error) { "pull(profileId=$profileId) — unsynced local settings could not be pushed, keeping them" }
+                    }
+                    return@withLock false
+                }
+
                 val params = buildJsonObject {
                     put("p_profile_id", profileId)
                     put("p_platform", MOBILE_SYNC_PLATFORM)
@@ -175,7 +193,12 @@ object ProfileSettingsSync {
                 val profileId = ProfileRepository.activeProfileId
                 val blob = exportSettingsBlob()
                 if (ProfileRepository.activeProfileId != profileId) return@runCatching false
+                val pushedSignature = buildSignature(blob)
                 pushToRemoteLocked(profileId, blob)
+                // An edit made while the push ran keeps the marker so it is pushed next.
+                if (ProfileRepository.activeProfileId == profileId && currentObservedStateSignature() == pushedSignature) {
+                    SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
+                }
                 true
             }.onFailure { error ->
                 log.e(error) { "pushCurrentProfileToRemote() — FAILED" }
@@ -211,6 +234,15 @@ object ProfileSettingsSync {
             combine(signatureFlows) { currentObservedStateSignature() }
                 .distinctUntilChanged()
                 .drop(1)
+                .onEach { signature ->
+                    // Remembered on disk right away, so an edit survives a killed app or a failed push.
+                    val authState = AuthRepository.state.value
+                    if (authState is AuthState.Authenticated && !authState.isAnonymous &&
+                        !isApplyingRemoteBlob && signature != skipNextPushSignature
+                    ) {
+                        SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, true)
+                    }
+                }
                 .debounce(PUSH_DEBOUNCE_MS)
                 .collect { signature ->
                     val authState = AuthRepository.state.value
@@ -219,6 +251,8 @@ object ProfileSettingsSync {
                     if (signature != currentObservedStateSignature()) return@collect
                     if (signature == skipNextPushSignature) {
                         skipNextPushSignature = null
+                        // Just applied from the server: nothing local to push.
+                        SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
                         return@collect
                     }
                     pushCurrentProfileToRemote()

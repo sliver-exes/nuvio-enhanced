@@ -44,6 +44,7 @@ internal actual object PlatformLocalAccountDataCleaner {
         "nuvio_discover_selection",
         "nuvio_collection_mobile_settings",
         "nuvio_collections",
+        "nuvio_sync_dirty",
         "nuvio_plugins",
         "nuvio_member_access",
         "nuvio_tmdb_settings",

@@ -4,11 +4,14 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.core.sync.SYNC_DIRTY_COLLECTIONS
+import com.nuvio.app.core.sync.SyncDirtyStorage
 import com.nuvio.app.core.sync.putSyncOriginClientId
 import com.nuvio.app.features.profiles.ProfileRepository
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -47,6 +50,12 @@ object CollectionSyncService {
     suspend fun pullFromServer(profileId: Int) {
         if (ProfileRepository.activeProfileId != profileId) return
         runCatching {
+            if (SyncDirtyStorage.isDirty(SYNC_DIRTY_COLLECTIONS, profileId)) {
+                // Local edits that never reached the server win: push them, keep them if the push fails.
+                log.i { "pullFromServer — unsynced local edits, pushing instead of pulling" }
+                pushToRemote(profileId)
+                return
+            }
             val params = buildJsonObject {
                 put("p_profile_id", profileId)
             }
@@ -80,6 +89,11 @@ object CollectionSyncService {
 
             if (remoteCollections != null) {
                 if (ProfileRepository.activeProfileId != profileId) return@runCatching
+                if (SyncDirtyStorage.isDirty(SYNC_DIRTY_COLLECTIONS, profileId)) {
+                    // Edited while this pull was in flight.
+                    pushToRemote(profileId)
+                    return
+                }
                 isSyncingFromRemote = true
                 CollectionRepository.applyFromRemote(remoteCollections, remoteCollectionsJson)
                 isSyncingFromRemote = false
@@ -106,11 +120,11 @@ object CollectionSyncService {
         }
     }
 
-    private suspend fun pushToRemote(profileId: Int) {
-        runCatching {
-            if (ProfileRepository.activeProfileId != profileId) return@runCatching
+    private suspend fun pushToRemote(profileId: Int): Boolean {
+        return try {
+            if (ProfileRepository.activeProfileId != profileId) return false
             val collectionsJson = CollectionRepository.exportToJson()
-            if (ProfileRepository.activeProfileId != profileId) return@runCatching
+            if (ProfileRepository.activeProfileId != profileId) return false
             val jsonElement = runCatching {
                 json.parseToJsonElement(collectionsJson)
             }.getOrDefault(JsonArray(emptyList()))
@@ -121,9 +135,17 @@ object CollectionSyncService {
                 putSyncOriginClientId()
             }
             SupabaseProvider.client.postgrest.rpc("sync_push_collections", params)
+            // An edit made while the push ran keeps the marker so it is pushed next.
+            if (ProfileRepository.activeProfileId == profileId && CollectionRepository.exportToJson() == collectionsJson) {
+                SyncDirtyStorage.setDirty(SYNC_DIRTY_COLLECTIONS, profileId, false)
+            }
             log.d { "pushToRemote — success" }
-        }.onFailure { e ->
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             log.e(e) { "pushToRemote — FAILED" }
+            false
         }
     }
 

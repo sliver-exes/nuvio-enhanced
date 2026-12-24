@@ -51,6 +51,7 @@ import com.nuvio.app.features.streams.StreamLinkCacheRepository
 import com.nuvio.app.features.streams.StreamsRepository
 import com.nuvio.app.features.streams.StreamsScreen
 import com.nuvio.app.features.streams.shouldShowAutoPlayLoading
+import com.nuvio.app.features.streams.isNuvioLink
 import com.nuvio.app.features.streams.shouldUseLandscapeAutoPlayLoading
 import com.nuvio.app.features.streams.StreamsUiState
 import com.nuvio.app.features.streams.YouTubeStreamResolver
@@ -639,6 +640,16 @@ internal fun StreamDestination(
             )
             StreamsRepository.consumeAutoPlay()
             return@LaunchedEffect
+        }
+        if (sourceUrl == null && stream.isNuvioLink()) {
+            // A nuvio:// link opens a page inside Nuvio; if it cannot be opened the next candidate is tried.
+            val opened = stream.externalOpenUrl?.let { url -> openExternalStreamUrl(url) } == true
+            if (opened) {
+                autoPlayHandled = true
+                StreamsRepository.consumeAutoPlay()
+                onBack()
+                return@LaunchedEffect
+            }
         }
         if (sourceUrl == null) {
             StreamsRepository.skipAutoPlayStream(selectedStream)

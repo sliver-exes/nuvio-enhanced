@@ -23,7 +23,8 @@ internal fun StreamsUiState.shouldUseLandscapeAutoPlayLoading(
         requestToken == expectedRequestToken &&
         autoPlayDecided &&
         isDirectAutoPlayFlow &&
-        showDirectAutoPlayOverlay
+        showDirectAutoPlayOverlay &&
+        autoPlayStream?.isNuvioLink() != true
 
 internal fun List<AddonStreamGroup>.areAutoPlaySourcesLoaded(
     source: StreamAutoPlaySource,
@@ -35,3 +36,7 @@ internal fun List<AddonStreamGroup>.areAutoPlaySourcesLoaded(
         StreamAutoPlaySource.ENABLED_PLUGINS_ONLY -> group.addonId !in installedAddonIds
     }
 }
+
+/** A link to a page inside Nuvio; it opens without playback, so no landscape player screen is needed. */
+internal fun StreamItem.isNuvioLink(): Boolean =
+    shouldOpenExternally && externalOpenUrl?.startsWith("nuvio://", ignoreCase = true) == true

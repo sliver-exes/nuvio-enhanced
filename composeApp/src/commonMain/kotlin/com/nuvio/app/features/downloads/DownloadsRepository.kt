@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -689,7 +690,12 @@ object DownloadsRepository {
             return
         }
 
-        val decoded = DownloadsCodec.decodePayload(payload)
+        val checked = DownloadsCodec.decodeChecked(payload)
+        // Anything that did not decode would be gone after the next save; keep the raw text once.
+        if (checked.droppedItems > 0) {
+            DownloadsStorage.backupUnreadablePayload(loadedProfileId, payload)
+        }
+        val decoded = checked.payload
         OfflineMetadataRepository.migrateLegacy(decoded.showMetadata)
 
         var shouldPersistNormalized = false
@@ -773,7 +779,9 @@ object DownloadsRepository {
         val payload = DownloadsStorage.loadPayload(owner).orEmpty().trim()
         if (payload.isEmpty()) return
         var changed = false
-        val items = DownloadsCodec.decodePayload(payload).items.map { stored ->
+        val checked = DownloadsCodec.decodeChecked(payload)
+        if (checked.droppedItems > 0) DownloadsStorage.backupUnreadablePayload(owner, payload)
+        val items = checked.payload.items.map { stored ->
             if (stored.id == downloadId) {
                 changed = true
                 transform(stored)
@@ -1048,22 +1056,43 @@ internal data class StoredDownloadsPayload(
 @Serializable
 private data class StoredDownloadItemsPayload(val items: List<DownloadItem> = emptyList())
 
+/** A decoded downloads store plus how many stored items could not be read back. */
+internal data class DecodedDownloads(
+    val payload: StoredDownloadsPayload,
+    /** Items that failed to decode; an unreadable store counts as one. */
+    val droppedItems: Int,
+)
+
 internal object DownloadsCodec {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        coerceInputValues = true
     }
 
-    fun decodePayload(payload: String): StoredDownloadsPayload = runCatching {
-        val root = json.parseToJsonElement(payload) as? kotlinx.serialization.json.JsonObject
-            ?: return StoredDownloadsPayload()
+    fun decodePayload(payload: String): StoredDownloadsPayload = decodeChecked(payload).payload
+
+    fun decodeChecked(payload: String): DecodedDownloads {
+        val root = try {
+            json.parseToJsonElement(payload) as? kotlinx.serialization.json.JsonObject
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return DecodedDownloads(StoredDownloadsPayload(), droppedItems = 1)
+        var dropped = 0
         val items = (root["items"] as? kotlinx.serialization.json.JsonArray).orEmpty()
-            .mapNotNull { element -> runCatching { json.decodeFromJsonElement<DownloadItem>(element) }.getOrNull() }
+            .mapNotNull { element ->
+                runCatching { json.decodeFromJsonElement<DownloadItem>(element) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+                    .also { if (it == null) dropped += 1 }
+            }
         val metadata = runCatching {
             root["showMetadata"]?.let { json.decodeFromJsonElement<Map<String, StoredOfflineMeta>>(it) }.orEmpty()
         }.getOrDefault(emptyMap())
-        StoredDownloadsPayload(items = items, showMetadata = metadata)
-    }.getOrDefault(StoredDownloadsPayload())
+        return DecodedDownloads(StoredDownloadsPayload(items = items, showMetadata = metadata), dropped)
+    }
 
     fun encodePayload(items: Collection<DownloadItem>): String =
         json.encodeToString(StoredDownloadItemsPayload(items = items.toList()))

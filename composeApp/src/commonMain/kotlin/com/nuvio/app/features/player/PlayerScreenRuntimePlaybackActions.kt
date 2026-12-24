@@ -376,6 +376,12 @@ internal fun PlayerScreenRuntime.emitStopScrobbleForCurrentProgress() {
     }
 }
 
+/** Stop scrobble for a player that went to the background while paused at or above the 80% bar. */
+internal fun PlayerScreenRuntime.emitBackgroundStopScrobble() {
+    if (currentPlaybackProgressPercent() < 80f) return
+    emitStopScrobbleForCurrentProgress()
+}
+
 internal fun shouldSendStopScrobble(
     hasActiveScrobble: Boolean,
     progressPercent: Float,

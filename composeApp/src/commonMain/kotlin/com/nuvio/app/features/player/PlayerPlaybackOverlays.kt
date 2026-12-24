@@ -80,6 +80,7 @@ internal fun BoxScope.PlayerPlaybackOverlays(
     errorMessage: String?,
     onDismissError: () -> Unit,
 ) {
+    val isInPip = rememberIsInPictureInPicture()
     var skipHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val anchorBottom = with(density) { PlayerEndTimeAnchor.topFromBottomPx.toDp() }
@@ -144,7 +145,7 @@ internal fun BoxScope.PlayerPlaybackOverlays(
     )
 
 
-    if (isSeries && (!playerControlsLocked || stillWatchingCountdown != null)) {
+    if (!isInPip && isSeries && (!playerControlsLocked || stillWatchingCountdown != null)) {
         NextEpisodeCard(
             nextEpisode = nextEpisodeInfo,
             visible = showNextEpisodeCard || nextEpisodeAutoPlaySearching || nextEpisodeAutoPlayCountdown != null ||
@@ -162,7 +163,7 @@ internal fun BoxScope.PlayerPlaybackOverlays(
         )
     }
 
-    if (!isSeries && !playerControlsLocked) {
+    if (!isInPip && !isSeries && !playerControlsLocked) {
         MovieRecommendationCard(
             recommendations = movieRecommendations,
             stage = movieRecommendationStage,
@@ -176,7 +177,7 @@ internal fun BoxScope.PlayerPlaybackOverlays(
         )
     }
 
-    if (!playerControlsLocked) {
+    if (!isInPip && !playerControlsLocked) {
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)

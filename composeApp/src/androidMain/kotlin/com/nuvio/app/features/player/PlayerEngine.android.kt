@@ -153,6 +153,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "NuvioPlayer"
 private const val PLAYER_DIAGNOSTIC_TAG = "NuvioPlayerDiag"
+private const val FIRST_FRAME_POLL_MS = 500L
+private const val FIRST_FRAME_TIMEOUT_MS = 10_000L
 
 private class AttachedSidecarSubtitle(
     val url: String,
@@ -453,6 +455,9 @@ private fun ExoPlayerSurface(
     var sidecarControllerRef by remember { mutableStateOf<SidecarSubtitleController?>(null) }
     val subtitleStyleGuard = remember { SubtitleStyleGuard() }
     var decoderPriorityOverride by remember(playerSourceKey) { mutableStateOf<Int?>(null) }
+    // Set by the first-frame watchdog for a Dolby Vision profile 7 source, whatever the setting says.
+    var mapDv7Override by remember(playerSourceKey) { mutableStateOf(false) }
+    var firstFrameWatchdogDone by remember(playerSourceKey) { mutableStateOf(false) }
     var fallbackStartPositionMs by remember(playerSourceKey) { mutableStateOf<Long?>(null) }
     var initializedVideoDecoderName by remember(playerSourceKey) { mutableStateOf<String?>(null) }
     var initializedAudioDecoderName by remember(playerSourceKey) { mutableStateOf<String?>(null) }
@@ -464,6 +469,7 @@ private fun ExoPlayerSurface(
         FractionResumeHold(initialProgressFraction.resumeStartFraction(initialPositionMs ?: 0L))
     }
     val effectiveDecoderPriority = decoderPriorityOverride ?: playerSettings.decoderPriority
+    val effectiveMapDv7ToHevc = mapDv7Override || playerSettings.mapDV7ToHevc
     val volumeBoostAudioProcessor = remember(playerSourceKey) {
         PlayerOutputAudioProcessor(stereoDownmixEnabled = !playerSettings.androidAudioPassthroughEnabled)
     }
@@ -641,6 +647,7 @@ private fun ExoPlayerSurface(
         normalizedStreamType,
         useYoutubeChunkedPlayback,
         effectiveDecoderPriority,
+        effectiveMapDv7ToHevc,
         initialPositionRequestKey,
         videoEffectsNeeded,
         animeRebuildGeneration,
@@ -701,7 +708,7 @@ private fun ExoPlayerSurface(
         )
             .setExtensionRendererMode(effectiveDecoderPriority)
             .setEnableDecoderFallback(true)
-            .setMapDV7ToHevc(playerSettings.mapDV7ToHevc)
+            .setMapDV7ToHevc(effectiveMapDv7ToHevc)
 
         val trackSelector = DefaultTrackSelector(context).apply {
             var parameters = buildUponParameters()
@@ -754,7 +761,7 @@ private fun ExoPlayerSurface(
             "ExoPlayer/Android",
             "Initializing ExoPlayer decoderPriority=${effectiveDecoderPriority.decoderPriorityName()} " +
                 "decoderFallback=true tunneling=${playerSettings.tunnelingEnabled} libass=$useLibass " +
-                "libassRenderMode=$libassRenderMode mapDV7ToHevc=${playerSettings.mapDV7ToHevc} " +
+                "libassRenderMode=$libassRenderMode mapDV7ToHevc=$effectiveMapDv7ToHevc " +
                 "animeUpscale=$animeUpscaleEnabled " +
                 "animeLineSharpen=$animeLineSharpenEnabled " +
                 "animeEffects=${animeVideoEffects.isNotEmpty()}",
@@ -1136,6 +1143,8 @@ private fun ExoPlayerSurface(
         animeRebuildGeneration += 1
     }
 
+    val firstFrameRendered = remember(exoPlayer) { AtomicBoolean(false) }
+
     DisposableEffect(exoPlayer) {
         PlayerPictureInPictureManager.registerPausePlaybackCallback {
             exoPlayer.pause()
@@ -1367,6 +1376,7 @@ private fun ExoPlayerSurface(
             }
 
             override fun onRenderedFirstFrame() {
+                firstFrameRendered.set(true)
                 if (fractionResume.seekIssued) releaseFractionResumeHold()
                 InAppLogger.info(
                     "ExoPlayer/Android",
@@ -1564,6 +1574,63 @@ private fun ExoPlayerSurface(
             playerViewRef?.keepScreenOn = false
             subtitleSelectionJob?.cancel()
             sidecarController.stopSidecarAddonSubtitle(clearView = true)
+        }
+    }
+
+    // A black screen with sound raises no PlaybackException, so neither the decoder retry nor the
+    // engine switch would run. When a visible, playing video shows no frame for a while, treat it as
+    // a decoder failure: once retry with app decoders (and the DV7 mapping for a profile 7 track),
+    // then fail the way a decoder error does.
+    LaunchedEffect(exoPlayer) {
+        var stalledMs = 0L
+        // The retry rebuilds the player and starts this again, so "once" means one retry, one failure.
+        while (!firstFrameRendered.get() && !firstFrameWatchdogDone) {
+            delay(FIRST_FRAME_POLL_MS)
+            val videoFormat = exoPlayer.currentTracks.groups
+                .firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+                ?.let { group -> (0 until group.length).firstOrNull { group.isTrackSelected(it) }?.let(group::getTrackFormat) }
+            val surfaceAttached = playerViewRef?.let { view ->
+                view.player === exoPlayer && view.videoSurfaceView?.isAttachedToWindow == true
+            } == true
+            val waiting = exoPlayer.playbackState == Player.STATE_READY &&
+                exoPlayer.playWhenReady &&
+                videoFormat != null &&
+                surfaceAttached &&
+                lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            stalledMs = if (waiting) stalledMs + FIRST_FRAME_POLL_MS else 0L
+            if (stalledMs < FIRST_FRAME_TIMEOUT_MS) continue
+
+            val isDv7 = videoFormat?.codecs?.let { it.startsWith("dvhe.07") || it.startsWith("dvh1.07") } == true
+            val canPreferAppDecoders = effectiveDecoderPriority != DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+            val canMapDv7 = isDv7 && !effectiveMapDv7ToHevc
+            InAppLogger.warn(
+                "ExoPlayer/Android",
+                "No video frame ${FIRST_FRAME_TIMEOUT_MS}ms after playback became ready " +
+                    "codecs=${videoFormat?.codecs} dv7=$isDv7 decoderPriority=${effectiveDecoderPriority.decoderPriorityName()}",
+            )
+            if (canPreferAppDecoders || canMapDv7) {
+                InAppLogger.warn(
+                    "ExoPlayer/Android",
+                    "Retrying with preferred app decoders" + if (canMapDv7) " and DV7 mapped to HEVC" else "",
+                )
+                fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                decoderPriorityOverride = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                if (canMapDv7) mapDv7Override = true
+                latestOnError.value(null)
+            } else {
+                firstFrameWatchdogDone = true
+                val error = PlaybackException(
+                    "No video frame was shown",
+                    null,
+                    PlaybackException.ERROR_CODE_DECODING_FAILED,
+                )
+                InAppLogger.error(
+                    "ExoPlayer/Android",
+                    "Black screen after the decoder retry; reporting a playback failure",
+                )
+                latestOnError.value(error.toDisplayMessage())
+            }
+            break
         }
     }
 

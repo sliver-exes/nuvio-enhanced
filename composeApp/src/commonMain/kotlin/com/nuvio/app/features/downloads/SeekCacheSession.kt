@@ -255,7 +255,7 @@ internal class SeekCacheSession(
                         val read = stream.read(buffer, 0, minOf(buffer.size.toLong(), step.bytes).toInt())
                         if (read < 0) return failed("body ended at $streamPosition", startFrontier)
                         val kept = synchronized(lock) {
-                            if (claimed) {
+                            if (claimed || closed) {
                                 false
                             } else {
                                 ringSegments(window.frontier, read, window.capacity).fold(0) { done, segment ->
@@ -378,13 +378,13 @@ internal class SeekCacheSession(
 
     /** Ends the session; the cache file is deleted unless a download took it over. */
     fun close() {
-        val keep = synchronized(lock) {
-            closed = true
-            claimed
-        }
         job?.cancel()
-        cacheFile.close()
-        if (!keep) cacheFile.delete()
+        // Closing under the lock keeps a fetcher write that is in flight from touching a closed file.
+        synchronized(lock) {
+            closed = true
+            cacheFile.close()
+            if (!claimed) cacheFile.delete()
+        }
     }
 
     companion object {

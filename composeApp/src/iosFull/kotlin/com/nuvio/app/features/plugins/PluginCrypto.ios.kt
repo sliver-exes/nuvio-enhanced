@@ -112,6 +112,10 @@ internal fun pluginAesEncrypt(
     requireValidAesKey(key)
     if (!mode.uppercase().contains("ECB")) {
         require(iv.isNotEmpty()) { "AES mode $mode requires an IV" }
+        if (!mode.uppercase().contains("GCM")) {
+            // CCCrypt reads a full 16-byte block from the IV pointer, so a shorter array would be read out of bounds.
+            require(iv.size == 16) { "AES-CBC IV must be 16 bytes" }
+        }
     }
 
     val isGcm = mode.uppercase().contains("GCM")
@@ -251,6 +255,10 @@ internal fun pluginAesDecrypt(
     requireValidAesKey(key)
     if (!mode.uppercase().contains("ECB")) {
         require(iv.isNotEmpty()) { "AES mode $mode requires an IV" }
+        if (!mode.uppercase().contains("GCM")) {
+            // CCCrypt reads a full 16-byte block from the IV pointer, so a shorter array would be read out of bounds.
+            require(iv.size == 16) { "AES-CBC IV must be 16 bytes" }
+        }
     }
 
     val isGcm = mode.uppercase().contains("GCM")

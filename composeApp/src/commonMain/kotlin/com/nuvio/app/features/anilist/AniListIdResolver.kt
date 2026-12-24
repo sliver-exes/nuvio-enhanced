@@ -252,6 +252,12 @@ internal class AniListIdResolver(
         cacheLock.withLock {
             if (animeIdCache.containsKey(key)) return animeIdCache[key]
         }
+        var lookupFailed = false
+        suspend fun arm(): Long? {
+            val lookup = armIds(prefix, id)
+            if (lookup.failed) lookupFailed = true
+            return lookup.anilistId
+        }
         val resolved: Long? = when (prefix) {
             "mal" -> try {
                 api.mediaByMalId(null, id)?.first?.id
@@ -260,21 +266,27 @@ internal class AniListIdResolver(
             } catch (_: AniListNotFoundException) {
                 null
             } catch (_: Throwable) {
-                return armIds(prefix, id)
-            } ?: armIds(prefix, id)
-            else -> armIds(prefix, id)
+                return arm()
+            } ?: arm()
+            else -> arm()
         }
-        cacheLock.withLock { animeIdCache[key] = resolved }
+        // A failed ARM request (offline, 5xx, bad body) is not a "not found": retry on the next call.
+        if (resolved != null || !lookupFailed) {
+            cacheLock.withLock { animeIdCache[key] = resolved }
+        }
         return resolved
     }
 
-    private suspend fun armIds(prefix: String, id: Long): Long? {
+    private class ArmLookup(val anilistId: Long?, val failed: Boolean)
+
+    private suspend fun armIds(prefix: String, id: Long): ArmLookup {
         val source = when (prefix) {
             "mal" -> "myanimelist"
             else -> prefix
         }
-        val value = getJson("${AniListConfig.ARM_BASE_URL}/ids?source=$source&id=$id&include=anilist") as? JsonObject
-        return value?.longValue("anilist")
+        val element = getJson("${AniListConfig.ARM_BASE_URL}/ids?source=$source&id=$id&include=anilist")
+            ?: return ArmLookup(anilistId = null, failed = true)
+        return ArmLookup(anilistId = (element as? JsonObject)?.longValue("anilist"), failed = false)
     }
 
     private suspend fun resolveImdb(

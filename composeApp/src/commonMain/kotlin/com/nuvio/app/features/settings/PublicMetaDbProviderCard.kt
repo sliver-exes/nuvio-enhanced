@@ -10,7 +10,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -38,7 +37,7 @@ internal fun PublicMetaDbProviderCard(modifier: Modifier = Modifier) {
     val auth by remember { PublicMetaDbTracker.ensureLoaded(); PublicMetaDbTracker.authState }.collectAsStateWithLifecycle()
     val sync by PublicMetaDbTracker.sync.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    var showKeyDialog by rememberSaveable { mutableStateOf(false) }
+    var showKeyDialog by remember { mutableStateOf(false) }
     val syncStatus = sync.takeIf { it.scope == auth.scope }
     TrackingProviderCard(
         brand = TrackingBrand.PUBLICMETADB,
@@ -122,7 +121,7 @@ private fun PublicMetaDbApiKeyDialog(
 ) {
     val tokens = MaterialTheme.nuvio
     val uriHandler = LocalUriHandler.current
-    var apiKey by rememberSaveable { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
     val trimmed = apiKey.trim()
     DialogSurface(
         onDismissRequest = { if (!isBusy) onDismiss() },

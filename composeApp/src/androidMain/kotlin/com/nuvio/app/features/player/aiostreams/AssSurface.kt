@@ -275,7 +275,11 @@ internal class AssSurface(context: Context, font: () -> File) : SurfaceHolder.Ca
     }
 
     private fun apply() {
-        if (native == 0L) return
+        if (native == 0L) {
+            // No libass (failed create or released): drop the work so the queue can't grow.
+            while (queued.poll() != null) waiting.decrementAndGet()
+            return
+        }
         while (true) {
             val change = queued.poll() ?: return
             waiting.decrementAndGet()

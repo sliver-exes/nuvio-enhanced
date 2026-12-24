@@ -83,13 +83,14 @@ internal object PlayerSubtitleRtlFix {
         val lines = text.splitByNewlines()
         for (i in lines.indices) {
             if (i > 0) builder.append('\n')
-            val line = lines[i].stripDirectionalWrap()
+            val line = lines[i]
             if (line.isEmpty()) {
                 builder.append(line)
                 continue
             }
             val hasCr = line[line.length - 1] == '\r'
-            val core = if (hasCr) line.subSequence(0, line.length - 1) else line
+            val body = if (hasCr) line.subSequence(0, line.length - 1) else line
+            val core = body.stripOuterRleWrap()
             if (core.isEmpty()) {
                 builder.append(line)
                 continue
@@ -242,27 +243,9 @@ internal object PlayerSubtitleRtlFix {
         return finishBuilder(out)
     }
 
-    private fun CharSequence.stripDirectionalWrap(): CharSequence {
-        val hasMarker = (0 until length).any { isDirectionalMark(this[it]) }
-        if (!hasMarker) return this
-        if (this !is Spanned) {
-            val sb = StringBuilder(length)
-            for (ch in this) {
-                if (!isDirectionalMark(ch)) sb.append(ch)
-            }
-            return sb.toString()
-        }
-        val sb = SpannableStringBuilder(this)
-        var k = 0
-        while (k < sb.length) {
-            if (isDirectionalMark(sb[k])) sb.delete(k, k + 1) else k++
-        }
-        return sb
-    }
-
-    private fun isDirectionalMark(c: Char): Boolean =
-        c == '\u202A' || c == '\u202B' || c == '\u202C' ||
-            c == '\u200E' || c == '\u200F'
+    /** Removes only an RLE...PDF pair around the whole line, so applying the fix twice doesn't nest it. */
+    private fun CharSequence.stripOuterRleWrap(): CharSequence =
+        if (length >= 2 && this[0] == '\u202B' && this[length - 1] == '\u202C') subSequence(1, length - 1) else this
 
     private fun CharSequence.splitByNewlines(): List<CharSequence> {
         val result = mutableListOf<CharSequence>()

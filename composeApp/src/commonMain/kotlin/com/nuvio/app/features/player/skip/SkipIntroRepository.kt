@@ -11,9 +11,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 object SkipIntroRepository {
 
-    private val cache = HashMap<String, List<SkipInterval>>()
-    private val imdbEntriesCache = HashMap<String, List<ArmEntry>>()
-    private val animeSkipShowIdCache = HashMap<String, String>()
+    private val cache = SynchronizedCache<String, List<SkipInterval>>()
+    private val imdbEntriesCache = SynchronizedCache<String, List<ArmEntry>>()
+    private val animeSkipShowIdCache = SynchronizedCache<String, String>()
     private const val NO_ID = "__none__"
     private const val INTRO_DB_TIMEOUT_MS = 5_000L
     private const val ARM_LOOKUP_TIMEOUT_MS = 3_000L

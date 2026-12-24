@@ -81,12 +81,16 @@ internal fun AnimatedAccentClock(enabled: Boolean, style: AccentStyle = AccentSt
     LaunchedEffect(running, style) {
         if (!running) return@LaunchedEffect
         var last = withFrameNanos { it }
+        // Full-precision clock; the published phase is quantized and must not be the accumulator.
+        var elapsed = AccentMotion.phase.floatValue.toDouble()
         while (true) {
             withFrameNanos { now ->
-                val next = AccentMotion.phase.floatValue + ((now - last) / style.periodNanos).toFloat()
-                // 30 steps a second is plenty for a 12 to 18 s loop and halves the recompositions.
-                AccentMotion.phase.floatValue = round((next - floor(next)) * PhaseSteps) / PhaseSteps
+                elapsed += (now - last) / style.periodNanos
                 last = now
+                elapsed -= floor(elapsed)
+                // 30 steps a second is plenty for a 12 to 18 s loop and halves the recompositions.
+                val quantized = (round(elapsed * PhaseSteps) / PhaseSteps).toFloat()
+                if (quantized != AccentMotion.phase.floatValue) AccentMotion.phase.floatValue = quantized
             }
         }
     }

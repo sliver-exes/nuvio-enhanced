@@ -32,6 +32,9 @@ internal class NuvioNavigator(
         }
 
         if (resolvedOptions.launchSingleTop && currentRoute == route) return
+        // Every launch gets a fresh launchId, so a quick double tap on Play or a stream row
+        // would otherwise stack a second, never-equal player or stream screen on top.
+        if (isDuplicatePlaybackPush(currentRoute, route)) return
         onLocalNavigate?.invoke(currentRoute, route)
         backStack.add(route)
     }
@@ -46,6 +49,9 @@ internal class NuvioNavigator(
         return false
     }
 }
+
+private fun isDuplicatePlaybackPush(top: AppRoute?, route: AppRoute): Boolean =
+    (route is PlayerRoute && top is PlayerRoute) || (route is StreamRoute && top is StreamRoute)
 
 internal class NuvioNavigateOptions {
     var launchSingleTop: Boolean = false

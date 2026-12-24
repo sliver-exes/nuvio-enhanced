@@ -1983,8 +1983,11 @@ private fun ExoPlayerSurface(
                     nightMode.set(mode)
                 }
 
-                override val supportsHdrToggle: Boolean = SdrToneMapVideoRenderer.isSupported.also { supported ->
-                    if (!supported) {
+                override val supportsHdrToggle: Boolean
+                    get() = SdrToneMapVideoRenderer.isSupported && !playerSettings.tunnelingEnabled
+
+                init {
+                    if (!SdrToneMapVideoRenderer.isSupported) {
                         InAppLogger.info(
                             "Player/HDR",
                             "exo HDR switch hidden: the SDR transfer request needs API ${Build.VERSION_CODES.TIRAMISU}, " +
@@ -2399,8 +2402,9 @@ private fun LibmpvPlayerSurface(
         val mpvLogWindowCount = AtomicInteger(0)
         val logObserver = object : MPV.LogObserver {
             override fun logMessage(prefix: String, level: Int, text: String) {
+                val safeText = redactMpvLogText(text)
                 if (prefix == "af" || prefix == "lavfi" || prefix.startsWith("af/") || text.contains("acompressor")) {
-                    InAppLogger.warn("Player/NightMode", "mpv $prefix: ${text.trim()}")
+                    InAppLogger.warn("Player/NightMode", "mpv $prefix: ${safeText.trim()}")
                 }
                 if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_WARN) {
                     val now = SystemClock.elapsedRealtime()
@@ -2410,13 +2414,13 @@ private fun LibmpvPlayerSurface(
                         mpvLogWindowCount.set(0)
                     }
                     if (mpvLogWindowCount.incrementAndGet() <= 5) {
-                        InAppLogger.warn("MPV/Android", "mpv [${prefix.trim()}] ${text.trim().take(300)}")
+                        InAppLogger.warn("MPV/Android", "mpv [${prefix.trim()}] ${safeText.trim().take(300)}")
                     }
                 }
                 Log.w(
                     PLAYER_DIAGNOSTIC_TAG,
                     "mpv_log level=$level prefix=${diagnosticPlayerMessage(prefix)} " +
-                        "message=${diagnosticPlayerMessage(text)}",
+                        "message=${diagnosticPlayerMessage(safeText)}",
                 )
                 errorLog.onLog(prefix, level, text)
             }
@@ -2969,7 +2973,7 @@ private class NuvioLibmpvView(
                 if (!sameSource) {
                     InAppLogger.info(
                         "MPV/Android",
-                        "loadfile url=${sourceUrl.redactedPlaybackUrlForLogs()} audio=${!sourceAudioUrl.isNullOrBlank()} subtitles=${externalSubtitles.size} playWhenReady=$playWhenReady",
+                        "loadfile url=${InAppLogger.redactUrl(sourceUrl)} audio=${!sourceAudioUrl.isNullOrBlank()} subtitles=${externalSubtitles.size} playWhenReady=$playWhenReady",
                     )
                     val effectiveHeaders = PlayerPlaybackNetworking.resolvePlaybackHeadersForUrl(sourceUrl, requestHeaders)
                     currentRequestHeaders = effectiveHeaders
@@ -4229,14 +4233,10 @@ private fun Int.logIfMpvError(option: String) {
     }
 }
 
-private fun String.redactedPlaybackUrlForLogs(maxLength: Int = 180): String {
-    val withoutQuery = substringBefore('?')
-    return if (withoutQuery.length <= maxLength) {
-        withoutQuery
-    } else {
-        withoutQuery.take(maxLength) + "…"
-    }
-}
+private val MPV_LOG_URL_REGEX = Regex("https?://\\S+")
+
+private fun redactMpvLogText(text: String): String =
+    text.replace(MPV_LOG_URL_REGEX) { match -> InAppLogger.redactUrl(match.value) }
 
 private fun Double?.toMillis(): Long =
     this?.takeIf { it.isFinite() && it > 0.0 }?.let { (it * 1000.0).toLong() } ?: 0L

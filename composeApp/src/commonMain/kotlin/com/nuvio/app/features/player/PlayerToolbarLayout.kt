@@ -8,6 +8,7 @@ enum class PlayerToolbarButton(val storageId: String) {
     CHAPTERS("chapters"),
     AUDIO("audio"),
     NIGHT_MODE("night_mode"),
+    HDR("hdr"),
     QUALITY("quality"),
     SOURCES("sources"),
     EPISODES("episodes"),
@@ -114,6 +115,7 @@ data class PlayerToolbarLayout(
                 PlayerToolbarButton.SUBTITLES,
                 PlayerToolbarButton.CHAPTERS,
                 PlayerToolbarButton.NIGHT_MODE,
+                PlayerToolbarButton.HDR,
             ).map { PlayerToolbarEntry(it, PlayerToolbarPlacement.BAR) } +
                 listOf(
                     PlayerToolbarButton.AUDIO,

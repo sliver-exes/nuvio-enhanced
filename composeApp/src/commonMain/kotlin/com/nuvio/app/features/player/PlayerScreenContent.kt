@@ -1,6 +1,9 @@
 package com.nuvio.app.features.player
 
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.produceState
+import com.nuvio.app.core.logging.InAppLogger
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -227,12 +230,19 @@ internal fun PlayerScreenContent(args: PlayerScreenArgs) {
             runtime.playbackSnapshot.isLoading,
         ) {
             val controller = runtime.playerController
-            value = if (controller == null || runtime.playbackSnapshot.isLoading) {
-                value
-            } else {
-                runCatching { controller.getMediaInfo().hdr.isNotEmpty() }.getOrDefault(value)
+            if (controller == null || runtime.playbackSnapshot.isLoading) return@produceState
+            // The engine can report its colour tags a moment after the first frame.
+            repeat(HDR_DETECTION_ATTEMPTS) {
+                val hdr = runCatching { controller.getMediaInfo().hdr.isNotEmpty() }.getOrDefault(false)
+                value = hdr
+                if (hdr) {
+                    InAppLogger.info("Player/HDR", controller.hdrDiagnostics() ?: "hdr video, no engine details")
+                    return@produceState
+                }
+                delay(HDR_DETECTION_RETRY_MS)
             }
         }
+        SideEffect { runtime.hdrVideo = hdrVideo }
         CompositionLocalProvider(
             LocalLiquidGlassBackdrop provides rememberVideoFrameBackdrop(
                 enabled = !runtime.isMiniPresentation && isLiquidGlassSupported() && !hdrVideo,
@@ -249,3 +259,6 @@ internal fun PlayerScreenContent(args: PlayerScreenArgs) {
         }
     }
 }
+
+private const val HDR_DETECTION_ATTEMPTS = 5
+private const val HDR_DETECTION_RETRY_MS = 1_000L

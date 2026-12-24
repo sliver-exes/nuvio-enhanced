@@ -125,6 +125,7 @@ actual object PlayerSettingsStorage {
     private const val nextEpisodeThresholdPercentKey = "next_episode_threshold_percent_v2"
     private const val nightModeButtonEnabledKey = "night_mode_button_enabled"
     private const val nightModeEnabledKey = "night_mode_enabled"
+    private const val hdrEnabledKey = "hdr_enabled"
     private const val preloadNextEpisodeSourcesKey = "preload_next_episode_sources"
     private const val privateViewingEnabledKey = "private_viewing_enabled"
     private const val skipIntroEnabledKey = "skip_intro_enabled"
@@ -1031,6 +1032,20 @@ actual object PlayerSettingsStorage {
         } else {
             null
         }
+    }
+
+    actual fun loadHdrEnabled(): Boolean? {
+        val defaults = NSUserDefaults.standardUserDefaults
+        val key = ProfileScopedKey.of(hdrEnabledKey)
+        return if (defaults.objectForKey(key) != null) {
+            defaults.boolForKey(key)
+        } else {
+            null
+        }
+    }
+
+    actual fun saveHdrEnabled(enabled: Boolean) {
+        NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(hdrEnabledKey))
     }
 
     actual fun saveNightModeEnabled(enabled: Boolean) {

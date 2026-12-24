@@ -3200,6 +3200,7 @@
     <string name="player_night_mode">Night mode</string>
     <string name="player_night_mode_on">On</string>
     <string name="player_night_mode_off">Off</string>
+    <string name="player_hdr">HDR</string>
     <string name="settings_playback_legacy_bottom_buttons">Bottom bar buttons</string>
     <string name="settings_playback_legacy_bottom_buttons_description">Choose which buttons appear in the bottom bar and their order.</string>
     <string name="settings_playback_legacy_top_buttons">Top bar buttons</string>

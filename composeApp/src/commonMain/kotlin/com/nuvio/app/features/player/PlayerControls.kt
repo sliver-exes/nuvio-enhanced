@@ -43,6 +43,8 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.HdrOff
+import androidx.compose.material.icons.rounded.HdrOn
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -156,6 +158,8 @@ internal fun PlayerControlsShell(
     onSpeedPickerDismiss: () -> Unit = {},
     nightModeEnabled: Boolean = false,
     onNightModeClick: (() -> Unit)? = null,
+    hdrEnabled: Boolean = true,
+    onHdrClick: (() -> Unit)? = null,
     onSubtitleClick: (() -> Unit)? = null,
     onAudioClick: (() -> Unit)? = null,
     onVideoSettingsClick: (() -> Unit)? = null,
@@ -410,6 +414,8 @@ internal fun PlayerControlsShell(
                     onSpeedPickerDismiss = onSpeedPickerDismiss,
                     nightModeEnabled = nightModeEnabled,
                     onNightModeClick = onNightModeClick,
+                    hdrEnabled = hdrEnabled,
+                    onHdrClick = onHdrClick,
                     onSubtitleClick = onSubtitleClick,
                     onAudioClick = onAudioClick,
                     onSourcesClick = onSourcesClick,
@@ -509,6 +515,8 @@ internal fun PlayerControlsShell(
                         onSpeedPickerDismiss = onSpeedPickerDismiss,
                         nightModeEnabled = nightModeEnabled,
                         onNightModeClick = onNightModeClick,
+                        hdrEnabled = hdrEnabled,
+                        onHdrClick = onHdrClick,
                         onResizeModeClick = onResizeModeClick,
                         onVideoSettingsClick = onVideoSettingsClick,
                         onOpenInExternalPlayer = onOpenInExternalPlayer,
@@ -1006,6 +1014,8 @@ private fun ProgressControls(
     onSpeedPickerDismiss: () -> Unit = {},
     nightModeEnabled: Boolean = false,
     onNightModeClick: (() -> Unit)? = null,
+    hdrEnabled: Boolean = true,
+    onHdrClick: (() -> Unit)? = null,
     onSubtitleClick: (() -> Unit)? = null,
     onAudioClick: (() -> Unit)? = null,
     onSourcesClick: (() -> Unit)? = null,
@@ -1158,6 +1168,17 @@ private fun ProgressControls(
                                                 ),
                                                 icon = Icons.Rounded.NightsStay,
                                                 onClick = onNightModeClick,
+                                            )
+                                        }
+                                    }
+                                    LegacyBottomButton.HDR -> {
+                                        if (onHdrClick != null) {
+                                            PlayerActionPillButton(
+                                                label = "${stringResource(Res.string.player_hdr)} ${
+                                                    stringResource(if (hdrEnabled) Res.string.player_night_mode_on else Res.string.player_night_mode_off)
+                                                }",
+                                                icon = if (hdrEnabled) Icons.Rounded.HdrOn else Icons.Rounded.HdrOff,
+                                                onClick = onHdrClick,
                                             )
                                         }
                                     }

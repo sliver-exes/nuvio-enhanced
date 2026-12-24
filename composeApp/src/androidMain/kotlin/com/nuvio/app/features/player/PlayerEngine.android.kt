@@ -11,6 +11,7 @@ import android.net.Uri
 import android.util.Log
 import android.util.TypedValue
 import android.graphics.RectF
+import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
@@ -80,6 +81,7 @@ import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
@@ -413,6 +415,8 @@ private fun ExoPlayerSurface(
     val centerMixLevelDb = remember { AtomicInteger(0) }
     // Starts at the saved level so the first audio of the session already has it.
     val nightMode = remember { AtomicReference(playerSettings.effectiveNightMode) }
+    // Read when a codec is configured; the player is rebuilt at the current position when it changes.
+    val hdrOutputEnabled = remember { AtomicBoolean(playerSettings.hdrEnabled) }
     // The current player's FFmpeg audio renderer, for center mix changes during playback.
     val ffmpegAudioRenderer = remember { AtomicReference<FfmpegAudioRenderer?>(null) }
     val cueNormalizingOutputRef = remember(playerSourceKey) { AtomicReference<CueNormalizingTextOutput?>(null) }
@@ -644,6 +648,7 @@ private fun ExoPlayerSurface(
             audioDelayUsProvider = audioDelayUs::get,
             audioAmplificationDbProvider = audioAmplificationDb::get,
             nightModeProvider = nightMode::get,
+            hdrOutputProvider = hdrOutputEnabled::get,
             audioDownmix = audioDownmix,
             preferAppAudioDecoder = bluetoothOutput,
             centerMixLevelDbProvider = centerMixLevelDb::get,
@@ -1928,6 +1933,36 @@ private fun ExoPlayerSurface(
                 override fun setNightMode(mode: NightMode) {
                     nightMode.set(mode)
                 }
+
+                override val supportsHdrToggle: Boolean = SdrToneMapVideoRenderer.isSupported.also { supported ->
+                    if (!supported) {
+                        InAppLogger.info(
+                            "Player/HDR",
+                            "exo HDR switch hidden: the SDR transfer request needs API ${Build.VERSION_CODES.TIRAMISU}, " +
+                                "this device is API ${Build.VERSION.SDK_INT}",
+                        )
+                    }
+                }
+
+                override fun setHdrEnabled(enabled: Boolean) {
+                    if (hdrOutputEnabled.getAndSet(enabled) == enabled) return
+                    InAppLogger.info(
+                        "Player/HDR",
+                        "exo hdr=${if (enabled) "on" else "off"}: rebuilding the player at ${exoPlayer.currentPosition}ms to reconfigure the decoder",
+                    )
+                    preserveAudioSelectionForReload("hdrToggle")
+                    val selectedSubtitle = exoPlayer.currentTracks.selectedTextTrackOrdinal()
+                    if (selectedSubtitle >= 0) {
+                        pendingSubtitleTrackIndex.clear()
+                        pendingSubtitleTrackIndex.add(selectedSubtitle)
+                    }
+                    fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    animeRebuildGeneration += 1
+                }
+
+                override fun hdrDiagnostics(): String? = exoPlayer.videoFormat?.hdrDiagnosticsLine(
+                    hdrOutput = if (hdrOutputEnabled.get()) "native" else "sdr-requested",
+                )
             }),
         )
     }
@@ -3294,6 +3329,65 @@ private class NuvioLibmpvView(
         }
     }
 
+    private var hdrOutputOffApplied = false
+
+    /**
+     * Off tone-maps HDR to SDR with BT.2390 and a measured peak, which keeps shadow detail; on restores
+     * mpv's own defaults, so nothing changes for a player that never switched it off.
+     */
+    fun applyHdrOutput(enabled: Boolean) {
+        if (enabled && !hdrOutputOffApplied) return
+        executeMpv {
+            hdrOutputOffApplied = !enabled
+            val values = if (enabled) {
+                listOf(
+                    "target-colorspace-hint" to "auto",
+                    "tone-mapping" to "auto",
+                    "hdr-compute-peak" to "auto",
+                    "target-prim" to "auto",
+                    "target-trc" to "auto",
+                )
+            } else {
+                listOf(
+                    "target-colorspace-hint" to "no",
+                    "tone-mapping" to "bt.2390",
+                    "hdr-compute-peak" to "yes",
+                    "target-prim" to "bt.709",
+                    "target-trc" to "srgb",
+                )
+            }
+            values.forEach { (name, value) ->
+                runCatching { mpv.setPropertyString(name, value) }
+                    .onFailure { InAppLogger.warn("Player/HDR", "libmpv rejected $name=$value: ${it.message}") }
+            }
+            val hint = runCatching { mpv.getPropertyString("target-colorspace-hint") }.getOrNull()
+            if (enabled && hint != "auto" && hint != "yes") {
+                runCatching { mpv.setPropertyString("target-colorspace-hint", "yes") }
+            }
+            InAppLogger.info(
+                "Player/HDR",
+                "libmpv hdr=${if (enabled) "on" else "off"} hint=$hint " +
+                    "tone-mapping=${runCatching { mpv.getPropertyString("tone-mapping") }.getOrNull()} " +
+                    "target-prim=${runCatching { mpv.getPropertyString("target-prim") }.getOrNull()} " +
+                    "target-trc=${runCatching { mpv.getPropertyString("target-trc") }.getOrNull()}",
+            )
+        }
+    }
+
+    fun hdrDiagnostics(): String = buildString {
+        fun prop(name: String) = runCatching { mpv.getPropertyString(name) }.getOrNull().orEmpty().ifBlank { "unknown" }
+        append("engine=libmpv hdrFormat=").append(buildLibmpvMediaInfoHdr())
+        append(" gamma=").append(prop("video-params/gamma"))
+        append(" primaries=").append(prop("video-params/primaries"))
+        append(" sig-peak=").append(prop("video-params/sig-peak"))
+        append(" maxCLL=").append(prop("video-params/max-cll"))
+        append(" maxFALL=").append(prop("video-params/max-fall"))
+        append(" hdrOutput=").append(if (hdrOutputOffApplied) "tone-mapped-sdr" else "native")
+    }
+
+    private fun buildLibmpvMediaInfoHdr(): String =
+        runCatching { mpvMediaInfo(mpv::getPropertyString).hdr.joinToString("+") }.getOrNull().orEmpty().ifBlank { "unknown" }
+
     fun applyNightMode(level: NightMode) {
         val enabled = level != NightMode.OFF
         executeMpv {
@@ -3395,6 +3489,14 @@ private class NuvioLibmpvView(
             }
 
             override suspend fun getMediaInfo(): PlayerMediaInfo = mediaInfo()
+
+            override val supportsHdrToggle: Boolean = true
+
+            override fun setHdrEnabled(enabled: Boolean) {
+                applyHdrOutput(enabled)
+            }
+
+            override fun hdrDiagnostics(): String? = this@NuvioLibmpvView.hdrDiagnostics()
 
             override fun setPlaybackSpeed(speed: Float) {
                 val target = speed.coerceIn(0.25f, 4f)
@@ -5269,6 +5371,7 @@ private class SubtitleOffsetRenderersFactory(
     private val audioDelayUsProvider: () -> Long,
     private val audioAmplificationDbProvider: () -> Int,
     private val nightModeProvider: () -> NightMode,
+    private val hdrOutputProvider: () -> Boolean,
     private val audioDownmix: FfmpegAudioDownmix?,
     private val preferAppAudioDecoder: Boolean,
     private val centerMixLevelDbProvider: () -> Int,
@@ -5320,6 +5423,23 @@ private class SubtitleOffsetRenderersFactory(
             allowedVideoJoiningTimeMs,
             out,
         )
+        if (SdrToneMapVideoRenderer.isSupported) {
+            for (index in out.indices) {
+                // Only the stock hardware renderer; the software one is a different class.
+                if (out[index].javaClass != MediaCodecVideoRenderer::class.java) continue
+                out[index] = SdrToneMapVideoRenderer(
+                    MediaCodecVideoRenderer.Builder(context)
+                        .setCodecAdapterFactory(getCodecAdapterFactory())
+                        .setMediaCodecSelector(mediaCodecSelector)
+                        .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
+                        .setEnableDecoderFallback(enableDecoderFallback)
+                        .setEventHandler(eventHandler)
+                        .setEventListener(eventListener)
+                        .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY),
+                    hdrOutputProvider,
+                )
+            }
+        }
         if (extensionRendererMode == EXTENSION_RENDERER_MODE_OFF) return
         out.add(
             SoftwareVideoRenderer(
@@ -5639,6 +5759,32 @@ private fun exoVideoCodec(video: Format?): String? {
     return CustomDefaultTrackNameProvider.resolveCodecName(mime, video.codecs)
 }
 
+/** Format colour tags as ExoPlayer read them: transfer, primaries (colour space) and the static HDR metadata size. */
+private fun Format.hdrDiagnosticsLine(hdrOutput: String): String {
+    val info = colorInfo
+    val rawTransfer = info?.colorTransfer
+    val transfer = when (rawTransfer) {
+        C.COLOR_TRANSFER_ST2084 -> "ST2084"
+        C.COLOR_TRANSFER_HLG -> "HLG"
+        C.COLOR_TRANSFER_SDR -> "SDR"
+        null -> "unknown"
+        else -> rawTransfer.toString()
+    }
+    val rawSpace = info?.colorSpace
+    val primaries = when (rawSpace) {
+        C.COLOR_SPACE_BT2020 -> "bt2020"
+        C.COLOR_SPACE_BT709 -> "bt709"
+        C.COLOR_SPACE_BT601 -> "bt601"
+        null -> "unknown"
+        else -> rawSpace.toString()
+    }
+    // ExoPlayer keeps MaxCLL and the mastering peak only as the raw HDR static info blob; not decoded here.
+    val staticInfo = info?.hdrStaticInfo?.let { "${it.size}B" } ?: "none"
+    return "engine=exoplayer hdrFormat=${hdrFormats().joinToString("+").ifBlank { "none" }} mime=$sampleMimeType " +
+        "transfer=$transfer primaries=$primaries maxCLL=unavailable(hdrStaticInfo=$staticInfo) hdrOutput=$hdrOutput " +
+        "api=${Build.VERSION.SDK_INT}"
+}
+
 private fun Format.hdrFormats(): List<String> = buildList {
     val lowerCodecs = codecs.orEmpty().lowercase()
     if (sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION
@@ -5682,5 +5828,78 @@ private fun Format.exoBitDepth(): Int? {
         c.startsWith("dav1") -> 10 // DV profile 10: 10-bit AV1
         // dvav/dva1 (DV profile 9) is 8-bit AVC — no fallback needed
         else -> null
+    }
+}
+
+/**
+ * Asks the decoder for SDR output when the player's HDR switch is off, so the device tone-maps the HDR
+ * stream itself. The request is a hint: the decoder may ignore it, so the output format is logged.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+private class SdrToneMapVideoRenderer(
+    builder: MediaCodecVideoRenderer.Builder,
+    private val hdrOutputProvider: () -> Boolean,
+) : MediaCodecVideoRenderer(builder) {
+    private var requestedSdr = false
+
+    override fun getMediaFormat(
+        format: Format,
+        codecMimeType: String,
+        codecMaxValues: CodecMaxValues,
+        codecOperatingRate: Float,
+        deviceNeedsNoPostProcessWorkaround: Boolean,
+        tunnelingAudioSessionId: Int,
+    ): MediaFormat {
+        val mediaFormat = super.getMediaFormat(
+            format,
+            codecMimeType,
+            codecMaxValues,
+            codecOperatingRate,
+            deviceNeedsNoPostProcessWorkaround,
+            tunnelingAudioSessionId,
+        )
+        requestedSdr = false
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hdrOutputProvider() &&
+            tunnelingAudioSessionId == C.AUDIO_SESSION_ID_UNSET &&
+            format.isHdrVideo()
+        ) {
+            mediaFormat.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+            requestedSdr = true
+            InAppLogger.info(
+                "Player/HDR",
+                "exo requested SDR transfer from decoder mime=$codecMimeType sourceTransfer=${format.colorInfo?.colorTransfer}",
+            )
+        }
+        return mediaFormat
+    }
+
+    override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
+        super.onOutputFormatChanged(format, mediaFormat)
+        if (!requestedSdr || mediaFormat == null) return
+        val transfer = if (mediaFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+            mediaFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER)
+        } else {
+            null
+        }
+        if (transfer == MediaFormat.COLOR_TRANSFER_SDR_VIDEO) {
+            InAppLogger.info("Player/HDR", "exo decoder accepted the SDR request: output transfer=SDR_VIDEO")
+        } else {
+            InAppLogger.warn(
+                "Player/HDR",
+                "exo decoder refused the SDR request: output transfer=${transfer ?: "unset"} (still HDR); " +
+                    "this device does not tone-map in the decoder",
+            )
+        }
+    }
+
+    companion object {
+        val isSupported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+        private fun Format.isHdrVideo(): Boolean =
+            sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION ||
+                colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084 ||
+                colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG
     }
 }

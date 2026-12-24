@@ -45,6 +45,7 @@ internal val LegacyBottomButton.labelRes: StringResource
         LegacyBottomButton.SUBTITLES -> Res.string.compose_player_subtitles
         LegacyBottomButton.AUDIO -> Res.string.compose_player_audio
         LegacyBottomButton.NIGHT_MODE -> Res.string.player_night_mode
+        LegacyBottomButton.HDR -> Res.string.player_hdr
         LegacyBottomButton.SOURCES -> Res.string.compose_player_sources
         LegacyBottomButton.CHAPTERS -> Res.string.player_chapters
         LegacyBottomButton.EPISODES -> Res.string.compose_player_episodes

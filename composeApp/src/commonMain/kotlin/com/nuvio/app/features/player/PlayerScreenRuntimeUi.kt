@@ -662,6 +662,13 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                     controlsActivityTick += 1
                 }
             } else null,
+            hdrEnabled = playerSettingsUiState.hdrEnabled,
+            onHdrClick = if (hdrVideo && playerController?.supportsHdrToggle == true) {
+                {
+                    PlayerSettingsRepository.setHdrEnabled(!PlayerSettingsRepository.uiState.value.hdrEnabled)
+                    controlsActivityTick += 1
+                }
+            } else null,
             onSubtitleClick = if (!isLiveTvPlayback) {
                 {
                     refreshTracks()

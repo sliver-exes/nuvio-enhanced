@@ -33,6 +33,8 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.HdrOff
+import androidx.compose.material.icons.rounded.HdrOn
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.StayCurrentLandscape
 import androidx.compose.material.icons.rounded.StayCurrentPortrait
@@ -192,6 +194,8 @@ internal fun PlayerControlActions(
     onSpeedPickerDismiss: () -> Unit = {},
     nightModeEnabled: Boolean = false,
     onNightModeClick: (() -> Unit)? = null,
+    hdrEnabled: Boolean = true,
+    onHdrClick: (() -> Unit)? = null,
     onResizeModeClick: () -> Unit,
     onVideoSettingsClick: (() -> Unit)?,
     onOpenInExternalPlayer: (() -> Unit)?,
@@ -250,6 +254,16 @@ internal fun PlayerControlActions(
                 it,
                 icon = Icons.Rounded.NightsStay,
                 tint = if (nightModeEnabled) MaterialTheme.colorScheme.primary else Color.White,
+            )
+        }
+        onHdrClick?.let {
+            this[PlayerToolbarButton.HDR] = PlayerControlAction(
+                "${stringResource(Res.string.player_hdr)} ${
+                    stringResource(if (hdrEnabled) Res.string.player_night_mode_on else Res.string.player_night_mode_off)
+                }",
+                it,
+                icon = if (hdrEnabled) Icons.Rounded.HdrOn else Icons.Rounded.HdrOff,
+                tint = if (hdrEnabled) MaterialTheme.colorScheme.primary else Color.White,
             )
         }
         onQualityClick?.let {

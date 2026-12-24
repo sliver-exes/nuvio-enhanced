@@ -2,6 +2,8 @@ package com.nuvio.app.features.simkl
 
 import com.nuvio.app.core.logging.InAppLogger
 import co.touchlab.kermit.Logger
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.PosterShape
 import com.nuvio.app.features.details.MetaDetails
@@ -53,6 +55,7 @@ object SimklRelatedRepository {
     private val log = Logger.withTag("SimklRelated")
     private val json = Json { ignoreUnknownKeys = true }
     private val cache = mutableMapOf<String, TimedCache>()
+    private val cacheLock = SynchronizedObject()
 
     suspend fun getRelated(
         meta: MetaDetails,
@@ -77,11 +80,11 @@ object SimklRelatedRepository {
         val cacheKey = "${resolved.type}|${resolved.simklId}"
 
         if (!forceRefresh) {
-            cache[cacheKey]?.let { cached ->
+            synchronized(cacheLock) { cache[cacheKey] }?.let { cached ->
                 if (currentTimeMs() - cached.updatedAtMs <= RELATED_CACHE_TTL_MS) return cached.items
             }
         } else {
-            cache.remove(cacheKey)
+            synchronized(cacheLock) { cache.remove(cacheKey) }
         }
 
         val detail = fetchDetail(resolved.type, resolved.simklId) ?: return emptyList()
@@ -94,18 +97,18 @@ object SimklRelatedRepository {
         }.take(RELATED_LIMIT)
 
         if (rawItems.isEmpty()) {
-            cache[cacheKey] = TimedCache(emptyList(), currentTimeMs())
+            synchronized(cacheLock) { cache[cacheKey] = TimedCache(emptyList(), currentTimeMs()) }
             return emptyList()
         }
 
         val items = rawItems.mapNotNull(::itemToMetaPreview)
             .distinctBy { "${it.type}:${it.id}" }
         log.d { "Simkl related ${resolved.type}/${resolved.simklId}: raw=${rawItems.size} shown=${items.size}" }
-        cache[cacheKey] = TimedCache(items, currentTimeMs())
+        synchronized(cacheLock) { cache[cacheKey] = TimedCache(items, currentTimeMs()) }
         return items
     }
 
-    fun clearCache() { cache.clear() }
+    fun clearCache() { synchronized(cacheLock) { cache.clear() } }
 
     private data class SimklItemRef(val type: String, val simklId: Long)
 

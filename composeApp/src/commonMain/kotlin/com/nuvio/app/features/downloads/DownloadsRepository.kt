@@ -1073,13 +1073,14 @@ internal object DownloadsCodec {
     fun decodePayload(payload: String): StoredDownloadsPayload = decodeChecked(payload).payload
 
     fun decodeChecked(payload: String): DecodedDownloads {
-        val root = try {
+        val parsed = try {
             json.parseToJsonElement(payload) as? kotlinx.serialization.json.JsonObject
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
-        } ?: return DecodedDownloads(StoredDownloadsPayload(), droppedItems = 1)
+        }
+        val root = parsed ?: return DecodedDownloads(StoredDownloadsPayload(), droppedItems = 1)
         var dropped = 0
         val items = (root["items"] as? kotlinx.serialization.json.JsonArray).orEmpty()
             .mapNotNull { element ->

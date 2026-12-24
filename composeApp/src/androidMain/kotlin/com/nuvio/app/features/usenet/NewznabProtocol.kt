@@ -66,7 +66,7 @@ internal data class UsenetRelease(
     val passworded: Boolean = false
 ) {
     // Read from the title once: filtering and sorting read these thousands of times per search.
-    val resolution: Int = RESOLUTION.find(title)?.groupValues?.get(1)?.toInt()
+    val resolution: Int = (RESOLUTION_TAG.find(title) ?: RESOLUTION.find(title))?.groupValues?.get(1)?.toInt()
         ?: if (FOUR_K.containsMatchIn(title)) 2160 else 0
     val rankingFacts: StreamRankingFacts by lazy(LazyThreadSafetyMode.PUBLICATION) { StreamRankingFacts.parse(title) }
     /** Its result's text, read once: the list is rebuilt as each indexer answers. */
@@ -94,9 +94,12 @@ internal data class UsenetRelease(
     }
 
     private companion object {
-        val RESOLUTION = Regex("(?i)(?<!\\d)(2160|1080|720|480|360)p?(?!\\d)")
+        // The 1080p tag wins over a bare number, which may be an episode (S01E480, E1080).
+        val RESOLUTION_TAG = Regex("(?i)(?<!\\d)(2160|1080|720|480|360)[pi]")
+        val RESOLUTION = Regex("(?i)(?<![\\de])(2160|1080|720|480|360)(?!\\d)")
         val FOUR_K = Regex("(?i)\\b4k\\b")
-        val LOW_QUALITY = Regex("(?i)(?:^|[ ._-])(?:cam|hdcam|telesync|telecine|hdts|ts|tc|scr|dvdscr)(?:$|[ ._-])")
+        // A tag needs a separator before it: a film named "Cam" or "TS" starts with the same word.
+        val LOW_QUALITY = Regex("(?i)[ ._-](?:cam|hdcam|telesync|telecine|hdts|ts|tc|scr|dvdscr)(?:$|[ ._-])")
         val FULL_DISC = Regex("(?i)(?:^|[ ._(\\[-])(?:complete[ ._-]+(?:uhd[ ._-]+)?(?:blu-?ray|bd|dvd|mpeg)|bd(?:25|50|66|100)|bdmv|dvd[59]|iso)(?:$|[ ._)\\]-])")
         // Remuxes, encodes and rips of a disc are single videos, even when named after it.
         val DVD = Regex("(?i)(?:^|[ ._(\\[-])(?:dvd[59r]?|complete[ ._-]+dvd)(?:$|[ ._)\\]-])")

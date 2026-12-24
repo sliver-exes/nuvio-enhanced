@@ -7,6 +7,23 @@ import org.junit.Test
 class NewznabProtocolTest {
     private val indexer = UsenetIndexer(id = "one", name = "Indexer", apiUrl = "https://indexer.test/api?custom=value", apiKey = "secret &+key")
 
+    @Test fun `the resolution tag wins over an episode number`() {
+        fun release(title: String) = UsenetRelease(title, "https://a/x")
+        assertEquals(1080, release("Naruto.Shippuden.S01E480.1080p.WEB-DL-GRP").resolution)
+        assertEquals(720, release("One.Piece.E1080.720p.WEB").resolution)
+        assertEquals(720, release("Show.720.WEB-DL").resolution)
+        assertEquals(1080, release("Naruto.Shippuden.S01E480.1080p.WEB-DL-GRP").rankingFacts.resolution)
+        assertEquals(720, release("One.Piece.E1080.720p.WEB").rankingFacts.resolution)
+    }
+
+    @Test fun `a title that is a cam tag is not a low quality release`() {
+        fun release(title: String) = UsenetRelease(title, "https://a/x")
+        assertFalse(release("Cam.2018.1080p.WEB-DL-GRP").lowQuality)
+        assertNotEquals(StreamReleaseQuality.CAM, release("Cam.2018.1080p.WEB-DL-GRP").rankingFacts.quality)
+        assertTrue(release("Movie.2018.HDCAM.x264-GRP").lowQuality)
+        assertEquals(StreamReleaseQuality.CAM, release("Movie.2018.CAM.x264-GRP").rankingFacts.quality)
+    }
+
     @Test fun `season packs are told from episodes`() {
         assertEquals(listOf(1), NewznabProtocol.packSeasons("Slow.Horses.S01.1080p.ATVP.WEB-DL-NTb"))
         assertEquals(listOf(2), NewznabProtocol.packSeasons("Show Season 2 Complete 2160p"))

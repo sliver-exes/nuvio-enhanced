@@ -3,6 +3,8 @@ package com.nuvio.app.features.livetv
 import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -87,9 +89,13 @@ private suspend fun xtreamRequest(
 
 private data class StalkerSession(val settings: LiveTvStalkerSettings, val token: String)
 private var cachedStalkerSession: StalkerSession? = null
+private val stalkerSessionMutex = Mutex()
+private const val STALKER_MAX_PAGES = 500
 
-internal suspend fun fetchStalkerChannels(settings: LiveTvStalkerSettings): List<LiveTvChannel> {
-    val session = stalkerSession(settings.normalized())
+internal suspend fun fetchStalkerChannels(settings: LiveTvStalkerSettings): List<LiveTvChannel> =
+    withStalkerSession(settings, isStale = { it.isEmpty() }) { session -> fetchStalkerChannels(session) }
+
+private suspend fun fetchStalkerChannels(session: StalkerSession): List<LiveTvChannel> {
     val genres = stalkerRequest(session.settings, session.token, "itv", "get_genres")
         .js().array("data").mapNotNull { element ->
             val item = element as? JsonObject ?: return@mapNotNull null
@@ -97,10 +103,13 @@ internal suspend fun fetchStalkerChannels(settings: LiveTvStalkerSettings): List
             id to (item.string("title") ?: item.string("name") ?: id)
         }.toMap()
     val channels = mutableListOf<LiveTvChannel>()
-    for (page in 1..20) {
-        val data = stalkerRequest(session.settings, session.token, "itv", "get_ordered_list", mapOf("p" to page.toString()))
-            .js().array("data")
+    val seenIds = HashSet<String>()
+    for (page in 1..STALKER_MAX_PAGES) {
+        val response = stalkerRequest(session.settings, session.token, "itv", "get_ordered_list", mapOf("p" to page.toString())).js()
+        val data = response.array("data")
         if (data.isEmpty()) break
+        val totalItems = response.string("total_items")?.toIntOrNull() ?: 0
+        val sizeBefore = seenIds.size
         data.forEachIndexed { index, element ->
             val item = element as? JsonObject ?: return@forEachIndexed
             val command = item.string("cmd") ?: item.string("mc_cmd") ?: item.string("url") ?: return@forEachIndexed
@@ -117,10 +126,15 @@ internal suspend fun fetchStalkerChannels(settings: LiveTvStalkerSettings): List
                 headers = stalkerHeaders(session.settings, session.token),
                 stalkerCommand = command,
                 epgId = item.string("xmltv_id"),
-            ).also(channels::add)
+            ).also { channel ->
+                if (seenIds.add(channel.id)) channels.add(channel)
+            }
         }
+        // A portal that ignores the page number repeats the same page, so stop when a page adds nothing new.
+        if (seenIds.size == sizeBefore) break
+        if (totalItems > 0 && seenIds.size >= totalItems) break
     }
-    return channels.distinctBy { it.id }
+    return channels
 }
 
 internal suspend fun fetchStalkerEpgGuide(
@@ -128,7 +142,14 @@ internal suspend fun fetchStalkerEpgGuide(
     windowStartMillis: Long,
     windowEndMillis: Long,
 ): LiveTvEpgGuide {
-    val session = stalkerSession(settings.normalized())
+    return withStalkerSession(settings) { session -> fetchStalkerEpgGuide(session, windowStartMillis, windowEndMillis) }
+}
+
+private suspend fun fetchStalkerEpgGuide(
+    session: StalkerSession,
+    windowStartMillis: Long,
+    windowEndMillis: Long,
+): LiveTvEpgGuide {
     val data = stalkerRequest(session.settings, session.token, "itv", "get_epg_info", mapOf("period" to "48"))
         .js()["data"] as? JsonObject ?: return LiveTvEpgGuide()
     val programs = data.mapNotNull { (channelId, element) ->
@@ -154,20 +175,52 @@ internal suspend fun fetchStalkerEpgGuide(
 
 internal suspend fun preparePortalChannelForPlayback(channel: LiveTvChannel, settings: LiveTvStalkerSettings): LiveTvChannel {
     val command = channel.stalkerCommand?.takeIf(String::isNotBlank) ?: return channel
-    val session = stalkerSession(settings.normalized())
-    val result = stalkerRequest(session.settings, session.token, "itv", "create_link", mapOf("cmd" to command)).js()
-    val url = (result.string("cmd") ?: result.string("url") ?: result.string("stream_url"))?.playableUrl()
-    return channel.copy(
-        streamUrl = url?.takeIf(String::isNotBlank) ?: channel.streamUrl,
-        headers = channel.headers + stalkerHeaders(session.settings, session.token),
-    )
+    return withStalkerSession(settings) { session ->
+        val result = stalkerRequest(session.settings, session.token, "itv", "create_link", mapOf("cmd" to command)).js()
+        val url = (result.string("cmd") ?: result.string("url") ?: result.string("stream_url"))?.playableUrl()
+        channel.copy(
+            streamUrl = url?.takeIf(String::isNotBlank) ?: channel.streamUrl,
+            headers = channel.headers + stalkerHeaders(session.settings, session.token),
+        )
+    }
 }
 
-private suspend fun stalkerSession(settings: LiveTvStalkerSettings): StalkerSession {
-    cachedStalkerSession?.takeIf { it.settings == settings && it.token.isNotBlank() }?.let { return it }
+/**
+ * Runs [block] with the cached portal session. Portals drop tokens after a while, so when the call
+ * fails, or [isStale] rejects its result, the cached session is discarded and the call is repeated
+ * once with a fresh handshake.
+ */
+private suspend fun <T> withStalkerSession(
+    settings: LiveTvStalkerSettings,
+    isStale: (T) -> Boolean = { false },
+    block: suspend (StalkerSession) -> T,
+): T {
+    val normalized = settings.normalized()
+    val cached = stalkerSessionMutex.withLock {
+        cachedStalkerSession?.takeIf { it.settings == normalized && it.token.isNotBlank() }
+    }
+    if (cached != null) {
+        val result = try {
+            block(cached)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        if (result != null && !isStale(result)) return result
+        stalkerSessionMutex.withLock {
+            if (cachedStalkerSession === cached) cachedStalkerSession = null
+        }
+    }
+    return block(newStalkerSession(normalized))
+}
+
+private suspend fun newStalkerSession(settings: LiveTvStalkerSettings): StalkerSession {
     val token = stalkerRequest(settings, null, "stb", "handshake").js().string("token").orEmpty()
     require(token.isNotBlank()) { "Stalker Portal did not return an authorization token." }
-    return StalkerSession(settings, token).also { cachedStalkerSession = it }
+    return StalkerSession(settings, token).also { session ->
+        stalkerSessionMutex.withLock { cachedStalkerSession = session }
+    }
 }
 
 private suspend fun stalkerRequest(

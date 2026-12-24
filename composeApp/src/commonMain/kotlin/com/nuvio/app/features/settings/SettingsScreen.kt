@@ -503,6 +503,7 @@ private fun MobileSettingsScreen(
             WhatsNewSettingsScreen(onBack = onNavigateBack)
         } else {
         var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
+        var homescreenHiddenRowsExpanded by rememberSaveable { mutableStateOf(false) }
         var rootSearchVisible by rememberSaveable { mutableStateOf(false) }
         var rootSearchRevealAnimating by rememberSaveable { mutableStateOf(false) }
         val listState = rememberLazyListState()
@@ -756,6 +757,8 @@ private fun MobileSettingsScreen(
                     items = homescreenItems,
                     isCatalogLoading = homescreenCatalogLoading,
                     catalogErrorMessage = homescreenCatalogErrorMessage,
+                    hiddenRowsExpanded = homescreenHiddenRowsExpanded,
+                    onHiddenRowsExpandedChange = { homescreenHiddenRowsExpanded = it },
                 )
                 SettingsPage.MetaScreen -> metaScreenSettingsContent(
                     isTablet = false,
@@ -905,6 +908,7 @@ private fun TabletSettingsScreen(
     onWatchPartyClick: () -> Unit = {},
 ) {
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.Look.name) }
+    var homescreenHiddenRowsExpanded by rememberSaveable { mutableStateOf(false) }
     val activeCategory = settingsCategoryForName(selectedCategory)
     val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topOffset = max(statusBarPadding + 24.dp, 48.dp) + 64.dp
@@ -1225,6 +1229,8 @@ private fun TabletSettingsScreen(
                         items = homescreenItems,
                         isCatalogLoading = homescreenCatalogLoading,
                         catalogErrorMessage = homescreenCatalogErrorMessage,
+                        hiddenRowsExpanded = homescreenHiddenRowsExpanded,
+                        onHiddenRowsExpandedChange = { homescreenHiddenRowsExpanded = it },
                     )
                     SettingsPage.MetaScreen -> metaScreenSettingsContent(
                         isTablet = true,

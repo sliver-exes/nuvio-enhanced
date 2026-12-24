@@ -277,7 +277,12 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     )
                 }
                 if (finalized?.item?.localFileUri != finalUri) {
-                    AndroidDownloadExport.delete(finalUri)
+                    if (finalized != null) {
+                        // Paused in the gap: keep the finished document and let the resume pick it up.
+                        updateActive(transfer, allowPaused = true) { it.copy(partialDocumentUri = finalUri) }
+                    } else {
+                        AndroidDownloadExport.delete(finalUri)
+                    }
                 }
                 return@withLock false
             }

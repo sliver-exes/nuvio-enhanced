@@ -92,13 +92,14 @@ internal class SimklApiClient(
     suspend fun execute(request: SimklApiRequest): SimklApiResponse {
         if (!request.requiresAuthentication) return executeLocked(request, token = null)
 
-        val generation = profileGeneration()
         val token = accessToken()?.takeIf(String::isNotBlank)
             ?: throw SimklApiException(
                 status = 401,
                 errorCode = "authentication_required",
                 message = "Simkl authentication is required",
             )
+        // Read after accessToken(): the first call loads credentials from disk, which bumps the generation.
+        val generation = profileGeneration()
         val unauthorized = try {
             return executeLocked(request, token)
         } catch (error: SimklUnauthorizedResponse) {

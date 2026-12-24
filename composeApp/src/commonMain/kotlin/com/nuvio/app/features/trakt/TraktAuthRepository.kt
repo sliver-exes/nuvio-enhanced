@@ -619,7 +619,7 @@ object TraktAuthRepository : TrackingAuthProvider {
             }
         }
 
-        if (profileGeneration != generation) {
+        if (profileGeneration != generation && currentProfileId != profileId) {
             // The profile changed during the revoke call: clear only the captured profile's stored credentials.
             TraktAuthStorage.savePayload(profileId, json.encodeToString(TraktAuthState()))
             return

@@ -581,6 +581,11 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             showParentalGuide = false
         }
     }
+    // The fold layout has no guide overlay. A guide that starts after the fold (warnings arriving
+    // late) would keep the controls from ever dimming, so it is closed again; it counts as shown.
+    LaunchedEffect(folded, showParentalGuide) {
+        if (folded && showParentalGuide) showParentalGuide = false
+    }
     AnimatedVisibility(
         visible = (controlsVisible || folded || showParentalGuide) && !playerControlsLocked && !isInPip &&
             !(folded && isPanelOpen),

@@ -5,6 +5,8 @@ import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.core.sync.HOME_CATALOG_SHARED_SYNC_PLATFORM
+import com.nuvio.app.core.sync.SYNC_DIRTY_HOME_CATALOG
+import com.nuvio.app.core.sync.SyncDirtyStorage
 import com.nuvio.app.core.sync.putSyncOriginClientId
 import com.nuvio.app.features.profiles.ProfileRepository
 import io.github.jan.supabase.postgrest.postgrest
@@ -103,7 +105,8 @@ object HomeCatalogSettingsSyncService {
                 token = pullToken,
                 settingsJson = remoteBlob?.settingsJson ?: buildJsonObject { },
             )
-            if (pendingLocalChange == pullToken) {
+            if (pendingLocalChange == pullToken || SyncDirtyStorage.isDirty(SYNC_DIRTY_HOME_CATALOG, profileId)) {
+                // Edits that never reached the server win: push them, keep them if the push fails.
                 pendingLocalChange = null
                 log.i { "pullFromServer — local changes made before the first pull; pushing local over remote" }
                 markInitialPullComplete(pullToken)
@@ -144,6 +147,10 @@ object HomeCatalogSettingsSyncService {
 
     fun triggerPush() {
         val requestedToken = currentPullToken()
+        // Remembered on disk until a push succeeds, so a later pull cannot replace this edit.
+        if (requestedToken != null) {
+            SyncDirtyStorage.setDirty(SYNC_DIRTY_HOME_CATALOG, requestedToken.profileId, true)
+        }
         if (requestedToken == null || !hasCompletedInitialPull(requestedToken)) {
             log.d { "triggerPush — deferred until initial home catalog pull completes" }
             if (requestedToken != null) pendingLocalChange = requestedToken
@@ -171,6 +178,10 @@ object HomeCatalogSettingsSyncService {
             }
             SupabaseProvider.client.postgrest.rpc("sync_push_home_catalog_settings", params)
             cachedSharedSettings = CachedSharedSettings(token = token, settingsJson = jsonElement)
+            // An edit made while the push ran keeps the marker so it is pushed next.
+            if (HomeCatalogSettingsRepository.exportToSyncPayload() == payload) {
+                SyncDirtyStorage.setDirty(SYNC_DIRTY_HOME_CATALOG, token.profileId, false)
+            }
             log.d { "pushToRemote — success" }
         }.onFailure { e ->
             log.e(e) { "pushToRemote — FAILED" }

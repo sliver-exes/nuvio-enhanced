@@ -78,6 +78,7 @@ private data class PendingWatchProgressPayload(
     val deltaCursorEventId: Long,
     val deltaInitialized: Boolean,
     val dirtyProgressKeys: Set<String>,
+    val pendingDeletes: List<WatchProgressEntry>,
 )
 
 private data class MetadataProviderReadiness(
@@ -267,13 +268,17 @@ object WatchProgressRepository {
     private val entriesLock = SynchronizedObject()
     private var entriesByProgressKey: MutableMap<String, WatchProgressEntry> = mutableMapOf()
     private var dirtyProgressKeys: MutableSet<String> = mutableSetOf()
+    // Removals whose delete has not reached Nuvio Sync yet, by progress key (guarded by entriesLock).
+    // Kept on disk so a snapshot or a restart does not bring the removed row back.
+    private val pendingDeletes = linkedMapOf<String, WatchProgressEntry>()
     private var metadataResolutionJob: Job? = null
     private val metadataResolutionRetryCoordinator = MetadataResolutionRetryCoordinator()
     private val metadataEnrichmentLock = SynchronizedObject()
     private val metadataEnrichmentAttempts = mutableMapOf<String, Int>()
     private val persistLock = SynchronizedObject()
     private var persistSequence = 0L
-    private var persistedSequence = 0L
+    private var persistedSequenceFloor = 0L
+    private val persistedSequenceByProfile = mutableMapOf<Int, Long>()
     private val pendingPersists = mutableMapOf<Int, PendingWatchProgressPayload>()
     private val payloadPreload = ProfilePreload<StoredWatchProgressPayload>()
     private val providerMetadataOverlay = ProviderProgressMetadataOverlay()
@@ -346,7 +351,7 @@ object WatchProgressRepository {
         // Fork: drop persists still queued so nothing is written back after the local state is cleared.
         synchronized(persistLock) {
             pendingPersists.clear()
-            persistedSequence = persistSequence
+            persistedSequenceFloor = persistSequence
         }
         val previousAccountJob = synchronized(accountScopeLock) {
             accountScopeJob.also {
@@ -396,6 +401,7 @@ object WatchProgressRepository {
             deltaInitialized = pending.deltaInitialized
             replaceLocalEntries(pending.entries)
             replaceDirtyProgressKeys(pending.dirtyProgressKeys)
+            replacePendingDeletes(pending.pendingDeletes)
         } else if (storedPayload != null) {
             lastSuccessfulPushEpochMs = storedPayload.lastSuccessfulPushEpochMs
             deltaCursorEventId = storedPayload.deltaCursorEventId
@@ -403,6 +409,7 @@ object WatchProgressRepository {
             val liveTvEntries = storedPayload.entries.filter { it.isLiveTvEntry() }
             replaceLocalEntries(storedPayload.entries.filterNot { it.isLiveTvEntry() })
             replaceDirtyProgressKeys(storedPayload.dirtyProgressKeys)
+            replacePendingDeletes(storedPayload.pendingDeletes)
             if (liveTvEntries.isNotEmpty()) {
                 persist()
                 pushDeleteToServer(liveTvEntries)
@@ -794,11 +801,14 @@ object WatchProgressRepository {
                 serverEntries = serverEntries,
                 localEntries = reconciliation.entries,
                 dirtyProgressKeys = dirtyBeforeApply,
+                pendingDeleteKeys = pendingDeleteKeysSnapshot(),
             )
         } else {
+            val pendingDeleteKeys = pendingDeleteKeysSnapshot()
             val newestRemoteByKey = linkedMapOf<String, WatchProgressEntry>()
             serverEntries.forEach { record ->
                 val key = record.resolvedProgressKey()
+                if (key in pendingDeleteKeys) return@forEach
                 val candidate = record.toWatchProgressEntry(cached = null)
                 val existing = newestRemoteByKey[key]
                 if (existing == null || candidate.isFresherThan(existing)) {
@@ -977,6 +987,7 @@ object WatchProgressRepository {
         serverEntries: Collection<ProgressSyncRecord>,
         localEntries: Collection<WatchProgressEntry>,
         dirtyProgressKeys: Set<String>,
+        pendingDeleteKeys: Set<String> = emptySet(),
     ): Map<String, WatchProgressEntry> {
         val reconciliation = reconcileLocalProgressKeysWithSnapshot(
             serverEntries = serverEntries,
@@ -989,6 +1000,8 @@ object WatchProgressRepository {
         val merged = linkedMapOf<String, WatchProgressEntry>()
         serverEntries.forEach { record ->
             val progressKey = record.resolvedProgressKey()
+            // A row the user removed locally stays removed until its delete reaches the server.
+            if (progressKey in pendingDeleteKeys && progressKey !in localByProgressKey) return@forEach
             val candidate = record.toWatchProgressEntry(cached = localByProgressKey[progressKey])
             val existing = merged[progressKey]
             if (existing == null || candidate.isFresherThan(existing)) {
@@ -1489,6 +1502,7 @@ object WatchProgressRepository {
                 } else {
                     storedPayload.dirtyProgressKeys
                 },
+                pendingDeletes = storedPayload.pendingDeletes,
             ),
         )
         return resolvedEntry
@@ -1515,6 +1529,7 @@ object WatchProgressRepository {
      */
     private suspend fun pushDirtyProgress(profileId: Int, operationGeneration: Long) {
         if (activeSource.providerId != null) return
+        retryPendingDeletes(profileId = profileId, operationGeneration = operationGeneration)
         val pending = synchronized(entriesLock) {
             dirtyProgressKeys.mapNotNull { key -> entriesByProgressKey[key] }
         }.filterNot { ServerItemRef.isServerId(it.parentMetaId) }
@@ -1534,6 +1549,37 @@ object WatchProgressRepository {
         } catch (error: Throwable) {
             log.w { "Could not upload pending watch progress yet: ${error.message}" }
         }
+    }
+
+    /** Re-sends removals whose delete failed earlier (typically while offline). */
+    private suspend fun retryPendingDeletes(profileId: Int, operationGeneration: Long) {
+        if (!isActiveOperation(profileId, operationGeneration)) return
+        var droppedRestored = false
+        val pending = synchronized(entriesLock) {
+            // Watching the title again recreates the row, and that newer row wins over the old delete.
+            droppedRestored = pendingDeletes.keys.removeAll { key -> key in entriesByProgressKey }
+            pendingDeletes.values.toList()
+        }
+        if (droppedRestored) persist()
+        if (pending.isEmpty()) return
+        try {
+            pending.chunked(DIRTY_PUSH_BATCH_SIZE).forEach { batch ->
+                syncAdapter.delete(profileId = profileId, entries = batch)
+                clearPendingDeletes(profileId, batch)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            log.w { "Could not upload pending watch progress removals yet: ${error.message}" }
+        }
+    }
+
+    private fun clearPendingDeletes(profileId: Int, entries: Collection<WatchProgressEntry>) {
+        if (profileId != currentProfileId) return
+        synchronized(entriesLock) {
+            entries.forEach { entry -> pendingDeletes.remove(entry.resolvedProgressKey()) }
+        }
+        persist()
     }
 
     private fun pushScrobbleToServer(entry: WatchProgressEntry, profileId: Int) {
@@ -1557,10 +1603,17 @@ object WatchProgressRepository {
     private fun pushDeleteToServer(entries: Collection<WatchProgressEntry>) {
         val entries = entries.filter { !ServerItemRef.isServerId(it.parentMetaId) && it.isNuvioSyncEligible() }
         val profileId = currentProfileId
+        if (entries.isNotEmpty()) {
+            synchronized(entriesLock) {
+                entries.forEach { entry -> pendingDeletes[entry.resolvedProgressKey()] = entry }
+            }
+            persist()
+        }
         accountScopeSnapshot().launch {
             runCatching {
                 if (entries.isEmpty()) return@runCatching
                 syncAdapter.delete(profileId = profileId, entries = entries)
+                clearPendingDeletes(profileId, entries)
             }.onFailure { e ->
                 log.e(e) { "Failed to push watch progress delete" }
             }
@@ -1587,6 +1640,7 @@ object WatchProgressRepository {
             deltaCursorEventId = deltaCursorEventId,
             deltaInitialized = deltaInitialized,
             dirtyProgressKeys = dirtyProgressKeysSnapshot(),
+            pendingDeletes = synchronized(entriesLock) { pendingDeletes.values.toList() },
         )
         val pending = synchronized(persistLock) {
             persistSequence += 1
@@ -1601,10 +1655,11 @@ object WatchProgressRepository {
                 deltaCursorEventId = pending.deltaCursorEventId,
                 deltaInitialized = pending.deltaInitialized,
                 dirtyProgressKeys = pending.dirtyProgressKeys,
+                pendingDeletes = pending.pendingDeletes,
             )
             synchronized(persistLock) {
-                if (pending.sequence <= persistedSequence) return@synchronized
-                persistedSequence = pending.sequence
+                if (pending.sequence <= persistedSequenceFor(profileId)) return@synchronized
+                persistedSequenceByProfile[profileId] = pending.sequence
                 WatchProgressStorage.savePayload(profileId, payload)
                 if (pendingPersists[profileId]?.sequence == pending.sequence) {
                     pendingPersists.remove(profileId)
@@ -1620,8 +1675,8 @@ object WatchProgressRepository {
     fun flushPendingWrites() {
         synchronized(persistLock) {
             pendingPersists.entries.sortedBy { it.value.sequence }.forEach { (profileId, pending) ->
-                if (pending.sequence <= persistedSequence) return@forEach
-                persistedSequence = pending.sequence
+                if (pending.sequence <= persistedSequenceFor(profileId)) return@forEach
+                persistedSequenceByProfile[profileId] = pending.sequence
                 WatchProgressStorage.savePayload(
                     profileId,
                     WatchProgressCodec.encodePayload(
@@ -1630,12 +1685,17 @@ object WatchProgressRepository {
                         deltaCursorEventId = pending.deltaCursorEventId,
                         deltaInitialized = pending.deltaInitialized,
                         dirtyProgressKeys = pending.dirtyProgressKeys,
+                        pendingDeletes = pending.pendingDeletes,
                     ),
                 )
             }
             pendingPersists.clear()
         }
     }
+
+    // Sequence numbers are only ordered within one profile; call with persistLock held.
+    private fun persistedSequenceFor(profileId: Int): Long =
+        maxOf(persistedSequenceFloor, persistedSequenceByProfile[profileId] ?: 0L)
 
     private fun recordSuccessfulPush(
         profileId: Int,
@@ -1706,6 +1766,7 @@ object WatchProgressRepository {
                 deltaCursorEventId = storedPayload.deltaCursorEventId,
                 deltaInitialized = storedPayload.deltaInitialized,
                 dirtyProgressKeys = remainingDirtyKeys,
+                pendingDeletes = storedPayload.pendingDeletes,
             ),
         )
     }
@@ -1774,6 +1835,19 @@ object WatchProgressRepository {
         synchronized(entriesLock) {
             entriesByProgressKey.clear()
             dirtyProgressKeys.clear()
+            pendingDeletes.clear()
+        }
+    }
+
+    private fun pendingDeleteKeysSnapshot(): Set<String> =
+        synchronized(entriesLock) {
+            pendingDeletes.keys.toSet()
+        }
+
+    private fun replacePendingDeletes(entries: Collection<WatchProgressEntry>) {
+        synchronized(entriesLock) {
+            pendingDeletes.clear()
+            entries.forEach { entry -> pendingDeletes[entry.resolvedProgressKey()] = entry }
         }
     }
 
@@ -1785,7 +1859,7 @@ object WatchProgressRepository {
     private fun replaceDirtyProgressKeys(keys: Collection<String>) {
         synchronized(entriesLock) {
             dirtyProgressKeys = keys
-                .filterTo(mutableSetOf()) { key -> key in entriesByProgressKey }
+                .filterTo(mutableSetOf()) { key -> entriesByProgressKey[key]?.isNuvioSyncEligible() == true }
         }
     }
 

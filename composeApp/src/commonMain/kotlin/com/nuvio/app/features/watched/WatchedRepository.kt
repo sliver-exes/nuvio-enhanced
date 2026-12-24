@@ -154,6 +154,10 @@ object WatchedRepository {
     private var sourceGeneration: Long = 0L
     private val itemsStore = WatchedItemsStore()
     private var nuvioFullyWatchedSeriesKeys: Set<String> = emptySet()
+    // Un-marks whose delete has not reached Nuvio Sync yet, by item key. Kept on disk so a
+    // snapshot or a restart does not bring the item back.
+    private val pendingNuvioDeleteLock = SynchronizedObject()
+    private val pendingNuvioDeletes = linkedMapOf<String, WatchedItem>()
     private var providerFullyWatchedSeriesKeys: MutableMap<TrackingProviderId, Set<String>> = mutableMapOf()
     private var expandedSiblingKeys: Set<String> = emptySet()
     private var providerExtraWatchedKeys: MutableMap<TrackingProviderId, Set<String>> = mutableMapOf()
@@ -215,6 +219,7 @@ object WatchedRepository {
             dirtyProviderKeys.clear()
         }
         nuvioFullyWatchedSeriesKeys = emptySet()
+        synchronized(pendingNuvioDeleteLock) { pendingNuvioDeletes.clear() }
         providerFullyWatchedSeriesKeys.clear()
         expandedSiblingKeys = emptySet()
         providerExtraWatchedKeys.clear()
@@ -254,6 +259,7 @@ object WatchedRepository {
             dirtyProviderKeys.clear()
         }
         nuvioFullyWatchedSeriesKeys = emptySet()
+        synchronized(pendingNuvioDeleteLock) { pendingNuvioDeletes.clear() }
         providerFullyWatchedSeriesKeys.clear()
         expandedSiblingKeys = emptySet()
         providerExtraWatchedKeys.clear()
@@ -286,6 +292,11 @@ object WatchedRepository {
                 }
             }
             nuvioFullyWatchedSeriesKeys = storedPayload.fullyWatchedSeriesKeys
+            synchronized(pendingNuvioDeleteLock) {
+                storedPayload.pendingDeletes.forEach { item ->
+                    pendingNuvioDeletes[watchedItemKey(item.type, item.id, item.season, item.episode)] = item
+                }
+            }
             expandedSiblingKeys = storedPayload.expandedSiblingKeys
             restoredProviderPayloads.forEach { (providerId, providerPayload) ->
                 providerFullyWatchedSeriesKeys[providerId] = providerPayload.fullyWatchedSeriesKeys
@@ -450,6 +461,7 @@ object WatchedRepository {
 
     /** Uploads watched marks whose upload failed when they were made (typically while offline). */
     private suspend fun pushDirtyNuvioWatched(profileId: Int, operationGeneration: Long) {
+        retryPendingNuvioDeletes(profileId = profileId, operationGeneration = operationGeneration)
         val pending = itemsStore.read { nuvioItems, _, dirtyNuvioKeys, _ ->
             dirtyNuvioKeys.mapNotNull { key -> nuvioItems[key] }
         }.filter { it.isNuvioSyncEligible() }
@@ -468,6 +480,40 @@ object WatchedRepository {
         } catch (error: Throwable) {
             log.w { "Could not upload pending watched marks yet: ${error.message}" }
         }
+    }
+
+    /** Re-sends un-marks whose delete failed earlier (typically while offline). */
+    private suspend fun retryPendingNuvioDeletes(profileId: Int, operationGeneration: Long) {
+        if (profileId != currentProfileId || operationGeneration != profileGeneration) return
+        val stillUnmarked = itemsStore.read { nuvioItems, _, _, _ -> nuvioItems.keys.toSet() }
+        var droppedRemarked = false
+        val pending = synchronized(pendingNuvioDeleteLock) {
+            // A mark made after the un-mark wins: it is pushed as a dirty mark, so drop the delete.
+            droppedRemarked = pendingNuvioDeletes.keys.removeAll { key -> key in stillUnmarked }
+            pendingNuvioDeletes.values.toList()
+        }
+        if (droppedRemarked) persist()
+        if (pending.isEmpty()) return
+        try {
+            pending.chunked(DIRTY_PUSH_BATCH_SIZE).forEach { batch ->
+                syncAdapter.delete(profileId = profileId, items = batch)
+                clearPendingNuvioDeletes(profileId, batch)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            log.w { "Could not upload pending watched removals yet: ${error.message}" }
+        }
+    }
+
+    private fun clearPendingNuvioDeletes(profileId: Int, items: Collection<WatchedItem>) {
+        if (profileId != currentProfileId) return
+        synchronized(pendingNuvioDeleteLock) {
+            items.forEach { item ->
+                pendingNuvioDeletes.remove(watchedItemKey(item.type, item.id, item.season, item.episode))
+            }
+        }
+        persist()
     }
 
     private suspend fun refreshNuvioSnapshot(
@@ -542,6 +588,11 @@ object WatchedRepository {
                 localItems = items.toList(),
                 dirtyKeys = dirtyKeys,
                 acknowledgeDirtyByPresence = source.providerId != null,
+                pendingDeleteKeys = if (source.providerId == null) {
+                    synchronized(pendingNuvioDeleteLock) { pendingNuvioDeletes.keys.toSet() }
+                } else {
+                    emptySet()
+                },
             )
             replaceWatchedItemsForSource(
                 source = source,
@@ -1160,6 +1211,19 @@ object WatchedRepository {
     ) {
         val profileId = currentProfileId
         ServerWatched.mirror(items, played = false)
+        if (source.providerId == null) {
+            val toRemember = items.filter { item ->
+                !ServerWatched.isServerItem(item) && item.isNuvioSyncEligible()
+            }
+            if (toRemember.isNotEmpty()) {
+                synchronized(pendingNuvioDeleteLock) {
+                    toRemember.forEach { item ->
+                        pendingNuvioDeletes[watchedItemKey(item.type, item.id, item.season, item.episode)] = item
+                    }
+                }
+                persist()
+            }
+        }
         accountScopeSnapshot().launch {
             runCatching {
                 if (items.isEmpty()) return@runCatching
@@ -1300,6 +1364,7 @@ object WatchedRepository {
                 deltaCursorEventId = deltaCursorEventId,
                 deltaInitialized = deltaInitialized,
                 dirtyWatchedKeys = dirtyNuvioKeys.toSet(),
+                pendingDeletes = synchronized(pendingNuvioDeleteLock) { pendingNuvioDeletes.values.toList() },
                 providerPayloads = providerIds.associate { providerId ->
                     val items = providerItems[providerId]
                         .orEmpty()
@@ -1404,7 +1469,10 @@ object WatchedRepository {
         if (items.isEmpty()) return
         try {
             val nuvioItems = items.filter { it.isNuvioSyncEligible() }
-            if (nuvioItems.isNotEmpty()) syncAdapter.delete(profileId = profileId, items = nuvioItems)
+            if (nuvioItems.isNotEmpty()) {
+                syncAdapter.delete(profileId = profileId, items = nuvioItems)
+                clearPendingNuvioDeletes(profileId, nuvioItems)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
@@ -1442,6 +1510,7 @@ internal fun mergeWatchedSnapshot(
     localItems: Collection<WatchedItem>,
     dirtyKeys: Set<String>,
     acknowledgeDirtyByPresence: Boolean = false,
+    pendingDeleteKeys: Set<String> = emptySet(),
 ): WatchedSnapshotMerge {
     val remoteByKey = serverItems
         .map(WatchedItem::normalizedMarkedAt)
@@ -1450,6 +1519,8 @@ internal fun mergeWatchedSnapshot(
     val localByKey = localItems
         .map(WatchedItem::normalizedMarkedAt)
         .associateBy { watchedItemKey(it.type, it.id, it.season, it.episode) }
+    // Items the user un-marked whose delete has not reached the server yet stay removed.
+    pendingDeleteKeys.forEach { key -> if (key !in localByKey) remoteByKey.remove(key) }
     val remainingDirtyKeys = dirtyKeys
         .filterTo(mutableSetOf()) { key -> key in localByKey }
 

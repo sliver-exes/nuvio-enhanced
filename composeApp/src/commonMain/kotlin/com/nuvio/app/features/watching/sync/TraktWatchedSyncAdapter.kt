@@ -268,14 +268,16 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
                 hasHistoryAddNotFound(responseBody) ||
                 !hasSuccessfulHistoryAdd(responseBody)
         )
-        if (shouldRetryRemap) {
+        // When the whole request failed with a retryable error, nothing of this batch was added. A remapped
+        // retry only covers some episodes, so it must not turn that into success: the caller retries the batch.
+        if (shouldRetryRemap && !pushFailed) {
             val episodeItems = items.filter {
                 it.season != null && it.episode != null &&
                     it.type.trim().lowercase() !in listOf("movie", "film")
             }
             if (episodeItems.isNotEmpty()) {
                 val retryResponse = retryWithRemappedEpisodes(headers, episodeItems)
-                if (retryResponse != null && !retryResponse.isRetryableFailure()) pushFailed = false
+                if (retryResponse != null && retryResponse.isRetryableFailure()) pushFailed = true
             }
         }
         if (shows.isNotEmpty()) {

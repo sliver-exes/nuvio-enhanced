@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.StopCircle
 import com.nuvio.app.core.ui.DialogSurface
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
+import com.nuvio.app.core.ui.NuvioToastController
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_cancel
@@ -56,12 +58,15 @@ import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.submit_intro_button_submit
 import nuvio.composeapp.generated.resources.submit_intro_capture_button
 import nuvio.composeapp.generated.resources.submit_intro_end_time_label
+import nuvio.composeapp.generated.resources.submit_intro_failed
+import nuvio.composeapp.generated.resources.submit_intro_invalid_time
 import nuvio.composeapp.generated.resources.submit_intro_segment_intro
 import nuvio.composeapp.generated.resources.submit_intro_segment_outro
 import nuvio.composeapp.generated.resources.submit_intro_segment_recap
 import nuvio.composeapp.generated.resources.submit_intro_segment_type_label
 import nuvio.composeapp.generated.resources.submit_intro_start_time_label
 import nuvio.composeapp.generated.resources.submit_intro_title
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.floor
 
@@ -202,18 +207,31 @@ fun SubmitIntroDialog(
                             if (start != null && end != null && end > start) {
                                 isSubmitting = true
                                 scope.launch {
-                                    val result = SkipIntroRepository.submitIntro(
-                                        imdbId = imdbId,
-                                        season = season,
-                                        episode = episode,
-                                        startSec = start,
-                                        endSec = end,
-                                        segmentType = segmentType,
-                                    )
-                                    isSubmitting = false
+                                    val result = try {
+                                        SkipIntroRepository.submitIntro(
+                                            imdbId = imdbId,
+                                            season = season,
+                                            episode = episode,
+                                            startSec = start,
+                                            endSec = end,
+                                            segmentType = segmentType,
+                                        )
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        false
+                                    } finally {
+                                        isSubmitting = false
+                                    }
                                     if (result) {
                                         onSuccess()
+                                    } else {
+                                        NuvioToastController.show(getString(Res.string.submit_intro_failed))
                                     }
+                                }
+                            } else {
+                                scope.launch {
+                                    NuvioToastController.show(getString(Res.string.submit_intro_invalid_time))
                                 }
                             }
                         },

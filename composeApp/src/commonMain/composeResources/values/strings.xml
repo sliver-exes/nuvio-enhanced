@@ -2825,6 +2825,8 @@
     <string name="submit_intro_button_submit">Submit</string>
     <string name="submit_intro_capture_button">Capture</string>
     <string name="submit_intro_end_time_label">END TIME (MM:SS)</string>
+    <string name="submit_intro_failed">Could not submit timestamps. Please try again.</string>
+    <string name="submit_intro_invalid_time">Enter valid times in MM:SS, with the end after the start.</string>
     <string name="submit_intro_segment_type_label">SEGMENT TYPE</string>
     <string name="submit_intro_start_time_label">START TIME (MM:SS)</string>
     <string name="trakt_connected_status">Connected to Trakt</string>

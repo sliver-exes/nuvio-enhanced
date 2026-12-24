@@ -4,7 +4,10 @@ import com.nuvio.app.features.addons.RawHttpResponse
 import com.nuvio.app.features.addons.httpRequestRaw
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -135,7 +138,14 @@ internal class TraktWatchedShowSnapshotStore(
 
         val deferred = requireNotNull(lease.deferred)
         if (!lease.ownsFetch) {
-            return deferred.await()
+            return try {
+                deferred.await()
+            } catch (error: CancellationException) {
+                // Rethrow when this caller itself was cancelled; otherwise only the fetch owner was
+                // cancelled (its entry is already removed), so start a fetch of our own.
+                currentCoroutineContext().ensureActive()
+                get(headers)
+            }
         }
 
         return try {

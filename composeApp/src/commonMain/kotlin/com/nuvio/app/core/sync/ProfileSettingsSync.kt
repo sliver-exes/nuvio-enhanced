@@ -46,7 +46,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -83,6 +82,10 @@ object ProfileSettingsSync {
     @Volatile
     private var skipNextPushSignature: String? = null
 
+    /** Signature of the last state known to match the server; moves only after a successful push or pull. */
+    @Volatile
+    private var lastSyncedSignature: String? = null
+
     private var observeJob: Job? = null
 
     fun startObserving() {
@@ -97,6 +100,7 @@ object ProfileSettingsSync {
         observeJob?.cancel()
         observeJob = null
         skipNextPushSignature = null
+        lastSyncedSignature = null
         ProviderCredentialSync.clearAccountState()
         MediaServerSync.clearAccountState()
     }
@@ -104,6 +108,7 @@ object ProfileSettingsSync {
     fun onProfileChanged() {
         if (observeJob?.isActive != true) return
         skipNextPushSignature = currentObservedStateSignature()
+        lastSyncedSignature = null
         ProviderCredentialSync.onProfileChanged()
     }
 
@@ -127,6 +132,7 @@ object ProfileSettingsSync {
                         // An edit made while the push ran keeps the marker so it is pushed next.
                         if (ProfileRepository.activeProfileId == profileId && currentObservedStateSignature() == localSignature) {
                             SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
+                            lastSyncedSignature = localSignature
                         }
                         log.i { "pull(profileId=$profileId) — pushed unsynced local settings instead of pulling" }
                     } catch (error: CancellationException) {
@@ -178,6 +184,7 @@ object ProfileSettingsSync {
                     if (ProfileRepository.activeProfileId != profileId) return@withLock false
                     applyRemoteBlob(remoteBlob)
                     skipNextPushSignature = currentObservedStateSignature()
+                    lastSyncedSignature = skipNextPushSignature
                 } finally {
                     isApplyingRemoteBlob = false
                 }
@@ -208,6 +215,7 @@ object ProfileSettingsSync {
                 // An edit made while the push ran keeps the marker so it is pushed next.
                 if (ProfileRepository.activeProfileId == profileId && currentObservedStateSignature() == pushedSignature) {
                     SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
+                    lastSyncedSignature = pushedSignature
                 }
                 true
             }.onFailure { error ->
@@ -241,27 +249,31 @@ object ProfileSettingsSync {
         )
 
         observeJob = scope.launch {
-            combine(signatureFlows) { currentObservedStateSignature() }
-                .distinctUntilChanged()
+            // The repositories publish before their storage is written, so the signature is read only
+            // after the debounce; every emission just marks the profile dirty.
+            combine(signatureFlows) { }
                 .drop(1)
-                .onEach { signature ->
+                .onEach {
                     // Remembered on disk right away, so an edit survives a killed app or a failed push.
                     val authState = AuthRepository.state.value
-                    if (authState is AuthState.Authenticated && !authState.isAnonymous &&
-                        !isApplyingRemoteBlob && signature != skipNextPushSignature
-                    ) {
+                    if (authState is AuthState.Authenticated && !authState.isAnonymous && !isApplyingRemoteBlob) {
                         SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, true)
                     }
                 }
                 .debounce(PUSH_DEBOUNCE_MS)
-                .collect { signature ->
+                .collect {
                     val authState = AuthRepository.state.value
                     if (authState !is AuthState.Authenticated || authState.isAnonymous) return@collect
                     if (isApplyingRemoteBlob || isServerSyncInFlight) return@collect
-                    if (signature != currentObservedStateSignature()) return@collect
+                    val signature = currentObservedStateSignature()
                     if (signature == skipNextPushSignature) {
                         skipNextPushSignature = null
                         // Just applied from the server: nothing local to push.
+                        SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
+                        return@collect
+                    }
+                    if (signature == lastSyncedSignature) {
+                        // Published again without a real change.
                         SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
                         return@collect
                     }

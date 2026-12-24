@@ -169,6 +169,7 @@ internal class PlayerCastBridge(private val hostContext: Context) {
         if (cast != null && started) {
             cast.removeCastStateListener(castStateListener)
             runCatching { mediaRouter?.removeCallback(routeListener) }
+            runCatching { mediaRouter?.removeCallback(routeCallback) }
             cast.sessionManager.removeSessionManagerListener(sessionListener, CastSession::class.java)
         }
         started = false

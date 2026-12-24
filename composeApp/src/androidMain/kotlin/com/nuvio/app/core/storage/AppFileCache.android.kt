@@ -19,6 +19,10 @@ internal actual object AppFileCache {
             ?.takeIf { it.isFile && it.length() > 0L }
             ?.let { runCatching { it.readText() }.getOrNull() }
 
+    actual fun clear() {
+        root?.deleteRecursively()
+    }
+
     actual fun write(path: String, payload: String) {
         val target = root?.resolve(path) ?: return
         val directory = target.parentFile ?: return

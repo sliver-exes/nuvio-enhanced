@@ -156,5 +156,6 @@ internal actual object PlatformLocalAccountDataCleaner {
         if (NSFileManager.defaultManager.fileExistsAtPath(membershipPath)) {
             NSFileManager.defaultManager.removeItemAtPath(membershipPath, null)
         }
+        AppFileCache.clear()
     }
 }

@@ -212,7 +212,7 @@ object AddonRepository {
             val urls = rowsByUrl.keys.toList()
             log.i { "pullFromServer() — server returned ${rows.size} addons" }
             InAppLogger.info("Addons/Repository", "pullFromServer serverRows=${rows.size} uniqueUrls=${urls.size}")
-            urls.forEachIndexed { i, u -> log.d { "  server[$i]: $u" } }
+            urls.forEachIndexed { i, u -> log.d { "  server[$i]: ${InAppLogger.redactUrl(u)}" } }
 
             // A non-empty synced baseline means this device already synced: an empty server then
             // means the addons were removed elsewhere, so only a never-synced device migrates up.
@@ -357,7 +357,7 @@ object AddonRepository {
             return AddAddonResult.Error(getString(Res.string.profile_primary_addons_required))
         }
         initialize()
-        log.i { "addAddon() — rawUrl=$rawUrl" }
+        log.i { "addAddon() — rawUrl=${InAppLogger.redactUrl(rawUrl)}" }
         InAppLogger.info("Addons/Repository", "addAddon rawUrl=${InAppLogger.redactUrl(rawUrl)}")
         val manifestUrl = try {
             normalizeManifestUrl(rawUrl)
@@ -459,7 +459,7 @@ object AddonRepository {
             return
         }
         initialize()
-        log.i { "removeAddon() — $manifestUrl" }
+        log.i { "removeAddon() — ${InAppLogger.redactUrl(manifestUrl)}" }
         var changed = false
         _uiState.update { current ->
             val updatedAddons = current.addons.filterNot { it.manifestUrl == manifestUrl }

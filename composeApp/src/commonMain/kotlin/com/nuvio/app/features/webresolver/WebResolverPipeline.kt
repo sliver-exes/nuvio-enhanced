@@ -93,17 +93,18 @@ internal suspend fun resolveOverHttp(
     val page = http.get(request.url, request.headers, PAGE_READ_BYTES) ?: return null
     if (page.status !in 200..299) return null
     if (isMediaReply(page.headers["content-type"], page.headers["content-disposition"], page.body)) {
-        return WebResolverCapture(page.url, captureHeaders(request.headers, null, null, null))
+        return WebResolverCapture(page.url, captureHeaders(request.headers, null, null, null, request.url, page.url))
     }
     if (!isLandingPageResponse(page.headers["content-type"], page.body)) return null
     val candidates = extractCandidateUrls(page.body.decodeToString(), page.url)
     log("tier=http candidates=${candidates.size}")
-    return probeCandidates(candidates, request.headers, page.url, cookie = null, http = http)
+    return probeCandidates(candidates, request.headers, page.url, cookie = null, http = http, sourceUrl = request.url)
 }
 
 /**
  * Probes [candidates] in order with the 1 KB request and returns the first that is a file, with the
- * headers that fetched it ([pageUrl] as Referer, [cookie] if any).
+ * headers that fetched it ([pageUrl] as Referer, [cookie] if any). Authorization and Cookie from
+ * [pageHeaders] go only to candidates on the host of [sourceUrl], the address those headers were issued for.
  */
 internal suspend fun probeCandidates(
     candidates: List<String>,
@@ -111,13 +112,17 @@ internal suspend fun probeCandidates(
     pageUrl: String,
     cookie: String?,
     http: WebResolverHttp,
+    sourceUrl: String = pageUrl,
 ): WebResolverCapture? {
-    val headers = captureHeaders(pageHeaders, null, pageUrl, cookie)
     for (candidate in candidates) {
+        val headers = captureHeaders(pageHeaders, null, pageUrl, cookie, sourceUrl, candidate)
         val reply = http.get(candidate, headers, LANDING_PROBE_BYTES) ?: continue
         if (reply.status !in 200..299) continue
         if (isMediaReply(reply.headers["content-type"], reply.headers["content-disposition"], reply.body)) {
-            return WebResolverCapture(reply.url, headers)
+            return WebResolverCapture(
+                reply.url,
+                captureHeaders(pageHeaders, null, pageUrl, cookie, sourceUrl, reply.url),
+            )
         }
     }
     return null

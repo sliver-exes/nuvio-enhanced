@@ -203,6 +203,7 @@ object TmdbSettingsRepository {
         update(next)
         publish()
         persist(next)
+        TmdbMetadataService.clearEnrichmentCache()
         MetaDetailsRepository.clear()
     }
 

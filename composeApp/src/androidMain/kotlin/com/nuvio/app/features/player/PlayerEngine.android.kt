@@ -3566,9 +3566,21 @@ private class NuvioLibmpvView(
 
             override fun networkSpeedBytesPerSecond(): Long? = cacheSpeedBytesPerSecond
 
-            private var lastAppliedVolume: Float? = null
+            private var lastAppliedMpvVolume: Double? = null
+            private var audioAmplificationLinearGain = 1.0
             private var lastLoggedAudioTracks: String? = null
             private var lastLoggedSubtitleTracks: String? = null
+
+            // The player volume and the amplification slider both end up in mpv's single "volume"
+            // property (a cubic curve), so they are combined here instead of overwriting each other.
+            private fun applyMpvVolume() {
+                val combinedGain = playerBoostLinearGain(libmpvVolumeLevel).toDouble() * audioAmplificationLinearGain
+                val mpvVolume = (100.0 * combinedGain.pow(1.0 / 3.0))
+                    .coerceIn(0.0, LIBMPV_MAX_VOLUME_PERCENT.toDouble())
+                if (mpvVolume == lastAppliedMpvVolume) return
+                lastAppliedMpvVolume = mpvVolume
+                executeMpv { mpv.setPropertyDouble("volume", mpvVolume) }
+            }
 
             override fun play() {
                 InAppLogger.debug("MPV/Android", "control play positionMs=${latestSnapshot.positionMs}")
@@ -3663,12 +3675,7 @@ private class NuvioLibmpvView(
             override fun setPlayerVolume(level: Float): PlayerAudioLevel {
                 val target = level.coerceIn(0f, 2f)
                 libmpvVolumeLevel = target
-                if (target != lastAppliedVolume) {
-                    lastAppliedVolume = target
-                    val mpvVolume = (100.0 * playerBoostLinearGain(target).toDouble().pow(1.0 / 3.0))
-                        .coerceIn(0.0, LIBMPV_VOLUME_MAX.toDouble())
-                    executeMpv { mpv.setPropertyDouble("volume", mpvVolume) }
-                }
+                applyMpvVolume()
                 return PlayerAudioLevel(
                     fraction = target,
                     isMuted = target <= 0.001f,
@@ -3850,9 +3857,8 @@ private class NuvioLibmpvView(
             override val supportsAudioAmplification = true
 
             override fun setAudioAmplificationDb(db: Int) {
-                executeMpv {
-                    mpv.setPropertyDouble("volume", 100.0 * audioAmplificationGain(db))
-                }
+                audioAmplificationLinearGain = audioAmplificationGain(db)
+                applyMpvVolume()
             }
         }
 
@@ -5256,7 +5262,6 @@ internal fun playerBoostLinearGain(level: Float): Float {
 }
 
 private const val PLAYER_MAX_BOOST_DB = 12f
-private const val LIBMPV_VOLUME_MAX = 200
 
 private class PlayerOutputAudioProcessor(
     private val stereoDownmixEnabled: Boolean,

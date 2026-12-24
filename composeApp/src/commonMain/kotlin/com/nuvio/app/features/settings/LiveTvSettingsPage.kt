@@ -485,11 +485,11 @@ private fun LiveTvProviderSettingsRow(isTablet: Boolean, uiState: LiveTvUiState)
     val padding = if (isTablet) 20.dp else 16.dp
     var xtreamServer by rememberSaveable(uiState.xtreamSettings.serverUrl) { mutableStateOf(uiState.xtreamSettings.serverUrl) }
     var xtreamUser by rememberSaveable(uiState.xtreamSettings.username) { mutableStateOf(uiState.xtreamSettings.username) }
-    var xtreamPassword by rememberSaveable(uiState.xtreamSettings.password) { mutableStateOf(uiState.xtreamSettings.password) }
+    var xtreamPassword by remember(uiState.xtreamSettings.password) { mutableStateOf(uiState.xtreamSettings.password) }
     var stalkerPortal by rememberSaveable(uiState.stalkerSettings.portalUrl) { mutableStateOf(uiState.stalkerSettings.portalUrl) }
     var stalkerMac by rememberSaveable(uiState.stalkerSettings.macAddress) { mutableStateOf(uiState.stalkerSettings.macAddress) }
     var stalkerUser by rememberSaveable(uiState.stalkerSettings.username) { mutableStateOf(uiState.stalkerSettings.username) }
-    var stalkerPassword by rememberSaveable(uiState.stalkerSettings.password) { mutableStateOf(uiState.stalkerSettings.password) }
+    var stalkerPassword by remember(uiState.stalkerSettings.password) { mutableStateOf(uiState.stalkerSettings.password) }
 
     Column(Modifier.fillMaxWidth().padding(padding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(Res.string.live_tv_xtream_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -697,7 +697,7 @@ private fun LiveTvPlaylistRow(
 ) {
     var isEditing by rememberSaveable(playlist.id) { mutableStateOf(false) }
     var draftName by rememberSaveable(playlist.id) { mutableStateOf(playlist.name) }
-    var draftSource by rememberSaveable(playlist.id) { mutableStateOf(playlist.source) }
+    var draftSource by remember(playlist.id) { mutableStateOf(playlist.source) }
     val sourceLabel = when (playlist.type) {
         LiveTvPlaylistType.Url -> playlist.source
         LiveTvPlaylistType.LocalFile -> stringResource(Res.string.live_tv_settings_playlist_source_local)

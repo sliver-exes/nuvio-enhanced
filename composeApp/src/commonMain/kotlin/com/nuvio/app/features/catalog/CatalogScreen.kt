@@ -2,6 +2,7 @@ package com.nuvio.app.features.catalog
 
 import com.nuvio.app.core.ui.background.appBackgroundCover
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -124,14 +125,14 @@ fun CatalogScreen(
             }
     }
 
-    LaunchedEffect(gridState, uiState.canLoadMore, uiState.isLoading) {
+    LaunchedEffect(gridState, uiState.canLoadMore, uiState.isLoading, uiState.errorMessage) {
         snapshotFlow { gridState.layoutInfo }
             .map { layoutInfo ->
                 val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
                 lastVisible >= layoutInfo.totalItemsCount - 6
             }
             .distinctUntilChanged()
-            .filter { it && uiState.canLoadMore && !uiState.isLoading }
+            .filter { it && uiState.canLoadMore && !uiState.isLoading && uiState.errorMessage == null }
             .collect {
                 CatalogRepository.loadMore()
             }
@@ -225,6 +226,10 @@ fun CatalogScreen(
                     if (uiState.isLoading) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             CatalogLoadingFooter()
+                        }
+                    } else if (uiState.canLoadMore && !uiState.errorMessage.isNullOrBlank()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            CatalogRetryFooter(onRetry = { CatalogRepository.loadMore() })
                         }
                     }
                 }
@@ -387,6 +392,24 @@ private fun CatalogEmptyState(
         actionLabel = if (loadFailed) stringResource(Res.string.action_retry) else null,
         onActionClick = if (loadFailed) onRetry else null,
     )
+}
+
+@Composable
+private fun CatalogRetryFooter(onRetry: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onRetry)
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(Res.string.action_retry),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
 }
 
 @Composable

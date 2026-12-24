@@ -835,6 +835,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                     scrubbingPositionMs = null
                 } else {
                     finishTimelineScrub(targetMs)
+                    reachedPlayback.onSeek(targetMs)
                     playerController?.seekTo(targetMs)
                     scheduleProgressSyncAfterSeek()
                     publishPartyPlayback(positionMs = targetMs)
@@ -948,6 +949,7 @@ private fun BoxScope.RenderPlaybackOverlays(
                             "postCredits=${action.skipsToPostCredits} " +
                             "startSec=${interval.startTime} endSec=${interval.endTime}",
                     )
+                    reachedPlayback.onSeek(seekMs)
                     playerController?.seekTo(seekMs)
                     scheduleProgressSyncAfterSeek()
                     publishPartyPlayback(positionMs = seekMs)

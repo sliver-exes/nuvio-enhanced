@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import com.nuvio.app.features.autosync.AutoSyncPlayerController
 import com.nuvio.app.features.autosync.AutoSyncPreferencesRepository
 import com.nuvio.app.features.autosync.AutoSyncSubtitleCandidate
+import com.nuvio.app.features.autosync.isAutoSyncLocalUrl
 import kotlinx.coroutines.flow.collect
 
 private fun List<AddonSubtitle>.toAutoSyncCandidates(
@@ -24,7 +25,11 @@ private fun PlayerScreenRuntime.externalSubtitleHeadersByUrl(): Map<String, Map<
     externalSubtitles.associate { it.url to it.headers.orEmpty() }
 
 private fun PlayerScreenRuntime.currentAutoSyncCandidates(): List<AutoSyncSubtitleCandidate> =
-    addonSubtitles.toAutoSyncCandidates(externalSubtitleHeadersByUrl())
+    mergeStreamAndAddonSubtitles(
+        addonSubtitles = addonSubtitles,
+        streamSubtitles = externalSubtitles,
+        includeLocal = isAutoSyncLocalUrl(activeSourceUrl),
+    ).toAutoSyncCandidates(externalSubtitleHeadersByUrl())
 
 internal fun PlayerScreenRuntime.configureAutoSyncController(
     controller: PlayerEngineController,
@@ -81,14 +86,18 @@ internal fun PlayerScreenRuntime.BindAutoSyncRuntimeEffects() {
             videoId = activeVideoId?.takeIf { it.isNotBlank() },
         )
     }
-    LaunchedEffect(playerController, externalSubtitles) {
+    LaunchedEffect(playerController, externalSubtitles, activeSourceUrl) {
         val controller = playerController ?: return@LaunchedEffect
         val headersByUrl = externalSubtitleHeadersByUrl()
+        // A downloaded video has no network to fetch candidates from; its saved subtitle files
+        // are the candidates (only when playing a local file, so streams keep their remote list).
+        val playingLocalFile = isAutoSyncLocalUrl(activeSourceUrl)
         SubtitleRepository.addonSubtitles.collect { repositorySubtitles ->
             controller.setAutoSyncSubtitleCandidates(
                 mergeStreamAndAddonSubtitles(
                     repositorySubtitles,
                     externalSubtitles,
+                    includeLocal = playingLocalFile,
                 ).toAutoSyncCandidates(headersByUrl),
             )
         }

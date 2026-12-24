@@ -49,4 +49,18 @@ class PlayerStartupSubtitlesTest {
             merged.map { it.url },
         )
     }
+
+    @Test
+    fun localSidecarsJoinTheAutoSyncPoolOnlyWhenAsked() {
+        val local = StreamSubtitle(url = "file:///storage/Movie.en.srt", language = "en", name = "Downloaded")
+
+        assertEquals(
+            emptyList<String>(),
+            mergeStreamAndAddonSubtitles(emptyList(), listOf(local)).map { it.url },
+        )
+        assertEquals(
+            listOf("file:///storage/Movie.en.srt"),
+            mergeStreamAndAddonSubtitles(emptyList(), listOf(local), includeLocal = true).map { it.url },
+        )
+    }
 }

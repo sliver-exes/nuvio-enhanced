@@ -819,9 +819,12 @@ internal fun MainAppContent(
             }
 
             val baseRequest = launch.toExternalPlayerPlaybackRequest()
-            val shouldForwardSubtitles = playerSettingsUiState.externalPlayerForwardSubtitles &&
+            // These two options are Android-only: the iPhone settings page has no switch for them,
+            // so a value synced from an Android device must not change what iOS does.
+            val forwardSubtitlesEnabled = !isIos && playerSettingsUiState.externalPlayerForwardSubtitles
+            val shouldForwardSubtitles = forwardSubtitlesEnabled &&
                 !playerSettingsUiState.preferredSubtitleLanguage.equals(SubtitleLanguageOption.NONE, ignoreCase = true)
-            val shouldSendSkipSegments = playerSettingsUiState.externalPlayerSendSkipSegments
+            val shouldSendSkipSegments = !isIos && playerSettingsUiState.externalPlayerSendSkipSegments
             if (shouldForwardSubtitles) {
                 StreamsRepository.setOverlayVisible(true, getString(Res.string.streams_loading_subtitles))
             } else if (shouldSendSkipSegments) {
@@ -834,7 +837,7 @@ internal fun MainAppContent(
                     type = launch.contentType ?: launch.parentMetaType,
                     videoId = launch.videoId ?: launch.parentMetaId,
                     contentId = launch.parentMetaId,
-                    forwardSubtitles = playerSettingsUiState.externalPlayerForwardSubtitles,
+                    forwardSubtitles = forwardSubtitlesEnabled,
                     sendSkipSegments = shouldSendSkipSegments,
                     preferredLanguage = playerSettingsUiState.preferredSubtitleLanguage,
                     secondaryLanguage = playerSettingsUiState.secondaryPreferredSubtitleLanguage,

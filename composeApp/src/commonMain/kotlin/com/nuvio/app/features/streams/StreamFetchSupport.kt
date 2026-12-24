@@ -135,7 +135,7 @@ internal fun PluginRuntimeResult.toStreamItem(
                 headers = it.headers
             )
         } ?: emptyList()
-    )
+    ).withDerivedBingeGroup()
 }
 
 internal fun List<StreamItem>.sortedForGroupedDisplay(): List<StreamItem> =

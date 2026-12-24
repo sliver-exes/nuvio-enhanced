@@ -18,7 +18,7 @@ private const val CACHE_SUFFIX = ".cache"
 internal actual object SeekCachePlatform {
     private val live = HashSet<String>()
 
-    actual fun freeBytes(): Long = DownloadsStoragePlatform.getDeviceStorageStats().freeBytes
+    actual fun freeBytes(): Long = DownloadsStoragePlatform.internalVolumeStats().freeBytes
 
     actual fun create(name: String): SeekCacheFile? {
         val directory = seekCacheDirectoryPath()

@@ -1,7 +1,7 @@
 package com.nuvio.app.features.mdblist
 
-import kotlinx.io.IOException
 import io.ktor.http.fromHttpToGmtDate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -13,6 +13,7 @@ class MdbListHttpClient(
 ) {
     private val mutex = Mutex()
     private val blockedUntil = mutableMapOf<String, Long>()
+    private val keyLocks = mutableMapOf<String, Mutex>()
 
     suspend fun associateAccountLimit(previousKey: String, accountKey: String) = mutex.withLock {
         blockedUntil.remove(previousKey)?.let { until ->
@@ -20,21 +21,40 @@ class MdbListHttpClient(
         }
     }
 
+    /**
+     * Calls with the same limit key still run one at a time so their rate limit headers are applied
+     * in order, but a slow request no longer holds up calls for other keys (OAuth polling,
+     * disconnect, another account). The shared lock only guards the maps and is never held over I/O.
+     */
     suspend fun execute(
         request: MdbListHttpRequest,
         checkScope: () -> Unit = {}
-    ): MdbListHttpResponse = mutex.withLock {
+    ): MdbListHttpResponse {
+        val keyLock = mutex.withLock { keyLocks.getOrPut(request.limitKey) { Mutex() } }
+        return keyLock.withLock { executeSerialized(request, checkScope) }
+    }
+
+    private suspend fun executeSerialized(
+        request: MdbListHttpRequest,
+        checkScope: () -> Unit
+    ): MdbListHttpResponse {
         val attempts = if (request.retrySafe) 3 else 1
         repeat(attempts) { attempt ->
             checkScope()
-            val now = nowEpochMs()
-            blockedUntil.entries.removeAll { it.value <= now }
-            blockedUntil[request.limitKey]?.let { reset ->
-                throw MdbListApiException(429, "rate_limited", reset)
+            val blockedReset = mutex.withLock {
+                val now = nowEpochMs()
+                blockedUntil.entries.removeAll { it.value <= now }
+                blockedUntil[request.limitKey]
             }
+            if (blockedReset != null) throw MdbListApiException(429, "rate_limited", blockedReset)
             val response = try {
                 engine.execute(request)
-            } catch (_: IOException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: MdbListApiException) {
+                throw e
+            } catch (_: Exception) {
+                // Transport errors differ per platform (kotlinx.io on Android, Darwin errors on iOS).
                 checkScope()
                 if (attempt == attempts - 1) throw MdbListApiException(code = "transport_failure")
                 sleep(1_000L shl attempt)
@@ -42,24 +62,27 @@ class MdbListHttpClient(
             }
             checkScope()
             val retryAt = response.header("Retry-After")?.let { retryAfterEpochMs(it, nowEpochMs()) }
+            var rateLimitedUntil: Long? = null
             if (response.status == 429 || response.header("X-RateLimit-Remaining")?.toLongOrNull() == 0L) {
                 val reset = response.header("X-RateLimit-Reset")?.toLongOrNull()
                     ?.takeIf { it in 1..Long.MAX_VALUE / 1_000L }?.times(1_000L)
-                blockedUntil[request.limitKey] = maxOf(
+                val until = maxOf(
                     nowEpochMs() + 1_000L,
                     retryAt ?: reset ?: (nowEpochMs() + 60_000L),
                     reset ?: 0L
                 )
+                mutex.withLock { blockedUntil[request.limitKey] = until }
+                rateLimitedUntil = until
             }
             if (response.status == 429) {
-                throw MdbListApiException(429, "rate_limited", blockedUntil[request.limitKey])
+                throw MdbListApiException(429, "rate_limited", rateLimitedUntil)
             }
             if (request.retrySafe && response.status in setOf(500, 502, 503, 504) && attempt < attempts - 1) {
                 val wait = maxOf(1_000L shl attempt, (retryAt ?: 0L) - nowEpochMs())
                 if (wait > 5_000L) throw MdbListApiException(response.status, retryAtEpochMs = retryAt)
                 sleep(wait)
             } else {
-                return@withLock response
+                return response
             }
         }
         throw MdbListApiException(code = "request_failed")

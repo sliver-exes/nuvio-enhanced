@@ -71,11 +71,17 @@ object UserRatingsRepository {
     private val cacheMutex = Mutex()
     private val fetchLocks = mutableMapOf<String, Mutex>()
     private val cache = mutableMapOf<String, CachedRatings>()
-    private val normalizedTargets = mutableMapOf<String, TrackingRatingTarget>()
+    private val normalizedTargets = mutableMapOf<String, CachedNormalization>()
     private var writeSequence = 0L
 
     private const val CACHE_TTL_MS = 5 * 60_000L
     const val SHEET_REFRESH_AGE_MS = 30_000L
+
+    internal data class CachedNormalization(
+        val target: TrackingRatingTarget,
+        val resolvedAtMs: Long,
+        val changed: Boolean,
+    )
 
     private data class CachedRatings(
         val fetchedAtMs: Long,
@@ -292,12 +298,17 @@ object UserRatingsRepository {
         provider: TrackingRatingProvider,
         target: TrackingRatingTarget,
     ): TrackingRatingTarget {
-        val key = "${provider.providerId.storageId}|${target.key}"
-        cacheMutex.withLock { normalizedTargets[key] }?.let { return it }
+        val generation = TrackingProviderRegistry.authProvider(provider.providerId)?.accountGeneration ?: 0L
+        val key = "${ProfileRepository.activeProfileId}|${provider.providerId.storageId}|$generation|${target.key}"
+        cacheMutex.withLock { normalizedTargets[key] }?.let { cached ->
+            if (isNormalizationReusable(cached, nowMs())) return cached.target
+        }
         val result = runCatching { provider.normalize(target) }
             .onFailure { if (it is CancellationException) throw it }
             .getOrDefault(target)
-        cacheMutex.withLock { normalizedTargets[key] = result }
+        cacheMutex.withLock {
+            normalizedTargets[key] = CachedNormalization(result, nowMs(), changed = result != target)
+        }
         return result
     }
 
@@ -328,3 +339,14 @@ object UserRatingsRepository {
 
     private fun nowMs(): Long = Clock.System.now().toEpochMilliseconds()
 }
+
+private const val UNCHANGED_NORMALIZATION_TTL_MS = 60_000L
+
+/**
+ * A normalization that rewrote the target is definitive. One that returned the target untouched may
+ * be a fallback because provider data was not ready or a request failed, so it is only reused briefly.
+ */
+internal fun isNormalizationReusable(
+    cached: UserRatingsRepository.CachedNormalization,
+    nowMs: Long,
+): Boolean = cached.changed || nowMs - cached.resolvedAtMs < UNCHANGED_NORMALIZATION_TTL_MS

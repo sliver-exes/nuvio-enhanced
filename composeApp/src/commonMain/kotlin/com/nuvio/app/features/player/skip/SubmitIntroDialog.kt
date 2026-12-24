@@ -375,28 +375,35 @@ private fun formatSecondsToMMSS(seconds: Double): String {
     return "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
 }
 
-private fun parseTimeToSeconds(input: String): Double? {
-    if (input.isBlank()) return null
+/**
+ * Accepts `h:mm:ss`, `m:ss` (seconds may be decimal), `MM.SS` (two digits after the dot, so
+ * 1.24 is 1m 24s) and plain seconds with a decimal point or comma (`83.5`, `83,5`, `1.5`).
+ */
+internal fun parseTimeToSeconds(input: String): Double? {
+    val text = input.trim().replace(',', '.')
+    if (text.isEmpty()) return null
 
-    // Check for separator (colon or dot)
-    val separator = when {
-        input.contains(':') -> ":"
-        input.contains('.') -> "."
-        else -> null
+    if (text.contains(':')) {
+        val parts = text.split(':')
+        if (parts.size !in 2..3) return null
+        val secs = parts.last().toDoubleOrNull() ?: return null
+        if (secs < 0.0 || secs >= 60.0) return null
+        val whole = parts.dropLast(1).map { it.toIntOrNull() ?: return null }
+        if (whole.any { it < 0 }) return null
+        if (whole.size == 2 && whole[1] > 59) return null
+        val total = whole.fold(0L) { acc, value -> acc * 60L + value }
+        return total * 60.0 + secs
     }
 
-    if (separator != null) {
-        val parts = input.split(separator)
-        if (parts.size == 2) {
-            val mins = parts[0].toIntOrNull() ?: return null
-            val secs = parts[1].toIntOrNull() ?: return null
-            // If the user uses a dot, we assume they mean MM.SS (e.g. 1.24 = 1m 24s)
-            // But we only treat it as minutes if seconds are 0-59.
-            if (secs in 0..59) {
-                return (mins * 60 + secs).toDouble()
-            }
+    val dot = text.indexOf('.')
+    if (dot >= 0) {
+        val mins = text.substring(0, dot).toIntOrNull()
+        val fraction = text.substring(dot + 1)
+        if (mins != null && mins in 0..59 && fraction.length == 2 && fraction.all { it.isDigit() }) {
+            val secs = fraction.toInt()
+            if (secs in 0..59) return (mins * 60 + secs).toDouble()
         }
     }
 
-    return input.toDoubleOrNull()
+    return text.toDoubleOrNull()?.takeIf { it >= 0.0 }
 }

@@ -24,9 +24,14 @@ internal fun StreamSubtitle.toAddonSubtitle(): AddonSubtitle = AddonSubtitle(
 internal fun mergeStreamAndAddonSubtitles(
     addonSubtitles: List<AddonSubtitle>,
     streamSubtitles: List<StreamSubtitle>,
+    includeLocal: Boolean = false,
 ): List<AddonSubtitle> {
-    val remoteStreamSubtitles = streamSubtitles.filterNot { it.url.isLocalSubtitleUri() }
-    if (remoteStreamSubtitles.isEmpty()) return addonSubtitles
-    return (remoteStreamSubtitles.map { it.toAddonSubtitle() } + addonSubtitles)
+    val usableStreamSubtitles = if (includeLocal) {
+        streamSubtitles
+    } else {
+        streamSubtitles.filterNot { it.url.isLocalSubtitleUri() }
+    }
+    if (usableStreamSubtitles.isEmpty()) return addonSubtitles
+    return (usableStreamSubtitles.map { it.toAddonSubtitle() } + addonSubtitles)
         .distinctBy { "${it.id}|${it.url}" }
 }

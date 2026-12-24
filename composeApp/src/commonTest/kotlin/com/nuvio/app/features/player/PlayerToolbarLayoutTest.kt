@@ -48,4 +48,10 @@ class PlayerToolbarLayoutTest {
         assertEquals(PlayerControlBarAlignment.RIGHT, legacyHiddenDecoded.alignment)
         assertTrue(PlayerToolbarButton.RESIZE in legacyHiddenDecoded.hiddenButtons)
     }
+
+    @Test
+    fun layoutSavedBeforeTheHdrButtonGetsItInTheBar() {
+        val decoded = PlayerToolbarLayout.decode("speed:v,subtitles:v;v2;align=left")
+        assertTrue(PlayerToolbarButton.HDR in decoded.visibleButtons)
+    }
 }

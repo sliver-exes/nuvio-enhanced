@@ -73,6 +73,15 @@ interface PlayerEngineController {
     fun setCenterMixLevelDb(db: Int) {}
     /** Lifts dialogue and quiet sounds by the [mode]'s level; [NightMode.OFF] leaves the audio as mixed. */
     fun setNightMode(mode: NightMode) {}
+    /**
+     * Whether [setHdrEnabled] changes how HDR video is shown on this engine and device; the player
+     * hides the HDR switch otherwise.
+     */
+    val supportsHdrToggle: Boolean get() = false
+    /** Shows HDR video as HDR ([enabled]) or tone-mapped to SDR. SDR video is unaffected. */
+    fun setHdrEnabled(enabled: Boolean) {}
+    /** One line describing the HDR video playing now (format, transfer, primaries, peak); null when unknown. */
+    fun hdrDiagnostics(): String? = null
     fun updateNowPlayingMetadata(info: PlayerNowPlayingInfo) {}
     fun clearNowPlayingInfo() {}
     suspend fun getMediaInfo(): PlayerMediaInfo = PlayerMediaInfo()

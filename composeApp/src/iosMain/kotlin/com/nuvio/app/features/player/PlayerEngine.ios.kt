@@ -170,6 +170,18 @@ actual fun PlatformPlayerSurface(
             override val supportsNightMode: Boolean
                 get() = bridge.isNightModeSupported()
 
+            // The switch moves the video output preset, which the settings effect below applies live.
+            override val supportsHdrToggle: Boolean = true
+
+            override fun hdrDiagnostics(): String {
+                fun prop(name: String) = bridge.getProperty(name).ifBlank { "unknown" }
+                return "engine=libmpv-ios hdrFormat=${mpvMediaInfo { bridge.getProperty(it).ifBlank { null } }.hdr.joinToString("+")} " +
+                    "gamma=${prop("video-params/gamma")} primaries=${prop("video-params/primaries")} " +
+                    "sig-peak=${prop("video-params/sig-peak")} maxCLL=${prop("video-params/max-cll")} " +
+                    "maxFALL=${prop("video-params/max-fall")} " +
+                    "hdrOutput=${if (PlayerSettingsRepository.uiState.value.hdrEnabled) "native-edr" else "tone-mapped-sdr"}"
+            }
+
             override fun setSystemControlHandler(handler: PlayerSystemControlHandler?) {
                 bridge.setSystemControlHandler(handler)
             }

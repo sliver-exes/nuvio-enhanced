@@ -19,3 +19,11 @@ internal fun PlayerScreenRuntime.setNightMode(mode: NightMode) {
         PlayerSettingsRepository.setNightModeEnabled(true)
     }
 }
+
+@Composable
+internal fun PlayerScreenRuntime.BindHdrEffects() {
+    val hdrEnabled = playerSettingsUiState.hdrEnabled
+    LaunchedEffect(playerController, hdrEnabled) {
+        playerController?.setHdrEnabled(hdrEnabled)
+    }
+}

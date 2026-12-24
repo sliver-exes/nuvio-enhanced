@@ -2,6 +2,7 @@ package com.nuvio.app.features.player
 
 import com.nuvio.app.features.streams.SmartStreamSettingsRepository
 import com.nuvio.app.core.build.AppFeaturePolicy
+import com.nuvio.app.isIos
 import com.nuvio.app.features.player.skip.AutoSkipSegmentType
 import com.nuvio.app.features.player.skip.NextEpisodeThresholdMode
 import com.nuvio.app.features.streams.StreamAutoPlayMode
@@ -102,6 +103,7 @@ data class PlayerSettingsUiState(
     val androidAudioPassthroughEnabled: Boolean = false,
     val nightModeButtonEnabled: Boolean = true,
     val nightModeEnabled: Boolean = false,
+    val hdrEnabled: Boolean = true,
     val exoNativeMemoryEnabled: Boolean = false,
     val customPlaybackBuffersEnabled: Boolean = false,
     val vodDiskCacheEnabled: Boolean = false,
@@ -252,6 +254,7 @@ object PlayerSettingsRepository {
     private var androidAudioPassthroughEnabled = false
     private var nightModeButtonEnabled = true
     private var nightModeEnabled = false
+    private var hdrEnabled = true
     private var exoNativeMemoryEnabled = false
     private var customPlaybackBuffersEnabled = false
     private var vodDiskCacheEnabled = false
@@ -388,6 +391,7 @@ object PlayerSettingsRepository {
         androidAudioPassthroughEnabled = false
         nightModeButtonEnabled = true
         nightModeEnabled = false
+        hdrEnabled = true
         exoNativeMemoryEnabled = false
         customPlaybackBuffersEnabled = false
         vodDiskCacheEnabled = false
@@ -564,6 +568,7 @@ object PlayerSettingsRepository {
         androidAudioPassthroughEnabled = PlayerSettingsStorage.loadAndroidAudioPassthroughEnabled() ?: false
         nightModeButtonEnabled = PlayerSettingsStorage.loadNightModeButtonEnabled() ?: true
         nightModeEnabled = PlayerSettingsStorage.loadNightModeEnabled() ?: false
+        hdrEnabled = PlayerSettingsStorage.loadHdrEnabled() ?: true
         exoNativeMemoryEnabled = PlayerSettingsStorage.loadExoNativeMemoryEnabled() ?: false
         customPlaybackBuffersEnabled = PlayerSettingsStorage.loadCustomPlaybackBuffersEnabled() ?: false
         vodDiskCacheEnabled = PlayerSettingsStorage.loadVodDiskCacheEnabled() ?: false
@@ -1244,6 +1249,32 @@ object PlayerSettingsRepository {
         PlayerSettingsStorage.saveNightModeEnabled(enabled)
     }
 
+    /**
+     * The in-player HDR switch. On iPhone it also moves the video output preset, so playback
+     * and the Video settings screen agree; Android engines read [PlayerSettingsUiState.hdrEnabled] directly.
+     */
+    fun setHdrEnabled(enabled: Boolean) {
+        ensureLoaded()
+        val current = if (isIos) iosVideoOutputPreset != IosVideoOutputPreset.SdrToneMapped else hdrEnabled
+        if (current == enabled) return
+        hdrEnabled = enabled
+        if (isIos) {
+            if (enabled) {
+                val remembered = PlayerSettingsStorage.loadHdrRestorePreset()
+                    ?.let { runCatching { IosVideoOutputPreset.valueOf(it) }.getOrNull() }
+                setIosVideoOutputPreset(
+                    remembered?.takeIf { it != IosVideoOutputPreset.SdrToneMapped } ?: IosVideoOutputPreset.NativeEdr,
+                )
+            } else {
+                PlayerSettingsStorage.saveHdrRestorePreset(iosVideoOutputPreset.name)
+                setIosVideoOutputPreset(IosVideoOutputPreset.SdrToneMapped)
+            }
+        } else {
+            publish()
+        }
+        PlayerSettingsStorage.saveHdrEnabled(enabled)
+    }
+
     fun setExoNativeMemoryEnabled(value: Boolean) {
         ensureLoaded()
         if (exoNativeMemoryEnabled == value) return
@@ -1830,6 +1861,7 @@ object PlayerSettingsRepository {
             androidAudioPassthroughEnabled = androidAudioPassthroughEnabled,
             nightModeButtonEnabled = nightModeButtonEnabled,
             nightModeEnabled = nightModeEnabled,
+            hdrEnabled = if (isIos) iosVideoOutputPreset != IosVideoOutputPreset.SdrToneMapped else hdrEnabled,
             exoNativeMemoryEnabled = exoNativeMemoryEnabled,
             customPlaybackBuffersEnabled = customPlaybackBuffersEnabled,
             vodDiskCacheEnabled = vodDiskCacheEnabled,

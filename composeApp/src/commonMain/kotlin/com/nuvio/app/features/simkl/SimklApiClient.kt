@@ -81,6 +81,8 @@ internal class SimklApiClient(
     private val nowEpochMs: () -> Long = SimklPlatformClock::nowEpochMs,
     private val sleep: suspend (Long) -> Unit = { delayMs -> delay(delayMs) },
     private val retryJitterMs: () -> Long = { Random.nextLong(RETRY_JITTER_BOUND_MS + 1L) },
+    /** Changes when the active profile changes; a request started under another profile is not replayed or acted on. */
+    private val profileGeneration: () -> Long = { 0L },
 ) {
     private val requestMutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
@@ -90,6 +92,7 @@ internal class SimklApiClient(
     suspend fun execute(request: SimklApiRequest): SimklApiResponse {
         if (!request.requiresAuthentication) return executeLocked(request, token = null)
 
+        val generation = profileGeneration()
         val token = accessToken()?.takeIf(String::isNotBlank)
             ?: throw SimklApiException(
                 status = 401,
@@ -101,6 +104,9 @@ internal class SimklApiClient(
         } catch (error: SimklUnauthorizedResponse) {
             error
         }
+
+        // The profile changed while the request was in flight: the 401 belongs to the old profile.
+        if (generation != profileGeneration()) throw unauthorized.apiException
 
         val refresh = refreshAccessToken
         if (refresh == null) {
@@ -116,10 +122,11 @@ internal class SimklApiClient(
         } catch (error: Throwable) {
             null
         } ?: throw unauthorized.apiException
+        if (generation != profileGeneration()) throw unauthorized.apiException
         try {
             return executeLocked(request, refreshedToken)
         } catch (retryError: SimklUnauthorizedResponse) {
-            onUnauthorized()
+            if (generation == profileGeneration()) onUnauthorized()
             throw retryError.apiException
         }
     }
@@ -288,6 +295,7 @@ internal object SimklApi {
             accessToken = { SimklAuthRepository.authorizedAccessToken() },
             onUnauthorized = SimklAuthRepository::onUnauthorizedResponse,
             refreshAccessToken = { rejected -> SimklAuthRepository.refreshAccessToken(rejected) },
+            profileGeneration = SimklAuthRepository::currentProfileGeneration,
         )
     }
 }

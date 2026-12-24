@@ -1,5 +1,6 @@
 package com.nuvio.app.features.search
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,6 +41,7 @@ internal fun LazyListScope.discoverContent(
     onCatalogSelected: (String) -> Unit,
     onGenreSelected: (String?) -> Unit,
     onRetry: (() -> Unit)? = null,
+    onLoadMoreRetry: (() -> Unit)? = null,
     watchedKeys: Set<String> = emptySet(),
     fullyWatchedSeriesKeys: Set<String> = emptySet(),
     onPosterClick: ((MetaPreview) -> Unit)? = null,
@@ -105,6 +109,13 @@ internal fun LazyListScope.discoverContent(
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
+            } else if (state.canLoadMore && state.emptyStateReason == DiscoverEmptyStateReason.RequestFailed && onLoadMoreRetry != null) {
+                item {
+                    DiscoverRetryFooter(
+                        onRetry = onLoadMoreRetry,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
             }
         }
     }
@@ -158,6 +169,24 @@ internal fun DiscoverFilterRow(
             onSelected = { option ->
                 onGenreSelected(option.key.ifBlank { null })
             },
+        )
+    }
+}
+
+@Composable
+private fun DiscoverRetryFooter(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onRetry)
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(Res.string.action_retry),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.primary,
         )
     }
 }

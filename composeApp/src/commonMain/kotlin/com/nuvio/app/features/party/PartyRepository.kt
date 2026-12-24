@@ -145,8 +145,12 @@ object PartyRepository {
         scope.launch {
             mutex.withLock {
                 val party = _state.value.party ?: return@withLock
-                val result = runRemoteWithRetry { PartyApi.end(party.id, deviceId()) } ?: return@withLock
-                if (result.error == null) stopSession()
+                val result = runRemoteWithRetry { PartyApi.end(party.id, deviceId()) }
+                if (result != null && result.error == null) {
+                    stopSession()
+                } else {
+                    _events.tryEmit(PartyEvent.EndFailed)
+                }
             }
         }
     }

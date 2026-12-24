@@ -18,6 +18,7 @@ import com.nuvio.app.features.home.filterReleasedItems
 import com.nuvio.app.features.home.stableKey
 import com.nuvio.app.features.trakt.TraktPublicListSourceResolver
 import com.nuvio.app.features.watchprogress.CurrentDateProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,6 +100,7 @@ object FolderDetailRepository {
     val uiState: StateFlow<FolderDetailUiState> = _uiState.asStateFlow()
 
     private val loadJobs = mutableMapOf<Int, Job>()
+    private var loadGeneration = 0
     private var activeCollectionId: String? = null
     private var activeFolderId: String? = null
     private var activeShowCatalogType: Boolean? = null
@@ -264,6 +266,7 @@ object FolderDetailRepository {
     }
 
     fun clear() {
+        loadGeneration++
         loadJobs.values.forEach { it.cancel() }
         loadJobs.clear()
         activeCollectionId = null
@@ -332,6 +335,7 @@ object FolderDetailRepository {
         }
 
         loadJobs.remove(index)?.cancel()
+        val generation = loadGeneration
         val job = scope.launch {
             runCatching {
                 val source = currentTab.source
@@ -359,6 +363,7 @@ object FolderDetailRepository {
                     repo.ensureLoaded()
                     repo.patternForScreen(com.nuvio.app.core.poster.CustomPosterScreen.COLLECTIONS)
                 }
+                if (generation != loadGeneration) return@onSuccess
                 updateTab(index) { tab ->
                     val mergedItems = if (reset) {
                         page.items
@@ -386,6 +391,8 @@ object FolderDetailRepository {
                 }
                 rebuildAllTab()
             }.onFailure { error ->
+                if (error is CancellationException) throw error
+                if (generation != loadGeneration) return@onFailure
                 log.e(error) { "Failed to load source ${currentTab.catalogId}" }
                 updateTab(index) { tab ->
                     tab.copy(

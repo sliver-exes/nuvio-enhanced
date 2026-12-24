@@ -2,6 +2,7 @@ package com.nuvio.app.features.player
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.httpRequestRaw
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
@@ -50,22 +51,29 @@ internal object ParentalGuideRepository {
             }
         }
 
-        val result = runCatching {
+        // Only a real answer is cached; failures and cancellations are retried on the next call.
+        val result = try {
             val response = httpRequestRaw(
                 method = "GET",
                 url = "$PARENTAL_GUIDE_BASE_URL/titles/$normalizedImdbId/parentsGuide",
                 headers = mapOf("Accept" to "application/json"),
                 body = "",
             )
-            if (response.status !in 200..299 || response.body.isBlank()) {
-                return@runCatching null
+            if (response.status == 404) {
+                null
+            } else if (response.status !in 200..299 || response.body.isBlank()) {
+                return null
+            } else {
+                val body = json.decodeFromString<ImdbApiParentsGuideResponse>(response.body)
+                val categories = body.parentsGuide
+                if (categories.isEmpty()) null else mapParentalGuideCategoriesToResult(categories)
             }
-            val body = json.decodeFromString<ImdbApiParentsGuideResponse>(response.body)
-            val categories = body.parentsGuide
-            if (categories.isEmpty()) null else mapParentalGuideCategoriesToResult(categories)
-        }.onFailure { error ->
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
             log.w(error) { "Failed to fetch parental guide for $normalizedImdbId" }
-        }.getOrNull()
+            return null
+        }
 
         cacheMutex.withLock {
             cache[normalizedImdbId] = result

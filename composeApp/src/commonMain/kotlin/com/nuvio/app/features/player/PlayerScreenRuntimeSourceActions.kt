@@ -21,6 +21,7 @@ import com.nuvio.app.features.streams.StreamBehaviorHints
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamLinkCacheRepository
 import com.nuvio.app.features.streams.YouTubeStreamResolver
+import com.nuvio.app.features.usenet.UsenetFallbackSession
 import com.nuvio.app.features.usenet.UsenetPlayback
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
@@ -30,6 +31,18 @@ import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.youtube_resolution_failed
 import org.jetbrains.compose.resources.getString
+
+/** Runs a slow source resolve as the only one in flight; [block] gets a check that stays true until a newer selection or switch. */
+private fun PlayerScreenRuntime.launchSourceResolve(block: suspend (isCurrent: () -> Boolean) -> Unit) {
+    sourceResolveJob?.cancel()
+    val token = ++sourceResolveToken
+    sourceResolveJob = scope.launch { block { token == sourceResolveToken } }
+}
+
+/** A switch has started, so resolves still in flight belong to an older selection. */
+private fun PlayerScreenRuntime.invalidateSourceResolves() {
+    sourceResolveToken++
+}
 
 internal fun PlayerScreenRuntime.resolveDebridForPlayer(
     stream: StreamItem,
@@ -44,12 +57,13 @@ internal fun PlayerScreenRuntime.resolveDebridForPlayer(
         "resolve requested addon=${stream.addonName} addonId=${stream.addonId} stream=${stream.streamLabel} " +
             "s=${season ?: -1} e=${episode ?: -1}",
     )
-    scope.launch {
+    launchSourceResolve { isCurrent ->
         val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
             stream = stream,
             season = season,
             episode = episode,
         )
+        if (!isCurrent()) return@launchSourceResolve
         when (resolved) {
             is DirectDebridPlayableResult.Success -> {
                 InAppLogger.info(
@@ -80,9 +94,11 @@ internal fun PlayerScreenRuntime.prepareServerForPlayer(
     onPrepared: suspend (StreamItem) -> Unit,
 ): Boolean {
     if (!stream.needsServerPreparation) return false
-    scope.launch {
-        runCatching { ServerPlayback.prepare(stream) }
+    launchSourceResolve { isCurrent ->
+        val result = runCatching { ServerPlayback.prepare(stream) }
             .onFailure { if (it is CancellationException) throw it }
+        if (!isCurrent()) return@launchSourceResolve
+        result
             .onSuccess { onPrepared(it) }
             .onFailure { NuvioToastController.show(it.serverPlaybackMessage()) }
     }
@@ -101,18 +117,25 @@ internal fun PlayerScreenRuntime.prepareUsenetForPlayer(
     onPrepared: suspend (StreamItem) -> Unit,
 ): Boolean {
     if (!stream.needsUsenetPreparation) return false
-    scope.launch {
+    launchSourceResolve { isCurrent ->
+        lateinit var session: UsenetFallbackSession
         val prepared = try {
-            val session = UsenetPlayback.fallbackSession(stream, shown)
+            session = UsenetPlayback.fallbackSession(stream, shown)
             UsenetPlayback.prepareWithFallback(session, stream, season, episode) { message ->
-                NuvioToastController.show(message)
-            }.also { usenetFallbackSession = session }
+                if (isCurrent()) NuvioToastController.show(message)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            NuvioToastController.show(UsenetPlayback.failureMessage(error))
-            return@launch
+            if (isCurrent()) NuvioToastController.show(UsenetPlayback.failureMessage(error))
+            return@launchSourceResolve
         }
+        if (!isCurrent()) {
+            UsenetPlayback.takeFallback(prepared.playableDirectUrl)
+            UsenetPlayback.release(prepared.playableDirectUrl)
+            return@launchSourceResolve
+        }
+        usenetFallbackSession = session
         onPrepared(prepared)
     }
     return true
@@ -123,11 +146,12 @@ internal fun PlayerScreenRuntime.resolveYouTubeForPlayer(
     onResolved: (StreamItem) -> Unit,
 ): Boolean {
     if (stream.youTubeIdToResolve == null) return false
-    scope.launch {
+    launchSourceResolve { isCurrent ->
         val resolved = YouTubeStreamResolver.Default.resolve(stream)
+        if (!isCurrent()) return@launchSourceResolve
         if (resolved == null) {
             NuvioToastController.show(getString(Res.string.youtube_resolution_failed))
-            return@launch
+            return@launchSourceResolve
         }
         onResolved(resolved)
     }
@@ -387,12 +411,20 @@ internal fun PlayerScreenRuntime.switchToP2pEpisodeStream(
 
 internal fun PlayerScreenRuntime.switchToLiveChannel(channel: LiveTvChannel) {
     scope.launch {
-        val playableChannel = runCatching { LiveTvRepository.prepareForPlayback(channel) }.getOrDefault(channel)
+        val playableChannel = try {
+            LiveTvRepository.prepareForPlayback(channel)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            InAppLogger.debug("Player/LiveTV", "prepareForPlayback failed id=${channel.id}: ${error.message}")
+            channel
+        }
         switchToPreparedLiveChannel(playableChannel)
     }
 }
 
 private fun PlayerScreenRuntime.switchToPreparedLiveChannel(channel: LiveTvChannel) {
+    invalidateSourceResolves()
     LiveTvRepository.markChannelWatched(channel)
 
     if (channel.streamUrl == activeSourceUrl) {
@@ -482,6 +514,7 @@ internal fun PlayerScreenRuntime.switchToSource(
             },
         )
     ) return
+    invalidateSourceResolves()
     if (isP2pStream(stream)) {
         switchToP2pSourceStream(stream)
         return
@@ -600,6 +633,7 @@ internal fun PlayerScreenRuntime.switchToEpisodeStream(
             },
         )
     ) return
+    invalidateSourceResolves()
     if (isP2pStream(stream)) {
         switchToP2pEpisodeStream(stream, episode, isAutoPlay)
         return
@@ -642,6 +676,7 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(
     isAutoPlay: Boolean = false,
 ) {
     val localFileUri = DownloadsRepository.playableLocalFileUri(downloadItem) ?: return
+    invalidateSourceResolves()
     countEpisodeSwitch(isAutoPlay)
     resetEpisodePanelAndNextEpisodeState()
     flushWatchProgress()
@@ -738,7 +773,7 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
             if (isCurrentRequest()) switchToEpisodeStream(stream, episode, isAutoPlay = automatic, autoSelection = tried)
         },
         onManualSelectionRequired = { nextVideo ->
-            if (isCurrentRequest()) {
+            if (isCurrentRequest() && !playerControlsLocked) {
                 nextEpisodeCardDismissed = true
                 episodeStreamsPanelState = EpisodeStreamsPanelState(
                     showStreams = true,

@@ -387,7 +387,14 @@ internal fun PlayerScreenRuntime.switchToP2pEpisodeStream(
 
 internal fun PlayerScreenRuntime.switchToLiveChannel(channel: LiveTvChannel) {
     scope.launch {
-        val playableChannel = runCatching { LiveTvRepository.prepareForPlayback(channel) }.getOrDefault(channel)
+        val playableChannel = try {
+            LiveTvRepository.prepareForPlayback(channel)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            InAppLogger.debug("Player/LiveTV", "prepareForPlayback failed id=${channel.id}: ${error.message}")
+            channel
+        }
         switchToPreparedLiveChannel(playableChannel)
     }
 }
@@ -738,7 +745,7 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
             if (isCurrentRequest()) switchToEpisodeStream(stream, episode, isAutoPlay = automatic, autoSelection = tried)
         },
         onManualSelectionRequired = { nextVideo ->
-            if (isCurrentRequest()) {
+            if (isCurrentRequest() && !playerControlsLocked) {
                 nextEpisodeCardDismissed = true
                 episodeStreamsPanelState = EpisodeStreamsPanelState(
                     showStreams = true,

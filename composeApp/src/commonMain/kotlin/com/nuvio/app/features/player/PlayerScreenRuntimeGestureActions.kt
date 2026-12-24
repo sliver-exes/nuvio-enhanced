@@ -81,7 +81,9 @@ internal fun PlayerScreenRuntime.lockPlayerControls() {
     showChaptersPanel = false
     showDiscTitlesPanel = false
     episodeStreamsPanelState = EpisodeStreamsPanelState()
-    PlayerStreamsRepository.clearEpisodeStreams()
+    if (!nextEpisodeAutoPlaySearching && nextEpisodeAutoPlayCountdown == null && nextEpisodePreloadJob == null) {
+        PlayerStreamsRepository.clearEpisodeStreams()
+    }
 }
 
 internal fun PlayerScreenRuntime.unlockPlayerControls() {

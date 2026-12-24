@@ -63,7 +63,11 @@ pub fn moov(r: &mut RangeReader) -> Result<Vec<u8>> {
         }
         if kind == b"moov" {
             let mut body = r.read(pos, size)?;
-            body.drain(..if u32be(&body, 0) == Some(1) { 16 } else { 8 });
+            let head = if u32be(&body, 0) == Some(1) { 16 } else { 8 };
+            if body.len() < head {
+                return Err(Error::Malformed("moov box"));
+            }
+            body.drain(..head);
             return Ok(body);
         }
         if kind == b"moof" {
@@ -87,7 +91,7 @@ pub fn keyframes(r: &mut RangeReader) -> Result<Keyframes> {
         };
         if child(mdia, b"hdlr").and_then(|h| h.get(8..12)) == Some(b"vide") {
             let number = child(trak, b"tkhd")
-                .and_then(|t| u32be(t, if t[0] == 1 { 20 } else { 12 }))
+                .and_then(|t| u32be(t, if t.first() == Some(&1) { 20 } else { 12 }))
                 .unwrap_or(1);
             return video_keyframes(number, mdia);
         }
@@ -98,7 +102,7 @@ pub fn keyframes(r: &mut RangeReader) -> Result<Keyframes> {
 fn video_keyframes(number: u64, mdia: &[u8]) -> Result<Keyframes> {
     let bad = || Error::Malformed("sample tables");
     let mdhd = child(mdia, b"mdhd").ok_or_else(bad)?;
-    let (timescale, duration) = if mdhd[0] == 1 {
+    let (timescale, duration) = if mdhd.first() == Some(&1) {
         (u32be(mdhd, 20), u64be(mdhd, 24))
     } else {
         (u32be(mdhd, 12), u32be(mdhd, 16))
@@ -252,4 +256,15 @@ fn video_keyframes(number: u64, mdia: &[u8]) -> Result<Keyframes> {
         scale_ns: 1_000_000,
         entries,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_mdhd_is_malformed_not_a_panic() {
+        let mdia = [0, 0, 0, 8, b'm', b'd', b'h', b'd'];
+        assert!(video_keyframes(1, &mdia).is_err());
+    }
 }

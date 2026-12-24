@@ -287,10 +287,16 @@ fn block(
     at: usize,
 ) -> Result<Vec<u8>> {
     let (element, h, size) = header(&buf, at).ok_or(Error::Malformed("block header"))?;
-    let end = at + h + size as usize;
+    let end = usize::try_from(size)
+        .ok()
+        .and_then(|size| at.checked_add(h)?.checked_add(size))
+        .ok_or(Error::Malformed("block size"))?;
     if end > buf.len() {
         let have = buf.len() as u64;
         buf.extend(r.read(base + have, end as u64 - have)?);
+        if end > buf.len() {
+            return Err(Error::Malformed("block past the end of the file"));
+        }
     }
     let body = &buf[at + h..end];
     let block = match element {

@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.opengl.GLES20
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -21,6 +22,9 @@ import androidx.media3.common.GlTextureInfo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.common.Player
 import androidx.media3.common.util.GlUtil
 import androidx.media3.common.util.UnstableApi
@@ -55,6 +59,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -207,6 +212,62 @@ private class ExoSeekPreviewFrameSource(
     }
 }
 
+/** Stage timestamps (ms since grabber creation) for one grabber session; diagnostics only. */
+private class GrabberTrace(private val scheme: String) {
+    private val t0 = SystemClock.elapsedRealtime()
+    @Volatile var prepareCalled = -1L
+    @Volatile var firstLoadStart = -1L
+    @Volatile var loads = 0
+    @Volatile var loadsDone = 0
+    @Volatile var bytes = 0L
+    @Volatile var tracks = -1L
+    @Volatile var container: String? = null
+    @Volatile var decoder: String? = null
+    @Volatile var decoderReady = -1L
+    @Volatile var decoderInitMs = -1L
+    @Volatile var firstFrame = -1L
+    @Volatile var ready = -1L
+    @Volatile var state = -1
+    @Volatile var seekRequested = -1L
+    @Volatile var seekIssued = -1L
+    @Volatile var seekDone = -1L
+    @Volatile var seekTarget = -1L
+    @Volatile var seeks = 0
+
+    fun now(): Long = SystemClock.elapsedRealtime() - t0
+
+    val dataSourceClass: String
+        get() = when (scheme) {
+            "content" -> "DefaultDataSource->ContentDataSource"
+            "file", "" -> "DefaultDataSource->FileDataSource"
+            "http", "https" -> "DefaultDataSource->OkHttpDataSource"
+            else -> "DefaultDataSource->$scheme"
+        }
+
+    // Names starting with these are the platform software codecs; the hw flag is derived from the name.
+    val hardware: Boolean?
+        get() = decoder?.let {
+            !(it.startsWith("OMX.google.") || it.startsWith("c2.android.") || it.startsWith("c2.google."))
+        }
+
+    fun pendingStage(): String = when {
+        firstLoadStart < 0 -> "source open (no load started since prepare)"
+        tracks < 0 -> "extractor/prepare (loads=$loads done=$loadsDone bytes=$bytes, no tracks yet)"
+        decoder == null -> "decoder init"
+        seekRequested >= 0 && seekIssued < 0 -> "main looper (seekTo not yet issued)"
+        seekIssued >= 0 && seekDone < 0 -> "seek (loads=$loads done=$loadsDone bytes=$bytes)"
+        firstFrame < 0 -> "first frame render (state=$state)"
+        else -> "frame after seek (state=$state)"
+    }
+
+    fun summary(): String =
+        "scheme=$scheme source=$dataSourceClass prepare@${prepareCalled}ms firstLoad@${firstLoadStart}ms " +
+            "tracks@${tracks}ms container=$container decoder=$decoder hw=$hardware " +
+            "decoderReady@${decoderReady}ms(init ${decoderInitMs}ms) firstFrame@${firstFrame}ms ready@${ready}ms " +
+            "seeks=$seeks lastSeek(target=${seekTarget}ms req@${seekRequested}ms issued@${seekIssued}ms done@${seekDone}ms) " +
+            "loads=$loads/$loadsDone bytes=$bytes"
+}
+
 @OptIn(UnstableApi::class)
 private class ExoFrameGrabber(
     context: Context,
@@ -224,6 +285,8 @@ private class ExoFrameGrabber(
     private var lastFrame: Bitmap? = null
     private val firstFrame = CompletableFuture<Bitmap>()
     private val player: ExoPlayer
+    private val trace = GrabberTrace(Uri.parse(url).scheme?.lowercase().orEmpty())
+    private var sessionLogged = false
 
     init {
         val userAgent = headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
@@ -256,6 +319,7 @@ private class ExoFrameGrabber(
         pending.set(firstFrame)
         player.setMediaItem(MediaItem.Builder().setUri(url).setMimeType(mimeType).build(), startPositionMs)
         player.playWhenReady = false
+        trace.prepareCalled = trace.now()
         player.prepare()
     }
 
@@ -263,6 +327,11 @@ private class ExoFrameGrabber(
 
     fun frameAt(positionMs: Long): Bitmap {
         val request = CompletableFuture<Bitmap>()
+        trace.seekTarget = positionMs
+        trace.seekRequested = trace.now()
+        trace.seekIssued = -1L
+        trace.seekDone = -1L
+        trace.seeks++
         mainHandler.post {
             val error = player.playerError
             when {
@@ -271,6 +340,7 @@ private class ExoFrameGrabber(
                     request.completeExceptionally(IllegalStateException("frame request already pending"))
                 else -> {
                     frameNeedsRendering.set(false)
+                    trace.seekIssued = trace.now()
                     player.seekTo(positionMs)
                 }
             }
@@ -290,20 +360,81 @@ private class ExoFrameGrabber(
     private fun await(future: CompletableFuture<Bitmap>): Bitmap = try {
         future.get(FrameTimeoutSeconds, TimeUnit.SECONDS)
     } catch (error: ExecutionException) {
+        InAppLogger.info("Player/SeekPreview", "timing request failed at ${trace.now()}ms: ${error.cause} ${trace.summary()}")
         throw error.cause ?: error
+    } catch (error: TimeoutException) {
+        InAppLogger.info(
+            "Player/SeekPreview",
+            "timing TIMEOUT at ${trace.now()}ms, pending stage: ${trace.pendingStage()}; ${trace.summary()}; " +
+                "main player reading same file: unknown (not tracked by grabber)",
+        )
+        throw error
     }
 
     private fun deliver(bitmap: Bitmap) {
+        if (trace.firstFrame < 0) trace.firstFrame = trace.now()
+        if (!sessionLogged) {
+            sessionLogged = true
+            InAppLogger.info("Player/SeekPreview", "timing first frame at ${trace.now()}ms ${trace.summary()}")
+        }
         lastFrame = bitmap
         pending.getAndSet(null)?.complete(bitmap)
     }
 
     private inner class Listener : AnalyticsListener {
+        override fun onLoadStarted(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData,
+        ) {
+            if (trace.firstLoadStart < 0) trace.firstLoadStart = trace.now()
+            trace.loads++
+        }
+
+        override fun onLoadCompleted(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData,
+        ) {
+            trace.loadsDone++
+            trace.bytes += loadEventInfo.bytesLoaded
+        }
+
+        override fun onTracksChanged(eventTime: AnalyticsListener.EventTime, tracks: Tracks) {
+            if (trace.tracks >= 0) return
+            trace.tracks = trace.now()
+            trace.container = tracks.groups
+                .firstOrNull { it.type == androidx.media3.common.C.TRACK_TYPE_VIDEO && it.length > 0 }
+                ?.getTrackFormat(0)?.containerMimeType
+        }
+
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long,
+        ) {
+            trace.decoder = decoderName
+            trace.decoderReady = trace.now()
+            trace.decoderInitMs = initializationDurationMs
+        }
+
+        override fun onPositionDiscontinuity(
+            eventTime: AnalyticsListener.EventTime,
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) trace.seekDone = trace.now()
+        }
+
         override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) {
             pending.getAndSet(null)?.completeExceptionally(error)
         }
 
         override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
+            trace.state = state
+            if (state == Player.STATE_READY && trace.ready < 0) trace.ready = trace.now()
             if (state == Player.STATE_READY && !frameNeedsRendering.get()) {
                 val repeat = lastFrame
                 val request = pending.getAndSet(null) ?: return

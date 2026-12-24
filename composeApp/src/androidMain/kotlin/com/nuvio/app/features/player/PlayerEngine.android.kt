@@ -14,6 +14,7 @@ import android.graphics.RectF
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -1576,6 +1577,14 @@ private fun ExoPlayerSurface(
                     exoPlayer.pause()
                 }
 
+                override fun releaseForExit() {
+                    if (exoPlayer.isPlaying || exoPlayer.playWhenReady) {
+                        InAppLogger.info("ExoPlayer/Android", "releaseForExit pause positionMs=${exoPlayer.currentPosition.coerceAtLeast(0L)}")
+                    }
+                    exoPlayer.playWhenReady = false
+                    exoPlayer.pause()
+                }
+
                 override fun seekTo(positionMs: Long) {
                     val targetMs = positionMs.coerceAtLeast(0L)
                     InAppLogger.info(
@@ -2279,7 +2288,11 @@ private fun LibmpvPlayerSurface(
                                     "durationMs=${snapshot.durationMs} eof=${snapshot.isEnded} " +
                                     "data=${diagnosticPlayerMessage(endFileJson)}",
                             )
-                            InAppLogger.info("MPV/Android", "event=end-file")
+                            InAppLogger.info(
+                                "MPV/Android",
+                                "event=end-file reason=${endReason ?: "none"} error=${fileError ?: "none"}" +
+                                    (capturedLogLine?.let { " last=$it" } ?: ""),
+                            )
                             if (endReason.equals("error", ignoreCase = true)) {
                                 val logLine = capturedLogLine ?: errorLog.logLine()
                                 val httpCode = mpvHttpStatusCode(logLine)
@@ -2341,10 +2354,23 @@ private fun LibmpvPlayerSurface(
                 }
             }
         }
+        val mpvLogWindowStart = AtomicLong(0L)
+        val mpvLogWindowCount = AtomicInteger(0)
         val logObserver = object : MPV.LogObserver {
             override fun logMessage(prefix: String, level: Int, text: String) {
                 if (prefix == "af" || prefix == "lavfi" || prefix.startsWith("af/") || text.contains("acompressor")) {
                     InAppLogger.warn("Player/NightMode", "mpv $prefix: ${text.trim()}")
+                }
+                if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_WARN) {
+                    val now = SystemClock.elapsedRealtime()
+                    // At most 5 lines per second so a noisy stream cannot flood the in-app log.
+                    if (now - mpvLogWindowStart.get() > 1000L) {
+                        mpvLogWindowStart.set(now)
+                        mpvLogWindowCount.set(0)
+                    }
+                    if (mpvLogWindowCount.incrementAndGet() <= 5) {
+                        InAppLogger.warn("MPV/Android", "mpv [${prefix.trim()}] ${text.trim().take(300)}")
+                    }
                 }
                 Log.w(
                     PLAYER_DIAGNOSTIC_TAG,
@@ -2964,13 +2990,15 @@ private class NuvioLibmpvView(
         } else null
         val startOption = if (resumePositionMs > 0L) String.format(Locale.US, "start=+%.3f", resumePositionMs / 1000.0) else null
         val fileOptions = listOfNotNull(startOption, timeoutOption).joinToString(",")
+        val source = sourceUrl.toMpvSource()
         if (fileOptions.isNotEmpty()) {
-            mpv.command("loadfile", sourceUrl.toMpvSource(), "replace", "-1", fileOptions)
+            commandOwningFd(source) { mpv.command("loadfile", source, "replace", "-1", fileOptions) }
         } else {
-            mpv.command("loadfile", sourceUrl.toMpvSource(), "replace")
+            commandOwningFd(source) { mpv.command("loadfile", source, "replace") }
         }
         currentSourceAudioUrl?.takeIf { it.isNotBlank() }?.let { sourceAudioUrl ->
-            mpv.command("audio-add", sourceAudioUrl.toMpvSource(), "auto")
+            val audioSource = sourceAudioUrl.toMpvSource()
+            commandOwningFd(audioSource) { mpv.command("audio-add", audioSource, "auto") }
         }
         setPausedNow(!playWhenReady)
     }
@@ -3036,14 +3064,43 @@ private class NuvioLibmpvView(
         executeMpv {
             currentExternalSubtitles.forEachIndexed { index, subtitle ->
                 val flag = if (index == 0) "auto" else "cached"
-                mpv.command("sub-add", subtitle.url.toMpvSource(), flag, subtitle.name ?: subtitle.language, subtitle.language)
+                val source = subtitle.url.toMpvSource()
+                commandOwningFd(source) {
+                    mpv.command("sub-add", source, flag, subtitle.name ?: subtitle.language, subtitle.language)
+                }
             }
         }
     }
 
-    private fun String.toMpvSource(): String {
+    /** Opens a content:// URI (SAF downloads) for mpv, which cannot read that scheme itself. mpv owns the fd and closes it with its stream (fdclose://). */
+    private fun openContentFd(uri: String): String? {
+        val pfd = runCatching { context.contentResolver.openFileDescriptor(Uri.parse(uri), "r") }
+            .onFailure { InAppLogger.warn("MPV/Android", "content open failed uri=${InAppLogger.redactUrl(uri)} error=${InAppLogger.throwableSummary(it)}") }
+            .getOrNull() ?: return null
+        val fd = pfd.detachFd()
+        InAppLogger.info("MPV/Android", "content uri opened as fdclose://$fd uri=${InAppLogger.redactUrl(uri)}")
+        return "fdclose://$fd"
+    }
+
+    /** Runs an mpv command that takes [source]; if it fails before mpv took over a fdclose:// descriptor, closes that descriptor here. */
+    private inline fun commandOwningFd(source: String, command: () -> Unit) {
+        try {
+            command()
+        } catch (t: Throwable) {
+            source.removePrefix("fdclose://").takeIf { source.startsWith("fdclose://") }?.toIntOrNull()?.let { fd ->
+                runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
+                InAppLogger.warn("MPV/Android", "mpv rejected fdclose://$fd, closed it error=${InAppLogger.throwableSummary(t)}")
+            }
+            throw t
+        }
+    }
+
+    private fun String.toMpvSource(openFd: Boolean = true): String {
         // A download still running is played through a loopback server that waits at the end of the downloaded part.
         GrowingLocalFiles.mpvSource(this)?.let { return it }
+        if (startsWith("content:", ignoreCase = true)) {
+            return if (openFd) openContentFd(this) ?: this else this
+        }
         return if (!startsWith("file:", ignoreCase = true)) {
             this
         } else {
@@ -3458,6 +3515,11 @@ private class NuvioLibmpvView(
                 setPaused(true)
             }
 
+            override fun releaseForExit() {
+                InAppLogger.info("MPV/Android", "releaseForExit pause positionMs=${latestSnapshot.positionMs}")
+                setPaused(true)
+            }
+
             override fun seekTo(positionMs: Long) {
                 val targetMs = positionMs.coerceAtLeast(0L)
                 InAppLogger.info("MPV/Android", "control seekTo targetMs=$targetMs")
@@ -3738,7 +3800,7 @@ private class NuvioLibmpvView(
             fun externalSubtitleTracks() = mpv.getPropertyNode("track-list")?.asArray()?.toList().orEmpty()
                 .filter { node -> node.nodeString("type") == "sub" && node.nodeBoolean("external") == true }
 
-            val replacedSource = replacedUrl.toMpvSource()
+            val replacedSource = replacedUrl.toMpvSource(openFd = false)
             val earlierCopyPrefix = "${path.substringBeforeLast('/')}/$LIBMPV_AUTOSYNC_FILE_PREFIX"
             val replaced = externalSubtitleTracks()
                 .lastOrNull { node -> node.nodeString("external-filename") == replacedSource }
@@ -3796,7 +3858,7 @@ private class NuvioLibmpvView(
                     .filter { node -> node.nodeString("type") == "sub" && node.nodeBoolean("external") == true }
 
                 val wasPaused = mpv.getPropertyBoolean("pause") ?: false
-                val replacedSource = replacedUrl?.toMpvSource()
+                val replacedSource = replacedUrl?.toMpvSource(openFd = false)
                 val replaced = replacedSource?.let { source ->
                     externalSubtitleTracks()
                         .lastOrNull { node -> node.nodeString("external-filename") == source }
@@ -3854,11 +3916,13 @@ private class NuvioLibmpvView(
                     val safeTitle = title?.takeIf { it.isNotBlank() }
                     val safeLanguage = language?.takeIf { it.isNotBlank() }
                     val source = originalUrl.toMpvSource()
-                    when {
-                        safeTitle != null && safeLanguage != null ->
-                            mpv.command("sub-add", source, "select", safeTitle, safeLanguage)
-                        safeTitle != null -> mpv.command("sub-add", source, "select", safeTitle)
-                        else -> mpv.command("sub-add", source, "select")
+                    commandOwningFd(source) {
+                        when {
+                            safeTitle != null && safeLanguage != null ->
+                                mpv.command("sub-add", source, "select", safeTitle, safeLanguage)
+                            safeTitle != null -> mpv.command("sub-add", source, "select", safeTitle)
+                            else -> mpv.command("sub-add", source, "select")
+                        }
                     }
                     mpv.setPropertyBoolean("sub-visibility", !styledSubtitleVisible)
                 }

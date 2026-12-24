@@ -73,7 +73,11 @@ class PlayerNextEpisodeRulesTest {
     }
 
     @Test
-    fun aShortHeuristicTailAfterAnOutroShowsNoCard() {
-        assertFalse(shouldShowWithOutro(positionMs = 2_540_000L, durationMs = 2_550_000L))
+    fun aShortHeuristicTailAfterAnOutroStillShowsTheCardAtTheTrigger() {
+        // Upstream holds the card back for a short heuristic tail; we show it at the user's trigger
+        // point (0fcf4c4bf, see NextEpisodeCountdownTest), so the tail never delays the next episode.
+        assertFalse(shouldShowWithOutro(positionMs = 2_489_000L, durationMs = 2_550_000L))
+        assertTrue(shouldShowWithOutro(positionMs = 2_490_000L, durationMs = 2_550_000L))
+        assertTrue(shouldShowWithOutro(positionMs = 2_540_000L, durationMs = 2_550_000L))
     }
 }

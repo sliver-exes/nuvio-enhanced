@@ -404,7 +404,9 @@ private fun rewriteAttribute(line: String, attributeName: String, value: String)
     }
 }
 
-private fun absolutizeHlsUri(baseUrl: String, uri: String): String {
+internal fun absolutizeHlsUri(rawBaseUrl: String, uri: String): String {
+    // The query and fragment may contain '/', which must not be read as a path separator.
+    val baseUrl = rawBaseUrl.substringBefore('#').substringBefore('?')
     val trimmed = uri.trim().trim('"')
     if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
         return trimmed

@@ -37,9 +37,6 @@ internal abstract class MpvSurfaceView(context: Context, private val vo: String)
     protected abstract fun initOptions()
     protected abstract fun observeProperties()
 
-    /** Called on the mpv thread once libmpv is closed. */
-    protected open fun onMpvClosed() {}
-
     fun initialize(configDir: String, cacheDir: String) {
         mpv.setConfigDir(configDir)
         mpv.setCacheDir(cacheDir)
@@ -97,7 +94,6 @@ internal abstract class MpvSurfaceView(context: Context, private val vo: String)
             try {
                 detachSurface()
                 if (mpvInstance.isInitialized()) runCatching { mpv.close() }.onFailure(::logFailure)
-                onMpvClosed()
             } finally {
                 mpvDispatcher.close()
             }

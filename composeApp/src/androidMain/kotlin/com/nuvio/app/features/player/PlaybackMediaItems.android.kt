@@ -4,8 +4,11 @@ import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
@@ -47,10 +50,13 @@ private fun inferPlaybackMimeType(
 private fun inferMimeTypeFromLocalContent(url: String): String? {
     if (!isLocalUri(url)) return null
     localMimeTypeCache[url]?.let { return it }
-    val detected = runOnBackgroundDispatcherIfNeeded { sniffLocalMimeType(url) } ?: return null
-    if (localMimeTypeCache.size >= LOCAL_MIME_TYPE_CACHE_LIMIT) localMimeTypeCache.clear()
-    localMimeTypeCache[url] = detected
-    return detected
+    // A slow provider can outlive the wait; the result is still cached for the next call.
+    return runOnBackgroundDispatcherIfNeeded {
+        sniffLocalMimeType(url)?.also { detected ->
+            if (localMimeTypeCache.size >= LOCAL_MIME_TYPE_CACHE_LIMIT) localMimeTypeCache.clear()
+            localMimeTypeCache[url] = detected
+        }
+    }
 }
 
 private fun isLocalUri(url: String): Boolean {
@@ -112,11 +118,13 @@ private fun ByteArray.matchesBytesAt(offset: Int, expected: ByteArray): Boolean 
 
 /**
  * File reads must not happen on the main thread, but [playbackMediaItemFromUrl] is synchronous.
- * The actual IO therefore runs on a background dispatcher and the caller waits for the result.
+ * The actual IO therefore runs on a background dispatcher and the main thread waits for it only
+ * briefly; a slow provider yields null so the caller falls back to the extension based type.
  */
-private fun <T> runOnBackgroundDispatcherIfNeeded(block: () -> T): T =
+private fun <T> runOnBackgroundDispatcherIfNeeded(block: () -> T): T? =
     if (Looper.myLooper() == Looper.getMainLooper()) {
-        runBlocking(Dispatchers.IO) { block() }
+        val pending = CoroutineScope(Dispatchers.IO).async { block() }
+        runBlocking { withTimeoutOrNull(MAIN_THREAD_SNIFF_TIMEOUT_MS) { pending.await() } }
     } else {
         block()
     }
@@ -343,6 +351,7 @@ private const val HEADER_SNIFF_BYTES = 4096
 private const val MPEG_TS_PACKET_OFFSET = 188
 private const val MPEG_TS_SYNC_BYTE: Byte = 0x47
 private const val LOCAL_MIME_TYPE_CACHE_LIMIT = 64
+private const val MAIN_THREAD_SNIFF_TIMEOUT_MS = 300L
 private val EBML_HEADER = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
 private val MP4_FTYP_HEADER = "ftyp".toByteArray(Charsets.US_ASCII)
 private val RIFF_HEADER = "RIFF".toByteArray(Charsets.US_ASCII)

@@ -306,7 +306,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
             val bytes = destination.length()
             val exportedUri = exportFolder?.let { AndroidDownloadExport.copyInto(it, destination).toString() }
             if (exportedUri != null && isActive(transfer)) {
-                AndroidDownloadExport.moveSubtitles(destination, exportedUri)
+                runCatching { AndroidDownloadExport.moveSubtitles(destination, exportedUri) }
             }
             val completed = updateActive(transfer) { current ->
                 current.copy(item = current.item.copy(

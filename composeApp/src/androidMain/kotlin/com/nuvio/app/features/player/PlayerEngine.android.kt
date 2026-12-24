@@ -152,6 +152,12 @@ import java.util.concurrent.atomic.AtomicReference
 private const val TAG = "NuvioPlayer"
 private const val PLAYER_DIAGNOSTIC_TAG = "NuvioPlayerDiag"
 
+private class AttachedSidecarSubtitle(
+    val url: String,
+    val headers: Map<String, String>,
+    val useLibass: Boolean,
+)
+
 private class PlaybackDiagnostics {
     var prepareStartedAtMs: Long = 0L
     var attempt: Int = 0
@@ -416,6 +422,11 @@ private fun ExoPlayerSurface(
     // resolvedMediaItem again, so it must carry this subtitle or the selection is lost.
     var attachedAddonSubtitleConfig by remember(playerSourceKey) {
         mutableStateOf<MediaItem.SubtitleConfiguration?>(null)
+    }
+    // Addon subtitle shown through the sidecar. The sidecar controller belongs to one player, so a
+    // rebuild (HDR switch, anime effects, decoder fallback) must start it again on the new one.
+    var attachedSidecarSubtitle by remember(playerSourceKey) {
+        mutableStateOf<AttachedSidecarSubtitle?>(null)
     }
     val latestSubtitleDelayMs = rememberUpdatedState(subtitleDelayMs)
     // Read by the loading and playback threads; outlives player rebuilds of the same surface.
@@ -1017,6 +1028,22 @@ private fun ExoPlayerSurface(
             getAudioDelayUs = audioDelayUs::get,
             presentCues = { cues -> subtitlePresenter.present(cues, sidecarControllerRef?.subtitleMimeType != MimeTypes.TEXT_SSA) },
         ).also { sidecarControllerRef = it }
+    }
+
+    LaunchedEffect(sidecarController) {
+        val subtitle = attachedSidecarSubtitle ?: return@LaunchedEffect
+        if (sidecarController.isSidecarActive()) return@LaunchedEffect
+        val restored = sidecarController.startSidecarAddonSubtitle(
+            url = subtitle.url,
+            headers = subtitle.headers,
+            useLibass = subtitle.useLibass,
+        )
+        if (restored) {
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+        }
     }
 
     val autoSyncCoordinator = rememberAutoSyncCoordinator( // AutoSync hook
@@ -1755,6 +1782,7 @@ private fun ExoPlayerSurface(
                 override fun selectSubtitleTrack(index: Int) {
                     InAppLogger.info("ExoPlayer/Android", "select subtitle track index=$index")
                     Log.d(TAG, "selectSubtitleTrack: index=$index")
+                    attachedSidecarSubtitle = null
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     aiostreamsAss?.clearExternal()
                     if (index < 0) {
@@ -1778,6 +1806,7 @@ private fun ExoPlayerSurface(
                     Log.d(TAG, "setSubtitleUri: url=${url.redactedForLogs()}")
                     InAppLogger.info("ExoPlayer/Android", "set external subtitle url=${InAppLogger.redactUrl(url)}")
                     subtitleSelectionJob?.cancel()
+                    attachedSidecarSubtitle = null
                     if (aiostreamsAss != null && PlayerSubtitleUtils.mimeTypeFromUrl(url) == MimeTypes.TEXT_SSA) {
                         sidecarController.stopSidecarAddonSubtitle(clearView = true)
                         val headers = externalSubtitles.firstOrNull { it.url == url }?.headers.orEmpty()
@@ -1803,6 +1832,7 @@ private fun ExoPlayerSurface(
                         )
                         if (attached) {
                             attachedAddonSubtitleConfig = null
+                            attachedSidecarSubtitle = AttachedSidecarSubtitle(url, headers, useLibass)
                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1859,6 +1889,7 @@ private fun ExoPlayerSurface(
                     Log.d(TAG, "clearExternalSubtitle called")
                     InAppLogger.info("ExoPlayer/Android", "clear external subtitle")
                     subtitleSelectionJob?.cancel()
+                    attachedSidecarSubtitle = null
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     aiostreamsAss?.clearExternal()
                     selectedExternalSubtitleMimeType = null
@@ -1887,6 +1918,7 @@ private fun ExoPlayerSurface(
                     Log.d(TAG, "clearExternalSubtitleAndSelect: trackIndex=$trackIndex")
                     InAppLogger.info("ExoPlayer/Android", "clear external subtitle and select builtInIndex=$trackIndex")
                     subtitleSelectionJob?.cancel()
+                    attachedSidecarSubtitle = null
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     aiostreamsAss?.clearExternal()
                     selectedExternalSubtitleMimeType = null
@@ -1983,8 +2015,11 @@ private fun ExoPlayerSurface(
                     nightMode.set(mode)
                 }
 
-                override val supportsHdrToggle: Boolean = SdrToneMapVideoRenderer.isSupported.also { supported ->
-                    if (!supported) {
+                override val supportsHdrToggle: Boolean
+                    get() = SdrToneMapVideoRenderer.isSupported && !playerSettings.tunnelingEnabled
+
+                init {
+                    if (!SdrToneMapVideoRenderer.isSupported) {
                         InAppLogger.info(
                             "Player/HDR",
                             "exo HDR switch hidden: the SDR transfer request needs API ${Build.VERSION_CODES.TIRAMISU}, " +
@@ -2399,8 +2434,9 @@ private fun LibmpvPlayerSurface(
         val mpvLogWindowCount = AtomicInteger(0)
         val logObserver = object : MPV.LogObserver {
             override fun logMessage(prefix: String, level: Int, text: String) {
+                val safeText = redactMpvLogText(text)
                 if (prefix == "af" || prefix == "lavfi" || prefix.startsWith("af/") || text.contains("acompressor")) {
-                    InAppLogger.warn("Player/NightMode", "mpv $prefix: ${text.trim()}")
+                    InAppLogger.warn("Player/NightMode", "mpv $prefix: ${safeText.trim()}")
                 }
                 if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_WARN) {
                     val now = SystemClock.elapsedRealtime()
@@ -2410,13 +2446,13 @@ private fun LibmpvPlayerSurface(
                         mpvLogWindowCount.set(0)
                     }
                     if (mpvLogWindowCount.incrementAndGet() <= 5) {
-                        InAppLogger.warn("MPV/Android", "mpv [${prefix.trim()}] ${text.trim().take(300)}")
+                        InAppLogger.warn("MPV/Android", "mpv [${prefix.trim()}] ${safeText.trim().take(300)}")
                     }
                 }
                 Log.w(
                     PLAYER_DIAGNOSTIC_TAG,
                     "mpv_log level=$level prefix=${diagnosticPlayerMessage(prefix)} " +
-                        "message=${diagnosticPlayerMessage(text)}",
+                        "message=${diagnosticPlayerMessage(safeText)}",
                 )
                 errorLog.onLog(prefix, level, text)
             }
@@ -2969,7 +3005,7 @@ private class NuvioLibmpvView(
                 if (!sameSource) {
                     InAppLogger.info(
                         "MPV/Android",
-                        "loadfile url=${sourceUrl.redactedPlaybackUrlForLogs()} audio=${!sourceAudioUrl.isNullOrBlank()} subtitles=${externalSubtitles.size} playWhenReady=$playWhenReady",
+                        "loadfile url=${InAppLogger.redactUrl(sourceUrl)} audio=${!sourceAudioUrl.isNullOrBlank()} subtitles=${externalSubtitles.size} playWhenReady=$playWhenReady",
                     )
                     val effectiveHeaders = PlayerPlaybackNetworking.resolvePlaybackHeadersForUrl(sourceUrl, requestHeaders)
                     currentRequestHeaders = effectiveHeaders
@@ -3562,9 +3598,21 @@ private class NuvioLibmpvView(
 
             override fun networkSpeedBytesPerSecond(): Long? = cacheSpeedBytesPerSecond
 
-            private var lastAppliedVolume: Float? = null
+            private var lastAppliedMpvVolume: Double? = null
+            private var audioAmplificationLinearGain = 1.0
             private var lastLoggedAudioTracks: String? = null
             private var lastLoggedSubtitleTracks: String? = null
+
+            // The player volume and the amplification slider both end up in mpv's single "volume"
+            // property (a cubic curve), so they are combined here instead of overwriting each other.
+            private fun applyMpvVolume() {
+                val combinedGain = playerBoostLinearGain(libmpvVolumeLevel).toDouble() * audioAmplificationLinearGain
+                val mpvVolume = (100.0 * combinedGain.pow(1.0 / 3.0))
+                    .coerceIn(0.0, LIBMPV_MAX_VOLUME_PERCENT.toDouble())
+                if (mpvVolume == lastAppliedMpvVolume) return
+                lastAppliedMpvVolume = mpvVolume
+                executeMpv { mpv.setPropertyDouble("volume", mpvVolume) }
+            }
 
             override fun play() {
                 InAppLogger.debug("MPV/Android", "control play positionMs=${latestSnapshot.positionMs}")
@@ -3659,12 +3707,7 @@ private class NuvioLibmpvView(
             override fun setPlayerVolume(level: Float): PlayerAudioLevel {
                 val target = level.coerceIn(0f, 2f)
                 libmpvVolumeLevel = target
-                if (target != lastAppliedVolume) {
-                    lastAppliedVolume = target
-                    val mpvVolume = (100.0 * playerBoostLinearGain(target).toDouble().pow(1.0 / 3.0))
-                        .coerceIn(0.0, LIBMPV_VOLUME_MAX.toDouble())
-                    executeMpv { mpv.setPropertyDouble("volume", mpvVolume) }
-                }
+                applyMpvVolume()
                 return PlayerAudioLevel(
                     fraction = target,
                     isMuted = target <= 0.001f,
@@ -3846,9 +3889,8 @@ private class NuvioLibmpvView(
             override val supportsAudioAmplification = true
 
             override fun setAudioAmplificationDb(db: Int) {
-                executeMpv {
-                    mpv.setPropertyDouble("volume", 100.0 * audioAmplificationGain(db))
-                }
+                audioAmplificationLinearGain = audioAmplificationGain(db)
+                applyMpvVolume()
             }
         }
 
@@ -4229,14 +4271,10 @@ private fun Int.logIfMpvError(option: String) {
     }
 }
 
-private fun String.redactedPlaybackUrlForLogs(maxLength: Int = 180): String {
-    val withoutQuery = substringBefore('?')
-    return if (withoutQuery.length <= maxLength) {
-        withoutQuery
-    } else {
-        withoutQuery.take(maxLength) + "…"
-    }
-}
+private val MPV_LOG_URL_REGEX = Regex("https?://\\S+")
+
+private fun redactMpvLogText(text: String): String =
+    text.replace(MPV_LOG_URL_REGEX) { match -> InAppLogger.redactUrl(match.value) }
 
 private fun Double?.toMillis(): Long =
     this?.takeIf { it.isFinite() && it > 0.0 }?.let { (it * 1000.0).toLong() } ?: 0L
@@ -5256,7 +5294,6 @@ internal fun playerBoostLinearGain(level: Float): Float {
 }
 
 private const val PLAYER_MAX_BOOST_DB = 12f
-private const val LIBMPV_VOLUME_MAX = 200
 
 private class PlayerOutputAudioProcessor(
     private val stereoDownmixEnabled: Boolean,

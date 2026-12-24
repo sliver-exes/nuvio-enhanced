@@ -4,12 +4,15 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.features.home.PosterShape
 import com.nuvio.app.features.trakt.TraktPublicListSearchResult
 import com.nuvio.app.features.trakt.TraktPublicListSourceResolver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.collections_editor_media_movies_suffix
@@ -92,8 +95,12 @@ object CollectionEditorRepository {
     private val _uiState = MutableStateFlow(CollectionEditorUiState())
     val uiState: StateFlow<CollectionEditorUiState> = _uiState.asStateFlow()
 
+    private var tmdbSearchJob: Job? = null
+    private var editorSession = 0
+
     @OptIn(ExperimentalUuidApi::class)
     fun initialize(collectionId: String?) {
+        resetTmdbSearch()
         val catalogs = CollectionRepository.getAvailableCatalogs()
 
         if (collectionId != null) {
@@ -130,6 +137,7 @@ object CollectionEditorRepository {
     }
 
     fun clear() {
+        resetTmdbSearch()
         _uiState.value = CollectionEditorUiState()
     }
 
@@ -573,27 +581,45 @@ object CollectionEditorRepository {
         addTmdbSource(source)
     }
 
+    private fun resetTmdbSearch() {
+        editorSession++
+        tmdbSearchJob?.cancel()
+        tmdbSearchJob = null
+    }
+
     fun searchTmdbCompanies() {
         val query = _uiState.value.tmdbInput.trim()
         if (query.isBlank()) return
-        scope.launch {
+        val session = editorSession
+        tmdbSearchJob?.cancel()
+        tmdbSearchJob = scope.launch {
             val results = runCatching { TmdbCollectionSourceResolver.searchCompanies(query) }
-            _uiState.value = _uiState.value.copy(
-                tmdbCompanyResults = results.getOrDefault(emptyList()),
-                tmdbSearchError = results.exceptionOrNull()?.message,
-            )
+            results.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            if (session != editorSession) return@launch
+            _uiState.update {
+                it.copy(
+                    tmdbCompanyResults = results.getOrDefault(emptyList()),
+                    tmdbSearchError = results.exceptionOrNull()?.message,
+                )
+            }
         }
     }
 
     fun searchTmdbCollections() {
         val query = _uiState.value.tmdbInput.trim()
         if (query.isBlank()) return
-        scope.launch {
+        val session = editorSession
+        tmdbSearchJob?.cancel()
+        tmdbSearchJob = scope.launch {
             val results = runCatching { TmdbCollectionSourceResolver.searchCollections(query) }
-            _uiState.value = _uiState.value.copy(
-                tmdbCollectionResults = results.getOrDefault(emptyList()),
-                tmdbSearchError = results.exceptionOrNull()?.message,
-            )
+            results.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            if (session != editorSession) return@launch
+            _uiState.update {
+                it.copy(
+                    tmdbCollectionResults = results.getOrDefault(emptyList()),
+                    tmdbSearchError = results.exceptionOrNull()?.message,
+                )
+            }
         }
     }
 

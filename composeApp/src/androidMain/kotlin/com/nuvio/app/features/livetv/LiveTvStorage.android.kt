@@ -25,6 +25,7 @@ actual object LiveTvStorage {
     fun initialize(context: Context) {
         preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
         LiveTvSecretStorage.initialize(context)
+        LiveTvLocalPlaylistFiles.initialize(context)
     }
 
     actual fun loadPlaylistUrl(): String? =

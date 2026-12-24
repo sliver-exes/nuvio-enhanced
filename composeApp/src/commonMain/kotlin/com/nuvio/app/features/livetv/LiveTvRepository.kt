@@ -38,6 +38,8 @@ object LiveTvRepository {
     private var restoredEpg: LiveTvCachedEpg? = null
     private var epgJob: Job? = null
     private var detectedEpgUrls: List<String> = emptyList()
+    private var persistedLocalFiles: Set<String> = emptySet()
+    private val savedLocalFileFingerprints = mutableMapOf<String, Pair<Int, Int>>()
     private val epgGuideCache = mutableMapOf<String, LiveTvCachedEpgGuide>()
 
     fun ensureLoaded() {
@@ -680,16 +682,66 @@ object LiveTvRepository {
             .toList()
 
     private fun loadSavedPlaylists(): List<LiveTvPlaylist> {
-        val saved = decodePlaylists(LiveTvStorage.loadPlaylistsBlob().orEmpty())
-        if (saved.isNotEmpty()) return saved
+        persistedLocalFiles = emptySet()
+        savedLocalFileFingerprints.clear()
+        val decoded = decodePlaylists(LiveTvStorage.loadPlaylistsBlob().orEmpty())
+        if (decoded.isNotEmpty()) {
+            var hasInlineLocalText = false
+            val readableFiles = mutableSetOf<String>()
+            val saved = decoded.mapNotNull { playlist ->
+                if (playlist.type != LiveTvPlaylistType.LocalFile) return@mapNotNull playlist
+                val fileName = parseLocalPlaylistReference(playlist.source)
+                if (fileName == null) {
+                    hasInlineLocalText = true
+                    return@mapNotNull playlist
+                }
+                val text = LiveTvLocalPlaylistFiles.read(fileName)?.takeIf(String::isNotBlank)
+                    ?: return@mapNotNull null
+                readableFiles += fileName
+                savedLocalFileFingerprints[fileName] = text.length to text.hashCode()
+                playlist.copy(source = text)
+            }
+            persistedLocalFiles = readableFiles
+            // Playlists saved by older versions hold their whole text in the preferences; move it
+            // into files now. Each one stays inline unless its file reads back exactly.
+            if (hasInlineLocalText) persistPlaylists(saved)
+            return saved
+        }
 
         val legacyUrl = LiveTvStorage.loadPlaylistUrl()?.trim().orEmpty()
         return if (legacyUrl.isBlank()) emptyList() else listOf(createUrlPlaylist(legacyUrl))
     }
 
     private fun persistPlaylists(playlists: List<LiveTvPlaylist>) {
-        LiveTvStorage.savePlaylistsBlob(encodePlaylists(playlists))
+        val stored = playlists.map { playlist ->
+            if (playlist.type != LiveTvPlaylistType.LocalFile) return@map playlist
+            val fileName = localPlaylistFileName(playlist.id)
+            if (writeLocalPlaylistFile(fileName, playlist.source)) {
+                playlist.copy(source = localPlaylistReference(fileName))
+            } else {
+                playlist
+            }
+        }
+        LiveTvStorage.savePlaylistsBlob(encodePlaylists(stored))
         LiveTvStorage.savePlaylistUrl(playlists.firstUrlSource())
+
+        val keep = stored.mapNotNull { playlist ->
+            if (playlist.type == LiveTvPlaylistType.LocalFile) parseLocalPlaylistReference(playlist.source) else null
+        }.toSet()
+        (persistedLocalFiles - keep).forEach { fileName ->
+            LiveTvLocalPlaylistFiles.delete(fileName)
+            savedLocalFileFingerprints.remove(fileName)
+        }
+        persistedLocalFiles = keep
+    }
+
+    private fun writeLocalPlaylistFile(fileName: String, text: String): Boolean {
+        val fingerprint = text.length to text.hashCode()
+        if (savedLocalFileFingerprints[fileName] == fingerprint) return true
+        val written = LiveTvLocalPlaylistFiles.write(fileName, text) &&
+            LiveTvLocalPlaylistFiles.read(fileName) == text
+        if (written) savedLocalFileFingerprints[fileName] = fingerprint
+        return written
     }
 
     private fun loadFavoriteChannelIds(): Set<String> =

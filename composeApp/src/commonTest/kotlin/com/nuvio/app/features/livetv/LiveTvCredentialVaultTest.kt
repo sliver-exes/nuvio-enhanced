@@ -75,3 +75,16 @@ class LiveTvCacheCredentialTest {
         assertEquals(url, url.withoutXtreamCredentials("m3u", xtream))
     }
 }
+
+class LiveTvLocalPlaylistReferenceTest {
+    @Test
+    fun referenceRoundTripsToFileName() {
+        assertEquals("a_b.m3u", parseLocalPlaylistReference(localPlaylistReference("a_b.m3u")))
+    }
+
+    @Test
+    fun playlistTextAndUnsafeNamesAreNotReferences() {
+        assertNull(parseLocalPlaylistReference("#EXTM3U\n#EXTINF:-1,Ch\nhttp://x/1"))
+        assertNull(parseLocalPlaylistReference("nuvio-file:../escape.m3u/x"))
+    }
+}

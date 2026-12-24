@@ -137,6 +137,7 @@ import com.nuvio.app.features.home.components.shouldBlurContinueWatchingArtwork
 import com.nuvio.app.features.library.refreshLibraryReleaseScheduleIfStale
 import com.nuvio.app.features.library.warmLibraryReleaseSchedule
 import com.nuvio.app.features.library.LibraryItem
+import com.nuvio.app.features.library.LibraryPlaySheet
 import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.library.LibrarySection
 import com.nuvio.app.features.library.rememberLibrarySectionTitleResolver
@@ -295,6 +296,7 @@ internal fun MainAppContent(
         }
         var showExitConfirmation by rememberSaveable { mutableStateOf(false) }
         var selectedPosterActionTarget by remember { mutableStateOf<PosterActionTarget?>(null) }
+        var libraryPlayChoice by remember { mutableStateOf<Pair<LibraryItem, DownloadItem>?>(null) }
         var selectedPosterAnchor by remember { mutableStateOf<PosterZoomAnchor?>(null) }
         val posterOverlayBackdrop = rememberNuvioBackdrop()
         var selectedContinueWatchingForActions by remember { mutableStateOf<ContinueWatchingItem?>(null) }
@@ -1292,10 +1294,15 @@ internal fun MainAppContent(
             LibrarySourceMode.PUBLICMETADB -> stringResource(Res.string.library_publicmetadb_title)
         }
 
-        val openLibraryItem: (LibraryItem) -> Unit = { item ->
+        val openLibraryDetails: (LibraryItem) -> Unit = { item ->
             navController.navigate(
                 DetailRoute(type = item.type, id = item.id, title = item.name),
             )
+        }
+        val openLibraryItem: (LibraryItem) -> Unit = { item ->
+            val download = item.takeIf { it.type.equals("movie", ignoreCase = true) }
+                ?.let { DownloadsRepository.findPlayableDownload(parentMetaId = it.id) }
+            if (download != null) libraryPlayChoice = item to download else openLibraryDetails(item)
         }
 
         val resolveLibrarySectionTitle = rememberLibrarySectionTitleResolver()
@@ -1970,6 +1977,14 @@ internal fun MainAppContent(
                             MiniPlayerController.close()
                         }
                     },
+                )
+            }
+
+            libraryPlayChoice?.let { (libraryItem, download) ->
+                LibraryPlaySheet(
+                    onDismiss = { libraryPlayChoice = null },
+                    onPlay = { openDownloadedItem(download) },
+                    onOpenDetails = { openLibraryDetails(libraryItem) },
                 )
             }
 

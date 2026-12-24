@@ -1048,6 +1048,42 @@ internal fun MainAppContent(
             val targetResumePositionMs = if (startFromBeginning) 0L else (resumePositionMs ?: 0L)
             val targetResumeProgressFraction = if (startFromBeginning) null else resumeProgressFraction
 
+            fun openStreams() {
+                val isPartyMedia = PartyRepository.state.value.party?.media?.key ==
+                    partyMediaKey(parentMetaType, parentMetaId, seasonNumber, episodeNumber)
+                if (!isPartyMedia && !PlaybackAvailability.current().canPlay(type, videoId, parentMetaId, seasonNumber, episodeNumber)) {
+                    NuvioToastController.show(playbackUnavailableMessage)
+                    return
+                }
+
+                val streamLaunchId = StreamLaunchStore.put(
+                    StreamLaunch(
+                        profileId = activePlaybackProfileId,
+                        type = type,
+                        videoId = videoId,
+                        parentMetaId = parentMetaId,
+                        parentMetaType = parentMetaType,
+                        title = title,
+                        logo = logo,
+                        poster = poster,
+                        background = background,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                        episodeTitle = episodeTitle,
+                        episodeThumbnail = episodeThumbnail,
+                        pauseDescription = pauseDescription,
+                        resumePositionMs = if (startFromBeginning) 0L else resumePositionMs,
+                        resumeProgressFraction = targetResumeProgressFraction,
+                        manualSelection = manualSelection,
+                        startFromBeginning = startFromBeginning,
+                        forceExternalPlayer = forceExternalPlayer,
+                    ),
+                )
+                navController.navigate(
+                    StreamRoute(launchId = streamLaunchId, title = title),
+                )
+            }
+
             if (!manualSelection) {
                 val downloadedItem = DownloadsRepository.findPlayableDownload(
                     parentMetaId = parentMetaId,
@@ -1095,47 +1131,18 @@ internal fun MainAppContent(
                     NuvioToastController.show(localCopyUnavailableMessage)
                 }
                 if (downloadedItem == null) {
-                    DownloadsRepository.findPartialPlayableDownload(parentMetaId, seasonNumber, episodeNumber, videoId)
-                        ?.let { partialItem ->
-                            openDownloadedItem(partialItem)
-                            return
+                    // The partial-file check can hit a document provider: look off the main thread.
+                    coroutineScope.launch {
+                        val partialItem = withContext(Dispatchers.Default) {
+                            DownloadsRepository.findPartialPlayableDownload(parentMetaId, seasonNumber, episodeNumber, videoId)
                         }
+                        if (partialItem != null) openDownloadedItem(partialItem) else openStreams()
+                    }
+                    return
                 }
             }
 
-            val isPartyMedia = PartyRepository.state.value.party?.media?.key ==
-                partyMediaKey(parentMetaType, parentMetaId, seasonNumber, episodeNumber)
-            if (!isPartyMedia && !PlaybackAvailability.current().canPlay(type, videoId, parentMetaId, seasonNumber, episodeNumber)) {
-                NuvioToastController.show(playbackUnavailableMessage)
-                return
-            }
-
-            val streamLaunchId = StreamLaunchStore.put(
-                StreamLaunch(
-                    profileId = activePlaybackProfileId,
-                    type = type,
-                    videoId = videoId,
-                    parentMetaId = parentMetaId,
-                    parentMetaType = parentMetaType,
-                    title = title,
-                    logo = logo,
-                    poster = poster,
-                    background = background,
-                    seasonNumber = seasonNumber,
-                    episodeNumber = episodeNumber,
-                    episodeTitle = episodeTitle,
-                    episodeThumbnail = episodeThumbnail,
-                    pauseDescription = pauseDescription,
-                    resumePositionMs = if (startFromBeginning) 0L else resumePositionMs,
-                    resumeProgressFraction = targetResumeProgressFraction,
-                    manualSelection = manualSelection,
-                    startFromBeginning = startFromBeginning,
-                    forceExternalPlayer = forceExternalPlayer,
-                ),
-            )
-            navController.navigate(
-                StreamRoute(launchId = streamLaunchId, title = title),
-            )
+            openStreams()
         }
 
         fun openPartyMedia(media: PartyMedia) {

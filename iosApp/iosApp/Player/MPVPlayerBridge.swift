@@ -414,6 +414,10 @@ final class MPVPlayerViewController: UIViewController {
     /// mpv's sub-add needs a loaded file. An add-on subtitle selected before that (Nuvio restores
     /// the remembered one as soon as add-ons answer, often while the stream still opens) waits here.
     private var pendingSubtitleUrl: String?
+    /// Latest add-on subtitle, re-added after a device-loss rebuild (not part of the load request).
+    private var lastAddonSubtitleUrl: String?
+    /// Bumped per subtitle pick/clear so late RTL-fix downloads of older picks are dropped.
+    private var subtitleRequestId: UInt64 = 0
     private(set) var isFileLoaded = false
     private var pendingLoadRetryWorkItem: DispatchWorkItem?
     var mpv: OpaquePointer?
@@ -1297,6 +1301,7 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func queueLoad(_ request: PendingLoadRequest) {
+        lastAddonSubtitleUrl = nil
         // A subtitle queued for the previous source must not attach to this one.
         pendingSubtitleUrl = nil
         pendingLoadRequest = request
@@ -1373,10 +1378,18 @@ final class MPVPlayerViewController: UIViewController {
         )
         activeRequestHeaders = sanitizedHeaders
         applyRequestHeaders(sanitizedHeaders)
-        setStringProperty("demuxer-lavf-o", request.demuxerLavfOptions)
-        // ClearKey keys for FFmpeg's DASH/MP4 demuxers; global like the headers, so set (or cleared) per file.
-        checkError(mpv_set_property_string(mpv, "demuxer-lavf-o", request.lavfOptions))
-        setStringProperty("aid", audioDisabled ? "no" : "auto")
+        // Base options plus the add-on ClearKey keys for FFmpeg's DASH/MP4 demuxers; global like the
+        // headers, so set once (or reset) per file.
+        let lavfOptions = request.lavfOptions.isEmpty
+            ? request.demuxerLavfOptions
+            : request.demuxerLavfOptions + "," + request.lavfOptions
+        setStringProperty("demuxer-lavf-o", lavfOptions)
+        // After a device-loss rebuild keep the audio track the user picked instead of resetting to auto.
+        // aid was restored by reapplyRememberedSettings and persists across loadfile.
+        let keepRememberedAudio = !audioDisabled && isRecoveringFromDeviceLoss && lastSelectedAudioTrackId != nil
+        if !keepRememberedAudio {
+            setStringProperty("aid", audioDisabled ? "no" : "auto")
+        }
         // A download still running is served by a loopback server that holds a read until the data
         // arrives; libmpv's default 60 s network timeout would stop playback instead of buffering.
         let servesGrowingFile = request.urlString.hasPrefix("http://127.0.0.1:") && request.urlString.contains("/nuvio-growing/")
@@ -1653,6 +1666,7 @@ final class MPVPlayerViewController: UIViewController {
                 return
             }
 
+            if let addonSubtitle = self.lastAddonSubtitleUrl { self.pendingSubtitleUrl = addonSubtitle }
             self.startLoad(request)
             self.scheduleDeviceLossResume()
         }
@@ -2034,6 +2048,9 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     func addSubtitleUrl(_ url: String) {
+        subtitleRequestId &+= 1
+        let requestId = subtitleRequestId
+        lastAddonSubtitleUrl = url
         guard mpv != nil, isFileLoaded else {
             // Upstream: an add-on subtitle picked before mpv has loaded the file is queued and
             // added on MPV_EVENT_FILE_LOADED.
@@ -2041,26 +2058,46 @@ final class MPVPlayerViewController: UIViewController {
             return
         }
         let coreGeneration = mpvGeneration
-        let headers = activeRequestHeaders
+        // Stream credentials only go to the stream's own host, never to a third-party subtitle host.
+        let headers = headersForSubtitleHost(of: url)
         // Hebrew SRTs are often authored with sentence-final punctuation at the start
         // of the line (for legacy LTR renderers). mpv lays Hebrew out RTL, so that
         // punctuation shows at the start of the sentence. Fix the file off the main
         // thread before handing it to mpv; fall back to the original URL otherwise.
         MPVSubtitleRtlFix.prepare(url: url, headers: headers) { [weak self] localPath, title in
-            guard let self, self.mpvGeneration == coreGeneration else { return }
-            if let localPath {
-                InAppLogBridge.shared.info(tag: "MPV/SubRtl", message: "using RTL-fixed subtitle copy")
-                self.command("sub-add", args: [localPath, "select", title])
-            } else {
-                self.command("sub-add", args: [url, "select"])
+            DispatchQueue.main.async {
+                // A newer subtitle pick or a clear supersedes this download.
+                guard let self, self.mpvGeneration == coreGeneration,
+                      self.subtitleRequestId == requestId else { return }
+                if let localPath {
+                    InAppLogBridge.shared.info(tag: "MPV/SubRtl", message: "using RTL-fixed subtitle copy")
+                    self.command("sub-add", args: [localPath, "select", title])
+                } else {
+                    let streamHeaders = self.activeRequestHeaders
+                    self.onMpvQueue { [weak self] in
+                        guard let self, self.mpvGeneration == coreGeneration, self.mpv != nil else { return }
+                        if headers != streamHeaders { self.applyRequestHeaders(headers) }
+                        self.command("sub-add", args: [url, "select"])
+                        if headers != streamHeaders { self.applyRequestHeaders(streamHeaders) }
+                    }
+                }
             }
         }
+    }
+
+    /// Stream headers when `subtitleUrl` is on the same host as the loaded stream, otherwise none.
+    private func headersForSubtitleHost(of subtitleUrl: String) -> [String: String] {
+        guard let subtitleHost = URL(string: subtitleUrl)?.host?.lowercased(),
+              let streamHost = lastLoadRequest.flatMap({ URL(string: $0.urlString)?.host?.lowercased() }),
+              subtitleHost == streamHost else { return [:] }
+        return activeRequestHeaders
     }
 
     /// Loads the local file at `path` in place of the external track loaded from `replacedUrl`,
     /// under that track's title and language, then drops the replaced track and earlier AutoSync
     /// copies (files named `autosync_*` next to `path`).
     func replaceExternalSubtitle(_ replacedUrl: String, path: String) {
+        lastAddonSubtitleUrl = path
         guard mpv != nil, isFileLoaded else {
             pendingSubtitleUrl = path
             return
@@ -2100,14 +2137,15 @@ final class MPVPlayerViewController: UIViewController {
         guard mpv != nil else { return }
         let subtitleHeaders = sanitizeRequestHeaders(subtitle.headers ?? [:])
         let previousHeaders = activeRequestHeaders
+        let requestHeaders = headersForSubtitleHost(of: subtitle.url)
+            .merging(subtitleHeaders) { _, subtitleValue in subtitleValue }
+        let needsHeaderSwap = requestHeaders != previousHeaders
 
         let coreGeneration = mpvGeneration
         onMpvQueue { [weak self] in
             guard let self, self.mpvGeneration == coreGeneration, self.mpv != nil else { return }
-            if !subtitleHeaders.isEmpty {
-                self.applyRequestHeaders(
-                    previousHeaders.merging(subtitleHeaders) { _, subtitleValue in subtitleValue }
-                )
+            if needsHeaderSwap {
+                self.applyRequestHeaders(requestHeaders)
             }
 
             self.command(
@@ -2116,7 +2154,7 @@ final class MPVPlayerViewController: UIViewController {
                 checkForErrors: false
             )
 
-            if !subtitleHeaders.isEmpty {
+            if needsHeaderSwap {
                 self.applyRequestHeaders(previousHeaders)
             }
         }
@@ -2124,6 +2162,8 @@ final class MPVPlayerViewController: UIViewController {
 
     func removeExternalSubtitles() {
         pendingSubtitleUrl = nil
+        lastAddonSubtitleUrl = nil
+        subtitleRequestId &+= 1
         guard mpv != nil else { return }
         let coreGeneration = mpvGeneration
         onMpvQueue { [weak self] in
@@ -2135,6 +2175,8 @@ final class MPVPlayerViewController: UIViewController {
 
     func removeExternalSubtitlesAndSelect(_ trackId: Int) {
         pendingSubtitleUrl = nil
+        lastAddonSubtitleUrl = nil
+        subtitleRequestId &+= 1
         guard mpv != nil else { return }
         let coreGeneration = mpvGeneration
         onMpvQueue { [weak self] in
@@ -2949,8 +2991,36 @@ final class MPVPlayerViewController: UIViewController {
         errorStateLock.unlock()
     }
 
+    private static let urlInTextRegex = try? NSRegularExpression(pattern: "[A-Za-z][A-Za-z0-9+.-]*://[^\\s'\"<>]+")
+
+    /// Strips userinfo, query and fragment from every URL inside an mpv log line, which can carry tokens.
+    private static func redactUrls(in text: String) -> String {
+        guard let regex = urlInTextRegex else { return text }
+        let source = text as NSString
+        var result = ""
+        var cursor = 0
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            result += source.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+            var url = source.substring(with: match.range)
+            if let cut = url.firstIndex(where: { $0 == "?" || $0 == "#" }) {
+                url = String(url[..<cut]) + "?<redacted>"
+            }
+            if let schemeEnd = url.range(of: "://") {
+                let rest = url[schemeEnd.upperBound...]
+                let authorityEnd = rest.firstIndex(of: "/") ?? rest.endIndex
+                if let at = rest[..<authorityEnd].lastIndex(of: "@") {
+                    url = String(url[..<schemeEnd.upperBound]) + String(rest[rest.index(after: at)...])
+                }
+            }
+            result += url
+            cursor = match.range.location + match.range.length
+        }
+        result += source.substring(from: cursor)
+        return result
+    }
+
     private func appendPlaybackLog(prefix: String, level: String, text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = Self.redactUrls(in: text.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !trimmed.isEmpty else { return }
         guard level == "warn" || level == "error" || level == "fatal" else { return }
 
@@ -3261,8 +3331,8 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     fileprivate func getString(_ name: String) -> String? {
-        guard mpv != nil else { return nil }
-        let cstr = mpv_get_property_string(mpv, name)
+        guard let ctx = mpv else { return nil }
+        let cstr = mpv_get_property_string(ctx, name)
         let str: String? = cstr == nil ? nil : String(cString: cstr!)
         mpv_free(cstr)
         return str

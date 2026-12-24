@@ -47,4 +47,16 @@ class LocalDebridServiceTest {
         assertEquals(listOf(requested), asked)
         assertEquals(mapOf("abc123" to exact, canonical to aliased, requested to aliased), resolved)
     }
+
+    @Test
+    fun aFailedAliasLookupMakesTheCheckUnknownInsteadOfAMiss() = runTest {
+        val aliased = LocalDebridCachedItem(name = "aliased.mkv", size = 2L)
+
+        val resolved = resolveTorboxAliasMatches(
+            cached = mapOf(canonical to aliased),
+            requestedHashes = listOf("abc123", requested),
+        ) { null }
+
+        assertEquals(null, resolved)
+    }
 }

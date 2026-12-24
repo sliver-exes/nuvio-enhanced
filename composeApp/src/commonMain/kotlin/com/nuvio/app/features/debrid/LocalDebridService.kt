@@ -4,6 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
@@ -107,7 +109,7 @@ internal suspend fun resolveTorboxAliasMatches(
     cached: Map<String, LocalDebridCachedItem>,
     requestedHashes: List<String>,
     fetchCached: suspend (String) -> Map<String, LocalDebridCachedItem>? = { null },
-): Map<String, LocalDebridCachedItem> {
+): Map<String, LocalDebridCachedItem>? {
     if (cached.keys.all { it in requestedHashes }) return cached
     // One requested hash: every returned entry can only be its match.
     if (requestedHashes.size == 1) {
@@ -115,25 +117,32 @@ internal suspend fun resolveTorboxAliasMatches(
         return mapOf(requestedHashes.single() to item)
     }
     val resolved = cached.toMutableMap()
+    val limit = Semaphore(ALIAS_LOOKUP_CONCURRENCY)
     val matches = coroutineScope {
         requestedHashes
             .filter { it !in resolved }
             .map { hash ->
                 async {
-                    val item = try {
-                        fetchCached(hash)?.values?.firstOrNull()
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (_: Exception) {
-                        null
+                    val lookup = limit.withPermit {
+                        try {
+                            fetchCached(hash)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            null
+                        }
                     }
-                    hash to item
+                    Triple(hash, lookup != null, lookup?.values?.firstOrNull())
                 }
             }
             .awaitAll()
     }
-    matches.forEach { (hash, item) ->
+    // A failed lookup is not a miss: report the whole check as unknown so it is asked again.
+    if (matches.any { (_, answered, _) -> !answered }) return null
+    matches.forEach { (hash, _, item) ->
         if (item != null) resolved[hash] = item
     }
     return resolved
 }
+
+private const val ALIAS_LOOKUP_CONCURRENCY = 4

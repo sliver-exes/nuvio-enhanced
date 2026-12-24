@@ -54,6 +54,7 @@ internal abstract class MediaBrowserProvider(
     private val lock = SynchronizedObject()
     private val aioStreamsServers = mutableMapOf<String, Boolean>()
     private val libraryGenres = mutableMapOf<String, String>()
+    private val startedPlaySessions = mutableSetOf<String>()
 
     protected abstract fun viewsEndpoint(userId: String): Endpoint
 
@@ -529,11 +530,22 @@ internal abstract class MediaBrowserProvider(
             ServerPlaybackEventType.STOP -> "/Sessions/Playing/Stopped"
             else -> "/Sessions/Playing/Progress"
         }
+        // A play that never got going has no position worth keeping: a stop at 0 would clear the
+        // resume point. The stop is still sent, without a position, so the server can end the session.
+        val playSessionId = playback.playSessionId
+        val neverStarted = playSessionId != null && synchronized(lock) {
+            if (event.type == ServerPlaybackEventType.STOP) {
+                !startedPlaySessions.remove(playSessionId)
+            } else {
+                startedPlaySessions.add(playSessionId)
+                false
+            }
+        }
         val report = PlaybackReport(
             itemId = playback.target.item.itemId,
             mediaSourceId = playback.mediaSourceId,
             playSessionId = playback.playSessionId,
-            positionTicks = event.positionMs.coerceAtLeast(0L) * TICKS_PER_MS,
+            positionTicks = if (neverStarted) null else event.positionMs.coerceAtLeast(0L) * TICKS_PER_MS,
             isPaused = event.isPaused,
             playMethod = playback.playMethod.wireName,
             eventName = when (event.type) {

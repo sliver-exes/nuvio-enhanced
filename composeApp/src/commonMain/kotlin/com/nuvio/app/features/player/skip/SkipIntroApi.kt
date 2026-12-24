@@ -73,9 +73,9 @@ internal object SkipIntroApi {
         }
     }
 
-    suspend fun verifyIntroDbApiKey(apiKey: String): Boolean {
+    suspend fun verifyIntroDbApiKey(apiKey: String): IntroDbKeyCheck {
         val baseUrl = IntroDbConfig.URL.trimEnd('/')
-        if (baseUrl.isBlank() || apiKey.isBlank()) return false
+        if (baseUrl.isBlank() || apiKey.isBlank()) return IntroDbKeyCheck.Invalid
         val url = "$baseUrl/submit"
         val headers = mapOf(
             "Authorization" to "Bearer $apiKey",
@@ -88,21 +88,18 @@ internal object SkipIntroApi {
                 headers = headers,
                 body = "{}"
             )
-            
-            // 400 means Auth passed but payload was empty/invalid -> Key is Valid
-            if (response.status == 400) return true
-            
-            // 200/201 would also mean valid (though unexpected with empty body)
-            if (response.status == 200 || response.status == 201) return true
-            
-            // Explicitly handle auth failures
-            if (response.status == 401 || response.status == 403) return false
-            
-            false
+            when (response.status) {
+                // 400 means auth passed but the empty payload was rejected, so the key is good.
+                // 200/201 would also mean valid, though unexpected with an empty body.
+                200, 201, 400 -> IntroDbKeyCheck.Valid
+                401, 403 -> IntroDbKeyCheck.Invalid
+                // Anything else (5xx, 429, proxy pages) says nothing about the key.
+                else -> IntroDbKeyCheck.Unreachable
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            false
+            IntroDbKeyCheck.Unreachable
         }
     }
 
@@ -225,3 +222,5 @@ internal object SkipIntroApi {
 
 internal fun introDbMovieSegmentsUrl(baseUrl: String, imdbId: String): String =
     "${baseUrl.trimEnd('/')}/segments?imdb_id=$imdbId&is_movie=true"
+
+enum class IntroDbKeyCheck { Valid, Invalid, Unreachable }

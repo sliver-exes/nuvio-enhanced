@@ -15,6 +15,8 @@ actual object LiveTvStorage {
     private const val xtreamSettingsKey = "xtream_settings"
     private const val epgSourcesBlobKey = "epg_sources_blob"
     private const val epgAutoDetectEnabledKey = "epg_auto_detect_enabled"
+    private const val stalkerPasswordKey = "stalker_password"
+    private const val xtreamPasswordKey = "xtream_password"
 
     actual fun loadPlaylistUrl(): String? =
         NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(playlistUrlKey))
@@ -71,24 +73,40 @@ actual object LiveTvStorage {
         )
     }
 
-    actual fun loadStalkerSettings(): LiveTvStalkerSettings =
-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(stalkerSettingsKey))
-            ?.split('\u001F')
-            ?.let { LiveTvStalkerSettings(it.getOrNull(0).orEmpty(), it.getOrNull(1).orEmpty(), it.getOrNull(2).orEmpty(), it.getOrNull(3).orEmpty(), it.getOrNull(4) != "false") }
-            ?: LiveTvStalkerSettings()
-
-    actual fun saveStalkerSettings(settings: LiveTvStalkerSettings) {
-        NSUserDefaults.standardUserDefaults.setObject(listOf(settings.portalUrl, settings.macAddress, settings.username, settings.password, settings.isEnabled).joinToString("\u001F"), forKey = ProfileScopedKey.of(stalkerSettingsKey))
+    actual fun loadStalkerSettings(): LiveTvStalkerSettings {
+        val parts = NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(stalkerSettingsKey))?.split('\u001F') ?: return LiveTvStalkerSettings()
+        val plain = parts.getOrNull(3).orEmpty()
+        val loaded = LiveTvCredentialVault.load(PlatformLiveTvSecrets, ProfileScopedKey.of(stalkerPasswordKey), plain)
+        val settings = LiveTvStalkerSettings(parts.getOrNull(0).orEmpty(), parts.getOrNull(1).orEmpty(), parts.getOrNull(2).orEmpty(), loaded.password, parts.getOrNull(4) != "false")
+        if (loaded.plainToKeep != plain) writeStalkerPlain(settings, loaded.plainToKeep)
+        return settings
     }
 
-    actual fun loadXtreamSettings(): LiveTvXtreamSettings =
-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(xtreamSettingsKey))
-            ?.split('\u001F')
-            ?.let { LiveTvXtreamSettings(it.getOrNull(0).orEmpty(), it.getOrNull(1).orEmpty(), it.getOrNull(2).orEmpty(), it.getOrNull(3) != "false") }
-            ?: LiveTvXtreamSettings()
+    actual fun saveStalkerSettings(settings: LiveTvStalkerSettings) {
+        val plain = LiveTvCredentialVault.save(PlatformLiveTvSecrets, ProfileScopedKey.of(stalkerPasswordKey), settings.password)
+        writeStalkerPlain(settings, plain)
+    }
+
+    private fun writeStalkerPlain(settings: LiveTvStalkerSettings, plainPassword: String) {
+        NSUserDefaults.standardUserDefaults.setObject(listOf(settings.portalUrl, settings.macAddress, settings.username, plainPassword, settings.isEnabled).joinToString("\u001F"), forKey = ProfileScopedKey.of(stalkerSettingsKey))
+    }
+
+    actual fun loadXtreamSettings(): LiveTvXtreamSettings {
+        val parts = NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(xtreamSettingsKey))?.split('\u001F') ?: return LiveTvXtreamSettings()
+        val plain = parts.getOrNull(2).orEmpty()
+        val loaded = LiveTvCredentialVault.load(PlatformLiveTvSecrets, ProfileScopedKey.of(xtreamPasswordKey), plain)
+        val settings = LiveTvXtreamSettings(parts.getOrNull(0).orEmpty(), parts.getOrNull(1).orEmpty(), loaded.password, parts.getOrNull(3) != "false")
+        if (loaded.plainToKeep != plain) writeXtreamPlain(settings, loaded.plainToKeep)
+        return settings
+    }
 
     actual fun saveXtreamSettings(settings: LiveTvXtreamSettings) {
-        NSUserDefaults.standardUserDefaults.setObject(listOf(settings.serverUrl, settings.username, settings.password, settings.isEnabled).joinToString("\u001F"), forKey = ProfileScopedKey.of(xtreamSettingsKey))
+        val plain = LiveTvCredentialVault.save(PlatformLiveTvSecrets, ProfileScopedKey.of(xtreamPasswordKey), settings.password)
+        writeXtreamPlain(settings, plain)
+    }
+
+    private fun writeXtreamPlain(settings: LiveTvXtreamSettings, plainPassword: String) {
+        NSUserDefaults.standardUserDefaults.setObject(listOf(settings.serverUrl, settings.username, plainPassword, settings.isEnabled).joinToString("\u001F"), forKey = ProfileScopedKey.of(xtreamSettingsKey))
     }
 
     actual fun loadEpgSourcesBlob(): String? =

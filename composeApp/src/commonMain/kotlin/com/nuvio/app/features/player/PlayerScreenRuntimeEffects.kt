@@ -734,16 +734,28 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         parentMetaId,
         parentMetaType,
         playerSettingsUiState.showParentalGuide,
-        networkCondition,
     ) {
         parentalWarnings = emptyList()
         showParentalGuide = false
         parentalGuideHasShown = false
         playbackStartedForParentalGuide = false
+    }
 
+    // Only fetches. A connectivity change must never reset what the guide or the skip logic
+    // already did for this episode, so the reset above does not depend on the network.
+    LaunchedEffect(
+        activeVideoId,
+        activeSeasonNumber,
+        activeEpisodeNumber,
+        parentMetaId,
+        parentMetaType,
+        playerSettingsUiState.showParentalGuide,
+        networkCondition,
+    ) {
         // The guide is only shown when the setting is enabled, and it needs the network.
         if (!playerSettingsUiState.showParentalGuide) return@LaunchedEffect
         if (networkCondition != NetworkCondition.Online) return@LaunchedEffect
+        if (parentalWarnings.isNotEmpty() || parentalGuideHasShown) return@LaunchedEffect
 
         val imdbId = resolveParentalGuideImdbId() ?: return@LaunchedEffect
         val guide = ParentalGuideRepository.getParentalGuide(imdbId) ?: return@LaunchedEffect
@@ -764,7 +776,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
 
     LaunchedEffect(
         activeVideoId, parentMetaId, parentMetaType, contentType, activeSeasonNumber, activeEpisodeNumber,
-        playerSettingsUiState.skipIntroEnabled, networkCondition,
+        playerSettingsUiState.skipIntroEnabled,
     ) {
         skipIntervals = emptyList()
         apiSkipIntervals = emptyList()
@@ -776,10 +788,18 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         showNextEpisodeCard = false
         nextEpisodeCardDismissed = false
         cancelNextEpisodeAutoPlay()
+    }
 
+    // Movie lookup. Kept apart from the reset above so a network change only retries the
+    // fetch while nothing was found, and never clears skip state or the next-episode card.
+    LaunchedEffect(
+        activeVideoId, parentMetaId, parentMetaType, contentType,
+        playerSettingsUiState.skipIntroEnabled, networkCondition,
+    ) {
         val vid = activeVideoId
         if (!playerSettingsUiState.skipIntroEnabled) return@LaunchedEffect
         if ((contentType ?: parentMetaType).equals("movie", ignoreCase = true)) {
+            if (apiSkipIntervals.isNotEmpty()) return@LaunchedEffect
             val api = SkipIntroRepository.getMovieSkipIntervals(parentMetaId, vid)
             DownloadsRepository.rememberSkipIntervals(vid, api)
             apiSkipIntervals = api.ifEmpty { savedDownloadSkipIntervals(vid) }

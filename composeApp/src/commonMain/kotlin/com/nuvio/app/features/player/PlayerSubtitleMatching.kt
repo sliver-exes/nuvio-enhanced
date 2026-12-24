@@ -244,7 +244,8 @@ internal object SubtitleLanguageMatching {
         }
 
         if (containsAny("spanish", "espanol", "español", "castellano")) {
-            return if (containsAny(
+            // "la" only counts as a whole word; as a substring it also matches "Castellano".
+            return if (tokenized.split(' ').contains("la") || containsAny(
                     "latin",
                     "latino",
                     "latinoamerica",
@@ -253,7 +254,6 @@ internal object SubtitleLanguageMatching {
                     "latam",
                     "es 419",
                     "es419",
-                    "la",
                     "(419)",
                 )
             ) {

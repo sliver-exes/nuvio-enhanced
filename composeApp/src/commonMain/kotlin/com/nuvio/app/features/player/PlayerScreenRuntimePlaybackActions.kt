@@ -4,6 +4,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import com.nuvio.app.features.addons.AddonEventDispatcher
+import com.nuvio.app.isIos
 import com.nuvio.app.features.addons.AddonPlayerAction
 import com.nuvio.app.features.addons.AddonPlayerEventTarget
 import com.nuvio.app.features.downloads.SmartDownloadsManager
@@ -617,6 +618,8 @@ internal fun PlayerScreenRuntime.switchPlaybackEngine() {
 internal fun PlayerScreenRuntime.maybeFailoverPlaybackEngine(
     resolvedAutoEngine: AndroidPlaybackEngine?,
 ): Boolean {
+    // The engine choice is hidden on iPhone, so a synced Android setting must not swap engines there.
+    if (isIos) return false
     if (!playerSettingsUiState.autoSwitchPlaybackEngineOnError) return false
     if (engineFailoverDisarmed) return false
     val sourceIdentity = activePlaybackIdentity

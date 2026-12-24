@@ -126,6 +126,7 @@ actual object PlayerSettingsStorage {
     private const val nightModeButtonEnabledKey = "night_mode_button_enabled"
     private const val nightModeEnabledKey = "night_mode_enabled"
     private const val hdrEnabledKey = "hdr_enabled"
+    private const val hdrRestorePresetKey = "hdr_restore_preset"
     private const val preloadNextEpisodeSourcesKey = "preload_next_episode_sources"
     private const val privateViewingEnabledKey = "private_viewing_enabled"
     private const val skipIntroEnabledKey = "skip_intro_enabled"
@@ -1046,6 +1047,13 @@ actual object PlayerSettingsStorage {
 
     actual fun saveHdrEnabled(enabled: Boolean) {
         NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(hdrEnabledKey))
+    }
+
+    actual fun loadHdrRestorePreset(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(hdrRestorePresetKey))
+
+    actual fun saveHdrRestorePreset(preset: String) {
+        NSUserDefaults.standardUserDefaults.setObject(preset, forKey = ProfileScopedKey.of(hdrRestorePresetKey))
     }
 
     actual fun saveNightModeEnabled(enabled: Boolean) {

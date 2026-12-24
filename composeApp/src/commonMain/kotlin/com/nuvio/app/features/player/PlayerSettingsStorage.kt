@@ -167,6 +167,8 @@ internal expect object PlayerSettingsStorage {
     fun saveNightModeEnabled(enabled: Boolean)
     fun loadHdrEnabled(): Boolean?
     fun saveHdrEnabled(enabled: Boolean)
+    fun loadHdrRestorePreset(): String?
+    fun saveHdrRestorePreset(preset: String)
     fun loadExoNativeMemoryEnabled(): Boolean?
     fun saveExoNativeMemoryEnabled(value: Boolean)
     fun loadCustomPlaybackBuffersEnabled(): Boolean?

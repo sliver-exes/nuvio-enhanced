@@ -1259,9 +1259,16 @@ object PlayerSettingsRepository {
         if (current == enabled) return
         hdrEnabled = enabled
         if (isIos) {
-            setIosVideoOutputPreset(
-                if (enabled) IosVideoOutputPreset.NativeEdr else IosVideoOutputPreset.SdrToneMapped,
-            )
+            if (enabled) {
+                val remembered = PlayerSettingsStorage.loadHdrRestorePreset()
+                    ?.let { runCatching { IosVideoOutputPreset.valueOf(it) }.getOrNull() }
+                setIosVideoOutputPreset(
+                    remembered?.takeIf { it != IosVideoOutputPreset.SdrToneMapped } ?: IosVideoOutputPreset.NativeEdr,
+                )
+            } else {
+                PlayerSettingsStorage.saveHdrRestorePreset(iosVideoOutputPreset.name)
+                setIosVideoOutputPreset(IosVideoOutputPreset.SdrToneMapped)
+            }
         } else {
             publish()
         }

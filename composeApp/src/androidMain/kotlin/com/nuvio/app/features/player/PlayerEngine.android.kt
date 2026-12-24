@@ -5423,7 +5423,8 @@ private class SubtitleOffsetRenderersFactory(
             allowedVideoJoiningTimeMs,
             out,
         )
-        if (SdrToneMapVideoRenderer.isSupported) {
+        // HDR on keeps the stock renderer untouched; the wrapper is only needed to request SDR.
+        if (SdrToneMapVideoRenderer.isSupported && !hdrOutputProvider()) {
             for (index in out.indices) {
                 // Only the stock hardware renderer; the software one is a different class.
                 if (out[index].javaClass != MediaCodecVideoRenderer::class.java) continue

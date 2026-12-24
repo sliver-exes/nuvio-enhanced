@@ -125,9 +125,8 @@ private fun String.resolveAgainstManifest(manifestUrl: String): String =
         else -> {
             val manifestBase = manifestUrl.substringBefore("?").substringBeforeLast('/', "")
             if (startsWith('/')) {
-                val origin = manifestBase.substringBefore("/", missingDelimiterValue = manifestBase)
-                val schemeAndHost = if (origin.contains("://")) {
-                    val scheme = origin.substringBefore("://")
+                val schemeAndHost = if (manifestBase.contains("://")) {
+                    val scheme = manifestBase.substringBefore("://")
                     val host = manifestBase.substringAfter("://").substringBefore("/")
                     "$scheme://$host"
                 } else {

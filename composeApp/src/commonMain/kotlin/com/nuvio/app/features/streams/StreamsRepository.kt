@@ -376,6 +376,7 @@ object StreamsRepository {
                 if (autoSelectTriggered) return
                 autoSelectTriggered = true
                 _uiState.update { current ->
+                    if (current.requestToken != requestToken) return@update current
                     if (evaluation.stream == null) {
                         current.copy(
                             autoPlayStream = null,
@@ -394,6 +395,7 @@ object StreamsRepository {
 
             fun updateAutoPlayAfterStreamsChanged() {
                 if (!isDirectAutoPlayFlow || autoSelectTriggered) return
+                if (_uiState.value.requestToken != requestToken) return
 
                 // Try binge group + filename first (most precise), then infoHash
                 if (persistedBingeGroup != null && !timeoutElapsed) {
@@ -486,6 +488,7 @@ object StreamsRepository {
 
             fun publishAddonGroup(group: AddonStreamGroup) {
                 _uiState.update { current ->
+                    if (current.requestToken != requestToken) return@update current
                     val updated = StreamAutoPlaySelector.orderAddonStreams(
                         groups = current.groups.map { currentGroup ->
                             if (currentGroup.addonId == group.addonId) group else currentGroup
@@ -584,6 +587,7 @@ object StreamsRepository {
                         }
 
                         _uiState.update { current ->
+                            if (current.requestToken != requestToken) return@update current
                             val updated = StreamAutoPlaySelector.orderAddonStreams(
                                 groups = current.groups.map { group ->
                                     if (group.addonId != completion.addonId) {
@@ -625,7 +629,7 @@ object StreamsRepository {
             }
 
             // A search dropped before it finished leaves its remaining sources without a result.
-            _uiState.update { it.withoutPendingGroups() }
+            _uiState.update { if (it.requestToken != requestToken) it else it.withoutPendingGroups() }
 
             launch {
                 DirectDebridStreamPreparer.prepare(
@@ -638,6 +642,7 @@ object StreamsRepository {
                     installedAddonNames = installedAddonNames,
                 ) { original, prepared ->
                     _uiState.update { current ->
+                        if (current.requestToken != requestToken) return@update current
                         current.copy(
                             groups = DirectDebridStreamPreparer.replacePreparedStream(
                                 groups = current.groups,

@@ -14,6 +14,9 @@ internal actual object PlatformLocalAccountDataCleaner {
         "avatar_catalog_payload",
         "anonymous_user_id",
         "member_access_payload",
+        "omdb_api_key",
+        "omdb_episode_ratings_cache",
+        "tmdb_imdb_id_cache",
     )
     private val profilePinCachePrefixes = listOf("profile_pin_cache_")
     private val profileIndexedPrefixes = listOf(
@@ -93,6 +96,24 @@ internal actual object PlatformLocalAccountDataCleaner {
         "pending_watch_progress_source",
         "collection_mobile_settings_payload",
         "collections_payload",
+        "tmdb_enabled",
+        "tmdb_api_key",
+        "tmdb_language",
+        "tmdb_title_language",
+        "tmdb_use_trailers",
+        "tmdb_use_artwork",
+        "tmdb_use_basic_info",
+        "tmdb_use_details",
+        "tmdb_use_credits",
+        "tmdb_use_productions",
+        "tmdb_use_networks",
+        "tmdb_use_episodes",
+        "tmdb_use_episode_ratings",
+        "tmdb_use_season_posters",
+        "tmdb_use_more_like_this",
+        "tmdb_use_collections",
+        "user_ratings_disabled_providers",
+        "user_ratings_in_app_enabled",
     )
 
     actual fun wipe() {

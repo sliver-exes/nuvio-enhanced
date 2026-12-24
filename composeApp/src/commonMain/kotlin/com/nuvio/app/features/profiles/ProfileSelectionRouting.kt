@@ -47,3 +47,11 @@ internal fun profileEditRequiresUnlock(profile: NuvioProfile?): Boolean = profil
 
 internal fun pinChangeMissingCurrentPin(profile: NuvioProfile?, currentPin: String?): Boolean =
     profile?.pinEnabled == true && currentPin.isNullOrBlank()
+
+/**
+ * Finds the profile to edit after the gate was restored with only its saved index. A profile with
+ * a PIN is not returned: the PIN unlock that guards editing ran in the old process, so the user
+ * goes back to the profile list and unlocks again.
+ */
+internal fun restoredEditProfile(index: Int?, profiles: List<NuvioProfile>): NuvioProfile? =
+    index?.let { wanted -> profiles.firstOrNull { it.profileIndex == wanted && !profileEditRequiresUnlock(it) } }

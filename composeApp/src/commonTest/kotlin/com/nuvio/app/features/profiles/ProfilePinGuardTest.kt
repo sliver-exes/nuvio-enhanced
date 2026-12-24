@@ -17,6 +17,15 @@ class ProfilePinGuardTest {
     }
 
     @Test
+    fun `restored edit looks the profile up by saved index and skips locked ones`() {
+        val all = listOf(locked, open)
+        assertEquals(open, restoredEditProfile(3, all))
+        assertEquals(null, restoredEditProfile(2, all))
+        assertEquals(null, restoredEditProfile(9, all))
+        assertEquals(null, restoredEditProfile(null, all))
+    }
+
+    @Test
     fun `only a locked existing profile needs unlock before editing`() {
         assertTrue(profileEditRequiresUnlock(locked))
         assertFalse(profileEditRequiresUnlock(open))

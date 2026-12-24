@@ -516,7 +516,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
             return@LaunchedEffect
         }
 
-        reachedPlayback.onSeek(targetPositionMs)
+        reachedPlayback.onResumeSeek(targetPositionMs)
         controller.seekTo(targetPositionMs)
         initialSeekApplied = true
     }

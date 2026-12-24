@@ -86,4 +86,29 @@ class ReachedPlaybackPositionTest {
         assertEquals(0L, reached.reachedMs)
         assertEquals(30_000L, reached.positionForEnd(reportedMs = 30_000L, durationMs = duration, farFromEndMs = 60_000L))
     }
+
+    @Test
+    fun resumeSeekCountsAsReachedEvenIfTheFileStartsPlayingFirst() {
+        val reached = ReachedPlaybackPosition()
+        reached.onLoad(0L)
+        reached.onResumeSeek(hour)
+        reached.play(3_000L)
+
+        assertEquals(hour, reached.reachedMs)
+        assertEquals(
+            hour,
+            reached.positionForEnd(reportedMs = duration, durationMs = duration, farFromEndMs = 60_000L),
+        )
+    }
+
+    @Test
+    fun resumeSeekThatLandsTracksPlaybackNormally() {
+        val reached = ReachedPlaybackPosition()
+        reached.onLoad(0L)
+        reached.onResumeSeek(hour)
+        reached.play(hour + 2_000L)
+        reached.play(hour + 10_000L)
+
+        assertEquals(hour + 10_000L, reached.reachedMs)
+    }
 }

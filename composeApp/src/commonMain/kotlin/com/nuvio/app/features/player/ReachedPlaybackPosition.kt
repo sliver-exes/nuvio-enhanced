@@ -15,15 +15,30 @@ internal class ReachedPlaybackPosition {
     var reachedMs: Long = 0L
         private set
     private var seekTargetMs: Long? = null
+    private var seekIsResume = false
 
     /** A new source or engine instance starts at [startPositionMs]. */
     fun onLoad(startPositionMs: Long = 0L) {
         reachedMs = startPositionMs.coerceAtLeast(0L)
         seekTargetMs = null
+        seekIsResume = false
     }
 
     fun onSeek(targetMs: Long) {
         seekTargetMs = targetMs.coerceAtLeast(0L)
+        seekIsResume = false
+    }
+
+    /**
+     * The first seek of a playback, to the saved resume point. The user had already watched up to
+     * there, so it counts as reached from the start and frames played before the seek lands
+     * (from the beginning of the file) never lower it.
+     */
+    fun onResumeSeek(targetMs: Long) {
+        val target = targetMs.coerceAtLeast(0L)
+        seekTargetMs = target
+        seekIsResume = true
+        reachedMs = target
     }
 
     /** Feeds an engine snapshot. Only frames that are playing count as played. */
@@ -31,14 +46,16 @@ internal class ReachedPlaybackPosition {
         if (isEnded || isLoading || !isPlaying) return
         val target = seekTargetMs
         if (target == null) {
+            seekIsResume = false
             reachedMs = positionMs.coerceAtLeast(0L)
             return
         }
         val advancedPastTarget = positionMs - target
         if (advancedPastTarget in SeekReachedMinAdvanceMs..SeekReachedMaxAdvanceMs) {
             seekTargetMs = null
+            seekIsResume = false
             reachedMs = positionMs.coerceAtLeast(0L)
-        } else if (abs(positionMs - target) > SeekReachedMaxAdvanceMs) {
+        } else if (!seekIsResume && abs(positionMs - target) > SeekReachedMaxAdvanceMs) {
             // Still playing the part from before the seek (the seek has not landed yet).
             reachedMs = positionMs.coerceAtLeast(0L)
         }

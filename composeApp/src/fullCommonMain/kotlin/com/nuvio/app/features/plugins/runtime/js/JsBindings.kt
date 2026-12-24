@@ -304,6 +304,7 @@ internal object JsBindings {
             }
             var parsed = __native_parse_url(fullUrl);
             var data = JSON.parse(parsed);
+            if (data.error) throw new TypeError('Invalid URL: ' + urlString);
             this.href = fullUrl;
             this.protocol = data.protocol;
             this.host = data.host;

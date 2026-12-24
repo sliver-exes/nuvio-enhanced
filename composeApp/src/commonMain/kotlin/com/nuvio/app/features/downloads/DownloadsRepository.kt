@@ -7,6 +7,8 @@ import com.nuvio.app.features.player.SubtitleRequestExtras
 import com.nuvio.app.features.player.addonSubtitleRequests
 import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
+import com.nuvio.app.features.profiles.MAX_PROFILES
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
@@ -44,6 +46,9 @@ object DownloadsRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val activeHandles = mutableMapOf<String, DownloadsTaskHandle>()
     private var hasLoaded = false
+
+    /** The profile whose list is in [_uiState]; a transfer remembers the one it started under. */
+    private var loadedProfileId = 0
     private var isObservingInputs = false
     private var nextDownloadOrdinal = 0L
     private val lastProgressPersistAt = mutableMapOf<String, Long>()
@@ -100,6 +105,11 @@ object DownloadsRepository {
             .launchIn(scope)
     }
 
+    /**
+     * Shows the new profile's list. Transfers stay with the profile that started them: they keep
+     * running, and when one ends while another profile is loaded its result goes to its own list
+     * (see [mutateOwned]).
+     */
     fun onProfileChanged() {
         loadFromDisk()
     }
@@ -661,12 +671,14 @@ object DownloadsRepository {
         OfflineMetadataRepository.reload()
         _hasUnseenCompleted.value = false
         hasLoaded = true
+        loadedProfileId = ProfileRepository.activeProfileId
         val payload = DownloadsStorage.loadPayload().orEmpty().trim()
         if (payload.isEmpty()) {
             OfflineMetadataRepository.ensureLoaded()
             _uiState.value = DownloadsUiState()
             OfflineMetadataRepository.setDownloads(emptyList())
             notifyLiveStatusPlatform()
+            DownloadsPlatformDownloader.discardStaleTransferFiles(otherProfilesItems())
             return
         }
 
@@ -676,13 +688,26 @@ object DownloadsRepository {
         var shouldPersistNormalized = false
         val normalized = decoded.items
             .map { item ->
-                val statusNormalized = DownloadsPlatformDownloader.restoreItem(item)
+                // A transfer that kept running while another profile was loaded is still ours.
+                val statusNormalized = if (item.status == DownloadStatus.Downloading && item.id in activeHandles) {
+                    item
+                } else {
+                    DownloadsPlatformDownloader.restoreItem(item)
+                }
 
                 val localUriNormalized = normalizeCompletedLocalFileUri(statusNormalized)
-                if (localUriNormalized != item) {
+                // A re-download that finished while its profile was not loaded never got to remove the file it replaced.
+                val finishedReplacement = localUriNormalized.takeIf {
+                    it.status == DownloadStatus.Completed && it.replaces != null && it.hasPlayableLocalFile()
+                }
+                val replacementDone = finishedReplacement?.let { done ->
+                    deleteReplacedFile(checkNotNull(done.replaces), keepUri = done.localFileUri)
+                    done.copy(replaces = null, resumeFromFileName = null)
+                } ?: localUriNormalized
+                if (replacementDone != item) {
                     shouldPersistNormalized = true
                 }
-                localUriNormalized
+                replacementDone
             }
 
         val restorePolicy = DownloadQueuePolicy.current()
@@ -690,7 +715,10 @@ object DownloadsRepository {
 
         val queuedNormalized = normalized.map { item ->
             if (item.status == DownloadStatus.Downloading) {
-                if (restorePolicy.canStart(item.showKey, keptDownloading)) {
+                if (item.id in activeHandles) {
+                    keptDownloading += item
+                    item
+                } else if (restorePolicy.canStart(item.showKey, keptDownloading)) {
                     keptDownloading += item
                     item
                 } else {
@@ -705,7 +733,7 @@ object DownloadsRepository {
 
         _uiState.value = DownloadsUiState(queuedNormalized)
         OfflineMetadataRepository.setDownloads(queuedNormalized)
-        DownloadsPlatformDownloader.discardStaleTransferFiles(queuedNormalized)
+        DownloadsPlatformDownloader.discardStaleTransferFiles(queuedNormalized + otherProfilesItems())
         notifyLiveStatusPlatform()
         if (shouldPersistNormalized) {
             persist()
@@ -716,15 +744,51 @@ object DownloadsRepository {
         advanceDownloadQueue()
     }
 
+    /** Unfinished items stored for the profiles that are not loaded; their transfers must survive the sweep. */
+    private fun otherProfilesItems(): List<DownloadItem> =
+        (1..MAX_PROFILES)
+            .filter { it != loadedProfileId }
+            .flatMap { profileId ->
+                val payload = DownloadsStorage.loadPayload(profileId).orEmpty().trim()
+                if (payload.isEmpty()) emptyList() else DownloadsCodec.decodePayload(payload).items
+            }
+
+    /**
+     * Applies [transform] to a download of [owner]. While [owner] is loaded that is the live list;
+     * otherwise its own stored list, so a transfer that ends under another profile still lands in
+     * the right place.
+     */
+    private fun mutateOwned(owner: Int, downloadId: String, transform: (DownloadItem) -> DownloadItem) {
+        if (owner == loadedProfileId) {
+            mutateItem(downloadId, transform)
+            return
+        }
+        val payload = DownloadsStorage.loadPayload(owner).orEmpty().trim()
+        if (payload.isEmpty()) return
+        var changed = false
+        val items = DownloadsCodec.decodePayload(payload).items.map { stored ->
+            if (stored.id == downloadId) {
+                changed = true
+                transform(stored)
+            } else {
+                stored
+            }
+        }
+        if (changed) DownloadsStorage.savePayload(owner, DownloadsCodec.encodePayload(items))
+    }
+
     private fun startDownload(item: DownloadItem) {
         val request = DownloadPlatformRequest(item)
+        val owner = loadedProfileId
 
         val handle = DownloadsPlatformDownloader.start(
             request = request,
             onProgress = { downloadedBytes, totalBytes ->
                 scope.launch {
+                    // Another profile is on screen; the transfer's own store keeps its progress.
+                    if (owner != loadedProfileId) return@launch
                     val stampMs = DownloadsClock.nowEpochMs()
-                    mutateItem(item.id) { current ->
+                    mutateOwned(owner, item.id) { current ->
                         if (current.status != DownloadStatus.Downloading) {
                             current
                         } else {
@@ -743,8 +807,8 @@ object DownloadsRepository {
                 scope.launch {
                     dropHandle(item.id)
                     var replacedOld: DownloadItem? = null
-                    mutateItem(item.id) { current ->
-                        if (current.status != DownloadStatus.Downloading) return@mutateItem current
+                    mutateOwned(owner, item.id) { current ->
+                        if (current.status != DownloadStatus.Downloading) return@mutateOwned current
                         replacedOld = current.replaces
                         current.copy(
                             replaces = null,
@@ -772,7 +836,7 @@ object DownloadsRepository {
             onFailure = { message ->
                 scope.launch {
                     dropHandle(item.id)
-                    mutateItem(item.id) { current ->
+                    mutateOwned(owner, item.id) { current ->
                         if (current.status != DownloadStatus.Downloading) {
                             current
                         } else {
@@ -789,8 +853,8 @@ object DownloadsRepository {
             onPaused = {
                 scope.launch {
                     dropHandle(item.id)
-                    mutateItem(item.id) { current ->
-                        if (current.status != DownloadStatus.Downloading) return@mutateItem current
+                    mutateOwned(owner, item.id) { current ->
+                        if (current.status != DownloadStatus.Downloading) return@mutateOwned current
                         current.copy(status = DownloadStatus.Paused, errorMessage = null)
                     }
                     advanceDownloadQueue()
@@ -799,7 +863,7 @@ object DownloadsRepository {
             onQueued = {
                 scope.launch {
                     dropHandle(item.id)
-                    mutateItem(item.id) { current ->
+                    mutateOwned(owner, item.id) { current ->
                         if (current.status == DownloadStatus.Downloading) current.copy(status = DownloadStatus.Queued, errorMessage = null) else current
                     }
                     // The platform bounced the start (e.g. Android 14 refuses user-initiated jobs from the

@@ -66,6 +66,7 @@ object TraktLibraryRepository {
     private val refreshJobMutex = Mutex()
     private val refreshMutex = Mutex()
     private var refreshJob: Job? = null
+    private var generation: Long = 0L
     private var lastRefreshAtMs: Long = 0L
     private var lastListTabsRefreshAtMs: Long = 0L
 
@@ -88,6 +89,8 @@ object TraktLibraryRepository {
     }
 
     fun onProfileChanged() {
+        generation += 1L
+        refreshJob?.cancel()
         hasLoaded = false
         lastRefreshAtMs = 0L
         lastListTabsRefreshAtMs = 0L
@@ -96,6 +99,8 @@ object TraktLibraryRepository {
     }
 
     fun clearLocalState() {
+        generation += 1L
+        refreshJob?.cancel()
         hasLoaded = false
         lastRefreshAtMs = 0L
         lastListTabsRefreshAtMs = 0L
@@ -152,6 +157,7 @@ object TraktLibraryRepository {
 
     private suspend fun refreshOnce(force: Boolean) {
         refreshMutex.withLock {
+            val startGeneration = generation
             val now = TraktPlatformClock.nowEpochMs()
             val current = _uiState.value
             val cacheWindowMs = if (force) FORCE_REFRESH_DEDUP_MS else SNAPSHOT_CACHE_TTL_MS
@@ -164,6 +170,7 @@ object TraktLibraryRepository {
             }
 
             val headers = TraktAuthRepository.authorizedHeaders()
+            if (startGeneration != generation) return
             if (headers == null) {
                 _uiState.value = TraktLibraryUiState()
                 lastRefreshAtMs = 0L
@@ -175,6 +182,7 @@ object TraktLibraryRepository {
 
             val result = runCatching {
                 fetchSnapshot(headers) { partialState ->
+                    if (startGeneration != generation) return@fetchSnapshot
                     _uiState.value = partialState.copy(
                         isLoading = true,
                         hasLoaded = true,
@@ -184,6 +192,7 @@ object TraktLibraryRepository {
             }
             result.exceptionOrNull()?.let { error ->
                 if (error is CancellationException) throw error
+                if (startGeneration != generation) return
                 log.w(error) { "Failed to refresh Trakt library" }
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -193,6 +202,8 @@ object TraktLibraryRepository {
                 return
             }
 
+            // The profile changed or the account was cleared while fetching; discard this snapshot.
+            if (startGeneration != generation) return
             val snapshot = result.getOrThrow()
             _uiState.value = snapshot.copy(
                 isLoading = false,

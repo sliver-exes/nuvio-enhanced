@@ -434,11 +434,13 @@ object HomeRepository {
     ) {
         if (!lastPublishedCatalogHeroEmpty) return
         val snapshot = HomeCatalogSettingsRepository.snapshot()
-        if (!snapshot.heroEnabled) return
+        if (!snapshot.heroEnabled) {
+            stopCollectionHeroResolve(requestKey)
+            return
+        }
         val collections = enabledCollectionsForHero(snapshot)
         if (collections.isEmpty()) {
-            cachedCollectionHeroItems = emptyList()
-            collectionHeroRequestKey = null
+            stopCollectionHeroResolve(requestKey)
             return
         }
 
@@ -471,12 +473,29 @@ object HomeRepository {
                     }.getOrDefault(emptyList())
                 }
             }.awaitAll()
+            // A newer request, or removed collections, made this result stale.
+            if (collectionHeroRequestKey != nextRequestKey) return@launch
             val random = Random((nextRequestKey.hashCode()).absoluteValue + 7)
             cachedCollectionHeroItems = roundRobinCollectionHeroItems(sourceResults)
                 .distinctBy { item -> item.stableKey() }
                 .shuffled(random)
                 .take(HOME_HERO_ITEM_LIMIT)
             collectionHeroResolving = false
+            publishCurrentState(
+                isLoading = _uiState.value.isLoading,
+                requestKey = requestKey,
+            )
+        }
+    }
+
+    private fun stopCollectionHeroResolve(requestKey: String?) {
+        val wasResolving = collectionHeroResolving
+        collectionHeroJob?.cancel()
+        collectionHeroJob = null
+        collectionHeroResolving = false
+        cachedCollectionHeroItems = emptyList()
+        collectionHeroRequestKey = null
+        if (wasResolving) {
             publishCurrentState(
                 isLoading = _uiState.value.isLoading,
                 requestKey = requestKey,

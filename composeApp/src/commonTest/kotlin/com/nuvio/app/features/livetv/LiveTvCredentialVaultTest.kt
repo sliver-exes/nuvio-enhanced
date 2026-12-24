@@ -44,6 +44,16 @@ class LiveTvCredentialVaultTest {
     }
 
     @Test
+    fun plainPasswordWinsOverAnOlderSecuredOne() {
+        val store = FakeStore()
+        store.values["k"] = "old"
+        val result = LiveTvCredentialVault.load(store, "k", "new")
+        assertEquals("new", result.password)
+        assertEquals("", result.plainToKeep)
+        assertEquals("new", store.values["k"])
+    }
+
+    @Test
     fun saveKeepsPlainOnlyWhenSecureWriteFails() {
         assertEquals("", LiveTvCredentialVault.save(FakeStore(), "k", "pw"))
         assertEquals("pw", LiveTvCredentialVault.save(FakeStore(broken = true), "k", "pw"))

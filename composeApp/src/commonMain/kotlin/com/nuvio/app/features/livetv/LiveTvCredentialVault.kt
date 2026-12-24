@@ -29,10 +29,11 @@ internal class LiveTvPasswordLoad(
  */
 internal object LiveTvCredentialVault {
     fun load(store: LiveTvSecretStore, key: String, plain: String): LiveTvPasswordLoad {
+        // A password left in the plain preferences is the newest one: it is only written there by an
+        // old version or after a failed secure write, which may have left an older secured value.
+        if (plain.isNotEmpty()) return LiveTvPasswordLoad(plain, if (writeVerified(store, key, plain)) "" else plain)
         val secured = runCatching { store.read(key) }.getOrNull()
-        if (!secured.isNullOrEmpty()) return LiveTvPasswordLoad(secured, "")
-        if (plain.isEmpty()) return LiveTvPasswordLoad("", "")
-        return LiveTvPasswordLoad(plain, if (writeVerified(store, key, plain)) "" else plain)
+        return LiveTvPasswordLoad(secured.orEmpty(), "")
     }
 
     /** Returns the text to keep in the plain preferences: empty when the secure store has it. */

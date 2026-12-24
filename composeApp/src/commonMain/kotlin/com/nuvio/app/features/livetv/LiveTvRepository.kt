@@ -841,12 +841,15 @@ internal fun parseM3uPlaylistEntries(
                 else -> {
                     val (streamUrl, urlHeaders) = splitM3uStreamUrl(line)
                     // Only links are channels; stray text (for example a cut-off download) is not.
+                    if (streamUrl.isBlank()) return@forEach
+                    // Older versions numbered every non-blank line, so count stray text too.
+                    val legacyPosition = legacyIndex++
                     if (!isM3uStreamUrl(streamUrl)) return@forEach
                     urlHeaders.forEach { (key, value) -> pendingHeaders.putM3uHeader(key, value) }
                     val info = pendingInfo
                     val name = info?.name?.takeIf(String::isNotBlank)
                         ?: streamUrl.substringAfterLast('/').substringBefore('?').ifBlank { "Channel" }
-                    val legacyId = legacyStableChannelId(streamUrl, legacyIndex++)
+                    val legacyId = legacyStableChannelId(streamUrl, legacyPosition)
                     if (seenStreamUrls.add(streamUrl)) {
                         val epgId = info?.epgId?.takeIf(String::isNotBlank)
                         val baseId = stableChannelId(playlist?.id, epgId, streamUrl, name)

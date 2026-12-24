@@ -62,6 +62,7 @@ data class PlayerSettingsUiState(
     val movieRecommendationsEnabled: Boolean = true,
     val autoShowSubtitlesOnRewindEnabled: Boolean = true,
     val autoShowSubtitlesOnMuteEnabled: Boolean = true,
+    val rememberBrightness: Boolean = false,
     val externalPlayerEnabled: Boolean = false,
     val externalPlayerForwardSubtitles: Boolean = false,
     val externalPlayerSendSkipSegments: Boolean = false,
@@ -213,6 +214,7 @@ object PlayerSettingsRepository {
     private var movieRecommendationsEnabled = true
     private var autoShowSubtitlesOnRewindEnabled = true
     private var autoShowSubtitlesOnMuteEnabled = true
+    private var rememberBrightness = false
     private var externalPlayerEnabled = false
     private var externalPlayerForwardSubtitles = false
     private var externalPlayerSendSkipSegments = false
@@ -350,6 +352,7 @@ object PlayerSettingsRepository {
         movieRecommendationsEnabled = true
         autoShowSubtitlesOnRewindEnabled = true
         autoShowSubtitlesOnMuteEnabled = true
+        rememberBrightness = false
         externalPlayerEnabled = false
         externalPlayerForwardSubtitles = false
         externalPlayerSendSkipSegments = false
@@ -482,6 +485,7 @@ object PlayerSettingsRepository {
         movieRecommendationsEnabled = PlayerSettingsStorage.loadMovieRecommendationsEnabled() ?: true
         autoShowSubtitlesOnRewindEnabled = PlayerSettingsStorage.loadAutoShowSubtitlesOnRewindEnabled() ?: true
         autoShowSubtitlesOnMuteEnabled = PlayerSettingsStorage.loadAutoShowSubtitlesOnMuteEnabled() ?: true
+        rememberBrightness = PlayerSettingsStorage.loadRememberBrightness() ?: false
         externalPlayerEnabled = PlayerSettingsStorage.loadExternalPlayerEnabled() ?: false
         externalPlayerForwardSubtitles = PlayerSettingsStorage.loadExternalPlayerForwardSubtitles() ?: false
         externalPlayerSendSkipSegments = PlayerSettingsStorage.loadExternalPlayerSendSkipSegments() ?: false
@@ -873,6 +877,14 @@ object PlayerSettingsRepository {
         autoShowSubtitlesOnMuteEnabled = enabled
         publish()
         PlayerSettingsStorage.saveAutoShowSubtitlesOnMuteEnabled(enabled)
+    }
+
+    fun setRememberBrightness(enabled: Boolean) {
+        ensureLoaded()
+        if (rememberBrightness == enabled) return
+        rememberBrightness = enabled
+        publish()
+        PlayerSettingsStorage.saveRememberBrightness(enabled)
     }
 
     fun setExternalPlayerEnabled(enabled: Boolean) {
@@ -1816,6 +1828,7 @@ object PlayerSettingsRepository {
             movieRecommendationsEnabled = movieRecommendationsEnabled,
             autoShowSubtitlesOnRewindEnabled = autoShowSubtitlesOnRewindEnabled,
             autoShowSubtitlesOnMuteEnabled = autoShowSubtitlesOnMuteEnabled,
+            rememberBrightness = rememberBrightness,
             externalPlayerEnabled = externalPlayerEnabled,
             externalPlayerForwardSubtitles = externalPlayerForwardSubtitles,
             externalPlayerSendSkipSegments = externalPlayerSendSkipSegments,

@@ -1387,6 +1387,8 @@
     <string name="settings_playback_auto_show_subtitles_on_rewind_description">When subtitles are off, automatically turn them on while you rewind, then hide them again once playback catches back up to where you rewound from.</string>
     <string name="settings_playback_auto_show_subtitles_on_mute">Auto-Show Subtitles on Mute</string>
     <string name="settings_playback_auto_show_subtitles_on_mute_description">When subtitles are off, automatically turn them on while muted or with the volume at zero, then hide them again once you unmute.</string>
+    <string name="settings_playback_remember_brightness">Remember Brightness</string>
+    <string name="settings_playback_remember_brightness_description">When off, playback starts at your device’s current brightness.</string>
     <string name="settings_playback_invalid_regex_pattern">Invalid regex pattern</string>
     <string name="settings_playback_last_link_cache_duration">Last Link Cache Duration</string>
     <string name="settings_playback_map_dv7_to_hevc">DV7 - HEVC Fallback</string>

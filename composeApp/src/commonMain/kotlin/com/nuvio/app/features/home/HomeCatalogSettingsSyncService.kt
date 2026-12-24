@@ -90,6 +90,10 @@ object HomeCatalogSettingsSyncService {
     @Volatile
     private var cachedSharedSettings: CachedSharedSettings? = null
 
+    // Set when a local change was made before the first pull finished, so it is pushed after the pull instead of being overwritten.
+    @Volatile
+    private var pendingLocalChange: PullToken? = null
+
     suspend fun pullFromServer(profileId: Int) {
         runCatching {
             val pullToken = currentPullToken(profileId) ?: return
@@ -99,6 +103,13 @@ object HomeCatalogSettingsSyncService {
                 token = pullToken,
                 settingsJson = remoteBlob?.settingsJson ?: buildJsonObject { },
             )
+            if (pendingLocalChange == pullToken) {
+                pendingLocalChange = null
+                log.i { "pullFromServer — local changes made before the first pull; pushing local over remote" }
+                markInitialPullComplete(pullToken)
+                pushToRemote(pullToken)
+                return
+            }
             val remotePayload = remoteBlob?.let { blob ->
                 decodePayloadPreservingLocalDefaults(blob.settingsJson, localPayload)
             }
@@ -134,7 +145,8 @@ object HomeCatalogSettingsSyncService {
     fun triggerPush() {
         val requestedToken = currentPullToken()
         if (requestedToken == null || !hasCompletedInitialPull(requestedToken)) {
-            log.d { "triggerPush — skipped before initial home catalog pull completed" }
+            log.d { "triggerPush — deferred until initial home catalog pull completes" }
+            if (requestedToken != null) pendingLocalChange = requestedToken
             return
         }
         pushJob?.cancel()

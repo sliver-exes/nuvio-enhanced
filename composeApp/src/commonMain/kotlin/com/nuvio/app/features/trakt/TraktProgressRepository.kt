@@ -92,6 +92,7 @@ object TraktProgressRepository {
 
     private var hasLoaded = false
     private var refreshRequestId: Long = 0L
+    private var accountGeneration: Long = 0L
     private val refreshJobMutex = Mutex()
     private var inFlightRefresh: Deferred<Unit>? = null
     private var metadataHydrationJob: Job? = null
@@ -156,6 +157,7 @@ object TraktProgressRepository {
     }
 
     fun onProfileChanged() {
+        accountGeneration += 1L
         invalidateInFlightRefreshes()
         hasLoaded = false
         remoteEntriesSnapshot = emptyList()
@@ -168,6 +170,7 @@ object TraktProgressRepository {
     }
 
     fun clearLocalState() {
+        accountGeneration += 1L
         invalidateInFlightRefreshes()
         hasLoaded = false
         remoteEntriesSnapshot = emptyList()
@@ -222,7 +225,9 @@ object TraktProgressRepository {
         ensureLoaded()
         val normalizedContentId = contentId.trim()
         if (normalizedContentId.isBlank()) return
+        val generation = accountGeneration
         val headers = TraktAuthRepository.authorizedHeaders() ?: return
+        if (generation != accountGeneration) return
         val cacheKey = canonicalLookupKey(normalizedContentId)
         val now = TraktPlatformClock.nowEpochMs()
 
@@ -244,6 +249,8 @@ object TraktProgressRepository {
 
         try {
             val entries = fetchEpisodeProgressEntries(headers = headers, contentId = normalizedContentId)
+            // The profile changed or the account was cleared while fetching; drop the stale result.
+            if (generation != accountGeneration) return
             remoteEntriesSnapshot = mergeNewestByVideoId(remoteEntriesSnapshot + entries)
             reconcileOptimisticProgress(remoteEntriesSnapshot)
             publishProgressState(entries = remoteEntriesSnapshot)
@@ -1451,11 +1458,8 @@ object TraktProgressRepository {
     private fun normalizeTraktProgressPercent(rawProgress: Float?): Float? {
         val value = rawProgress ?: return null
         if (!value.isFinite()) return null
-        val normalized = when {
-            value <= 1f -> value * 100f
-            else -> value
-        }
-        return normalized.coerceIn(0f, 100f)
+        // Trakt reports playback progress as a 0-100 percentage, so 1.0 means 1 percent.
+        return value.coerceIn(0f, 100f)
     }
 
     private fun recentWatchCutoffMs(): Long? {

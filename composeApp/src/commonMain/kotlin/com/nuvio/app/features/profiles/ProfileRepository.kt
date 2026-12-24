@@ -368,9 +368,20 @@ object ProfileRepository {
         return pushProfiles(allPayloads)
     }
 
+    // Deleting the active profile re-points activeProfileIndex to a remaining one; the per-profile
+    // repositories must reload for it. A PIN-protected fallback is left to the profile switcher so
+    // its PIN is never skipped.
+    private fun reloadForFallbackProfile(wasActive: Boolean, deletedIndex: Int) {
+        if (!wasActive) return
+        val fallback = _state.value.activeProfile ?: return
+        if (fallback.profileIndex == deletedIndex || fallback.pinEnabled) return
+        selectProfile(fallback.profileIndex)
+    }
+
     suspend fun deleteProfile(profileIndex: Int): Boolean {
         val deletedProfile = _state.value.profiles.firstOrNull { it.profileIndex == profileIndex }
         val userId = deletedProfile?.userId.orEmpty()
+        val wasActive = profileIndex == activeProfileIndex
 
         if (AuthRepository.state.value.isAnonymous) {
             val remaining = _state.value.profiles.filter { it.profileIndex != profileIndex }
@@ -400,6 +411,7 @@ object ProfileRepository {
                 activeProfileIndex = _state.value.activeProfile!!.profileIndex
             }
             persist()
+            reloadForFallbackProfile(wasActive, profileIndex)
             return true
         }
         try {
@@ -425,6 +437,7 @@ object ProfileRepository {
             ensureTrackingProvidersRegistered()
             TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
             pullProfiles()
+            reloadForFallbackProfile(wasActive, profileIndex)
             return true
         } catch (e: CancellationException) {
             throw e

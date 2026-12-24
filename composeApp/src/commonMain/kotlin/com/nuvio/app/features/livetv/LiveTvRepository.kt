@@ -347,7 +347,11 @@ object LiveTvRepository {
                 async {
                     runCatching {
                         val payload = when (playlist.type) {
-                            LiveTvPlaylistType.Url -> httpGetText(playlist.source)
+                            LiveTvPlaylistType.Url -> httpGetText(playlist.source).also { text ->
+                                if (text.endsWith(TRUNCATED_RESPONSE_MARKER)) {
+                                    error("Playlist is too large to load completely.")
+                                }
+                            }
                             LiveTvPlaylistType.LocalFile -> playlist.source
                         }
                         withContext(Dispatchers.Default) {
@@ -681,8 +685,10 @@ internal class LiveTvEpgRequest(
     val load: suspend (Long) -> LiveTvEpgGuide,
 )
 
+private const val TRUNCATED_RESPONSE_MARKER = "...[truncated]"
+
 internal fun parseM3uEpgUrls(payload: String): List<String> {
-    val header = payload.lineSequence()
+    val header = payload.removePrefix("\uFEFF").lineSequence()
         .map(String::trim)
         .firstOrNull(String::isNotBlank)
         ?: return emptyList()
@@ -705,7 +711,7 @@ internal fun parseM3uPlaylist(
     var pendingStreamType: String? = null
     val pendingDrm = PendingKodiDrm()
 
-    payload.lineSequence()
+    payload.removePrefix("\uFEFF").lineSequence()
         .map(String::trim)
         .filter(String::isNotBlank)
         .forEach { line ->

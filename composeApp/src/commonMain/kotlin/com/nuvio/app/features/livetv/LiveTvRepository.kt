@@ -305,6 +305,8 @@ object LiveTvRepository {
 
     fun refresh() {
         ensureLoaded()
+        refreshJob?.cancel()
+        epgJob?.cancel()
         val currentState = _uiState.value
         val playlists = currentState.playlists
         if (!currentState.hasPlaylist) {

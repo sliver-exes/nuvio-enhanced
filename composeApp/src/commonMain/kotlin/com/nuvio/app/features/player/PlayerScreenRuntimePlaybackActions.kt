@@ -45,15 +45,12 @@ internal fun PlayerScreenRuntime.updatePlaybackSnapshot(
     if (playbackKey != activePlaybackKey) return false
     val rated = if (partyRateNudge != null) snapshot.copy(playbackSpeed = partyBaseRate()) else snapshot
     val reported = guardAbruptEnd(rated, playbackKey)
-    if (playbackSnapshotKey != playbackKey) liveDurationGrowth.reset()
     val withDuration = if (reported.durationMs <= 0L && playbackSnapshotKey == playbackKey) {
         reported.copy(durationMs = playbackSnapshot.durationMs)
     } else {
         reported
     }
-    // Engines without a live flag (mpv, progressive streams) show it by a duration that keeps growing.
-    val looksLive = liveDurationGrowth.observe(withDuration.durationMs)
-    playbackSnapshot = if (looksLive && !withDuration.isLive) withDuration.copy(isLive = true) else withDuration
+    playbackSnapshot = withDuration
     playbackSnapshotKey = playbackKey
     playbackSnapshotMark = TimeSource.Monotonic.markNow()
     val targetPositionMs = scrubbingPositionMs ?: return true

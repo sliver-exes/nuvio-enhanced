@@ -21,6 +21,7 @@ internal class SpeechSegmenter(
     private var bufferFrames = 0
     private var inSpeech = false
     private var startFrame = 0
+    private var speechStartFrame = 0
     private var lastSpeechFrame = 0
     private var expectedFrame = Int.MIN_VALUE
     private val lock = SynchronizedObject()
@@ -37,6 +38,7 @@ internal class SpeechSegmenter(
             if (speech) {
                 inSpeech = true
                 startFrame = frame - preroll.size
+                speechStartFrame = frame
                 lastSpeechFrame = frame
                 bufferFrames = 0
                 preroll.forEach(::append)
@@ -65,7 +67,7 @@ internal class SpeechSegmenter(
 
     private fun finish() {
         val keepFrames = (lastSpeechFrame - startFrame + 1 + TAIL_FRAMES).coerceAtMost(bufferFrames)
-        val speechFrames = lastSpeechFrame - startFrame + 1 - PREROLL_FRAMES
+        val speechFrames = lastSpeechFrame - speechStartFrame + 1
         if (speechFrames >= MIN_SPEECH_FRAMES) {
             onSegment(startFrame, buffer.copyOf(keepFrames * chunk))
         }

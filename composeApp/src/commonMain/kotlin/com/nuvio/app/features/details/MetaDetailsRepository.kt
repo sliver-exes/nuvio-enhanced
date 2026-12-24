@@ -62,6 +62,7 @@ object MetaDetailsRepository {
     private val _uiState = MutableStateFlow(MetaDetailsUiState())
     val uiState: StateFlow<MetaDetailsUiState> = _uiState.asStateFlow()
     private var activeRequestKey: String? = null
+    private var loadGeneration = 0
     private val cachedMetaByRequestKey = MetaCacheLru<CachedMetaEntry>(
         maxEntries = MAX_CACHED_META_ENTRIES,
         maxWeight = MAX_CACHED_META_VIDEOS,
@@ -110,6 +111,7 @@ object MetaDetailsRepository {
                 meta = cachedBaseMeta,
             )
 
+            val generation = ++loadGeneration
             scope.launch {
                 val enrichedMeta = withContext(Dispatchers.Default) {
                     enrichForMetaScreen(
@@ -121,6 +123,7 @@ object MetaDetailsRepository {
                         settingsFingerprint = metaScreenSettingsFingerprint,
                     )
                 }
+                if (!isActiveLoad(requestKey, generation)) return@launch
                 _uiState.value = MetaDetailsUiState(meta = enrichedMeta.withUnreleasedFilter())
                 activeRequestKey = requestKey
             }
@@ -159,13 +162,16 @@ object MetaDetailsRepository {
             _uiState.value = MetaDetailsUiState(isLoading = true)
         }
 
+        val generation = ++loadGeneration
         scope.launch {
             val metaLookupId = resolveMetaLookupId(itemId = id, itemType = type)
             val manifests = findReadyMetaManifests(type = type, id = metaLookupId)
+            if (!isActiveLoad(requestKey, generation)) return@launch
             InAppLogger.info("Metadata/MetaDetailsRepository", "Resolved meta lookup id=$metaLookupId manifests=${manifests.size} originalId=$id")
 
             if (manifests.isEmpty()) {
                 val tmdbMeta = tryFetchTmdbFallbackMeta(type = type, id = id)
+                if (!isActiveLoad(requestKey, generation)) return@launch
                 if (tmdbMeta != null) {
                     publishLoadedMeta(
                         requestKey = requestKey,
@@ -174,6 +180,7 @@ object MetaDetailsRepository {
                         fallbackItemType = type,
                         mdbListSettings = mdbListSettings,
                         metaScreenSettingsFingerprint = metaScreenSettingsFingerprint,
+                        generation = generation,
                     )
                     return@launch
                 }
@@ -192,6 +199,7 @@ object MetaDetailsRepository {
             val result = withContext(Dispatchers.Default) {
                 fetchFirstAvailableMeta(manifests, type, metaLookupId)
             }
+            if (!isActiveLoad(requestKey, generation)) return@launch
             if (result != null) {
                 publishLoadedMeta(
                     requestKey = requestKey,
@@ -200,11 +208,13 @@ object MetaDetailsRepository {
                     fallbackItemType = type,
                     mdbListSettings = mdbListSettings,
                     metaScreenSettingsFingerprint = metaScreenSettingsFingerprint,
+                    generation = generation,
                 )
                 return@launch
             }
 
             val tmdbMeta = tryFetchTmdbFallbackMeta(type = type, id = id)
+            if (!isActiveLoad(requestKey, generation)) return@launch
             if (tmdbMeta != null) {
                 publishLoadedMeta(
                     requestKey = requestKey,
@@ -213,6 +223,7 @@ object MetaDetailsRepository {
                     fallbackItemType = type,
                     mdbListSettings = mdbListSettings,
                     metaScreenSettingsFingerprint = metaScreenSettingsFingerprint,
+                    generation = generation,
                 )
                 return@launch
             }
@@ -287,6 +298,7 @@ object MetaDetailsRepository {
     }
 
     fun clear() {
+        loadGeneration++
         activeRequestKey = null
         cachedMetaByRequestKey.clear()
         _uiState.value = MetaDetailsUiState()
@@ -637,7 +649,10 @@ object MetaDetailsRepository {
         fallbackItemType: String,
         mdbListSettings: com.nuvio.app.features.mdblist.MdbListSettings,
         metaScreenSettingsFingerprint: String,
+        generation: Int,
     ) {
+        // A load that was replaced or cleared must not publish or refill the cache.
+        if (!isActiveLoad(requestKey, generation)) return
         val cachedEntry = CachedMetaEntry(baseMeta = meta)
         cachedMetaByRequestKey[requestKey] = cachedEntry
         OfflineMetadataRepository.onMetaLoaded(meta)
@@ -662,6 +677,7 @@ object MetaDetailsRepository {
                 settingsFingerprint = metaScreenSettingsFingerprint,
             )
         }
+        if (!isActiveLoad(requestKey, generation)) return
         cachedMetaByRequestKey[requestKey] = cachedEntry.copy(
             metaScreenMeta = enrichedMeta,
             metaScreenSettingsFingerprint = metaScreenSettingsFingerprint,
@@ -669,6 +685,9 @@ object MetaDetailsRepository {
         _uiState.value = MetaDetailsUiState(meta = enrichedMeta.withUnreleasedFilter())
         activeRequestKey = requestKey
     }
+
+    private fun isActiveLoad(requestKey: String, generation: Int): Boolean =
+        activeRequestKey == requestKey && loadGeneration == generation
 
     private suspend fun enrichForMetaScreen(
         requestKey: String,

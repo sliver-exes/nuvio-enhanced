@@ -55,7 +55,7 @@ class PlayerStartupSubtitlesTest {
         val local = StreamSubtitle(url = "file:///storage/Movie.en.srt", language = "en", name = "Downloaded")
 
         assertEquals(
-            emptyList(),
+            emptyList<String>(),
             mergeStreamAndAddonSubtitles(emptyList(), listOf(local)).map { it.url },
         )
         assertEquals(

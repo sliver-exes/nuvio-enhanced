@@ -1826,11 +1826,13 @@ private fun ExoPlayerSurface(
                     }
                     if (sidecarController.canAttachAddonSubtitleViaSidecar(url, useLibass)) {
                         Log.d(TAG, "setSubtitleUri: using buffer-preserving sidecar for url=${url.redactedForLogs()}")
-                        val headers = externalSubtitles.firstOrNull { it.url == url }?.headers.orEmpty()
+                        val matchedExternal = externalSubtitles.firstOrNull { it.url == url }
+                        val headers = matchedExternal?.headers.orEmpty()
                         val attached = sidecarController.startSidecarAddonSubtitle(
                             url = url,
                             headers = headers,
                             useLibass = useLibass,
+                            languageHint = matchedExternal?.language,
                         )
                         if (attached) {
                             attachedAddonSubtitleConfig = null

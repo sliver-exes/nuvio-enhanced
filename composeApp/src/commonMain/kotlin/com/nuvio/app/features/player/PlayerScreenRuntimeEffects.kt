@@ -141,6 +141,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         playerControllerSourceUrl = null
         playbackSnapshot = PlayerPlaybackSnapshot()
         playbackSnapshotKey = null
+        reachedPlayback.onLoad()
         cancelNextEpisodeAutoPlay()
         isScrubbingTimeline = false
         scrubbingPositionMs = null
@@ -238,6 +239,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         playerController = null
         playerControllerSourceUrl = null
         playbackSnapshot = PlayerPlaybackSnapshot()
+        reachedPlayback.onLoad()
         initialLoadCompleted = false
 
         try {
@@ -514,6 +516,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
             return@LaunchedEffect
         }
 
+        reachedPlayback.onSeek(targetPositionMs)
         controller.seekTo(targetPositionMs)
         initialSeekApplied = true
     }
@@ -925,6 +928,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             val seekPositionMs = action.seekTargetMs(positionMs, durationMs)
             val notification = interval.autoSkipNotificationMessage(seekPositionMs)
             autoSkippedIntervals.add(interval)
+            reachedPlayback.onSeek(seekPositionMs)
             controller.seekTo(seekPositionMs)
             scheduleProgressSyncAfterSeek()
             publishPartyPlayback(positionMs = seekPositionMs)

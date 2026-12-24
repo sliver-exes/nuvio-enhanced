@@ -45,6 +45,12 @@ internal fun PlayerScreenRuntime.updatePlaybackSnapshot(
 ): Boolean {
     if (playbackKey != activePlaybackKey) return false
     val rated = if (partyRateNudge != null) snapshot.copy(playbackSpeed = partyBaseRate()) else snapshot
+    reachedPlayback.onSnapshot(
+        positionMs = rated.positionMs,
+        isPlaying = rated.isPlaying,
+        isLoading = rated.isLoading,
+        isEnded = rated.isEnded,
+    )
     val reported = guardAbruptEnd(rated, playbackKey)
     playbackSnapshot = if (reported.durationMs <= 0L && playbackSnapshotKey == playbackKey) {
         reported.copy(durationMs = playbackSnapshot.durationMs)
@@ -75,7 +81,13 @@ private fun PlayerScreenRuntime.guardAbruptEnd(
     val previous = playbackSnapshot.takeIf { playbackSnapshotKey == playbackKey }
     if (abruptEndPositionMs == null && previous != null && !previous.isEnded) {
         val durationMs = snapshot.durationMs.takeIf { it > 0L } ?: previous.durationMs
-        val lastPositionMs = scrubbingPositionMs ?: previous.positionMs
+        // A seek that never started playing reports its target (or the duration, with keep-open),
+        // so keep the last position that really played instead.
+        val lastPositionMs = reachedPlayback.positionForEnd(
+            reportedMs = scrubbingPositionMs ?: previous.positionMs,
+            durationMs = durationMs,
+            farFromEndMs = AbruptEndMinRemainingMs,
+        )
         if (durationMs > 0L && !isShortPlaceholderDuration(durationMs) &&
             durationMs - lastPositionMs > AbruptEndMinRemainingMs
         ) {

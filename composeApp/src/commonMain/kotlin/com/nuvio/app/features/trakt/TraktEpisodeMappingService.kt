@@ -400,7 +400,10 @@ object TraktEpisodeMappingService {
 
         return try {
             val addonEpisodes = fetchAddonEpisodes(contentId, contentType)
-            cacheMutex.withLock { addonEpisodesCache[cacheKey] = addonEpisodes }
+            // An empty list means the fetch timed out or failed; caching it would disable remapping for the whole session.
+            if (addonEpisodes.isNotEmpty()) {
+                cacheMutex.withLock { addonEpisodesCache[cacheKey] = addonEpisodes }
+            }
             deferred.complete(addonEpisodes)
             addonEpisodes
         } catch (e: Exception) {
@@ -490,8 +493,10 @@ object TraktEpisodeMappingService {
             }.getOrNull() ?: return emptyList()
 
             val traktEpisodes = parseTraktSeasonsPayload(payload)
-            cacheMutex.withLock {
-                traktEpisodesCache[showLookupId] = traktEpisodes
+            if (traktEpisodes.isNotEmpty()) {
+                cacheMutex.withLock {
+                    traktEpisodesCache[showLookupId] = traktEpisodes
+                }
             }
             deferred.complete(traktEpisodes)
             return traktEpisodes

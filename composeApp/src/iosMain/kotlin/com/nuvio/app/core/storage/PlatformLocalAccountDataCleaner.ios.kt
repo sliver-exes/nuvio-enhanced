@@ -7,6 +7,8 @@ import platform.Foundation.NSFileManager
 import platform.Foundation.NSHomeDirectory
 import com.nuvio.app.features.profiles.MAX_PROFILES
 import com.nuvio.app.core.storage.ProfileScopedKey
+import com.nuvio.app.features.p2p.P2pSettingsStorage
+import com.nuvio.app.features.player.PlayerSettingsStorage
 
 internal actual object PlatformLocalAccountDataCleaner {
     private val plainKeys = listOf(
@@ -119,12 +121,17 @@ internal actual object PlatformLocalAccountDataCleaner {
         "user_ratings_in_app_enabled",
     )
 
+    // Player and torrent settings hold ~140 profile-scoped keys; Android clears whole files, so use the storage's own lists.
+    private val playerKeyBases get() = PlayerSettingsStorage.profileScopedKeyBases
+    private val p2pKeyBases get() = P2pSettingsStorage.profileScopedKeyBases
+
     actual fun wipe() {
         val defaults = NSUserDefaults.standardUserDefaults
 
         com.nuvio.app.features.downloads.DownloadsStorage.clearUnfinishedDownloads()
 
         plainKeys.forEach(defaults::removeObjectForKey)
+        defaults.removeObjectForKey(PlayerSettingsStorage.pendingExternalPlaybackStorageKey)
 
         (1..MAX_PROFILES).forEach { profileId ->
             profileIndexedPrefixes.forEach { prefix ->
@@ -133,8 +140,8 @@ internal actual object PlatformLocalAccountDataCleaner {
             profilePinCachePrefixes.forEach { prefix ->
                 defaults.removeObjectForKey("$prefix$profileId")
             }
-            profileScopedBaseKeys.forEach { baseKey ->
-                defaults.removeObjectForKey("${baseKey}_$profileId")
+            (profileScopedBaseKeys + playerKeyBases + p2pKeyBases).forEach { baseKey ->
+                defaults.removeObjectForKey(ProfileScopedKey.of(baseKey, profileId))
             }
         }
 

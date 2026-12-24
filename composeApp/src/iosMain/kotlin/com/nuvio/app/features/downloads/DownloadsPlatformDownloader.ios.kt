@@ -111,7 +111,7 @@ private val backgroundSessionCompletionHandlers = mutableMapOf<String, () -> Uni
  * tracked per download so cancelling the download cancels it too.
  */
 private val subtitlePreparationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-private val subtitlePreparationJobs = mutableMapOf<String, Job>()
+private val subtitlePreparationJobs = LockedMap<String, Job>()
 
 @OptIn(ExperimentalForeignApi::class)
 private fun prepareDownloadSubtitles(downloadId: String, request: DownloadPlatformRequest) {

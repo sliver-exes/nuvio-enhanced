@@ -59,4 +59,16 @@ class LocalDebridServiceTest {
 
         assertEquals(null, resolved)
     }
+
+    @Test
+    fun cacheAnswerNeedsACompleteEnvelope() {
+        val data = mapOf(canonical to TorboxCachedItemDto(name = "a.mkv", size = 1L))
+        assertEquals(null, validTorboxCachedData(true, null))
+        assertEquals(null, validTorboxCachedData(true, TorboxEnvelopeDto(success = null, data = data)))
+        assertEquals(null, validTorboxCachedData(true, TorboxEnvelopeDto(success = true, data = null)))
+        assertEquals(null, validTorboxCachedData(true, TorboxEnvelopeDto(success = false, data = data)))
+        assertEquals(null, validTorboxCachedData(false, TorboxEnvelopeDto(success = true, data = data)))
+        assertEquals(data, validTorboxCachedData(true, TorboxEnvelopeDto(success = true, data = data)))
+        assertEquals(emptyMap(), validTorboxCachedData(true, TorboxEnvelopeDto(success = true, data = emptyMap<String, TorboxCachedItemDto>())))
+    }
 }

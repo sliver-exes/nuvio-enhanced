@@ -17,12 +17,15 @@ internal const val MaxSubtitleFontBytes = 10 * 1024 * 1024
 internal data class SubtitleFont(val id: String, val name: String)
 
 internal object SubtitleFonts {
-    fun installed(): List<SubtitleFont> = runCatching {
-        val bytes = SubtitleFontStorage.read("fonts.json") ?: return emptyList()
+    fun installed(): List<SubtitleFont> = installedOrNull().orEmpty()
+
+    /** Null when the list exists but cannot be read, so callers do not overwrite it with an empty one. */
+    private fun installedOrNull(): List<SubtitleFont>? = runCatching {
+        val bytes = SubtitleFontStorage.read("fonts.json") ?: return@runCatching emptyList()
         Json.decodeFromString<List<SubtitleFont>>(bytes.decodeToString()).filter {
             it.id.matches(Regex("custom-[a-f0-9-]{36}"))
         }
-    }.getOrDefault(emptyList())
+    }.getOrNull()
 
     @OptIn(ExperimentalUuidApi::class)
     fun import(name: String, bytes: ByteArray): SubtitleFont {
@@ -42,7 +45,9 @@ internal object SubtitleFonts {
     }
 
     fun remove(id: String) {
-        SubtitleFontStorage.write("fonts.json", Json.encodeToString(installed().filterNot { it.id == id }).encodeToByteArray())
+        installedOrNull()?.let { fonts ->
+            SubtitleFontStorage.write("fonts.json", Json.encodeToString(fonts.filterNot { it.id == id }).encodeToByteArray())
+        }
         SubtitleFontStorage.remove(id)
     }
 }

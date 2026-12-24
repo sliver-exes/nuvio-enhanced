@@ -89,6 +89,7 @@ data class PlayerSettingsUiState(
     val animeAllMedia: Boolean = false,
     val videoEnhanceMode: VideoEnhanceMode = VideoEnhanceMode.Off,
     val androidExoChaptersEnabled: Boolean = false,
+    val allowUntrustedHttpsCertificates: Boolean = false,
     val chapterTitleEnabled: Boolean = true,
     val rememberAudioDelayPerDevice: Boolean = true,
     val persistAudioAmplification: Boolean = false,
@@ -241,6 +242,7 @@ object PlayerSettingsRepository {
     private var animeAllMedia = false
     private var videoEnhanceMode = VideoEnhanceMode.Off
     private var androidExoChaptersEnabled = false
+    private var allowUntrustedHttpsCertificates = false
     private var chapterTitleEnabled = true
     private var rememberAudioDelayPerDevice = true
     private var persistAudioAmplification = false
@@ -379,6 +381,7 @@ object PlayerSettingsRepository {
         animeAllMedia = false
         videoEnhanceMode = VideoEnhanceMode.Off
         androidExoChaptersEnabled = false
+        allowUntrustedHttpsCertificates = false
         chapterTitleEnabled = true
         rememberAudioDelayPerDevice = true
         persistAudioAmplification = false
@@ -555,6 +558,7 @@ object PlayerSettingsRepository {
         animeAllMedia = PlayerSettingsStorage.loadAnimeAllMedia() ?: false
         videoEnhanceMode = VideoEnhanceMode.fromStorage(PlayerSettingsStorage.loadVideoEnhanceMode())
         androidExoChaptersEnabled = PlayerSettingsStorage.loadAndroidExoChaptersEnabled() ?: false
+        allowUntrustedHttpsCertificates = PlayerSettingsStorage.loadAllowUntrustedHttpsCertificates() ?: false
         chapterTitleEnabled = PlayerSettingsStorage.loadChapterTitleEnabled() ?: true
         rememberAudioDelayPerDevice = PlayerSettingsStorage.loadRememberAudioDelayPerDevice() ?: true
         persistAudioAmplification = PlayerSettingsStorage.loadPersistAudioAmplification() ?: false
@@ -1137,6 +1141,14 @@ object PlayerSettingsRepository {
         androidExoChaptersEnabled = enabled
         publish()
         PlayerSettingsStorage.saveAndroidExoChaptersEnabled(enabled)
+    }
+
+    fun setAllowUntrustedHttpsCertificates(enabled: Boolean) {
+        ensureLoaded()
+        if (allowUntrustedHttpsCertificates == enabled) return
+        allowUntrustedHttpsCertificates = enabled
+        publish()
+        PlayerSettingsStorage.saveAllowUntrustedHttpsCertificates(enabled)
     }
 
     fun setChapterTitleEnabled(enabled: Boolean) {
@@ -1859,6 +1871,7 @@ object PlayerSettingsRepository {
             animeAllMedia = animeAllMedia,
             videoEnhanceMode = videoEnhanceMode,
             androidExoChaptersEnabled = androidExoChaptersEnabled,
+            allowUntrustedHttpsCertificates = allowUntrustedHttpsCertificates,
             chapterTitleEnabled = chapterTitleEnabled,
             rememberAudioDelayPerDevice = rememberAudioDelayPerDevice,
             persistAudioAmplification = persistAudioAmplification,

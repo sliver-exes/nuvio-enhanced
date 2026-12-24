@@ -49,6 +49,7 @@ internal actual fun WebResolverWebView(
     val delegate = remember(request) {
         WebResolverNavigationDelegate(
             pageHeaders = request.headers,
+            sourceUrl = request.url,
             userAgent = userAgent,
             state = state,
             onCapture = { latestOnCapture.value(it) },
@@ -106,6 +107,7 @@ internal actual fun WebResolverWebView(
 @OptIn(ExperimentalForeignApi::class)
 private class WebResolverNavigationDelegate(
     private val pageHeaders: Map<String, String>,
+    private val sourceUrl: String,
     private val userAgent: String,
     private val state: WebResolverBrowserState,
     private val onCapture: (WebResolverCapture) -> Unit,
@@ -163,6 +165,8 @@ private class WebResolverNavigationDelegate(
                         userAgent = userAgent,
                         referer = referer,
                         cookie = cookie,
+                        sourceUrl = sourceUrl,
+                        targetUrl = url,
                     ),
                 ),
             )

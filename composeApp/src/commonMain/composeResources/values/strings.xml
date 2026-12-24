@@ -1462,6 +1462,9 @@
     <string name="settings_playback_secondary_audio_language">Secondary Audio Language</string>
     <string name="settings_playback_secondary_subtitle_language">Secondary Preferred Language</string>
     <string name="settings_playback_section_decoder">DECODER</string>
+    <string name="settings_playback_section_network">NETWORK</string>
+    <string name="settings_playback_allow_untrusted_https">Allow untrusted HTTPS certificates</string>
+    <string name="settings_playback_allow_untrusted_https_description">Play from servers with a self-signed or invalid certificate. Only turn this on if you trust the server. Local network addresses always work.</string>
     <string name="settings_playback_engine">Playback Engine</string>
     <string name="settings_playback_engine_auto_description">ExoPlayer for Movies &amp; TV Shows · MPV for Anime</string>
     <string name="settings_playback_engine_exoplayer_description">Use ExoPlayer and Android Media3 decoders.</string>
@@ -2218,6 +2221,7 @@
     <string name="player_error_stream_removed">The stream link has expired or been removed. Try a different source.</string>
     <string name="player_error_stream_rate_limited">Too many requests to the stream source. Wait a moment and try again.</string>
     <string name="player_error_stream_unavailable">The stream server is currently unavailable. Try a different source.</string>
+    <string name="player_error_untrusted_certificate">The server\'s HTTPS certificate is not trusted. If you trust this server, turn on Allow untrusted HTTPS certificates in Settings, Playback, Player.</string>
     <string name="player_error_stream_blocked">The stream source is blocked or restricted. Try a different source.</string>
     <string name="web_resolver_title">This source opens a web page</string>
     <string name="web_resolver_message">The link leads to a page instead of the video. Open it, tap its download or play button, and Nuvio will take the file from there.</string>

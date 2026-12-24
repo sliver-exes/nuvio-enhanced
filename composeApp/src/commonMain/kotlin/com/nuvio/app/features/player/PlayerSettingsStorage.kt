@@ -138,6 +138,8 @@ internal expect object PlayerSettingsStorage {
     fun loadIosInterpolationAllMedia(): Boolean?
     fun saveIosInterpolationAllMedia(enabled: Boolean)
     fun saveAndroidExoChaptersEnabled(enabled: Boolean)
+    fun loadAllowUntrustedHttpsCertificates(): Boolean?
+    fun saveAllowUntrustedHttpsCertificates(enabled: Boolean)
     fun saveChapterTitleEnabled(enabled: Boolean)
     fun loadRememberAudioDelayPerDevice(): Boolean?
     fun saveRememberAudioDelayPerDevice(enabled: Boolean)

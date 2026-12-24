@@ -121,6 +121,7 @@ import `is`.xyz.mpv.MPVNode
 import `is`.xyz.mpv.Utils
 import com.nuvio.tv.libass.media.widget.AssSubtitleSurfaceView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -142,6 +143,7 @@ import java.net.URI
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -2801,6 +2803,8 @@ private class NuvioLibmpvView(
     private var startedWithCachedFallbackUa: Boolean = false
     private var currentClearKeys: String? = null
     private var currentExternalSubtitles: List<com.nuvio.app.features.streams.StreamSubtitle> = emptyList()
+    private val subtitleFetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val downloadedSubtitleFiles = ConcurrentHashMap<String, String>()
     @Volatile
     private var latestSnapshot = PlayerPlaybackSnapshot()
 
@@ -3158,15 +3162,39 @@ private class NuvioLibmpvView(
     }
 
     fun attachStartupSubtitles() {
-        executeMpv {
-            currentExternalSubtitles.forEachIndexed { index, subtitle ->
-                val flag = if (index == 0) "auto" else "cached"
-                val source = subtitle.url.toMpvSource()
-                commandOwningFd(source) {
-                    mpv.command("sub-add", source, flag, subtitle.name ?: subtitle.language, subtitle.language)
+        val attach = {
+            executeMpv {
+                currentExternalSubtitles.forEachIndexed { index, subtitle ->
+                    val flag = if (index == 0) "auto" else "cached"
+                    val source = subtitle.url.toMpvSource()
+                    commandOwningFd(source) {
+                        mpv.command("sub-add", source, flag, subtitle.name ?: subtitle.language, subtitle.language)
+                    }
                 }
             }
         }
+        val gated = currentExternalSubtitles.filter { MpvSubtitleDownloader.needsLocalCopy(it.url, it.headers) }
+        if (gated.isEmpty()) {
+            attach()
+            return
+        }
+        subtitleFetchScope.launch {
+            gated.forEach { prefetchSubtitle(it) }
+            if (!released.get()) attach()
+        }
+    }
+
+    /**
+     * Downloads a subtitle that needs its own request headers, which libmpv's sub-add cannot send, and
+     * remembers the local file so [toMpvSource] maps the URL to it. Null leaves the URL to mpv as before.
+     */
+    private suspend fun prefetchSubtitle(subtitle: com.nuvio.app.features.streams.StreamSubtitle): String? {
+        val headers = subtitle.headers
+        if (!MpvSubtitleDownloader.needsLocalCopy(subtitle.url, headers) || headers == null) return null
+        downloadedSubtitleFiles[subtitle.url]?.takeIf { File(it).isFile }?.let { return it }
+        val file = MpvSubtitleDownloader.download(context, subtitle.url, headers) ?: return null
+        downloadedSubtitleFiles[subtitle.url] = file.absolutePath
+        return file.absolutePath
     }
 
     /** Opens a content:// URI (SAF downloads) for mpv, which cannot read that scheme itself. mpv owns the fd and closes it with its stream (fdclose://). */
@@ -3193,6 +3221,7 @@ private class NuvioLibmpvView(
     }
 
     private fun String.toMpvSource(openFd: Boolean = true): String {
+        downloadedSubtitleFiles[this]?.let { return it }
         // A download still running is played through a loopback server that waits at the end of the downloaded part.
         GrowingLocalFiles.mpvSource(this)?.let { return it }
         if (startsWith("content:", ignoreCase = true)) {
@@ -3790,7 +3819,15 @@ private class NuvioLibmpvView(
 
             override fun setSubtitleUri(url: String) {
                 InAppLogger.info("MPV/Android", "set external subtitle url=${InAppLogger.redactUrl(url)}")
-                executeMpv { mpv.command("sub-add", url, "select") }
+                val subtitle = currentExternalSubtitles.firstOrNull { it.url == url }
+                if (subtitle != null && MpvSubtitleDownloader.needsLocalCopy(subtitle.url, subtitle.headers)) {
+                    subtitleFetchScope.launch {
+                        val source = prefetchSubtitle(subtitle) ?: url
+                        executeMpv { mpv.command("sub-add", source, "select") }
+                    }
+                } else {
+                    executeMpv { mpv.command("sub-add", url, "select") }
+                }
             }
 
             override fun clearExternalSubtitle() {

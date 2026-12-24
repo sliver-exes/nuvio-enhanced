@@ -54,6 +54,8 @@ internal actual fun WebResolverWebView(
                                 userAgent = settings.userAgentString,
                                 referer = this.url,
                                 cookie = cookies.getCookie(url),
+                                sourceUrl = request.url,
+                                targetUrl = url,
                             ),
                         ),
                     )

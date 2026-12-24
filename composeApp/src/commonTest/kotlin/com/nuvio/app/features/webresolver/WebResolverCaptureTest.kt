@@ -131,4 +131,40 @@ class WebResolverCaptureTest {
         val headers = captureHeaders(emptyMap(), userAgent = null, referer = "", cookie = null)
         assertTrue(headers.isEmpty())
     }
+
+    @Test
+    fun credentialHeadersStayOnTheSourceHost() {
+        val page = mapOf(
+            "Authorization" to "Bearer t",
+            "cookie" to "sid=1",
+            "Proxy-Authorization" to "p",
+            "Referer" to "https://addon.example/",
+            "Origin" to "https://addon.example",
+            "User-Agent" to "UA/1",
+        )
+        val same = captureHeaders(page, null, null, null, "https://host.example/watch?x=1", "https://HOST.example:8443/file.mkv")
+        assertEquals("Bearer t", same["Authorization"])
+        assertEquals("sid=1", same["cookie"])
+
+        val other = captureHeaders(page, null, null, null, "https://host.example/watch", "https://evil.example/file.mkv")
+        assertNull(other["Authorization"])
+        assertNull(other["cookie"])
+        assertNull(other["Proxy-Authorization"])
+        assertEquals("https://addon.example/", other["Referer"])
+        assertEquals("https://addon.example", other["Origin"])
+        assertEquals("UA/1", other["User-Agent"])
+    }
+
+    @Test
+    fun credentialHeadersAreDroppedWhenTheHostsAreUnknown() {
+        val headers = captureHeaders(mapOf("Authorization" to "Bearer t"), null, null, null)
+        assertNull(headers["Authorization"])
+    }
+
+    @Test
+    fun urlHostHandlesPortsUserInfoAndIpv6() {
+        assertEquals("host.example", urlHost("https://user:pw@Host.Example:8080/a?b#c"))
+        assertEquals("::1", urlHost("http://[::1]:80/x"))
+        assertNull(urlHost("not a url"))
+    }
 }

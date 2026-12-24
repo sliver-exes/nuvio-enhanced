@@ -152,6 +152,12 @@ import java.util.concurrent.atomic.AtomicReference
 private const val TAG = "NuvioPlayer"
 private const val PLAYER_DIAGNOSTIC_TAG = "NuvioPlayerDiag"
 
+private class AttachedSidecarSubtitle(
+    val url: String,
+    val headers: Map<String, String>,
+    val useLibass: Boolean,
+)
+
 private class PlaybackDiagnostics {
     var prepareStartedAtMs: Long = 0L
     var attempt: Int = 0
@@ -416,6 +422,11 @@ private fun ExoPlayerSurface(
     // resolvedMediaItem again, so it must carry this subtitle or the selection is lost.
     var attachedAddonSubtitleConfig by remember(playerSourceKey) {
         mutableStateOf<MediaItem.SubtitleConfiguration?>(null)
+    }
+    // Addon subtitle shown through the sidecar. The sidecar controller belongs to one player, so a
+    // rebuild (HDR switch, anime effects, decoder fallback) must start it again on the new one.
+    var attachedSidecarSubtitle by remember(playerSourceKey) {
+        mutableStateOf<AttachedSidecarSubtitle?>(null)
     }
     val latestSubtitleDelayMs = rememberUpdatedState(subtitleDelayMs)
     // Read by the loading and playback threads; outlives player rebuilds of the same surface.
@@ -1017,6 +1028,22 @@ private fun ExoPlayerSurface(
             getAudioDelayUs = audioDelayUs::get,
             presentCues = { cues -> subtitlePresenter.present(cues, sidecarControllerRef?.subtitleMimeType != MimeTypes.TEXT_SSA) },
         ).also { sidecarControllerRef = it }
+    }
+
+    LaunchedEffect(sidecarController) {
+        val subtitle = attachedSidecarSubtitle ?: return@LaunchedEffect
+        if (sidecarController.isSidecarActive()) return@LaunchedEffect
+        val restored = sidecarController.startSidecarAddonSubtitle(
+            url = subtitle.url,
+            headers = subtitle.headers,
+            useLibass = subtitle.useLibass,
+        )
+        if (restored) {
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .build()
+        }
     }
 
     val autoSyncCoordinator = rememberAutoSyncCoordinator( // AutoSync hook
@@ -1755,6 +1782,7 @@ private fun ExoPlayerSurface(
                 override fun selectSubtitleTrack(index: Int) {
                     InAppLogger.info("ExoPlayer/Android", "select subtitle track index=$index")
                     Log.d(TAG, "selectSubtitleTrack: index=$index")
+                    attachedSidecarSubtitle = null
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     aiostreamsAss?.clearExternal()
                     if (index < 0) {
@@ -1778,6 +1806,7 @@ private fun ExoPlayerSurface(
                     Log.d(TAG, "setSubtitleUri: url=${url.redactedForLogs()}")
                     InAppLogger.info("ExoPlayer/Android", "set external subtitle url=${InAppLogger.redactUrl(url)}")
                     subtitleSelectionJob?.cancel()
+                    attachedSidecarSubtitle = null
                     if (aiostreamsAss != null && PlayerSubtitleUtils.mimeTypeFromUrl(url) == MimeTypes.TEXT_SSA) {
                         sidecarController.stopSidecarAddonSubtitle(clearView = true)
                         val headers = externalSubtitles.firstOrNull { it.url == url }?.headers.orEmpty()
@@ -1803,6 +1832,7 @@ private fun ExoPlayerSurface(
                         )
                         if (attached) {
                             attachedAddonSubtitleConfig = null
+                            attachedSidecarSubtitle = AttachedSidecarSubtitle(url, headers, useLibass)
                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1859,6 +1889,7 @@ private fun ExoPlayerSurface(
                     Log.d(TAG, "clearExternalSubtitle called")
                     InAppLogger.info("ExoPlayer/Android", "clear external subtitle")
                     subtitleSelectionJob?.cancel()
+                    attachedSidecarSubtitle = null
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     aiostreamsAss?.clearExternal()
                     selectedExternalSubtitleMimeType = null
@@ -1887,6 +1918,7 @@ private fun ExoPlayerSurface(
                     Log.d(TAG, "clearExternalSubtitleAndSelect: trackIndex=$trackIndex")
                     InAppLogger.info("ExoPlayer/Android", "clear external subtitle and select builtInIndex=$trackIndex")
                     subtitleSelectionJob?.cancel()
+                    attachedSidecarSubtitle = null
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     aiostreamsAss?.clearExternal()
                     selectedExternalSubtitleMimeType = null

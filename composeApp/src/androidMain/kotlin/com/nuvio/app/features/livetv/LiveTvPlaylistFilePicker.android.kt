@@ -13,7 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val MAX_PLAYLIST_FILE_BYTES = 128 * 1024 * 1024
+private const val MAX_PLAYLIST_FILE_BYTES = 32 * 1024 * 1024
 
 @Composable
 internal actual fun rememberLiveTvPlaylistFilePicker(

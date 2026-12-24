@@ -73,7 +73,7 @@ internal actual fun rememberLiveTvPlaylistFilePicker(
     }
 }
 
-private const val MAX_PLAYLIST_FILE_BYTES = 128L * 1024 * 1024
+private const val MAX_PLAYLIST_FILE_BYTES = 32L * 1024 * 1024
 
 @OptIn(ExperimentalForeignApi::class)
 private fun readUtf8File(path: String): String {

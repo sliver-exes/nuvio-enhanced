@@ -316,6 +316,8 @@ object LiveTvRepository {
                 channels = emptyList(),
                 isLoading = false,
                 errorMessage = null,
+                epgPrograms = emptyMap(),
+                isEpgLoading = false,
             )
             return
         }
@@ -330,6 +332,8 @@ object LiveTvRepository {
                 channels = emptyList(),
                 isLoading = false,
                 errorMessage = null,
+                epgPrograms = emptyMap(),
+                isEpgLoading = false,
             )
             return
         }

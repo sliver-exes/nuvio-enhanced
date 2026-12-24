@@ -51,6 +51,9 @@ internal actual object PlatformLocalAccountDataCleaner {
         "nuvio_omdb_settings",
         "nuvio_omdb_episode_ratings",
         "nuvio_user_ratings",
+        "nuvio_custom_poster_url",
+        "nuvio_card_depth_style",
+        "nuvio_search_history",
     )
 
     private var appContext: Context? = null

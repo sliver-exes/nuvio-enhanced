@@ -34,7 +34,12 @@ internal class BlurayIsoImage private constructor(
         val directory = normalized.substringBeforeLast('/', "")
         val name = normalized.substringAfterLast('/')
         val entry = directories[directory]?.get(name)?.takeUnless { it.isDirectory }
-        val file = entry?.let { runCatching { udf.resolveFile(normalized, it.icb) }.getOrNull() }
+        if (entry == null) {
+            synchronized(resolved) { resolved[normalized] = null }
+            return null
+        }
+        // A failed read is not "missing": leave it uncached so a retry can succeed.
+        val file = runCatching { udf.resolveFile(normalized, entry.icb) }.getOrNull() ?: return null
         synchronized(resolved) { resolved[normalized] = file }
         return file
     }

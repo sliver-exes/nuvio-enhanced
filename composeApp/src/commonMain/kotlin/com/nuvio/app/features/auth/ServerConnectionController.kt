@@ -42,18 +42,20 @@ object ServerConnectionController {
     private var discoveryJob: Job? = null
 
     fun discover(url: String) {
-        if (_state.value.isDiscovering || _state.value.isSwitching) return
+        var claimed = false
+        _state.update {
+            claimed = !it.isDiscovering && !it.isSwitching
+            if (!claimed) it else it.copy(
+                isDiscovering = true,
+                discoveredServer = null,
+                failure = null,
+                statusCode = null,
+                switchFailure = null,
+            )
+        }
+        if (!claimed) return
         discoveryJob?.cancel()
         discoveryJob = scope.launch {
-            _state.update {
-                it.copy(
-                    isDiscovering = true,
-                    discoveredServer = null,
-                    failure = null,
-                    statusCode = null,
-                    switchFailure = null,
-                )
-            }
             ServerDiscoveryService.discover(url).fold(
                 onSuccess = { server ->
                     _state.update { it.copy(isDiscovering = false, discoveredServer = server) }
@@ -98,9 +100,13 @@ object ServerConnectionController {
     }
 
     private fun switchServer(save: () -> Boolean) {
-        if (_state.value.isSwitching) return
+        var claimed = false
+        _state.update {
+            claimed = !it.isSwitching
+            if (!claimed) it else it.copy(isSwitching = true, failure = null, switchFailure = null)
+        }
+        if (!claimed) return
         scope.launch {
-            _state.update { it.copy(isSwitching = true, failure = null, switchFailure = null) }
             try {
                 if (AuthRepository.prepareForServerSwitch().isFailure) {
                     _state.update {

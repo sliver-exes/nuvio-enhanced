@@ -139,7 +139,7 @@ internal fun InlinePinEntry(
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onVerified()
                             } else {
-                                error = if (result.retryAfterSeconds > 0) {
+                                error = result.message ?: if (result.retryAfterSeconds > 0) {
                                     getString(Res.string.pin_locked_try_again, result.retryAfterSeconds)
                                 } else {
                                     getString(Res.string.pin_incorrect)

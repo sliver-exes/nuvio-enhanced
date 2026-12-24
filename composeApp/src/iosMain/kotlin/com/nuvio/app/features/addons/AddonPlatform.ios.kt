@@ -1,22 +1,24 @@
 package com.nuvio.app.features.addons
 
 import com.nuvio.app.core.build.AppVersionConfig
+import com.nuvio.app.core.network.readBoundedResponseBody
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.accept
-import io.ktor.client.request.get
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.header
-import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
 import io.ktor.client.statement.bodyAsChannel
-import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.contentLength
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.runBlocking
@@ -108,59 +110,32 @@ private val addonHttpClient = HttpClient(Darwin) {
 
 actual suspend fun httpGetText(url: String): String =
     addonHttpClient
-        .get(url) {
+        .prepareGet(url) {
             accept(ContentType.Application.Json)
         }
-        .let { response ->
-            val payload = response.bodyAsText()
-            if (!response.status.isSuccess()) {
-                error(runBlocking { getString(Res.string.network_request_failed_http, response.status.value) })
-            }
-            if (payload.isBlank()) {
-                throw IllegalStateException(runBlocking { getString(Res.string.network_empty_response_body) })
-            }
-            payload
-        }
+        .execute { response -> readAddonPayload(response) }
 
 actual suspend fun httpPostJson(url: String, body: String): String =
     addonHttpClient
-        .post(url) {
+        .preparePost(url) {
             accept(ContentType.Application.Json)
             header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
             setBody(body)
         }
-        .let { response ->
-            val payload = response.bodyAsText()
-            if (!response.status.isSuccess()) {
-                error(runBlocking { getString(Res.string.network_request_failed_http, response.status.value) })
-            }
-            if (payload.isBlank()) {
-                throw IllegalStateException(runBlocking { getString(Res.string.network_empty_response_body) })
-            }
-            payload
-        }
+        .execute { response -> readAddonPayload(response) }
 
 actual suspend fun httpGetTextWithHeaders(
     url: String,
     headers: Map<String, String>,
 ): String =
     addonHttpClient
-        .get(url) {
+        .prepareGet(url) {
             accept(ContentType.Application.Json)
             headers.forEach { (key, value) ->
                 header(key, value)
             }
         }
-        .let { response ->
-            val payload = response.bodyAsText()
-            if (!response.status.isSuccess()) {
-                error(runBlocking { getString(Res.string.network_request_failed_http, response.status.value) })
-            }
-            if (payload.isBlank()) {
-                throw IllegalStateException(runBlocking { getString(Res.string.network_empty_response_body) })
-            }
-            payload
-        }
+        .execute { response -> readAddonPayload(response) }
 
 actual suspend fun httpPostJsonWithHeaders(
     url: String,
@@ -168,7 +143,7 @@ actual suspend fun httpPostJsonWithHeaders(
     headers: Map<String, String>,
 ): String =
     addonHttpClient
-        .post(url) {
+        .preparePost(url) {
             accept(ContentType.Application.Json)
             header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
             headers.forEach { (key, value) ->
@@ -176,16 +151,19 @@ actual suspend fun httpPostJsonWithHeaders(
             }
             setBody(body)
         }
-        .let { response ->
-            val payload = response.bodyAsText()
-            if (!response.status.isSuccess()) {
-                error(runBlocking { getString(Res.string.network_request_failed_http, response.status.value) })
-            }
-            if (payload.isBlank()) {
-                throw IllegalStateException(runBlocking { getString(Res.string.network_empty_response_body) })
-            }
-            payload
-        }
+        .execute { response -> readAddonPayload(response) }
+
+// Same 16 MB cap as Android: stop reading instead of buffering an endless body.
+private suspend fun readAddonPayload(response: HttpResponse): String {
+    if (!response.status.isSuccess()) {
+        error(runBlocking { getString(Res.string.network_request_failed_http, response.status.value) })
+    }
+    val payload = readBoundedResponseBody(response.bodyAsChannel(), response.contentLength())
+    if (payload.isBlank()) {
+        throw IllegalStateException(runBlocking { getString(Res.string.network_empty_response_body) })
+    }
+    return payload
+}
 
 // Darwin follows redirects by default; plugins that ask for redirect:'manual' need the 30x itself.
 private val addonNoRedirectHttpClient = HttpClient(Darwin) {

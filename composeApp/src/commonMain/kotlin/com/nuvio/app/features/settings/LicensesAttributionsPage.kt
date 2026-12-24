@@ -235,7 +235,7 @@ private fun AttributionRow(
             }
             else -> null
         },
-        onOpen = { uriHandler.openUri(item.link) },
+        onOpen = { runCatching { uriHandler.openUri(item.link) } },
     )
 }
 
@@ -257,7 +257,7 @@ private fun LicenseRow(
         body = body,
         link = item.link,
         isTablet = isTablet,
-        onOpen = { uriHandler.openUri(item.link) },
+        onOpen = { runCatching { uriHandler.openUri(item.link) } },
     )
 }
 

@@ -45,10 +45,11 @@ internal fun createDownloadLocationBookmarkBase64(url: NSURL): String? {
  * of the returned URL with `startAccessingSecurityScopedResource()`/`stopAccessingSecurityScopedResource()`.
  * Returns null if the bookmark is missing/corrupt, or if the underlying folder is gone entirely
  * (moved to the trash, external drive unplugged, etc.) — callers should fall back to internal
- * storage rather than fail outright.
+ * storage rather than fail outright. Pass `refreshIfStale = false` from read-only callers (such as
+ * display code) so resolving never writes settings.
  */
 @OptIn(ExperimentalForeignApi::class, ExperimentalEncodingApi::class)
-internal fun resolveDownloadLocationBookmark(base64: String): NSURL? {
+internal fun resolveDownloadLocationBookmark(base64: String, refreshIfStale: Boolean = true): NSURL? {
     val data = runCatching { Base64.decode(base64) }.getOrNull()?.toNSData() ?: return null
     return memScoped {
         val isStale = alloc<BooleanVar>()
@@ -61,7 +62,7 @@ internal fun resolveDownloadLocationBookmark(base64: String): NSURL? {
             error = null,
         ) ?: return@memScoped null
 
-        if (isStale.value) {
+        if (isStale.value && refreshIfStale) {
             // The folder moved/was renamed since the bookmark was created; transparently mint a
             // fresh bookmark so future launches keep resolving instead of silently degrading
             // forever once the original bookmark's cached path fully rots.

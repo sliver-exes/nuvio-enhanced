@@ -260,6 +260,7 @@ internal fun TrackingProviderCards(
             } else {
                 simklUiState.mode == SimklConnectionMode.CONNECTED
             },
+            requestFailed = if (isTrakt) !traktUiState.isLoading else !simklUiState.isLoading,
             onOpenVerificationPage = { url -> uriHandler.openUri(url) },
             onCancel = {
                 if (isTrakt) {

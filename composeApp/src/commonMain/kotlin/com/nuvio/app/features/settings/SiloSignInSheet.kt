@@ -276,7 +276,6 @@ private fun PasswordStep(state: SiloSignInState, flow: SiloSignInFlow) {
         loading = state.busy,
     ) {
         submit()
-        password = ""
     }
     if (server.codeSignIn) {
         SignInTextButton(stringResource(Res.string.silo_use_code), enabled = !state.busy) { flow.useCode() }

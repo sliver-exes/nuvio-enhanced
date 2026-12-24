@@ -2957,6 +2957,8 @@ private object ProfileTitleFactsStore {
         resumeJob = mainScope.launch {
             delay((atEpochMs - WatchedClock.nowEpochMs()).coerceAtLeast(1_000L))
             _resumeAtEpochMs.value = null
+            // Release the slot so a pause hit during this hydrate can schedule the next resume.
+            resumeJob = null
             lastRequest?.let { request -> hydrate(request) }
         }
     }

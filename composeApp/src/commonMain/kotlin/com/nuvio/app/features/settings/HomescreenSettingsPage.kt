@@ -114,6 +114,8 @@ internal fun LazyListScope.homescreenSettingsContent(
     items: List<HomeCatalogSettingsItem>,
     isCatalogLoading: Boolean,
     catalogErrorMessage: String?,
+    hiddenRowsExpanded: Boolean,
+    onHiddenRowsExpandedChange: (Boolean) -> Unit,
 ) {
     val selectedHeroSourceCount = items.count { it.heroSourceEnabled }
     val enabledCatalogCount = items.count { it.enabled }
@@ -308,7 +310,7 @@ internal fun LazyListScope.homescreenSettingsContent(
                             if (hiddenRowsExpanded) Res.string.settings_homescreen_hide_hidden
                             else Res.string.settings_homescreen_show_hidden,
                         ),
-                        onClick = { hiddenRowsExpanded = !hiddenRowsExpanded },
+                        onClick = { onHiddenRowsExpandedChange(!hiddenRowsExpanded) },
                     )
                 },
             ) {
@@ -327,9 +329,6 @@ internal fun LazyListScope.homescreenSettingsContent(
         }
     }
 }
-
-// Hoisted out of the lazy item so the hidden rows can join the reorderable list.
-private var hiddenRowsExpanded by mutableStateOf(false)
 
 private fun LazyListScope.homescreenCatalogEntryItems(
     items: List<HomeCatalogSettingsItem>,

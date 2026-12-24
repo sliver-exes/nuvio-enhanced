@@ -306,9 +306,17 @@ internal fun addonSubtitleMatchesLanguage(subtitle: AddonSubtitle, target: Strin
     if (SubtitleLanguageMatching.matchesLanguageCode(subtitle.language, target)) return true
     val normalizedTarget = SubtitleLanguageMatching.normalizeLanguageCode(target)
     val targetName = SubtitleLanguageMatching.languageCodeToName(target)
-    val haystack = listOfNotNull(subtitle.language, subtitle.id, subtitle.url, subtitle.addonName)
-        .joinToString(" ")
-        .lowercase()
+    // A declared language decides on its own; ids, urls and addon names often contain
+    // unrelated two-letter fragments or language names. Only an undeclared language falls
+    // back to the id and the file name of the url.
+    val languageKnown = subtitle.language.isNotBlank() && !subtitle.language.equals("und", ignoreCase = true)
+    val haystack = if (languageKnown) {
+        subtitle.language.lowercase()
+    } else {
+        listOfNotNull(subtitle.language, subtitle.id, subtitle.url.substringBefore('?')?.substringAfterLast('/'))
+            .joinToString(" ")
+            .lowercase()
+    }
     return SubtitleLanguageMatching.languageCodeAppearsInHaystack(haystack, normalizedTarget) ||
         (targetName.isNotBlank() && haystack.contains(targetName))
 }

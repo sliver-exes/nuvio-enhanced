@@ -126,10 +126,15 @@ fun localizedUpNextLabel(seasonNumber: Int?, episodeNumber: Int?): String =
 // caller sits on a hot path (one call per poster/episode/calendar-day rendered). Memoize by month
 // so the blocking lookup runs at most once per month per process instead of once per item per
 // composition. Safe to leave unsynchronized: worst case under a race is resolving the same
-// (deterministic, immutable) value twice, never a wrong one. Language changes go through an
-// app-language switch that recreates the process, which naturally clears these arrays too.
+// (deterministic, immutable) value twice, never a wrong one. An in-app language change does not
+// restart the process on Android, so it must call [clearMonthNameCaches].
 private val monthNameCache = arrayOfNulls<String>(13)
 private val shortMonthNameCache = arrayOfNulls<String>(13)
+
+internal fun clearMonthNameCaches() {
+    monthNameCache.fill(null)
+    shortMonthNameCache.fill(null)
+}
 
 fun localizedMonthName(month: Int): String {
     if (month !in 1..12) return month.toString()

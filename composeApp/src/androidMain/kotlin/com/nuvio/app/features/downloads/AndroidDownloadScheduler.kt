@@ -258,21 +258,26 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 )
                 currentCoroutineContext().ensureActive()
                 subtitles.join()
-                updateActive(transfer) { current ->
-                    val finalUri = AndroidDownloadExport.finalizePartial(partialDocument, fileName).toString()
-                    runCatching { AndroidDownloadExport.moveSubtitles(destination, finalUri) }
-                    val bytes = runCatching { AndroidDownloadExport.sink(finalUri).length() }
-                        .getOrDefault(current.item.downloadedBytes)
+                if (!isActive(transfer)) return@withLock false
+                // Provider round trips stay outside the store lock; only the state change is committed inside it.
+                val finalUri = AndroidDownloadExport.finalizePartial(partialDocument, fileName).toString()
+                runCatching { AndroidDownloadExport.moveSubtitles(destination, finalUri) }
+                val bytes = runCatching { AndroidDownloadExport.sink(finalUri).length() }.getOrNull()
+                val finalized = updateActive(transfer) { current ->
+                    val size = bytes ?: current.item.downloadedBytes
                     current.copy(
                         partialDocumentUri = null,
                         item = current.item.copy(
                             status = DownloadStatus.Completed,
                             localFileUri = finalUri,
-                            downloadedBytes = bytes,
-                            totalBytes = bytes,
+                            downloadedBytes = size,
+                            totalBytes = size,
                             errorMessage = null,
                         ),
                     )
+                }
+                if (finalized?.item?.localFileUri != finalUri) {
+                    AndroidDownloadExport.delete(finalUri)
                 }
                 return@withLock false
             }
@@ -295,11 +300,10 @@ internal class AndroidDownloadScheduler(val context: Context) {
             }
             val bytes = destination.length()
             val exportedUri = exportFolder?.let { AndroidDownloadExport.copyInto(it, destination).toString() }
+            if (exportedUri != null && isActive(transfer)) {
+                AndroidDownloadExport.moveSubtitles(destination, exportedUri)
+            }
             val completed = updateActive(transfer) { current ->
-                if (exportedUri != null) {
-                    AndroidDownloadExport.moveSubtitles(destination, exportedUri)
-                    destination.delete()
-                }
                 current.copy(item = current.item.copy(
                     status = DownloadStatus.Completed,
                     localFileUri = exportedUri ?: destination.toURI().toString(),
@@ -308,8 +312,9 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     errorMessage = null,
                 ))
             }
-            if (exportedUri != null && completed?.item?.localFileUri != exportedUri) {
-                AndroidDownloadExport.delete(exportedUri)
+            if (exportedUri != null) {
+                if (completed?.item?.localFileUri == exportedUri) destination.delete()
+                else AndroidDownloadExport.delete(exportedUri)
             }
             false
         } catch (cancelled: CancellationException) {

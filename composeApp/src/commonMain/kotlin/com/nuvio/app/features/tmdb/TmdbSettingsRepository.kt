@@ -39,6 +39,27 @@ object TmdbSettingsRepository {
         loadFromDisk()
     }
 
+    fun clearLocalState() {
+        hasLoaded = false
+        enabled = false
+        apiKey = ""
+        language = "en"
+        useTrailers = true
+        useArtwork = true
+        useBasicInfo = true
+        useDetails = true
+        useCredits = true
+        useProductions = true
+        useNetworks = true
+        useEpisodes = true
+        useEpisodeRatings = true
+        useSeasonPosters = true
+        useMoreLikeThis = true
+        useCollections = true
+        titleLanguage = TmdbTitleLanguage.APP
+        publish()
+    }
+
     fun snapshot(): TmdbSettings {
         ensureLoaded()
         return _uiState.value

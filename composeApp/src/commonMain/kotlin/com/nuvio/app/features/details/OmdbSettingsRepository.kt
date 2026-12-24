@@ -16,6 +16,11 @@ object OmdbSettingsRepository {
         _apiKey.value = OmdbSettingsStorage.loadApiKey().orEmpty()
     }
 
+    fun clearLocalState() {
+        hasLoaded = false
+        _apiKey.value = ""
+    }
+
     fun setApiKey(value: String) {
         ensureLoaded()
         val trimmed = value.trim()

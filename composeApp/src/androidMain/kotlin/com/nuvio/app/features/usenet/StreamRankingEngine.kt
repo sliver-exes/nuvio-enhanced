@@ -48,7 +48,9 @@ internal fun StreamRankingProfile.tierOf(facts: StreamRankingFacts): Int = tiers
 private object StreamReleaseParser {
     private fun pattern(value: String) = NativePattern.compile(value, NativePattern.CASE_INSENSITIVE)
     private fun token(value: String) = pattern("(?:^|[^a-z0-9])(?:$value)(?:\\z|[^a-z0-9])")
-    private val resolution = pattern("(?:^|[^0-9])(2160|1440|1080|720|576|480|360)p?(?:\\z|[^0-9])")
+    // The 1080p tag wins over a bare number, which may be an episode (S01E480, E1080).
+    private val resolutionTag = pattern("(?:^|[^0-9])(2160|1440|1080|720|576|480|360)[pi]")
+    private val resolution = pattern("(?:^|[^0-9e])(2160|1440|1080|720|576|480|360)(?:\\z|[^0-9])")
     private val uhd = token("4k|uhd")
     private val remux = token("remux")
     private val bluray = token("blu[ ._-]?ray|b[dr]rip|bdremux|b[dr]mv")
@@ -57,7 +59,8 @@ private object StreamReleaseParser {
     private val webRip = token("web[ ._-]?rip")
     private val hdtv = token("hdtv")
     private val dvd = token("dvd|dvdrip|dvdremux")
-    private val cam = token("cam|hdcam|telesync|telecine|hdts|ts|tc|scr|dvdscr")
+    // A film or show named "Cam" or "TS" starts with the same word, so only a tag after a separator counts.
+    private val cam = pattern("[^a-z0-9](?:cam|hdcam|telesync|telecine|hdts|ts|tc|scr|dvdscr)(?:\\z|[^a-z0-9])")
     private val hevc = token("hevc|[xh][ ._-]?265|h265")
     private val avc = token("avc|[xh][ ._-]?264|h264")
     private val av1 = token("av1")
@@ -87,8 +90,9 @@ private object StreamReleaseParser {
     fun parse(title: String): StreamRankingFacts {
         // Bound custom/indexer input before applying even linear-time matchers.
         val text = extension.matcher(title.take(2048)).replaceFirst("")
+        val tagged = resolutionTag.matcher(text)
         val match = resolution.matcher(text)
-        val pixels = if (match.find()) match.group(1).toInt() else if (uhd.has(text)) 2160 else 0
+        val pixels = if (tagged.find()) tagged.group(1).toInt() else if (match.find()) match.group(1).toInt() else if (uhd.has(text)) 2160 else 0
         val quality = when {
             cam.has(text) -> StreamReleaseQuality.CAM
             remux.has(text) -> StreamReleaseQuality.REMUX

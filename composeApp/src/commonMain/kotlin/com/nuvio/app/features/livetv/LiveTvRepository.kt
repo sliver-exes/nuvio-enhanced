@@ -776,7 +776,7 @@ object LiveTvRepository {
                     if (playlist.type == LiveTvPlaylistType.LocalFile) parseLocalPlaylistReference(playlist.source) else null
                 }.toSet()
                 val obsolete = persistedLocalFiles - keep
-                obsolete.forEach(savedLocalFileFingerprints::remove)
+                obsolete.forEach { savedLocalFileFingerprints.remove(it) }
                 persistedLocalFiles = keep
                 if (obsolete.isNotEmpty()) {
                     withContext(Dispatchers.IO) { obsolete.forEach { LiveTvLocalPlaylistFiles.delete(it) } }

@@ -1360,7 +1360,7 @@ object WatchProgressRepository {
         persist: Boolean,
         syncRemote: Boolean,
     ) {
-        if (session.isLiveTvSession()) return
+        if (session.isLiveTvSession() || snapshot.isLive) return
 
         val targetProfileId = session.profileId
         val positionMs = snapshot.positionMs.coerceAtLeast(0L)

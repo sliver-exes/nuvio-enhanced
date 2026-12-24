@@ -4500,6 +4500,7 @@ private fun ExoPlayer.snapshot(
         isPlaying = isPlaying,
         isEnded = playbackState == Player.STATE_ENDED,
         seekable = isCurrentMediaItemSeekable,
+        isLive = isCurrentMediaItemLive,
         durationMs = duration.coerceAtLeast(0L),
         positionMs = currentPosition.coerceAtLeast(0L),
         bufferedPositionMs = bufferedPosition.coerceAtLeast(0L),

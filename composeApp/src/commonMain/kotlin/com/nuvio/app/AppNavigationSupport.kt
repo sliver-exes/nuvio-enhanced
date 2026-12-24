@@ -11,6 +11,7 @@ import com.nuvio.app.features.player.ExternalPlayerPlaybackRequest
 import com.nuvio.app.features.player.PlayerLaunch
 import com.nuvio.app.features.player.PlayerLaunchStore
 import com.nuvio.app.features.player.externalPlaybackSession
+import com.nuvio.app.features.player.externalResumePositionMs
 import com.nuvio.app.features.streams.StreamLaunchStore
 import com.nuvio.app.features.streams.StreamsRepository
 import com.nuvio.app.features.watchprogress.ResumePromptRepository
@@ -81,21 +82,23 @@ internal data class PosterActionTarget(
     val libraryListKey: String? = null,
 )
 
-internal fun PlayerLaunch.toExternalPlayerPlaybackRequest(): ExternalPlayerPlaybackRequest =
-    ExternalPlayerPlaybackRequest(
+internal fun PlayerLaunch.toExternalPlayerPlaybackRequest(): ExternalPlayerPlaybackRequest {
+    val storedDurationMs = WatchProgressRepository.progressForVideo(
+        videoId = videoId ?: parentMetaId,
+        parentMetaId = parentMetaId,
+        seasonNumber = seasonNumber,
+        episodeNumber = episodeNumber,
+    )?.durationMs?.takeIf { it > 0L }
+    return ExternalPlayerPlaybackRequest(
         sourceUrl = sourceUrl,
         title = title,
         streamTitle = streamTitle,
         sourceHeaders = sourceHeaders,
-        resumePositionMs = initialPositionMs,
-        durationMs = WatchProgressRepository.progressForVideo(
-            videoId = videoId ?: parentMetaId,
-            parentMetaId = parentMetaId,
-            seasonNumber = seasonNumber,
-            episodeNumber = episodeNumber,
-        )?.durationMs?.takeIf { it > 0L },
+        resumePositionMs = externalResumePositionMs(initialPositionMs, initialProgressFraction, storedDurationMs),
+        durationMs = storedDurationMs,
         playbackSession = externalPlaybackSession(),
         season = seasonNumber,
         episode = episodeNumber,
         episodeTitle = episodeTitle,
     )
+}

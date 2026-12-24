@@ -3,7 +3,6 @@ package com.nuvio.app.features.trakt
 import com.nuvio.app.core.memory.PlaybackActivity
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.RawHttpResponse
-import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaDetailsRepository
@@ -277,7 +276,7 @@ object TraktProgressRepository {
     private suspend fun hasActivityChanged(headers: Map<String, String>): Boolean {
         val activities = runCatching {
             val endpoint = "$BASE_URL/sync/last_activities"
-            val payload = httpGetTextWithHeaders(
+            val payload = traktGetText(
                 url = endpoint,
                 headers = headers,
             )
@@ -604,7 +603,7 @@ object TraktProgressRepository {
 
         val playbackMovies = runCatching {
             json.decodeFromString<List<TraktPlaybackItem>>(
-                httpGetTextWithHeaders(
+                traktGetText(
                     url = "$BASE_URL/sync/playback/movies",
                     headers = headers,
                 ),
@@ -612,7 +611,7 @@ object TraktProgressRepository {
         }.getOrDefault(emptyList())
         val playbackEpisodes = runCatching {
             json.decodeFromString<List<TraktPlaybackItem>>(
-                httpGetTextWithHeaders(
+                traktGetText(
                     url = "$BASE_URL/sync/playback/episodes",
                     headers = headers,
                 ),
@@ -671,7 +670,7 @@ object TraktProgressRepository {
         val items = readAllTraktPages(
             pageLimit = 1000,
             fetchPage = { page, limit ->
-                httpGetTextWithHeaders(
+                traktGetText(
                     url = "$BASE_URL/users/hidden/dropped?type=show&page=$page&limit=$limit",
                     headers = headers,
                 )
@@ -694,13 +693,13 @@ object TraktProgressRepository {
         val episodesEndpoint = "$BASE_URL/sync/playback/episodes"
         val payloads = coroutineScope {
             val moviesPayload = async {
-                httpGetTextWithHeaders(
+                traktGetText(
                     url = moviesEndpoint,
                     headers = headers,
                 )
             }
             val episodesPayload = async {
-                httpGetTextWithHeaders(
+                traktGetText(
                     url = episodesEndpoint,
                     headers = headers,
                 )
@@ -771,7 +770,7 @@ object TraktProgressRepository {
             append("$BASE_URL/sync/history/movies?limit=$HISTORY_PAGE_LIMIT")
             cutoffMs?.let { append("&start_at=").append(epochMsToTraktIso(it)) }
         }
-        val payload = httpGetTextWithHeaders(url = url, headers = headers)
+        val payload = traktGetText(url = url, headers = headers)
         val mapped = json.decodeFromString<List<TraktHistoryMovieItem>>(payload)
             .mapIndexedNotNull { index, item -> mapHistoryMovie(item = item, fallbackIndex = index) }
             .filter { entry -> cutoffMs == null || entry.lastUpdatedEpochMs >= cutoffMs }

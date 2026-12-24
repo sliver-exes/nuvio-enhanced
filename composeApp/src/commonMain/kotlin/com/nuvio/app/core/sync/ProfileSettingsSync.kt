@@ -86,6 +86,14 @@ object ProfileSettingsSync {
     @Volatile
     private var lastSyncedSignature: String? = null
 
+    /** State when observing began; a publish that leaves it unchanged is not an edit. */
+    @Volatile
+    private var observedBaselineSignature: String? = null
+
+    /** True while the dirty marker was set by the observer itself, so a no-op publish can take it back. */
+    @Volatile
+    private var observerSetDirty: Boolean = false
+
     private var observeJob: Job? = null
 
     fun startObserving() {
@@ -101,6 +109,8 @@ object ProfileSettingsSync {
         observeJob = null
         skipNextPushSignature = null
         lastSyncedSignature = null
+        observedBaselineSignature = null
+        observerSetDirty = false
         ProviderCredentialSync.clearAccountState()
         MediaServerSync.clearAccountState()
     }
@@ -109,6 +119,8 @@ object ProfileSettingsSync {
         if (observeJob?.isActive != true) return
         skipNextPushSignature = currentObservedStateSignature()
         lastSyncedSignature = null
+        observedBaselineSignature = skipNextPushSignature
+        observerSetDirty = false
         ProviderCredentialSync.onProfileChanged()
     }
 
@@ -216,6 +228,7 @@ object ProfileSettingsSync {
                 if (ProfileRepository.activeProfileId == profileId && currentObservedStateSignature() == pushedSignature) {
                     SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
                     lastSyncedSignature = pushedSignature
+                    observerSetDirty = false
                 }
                 true
             }.onFailure { error ->
@@ -248,6 +261,7 @@ object ProfileSettingsSync {
             EpisodeReleaseNotificationsRepository.uiState.map { "episode_release_alerts" },
         )
 
+        observedBaselineSignature = currentObservedStateSignature()
         observeJob = scope.launch {
             // The repositories publish before their storage is written, so the signature is read only
             // after the debounce; every emission just marks the profile dirty.
@@ -257,7 +271,11 @@ object ProfileSettingsSync {
                     // Remembered on disk right away, so an edit survives a killed app or a failed push.
                     val authState = AuthRepository.state.value
                     if (authState is AuthState.Authenticated && !authState.isAnonymous && !isApplyingRemoteBlob) {
-                        SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, true)
+                        val profileId = ProfileRepository.activeProfileId
+                        if (!SyncDirtyStorage.isDirty(SYNC_DIRTY_SETTINGS, profileId)) {
+                            SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, true)
+                            observerSetDirty = true
+                        }
                     }
                 }
                 .debounce(PUSH_DEBOUNCE_MS)
@@ -270,11 +288,15 @@ object ProfileSettingsSync {
                         skipNextPushSignature = null
                         // Just applied from the server: nothing local to push.
                         SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
+                        observerSetDirty = false
                         return@collect
                     }
-                    if (signature == lastSyncedSignature) {
-                        // Published again without a real change.
-                        SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
+                    if (signature == (lastSyncedSignature ?: observedBaselineSignature)) {
+                        // Published again without a real change; undo a marker this observer set for it.
+                        if (observerSetDirty) {
+                            SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, ProfileRepository.activeProfileId, false)
+                            observerSetDirty = false
+                        }
                         return@collect
                     }
                     pushCurrentProfileToRemote()

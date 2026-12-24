@@ -136,6 +136,7 @@ import nuvio.composeapp.generated.resources.settings_debrid_max_results
 import nuvio.composeapp.generated.resources.settings_debrid_max_results_desc
 import nuvio.composeapp.generated.resources.settings_debrid_sort_results
 import nuvio.composeapp.generated.resources.settings_debrid_sort_results_desc
+import nuvio.composeapp.generated.resources.settings_debrid_key_unreachable
 import nuvio.composeapp.generated.resources.settings_debrid_per_resolution_limit
 import nuvio.composeapp.generated.resources.settings_debrid_per_resolution_limit_desc
 import nuvio.composeapp.generated.resources.settings_debrid_per_quality_limit
@@ -1420,18 +1421,21 @@ private fun DebridDeviceAuthDialog(
                 DebridDeviceAuthorizationTokenResult.Expired -> {
                     clearPendingDeviceAuthorization(provider.id)
                     statusMessage = expiredMessage
+                    session = null
                     return@LaunchedEffect
                 }
 
                 is DebridDeviceAuthorizationTokenResult.Failed -> {
                     clearPendingDeviceAuthorization(provider.id)
                     statusMessage = result.message.toDeviceAuthStatusMessage(failedMessage)
+                    session = null
                     return@LaunchedEffect
                 }
 
                 DebridDeviceAuthorizationTokenResult.Unsupported -> {
                     clearPendingDeviceAuthorization(provider.id)
                     statusMessage = failedMessage
+                    session = null
                     return@LaunchedEffect
                 }
             }
@@ -1627,19 +1631,26 @@ private fun DebridApiKeyDialog(
     var validationMessage by rememberSaveable(providerId, currentValue) { mutableStateOf<String?>(null) }
     val normalizedDraft = draft.trim()
     val invalidMessage = stringResource(Res.string.settings_debrid_key_invalid)
+    val unreachableMessage = stringResource(Res.string.settings_debrid_key_unreachable)
     val saveAndDismiss: () -> Unit = {
         scope.launch {
             isValidating = true
             validationMessage = null
-            val valid = normalizedDraft.isNotBlank() && runCatching {
+            var unreachable = false
+            val valid = normalizedDraft.isNotBlank() && try {
                 DebridCredentialValidator.validateProvider(providerId, normalizedDraft)
-            }.getOrDefault(false)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                unreachable = true
+                false
+            }
             if (valid) {
                 onSave(normalizedDraft)
                 isValidating = false
                 onDismiss()
             } else {
-                validationMessage = invalidMessage
+                validationMessage = if (unreachable) unreachableMessage else invalidMessage
                 isValidating = false
             }
         }

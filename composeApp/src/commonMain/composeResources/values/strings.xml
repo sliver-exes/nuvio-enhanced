@@ -1203,6 +1203,7 @@
     <string name="settings_fusion_badge_other_group_title">Other Fusion badges</string>
     <string name="settings_debrid_key_valid">API key validated.</string>
     <string name="settings_debrid_key_invalid">Could not validate this API key.</string>
+    <string name="settings_debrid_key_unreachable">Could not reach the service to verify this key. Check your connection and try again.</string>
     <string name="settings_debrid_use_api_key">Use API key instead</string>
     <string name="settings_mdb_add_api_key_first">Add your MDBList API key below before turning ratings on.</string>
     <string name="settings_mdb_api_key_description">Required to fetch ratings from MDBList</string>

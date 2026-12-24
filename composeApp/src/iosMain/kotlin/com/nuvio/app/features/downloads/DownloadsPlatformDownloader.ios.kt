@@ -1491,6 +1491,9 @@ private fun <T> DownloadsBaseDirectory.withAccess(block: (String) -> T): T {
     }
 }
 
+/** Runs [block] with the folder downloads are saved to (the chosen one, else the app's own) opened for access. */
+internal fun <T> withDownloadsDirectory(block: (String) -> T): T = resolveDownloadsBaseDirectory().withAccess(block)
+
 private fun validatorPath(tempPath: String): String = "$tempPath.validator"
 
 /** The ETag/Last-Modified saved beside a .part file, or null when none was captured. */

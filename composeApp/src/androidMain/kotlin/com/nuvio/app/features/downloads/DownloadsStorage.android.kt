@@ -44,17 +44,31 @@ internal actual object DownloadsStorage {
         preferences?.edit()?.putString(ProfileScopedKey.of(offlineMetadataKey), payload)?.apply()
     }
 
-    actual fun getDownloadLocationUri(): String? =
-        preferences?.getString(ProfileScopedKey.of(downloadLocationUriKey), null)
+    actual fun getDownloadLocationUri(): String? {
+        val prefs = preferences ?: return null
+        prefs.getString(downloadLocationUriKey, null)?.let { return it }
+        // One-time move from the old per-profile keys: the active profile's value wins,
+        // then the first profile that had one. The old keys are removed so a later
+        // "reset to default" is not undone by a stale copy.
+        val legacyKeys = (listOf(ProfileScopedKey.of(downloadLocationUriKey)) +
+            (1..MAX_PROFILES).map { ProfileScopedKey.of(downloadLocationUriKey, it) }).distinct()
+        val migrated = legacyKeys.firstNotNullOfOrNull { prefs.getString(it, null) }
+        prefs.edit().run {
+            if (migrated != null) putString(downloadLocationUriKey, migrated)
+            legacyKeys.forEach { remove(it) }
+            apply()
+        }
+        return migrated
+    }
 
     actual fun setDownloadLocationUri(uri: String?) {
         preferences
             ?.edit()
             ?.run {
                 if (uri == null) {
-                    remove(ProfileScopedKey.of(downloadLocationUriKey))
+                    remove(downloadLocationUriKey)
                 } else {
-                    putString(ProfileScopedKey.of(downloadLocationUriKey), uri)
+                    putString(downloadLocationUriKey, uri)
                 }
             }
             ?.apply()

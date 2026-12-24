@@ -1,9 +1,12 @@
 package com.nuvio.app.features.downloads
 
 import com.nuvio.app.features.streams.StreamAutoPlaySource
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.concurrent.Volatile
 
 /**
  * Device-level download preferences. Not synced across profiles/devices: whether the
@@ -50,11 +53,20 @@ object DownloadsSettingsRepository {
     private val _smartDownloads = MutableStateFlow(SmartDownloadsSettings())
     val smartDownloads: StateFlow<SmartDownloadsSettings> = _smartDownloads.asStateFlow()
 
+    private val loadLock = SynchronizedObject()
+    @Volatile
     private var hasLoaded = false
 
     fun ensureLoaded() {
         if (hasLoaded) return
-        hasLoaded = true
+        synchronized(loadLock) {
+            if (hasLoaded) return@synchronized
+            loadAll()
+            hasLoaded = true
+        }
+    }
+
+    private fun loadAll() {
         _allowMobileDataDownloads.value = DownloadsSettingsStorage.loadAllowMobileDataDownloads() ?: false
         _showDownloadButton.value = DownloadsSettingsStorage.loadShowDownloadButton() ?: true
         _preferredResolution.value = DownloadPreferredResolution.fromStorage(DownloadsSettingsStorage.loadString(PREFERRED_RESOLUTION_KEY))

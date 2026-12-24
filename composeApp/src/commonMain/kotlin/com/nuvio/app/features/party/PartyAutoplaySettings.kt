@@ -21,6 +21,11 @@ internal object PartyAutoplaySettings {
         _enabled.value = PartyAutoplayStorage.load() ?: false
     }
 
+    fun onProfileChanged() {
+        loaded = false
+        _enabled.value = false
+    }
+
     fun setEnabled(value: Boolean) {
         ensureLoaded()
         _enabled.value = value

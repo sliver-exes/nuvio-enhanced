@@ -21,7 +21,7 @@ internal object SubtitleFonts {
 
     /** Null when the list exists but cannot be read, so callers do not overwrite it with an empty one. */
     private fun installedOrNull(): List<SubtitleFont>? = runCatching {
-        val bytes = SubtitleFontStorage.read("fonts.json") ?: return@runCatching emptyList()
+        val bytes = SubtitleFontStorage.read("fonts.json") ?: return@runCatching emptyList<SubtitleFont>()
         Json.decodeFromString<List<SubtitleFont>>(bytes.decodeToString()).filter {
             it.id.matches(Regex("custom-[a-f0-9-]{36}"))
         }

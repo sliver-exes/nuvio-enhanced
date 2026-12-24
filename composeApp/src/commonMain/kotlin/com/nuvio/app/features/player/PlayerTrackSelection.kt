@@ -313,7 +313,7 @@ internal fun addonSubtitleMatchesLanguage(subtitle: AddonSubtitle, target: Strin
     val haystack = if (languageKnown) {
         subtitle.language.lowercase()
     } else {
-        listOfNotNull(subtitle.language, subtitle.id, subtitle.url.substringBefore('?')?.substringAfterLast('/'))
+        listOfNotNull(subtitle.language, subtitle.id, subtitle.url.substringBefore('?').substringAfterLast('/'))
             .joinToString(" ")
             .lowercase()
     }

@@ -109,6 +109,7 @@ private fun PlayerScreenRuntime.switchServerAudioTrack(index: Int) {
 }
 
 internal class PendingServerTrackSwitch(
+    val sourceKey: String,
     val failureMessage: StringResource,
     val onSuccess: () -> Unit,
     val restart: suspend (String) -> ServerPlaybackSession?,
@@ -119,7 +120,7 @@ private fun PlayerScreenRuntime.restartServerStream(
     onSuccess: () -> Unit = {},
     restart: suspend (String) -> ServerPlaybackSession?,
 ) {
-    val request = PendingServerTrackSwitch(failureMessage, onSuccess, restart)
+    val request = PendingServerTrackSwitch(currentServerSourceKey(), failureMessage, onSuccess, restart)
     if (serverTrackSwitchJob?.isActive == true) {
         // Latest choice wins; it runs as soon as the current switch is done.
         pendingServerTrackSwitch = request
@@ -135,7 +136,11 @@ private fun PlayerScreenRuntime.restartServerStream(
     }
 }
 
+private fun PlayerScreenRuntime.currentServerSourceKey(): String = "$activeSourceIdentityKey:$activeVideoId"
+
 private suspend fun PlayerScreenRuntime.runServerTrackSwitch(request: PendingServerTrackSwitch) {
+    // A queued choice belongs to the source it was made on; the track index means nothing on another one.
+    if (request.sourceKey != currentServerSourceKey()) return
     val url = activeSourceUrl
     val positionMs = if (initialSeekApplied) playbackSnapshot.positionMs.coerceAtLeast(0L) else activeInitialPositionMs
     val playback = request.restart(url)

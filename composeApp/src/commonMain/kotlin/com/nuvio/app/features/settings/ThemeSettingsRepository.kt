@@ -1,5 +1,6 @@
 package com.nuvio.app.features.settings
 
+import com.nuvio.app.core.i18n.clearMonthNameCaches
 import com.nuvio.app.core.ui.AccentStyle
 import com.nuvio.app.core.ui.AppTheme
 import com.nuvio.app.core.ui.CustomThemeColors
@@ -152,6 +153,7 @@ object ThemeSettingsRepository {
         _animatedAccentStyle.value = AccentStyle.fromKey(ThemeSettingsStorage.loadAnimatedAccentStyle())
         val appLanguage = AppLanguage.fromCode(ThemeSettingsStorage.loadSelectedAppLanguage())
         ThemeSettingsStorage.applySelectedAppLanguage(appLanguage.code)
+        clearMonthNameCaches()
         _selectedAppLanguage.value = appLanguage
         _navBarGlowEnabled.value = ThemeSettingsStorage.loadNavBarGlowEnabled() ?: true
         _navBarStyle.value = NavBarStyle.fromKey(ThemeSettingsStorage.loadNavBarStyle())
@@ -238,6 +240,7 @@ object ThemeSettingsRepository {
         if (_selectedAppLanguage.value == language) return
         ThemeSettingsStorage.saveSelectedAppLanguage(language.code)
         ThemeSettingsStorage.applySelectedAppLanguage(language.code)
+        clearMonthNameCaches()
         _selectedAppLanguage.value = language
     }
 

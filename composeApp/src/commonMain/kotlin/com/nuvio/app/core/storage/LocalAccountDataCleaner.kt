@@ -129,6 +129,8 @@ internal object LocalAccountDataCleaner {
         ThemeSettingsRepository.clearLocalState()
         PosterCardStyleRepository.clearLocalState()
         CardDepthStyleRepository.clearLocalState()
+        com.nuvio.app.core.poster.CustomPosterUrlRepository.clearLocalState()
+        com.nuvio.app.features.search.SearchHistoryRepository.clearLocalState()
         TrackingProviderRegistry.clearLocalState()
         TrackingSettingsRepository.clearLocalState()
         PlayerSettingsRepository.clearLocalState()

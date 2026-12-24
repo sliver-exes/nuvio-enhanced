@@ -118,6 +118,12 @@ internal actual object PlatformLocalAccountDataCleaner {
         "tmdb_use_collections",
         "user_ratings_disabled_providers",
         "user_ratings_in_app_enabled",
+        "animeskip_client_id",
+        "custom_poster_url_pattern",
+        "custom_poster_enabled_screens",
+        "card_depth_style_payload",
+        "search_history_payload",
+        "recent_searches_enabled",
     )
 
     actual fun wipe() {

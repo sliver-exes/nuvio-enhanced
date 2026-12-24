@@ -95,21 +95,39 @@ object ProviderCredentialSync {
             val rows = pullRows(profileId)
             requireCurrentScope(credentialScope)
             val remoteSnapshot = localSnapshot.mergeRemote(rows)
-            val applied = remoteSnapshot != localSnapshot
+            // A key typed while offline (or whose push failed) differs from the baseline; keep it and push it.
+            val baseline = synchronized(stateLock) { baselineSnapshots[credentialScope] }
+            val unpushed = localSnapshot.unpushedProviders(baseline)
+            val targetSnapshot = remoteSnapshot.withValuesFrom(localSnapshot, unpushed)
+            val applied = targetSnapshot != localSnapshot
             if (applied) {
                 isApplyingRemote = true
                 try {
-                    applySnapshot(remoteSnapshot, credentialScope)
+                    applySnapshot(targetSnapshot, credentialScope)
                 } finally {
                     isApplyingRemote = false
                 }
             }
             requireCurrentScope(credentialScope)
-            synchronized(stateLock) {
-                observedSnapshots[profileId] = remoteSnapshot
-                baselineSnapshots[credentialScope] = remoteSnapshot
+            var newBaseline = targetSnapshot
+            if (targetSnapshot != remoteSnapshot) {
+                try {
+                    pushSnapshot(targetSnapshot)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    AuthRepository.signOutIfSessionInvalid(error, "Provider credential push")
+                    log.e(error) { "Failed to push unsynced provider credentials for profile $profileId" }
+                    // Unpushed providers keep their old baseline so the next sync retries them.
+                    newBaseline = targetSnapshot.withValuesFrom(checkNotNull(baseline), unpushed)
+                }
             }
-            log.d { "Synchronized ${remoteSnapshot.values.size} credentials for profile $profileId applied=$applied" }
+            requireCurrentScope(credentialScope)
+            synchronized(stateLock) {
+                observedSnapshots[profileId] = targetSnapshot
+                baselineSnapshots[credentialScope] = newBaseline
+            }
+            log.d { "Synchronized ${targetSnapshot.values.size} credentials for profile $profileId applied=$applied" }
             applied
         } catch (error: CancellationException) {
             throw error

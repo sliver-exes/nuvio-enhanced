@@ -69,6 +69,13 @@ object SentryInitializer {
             options.setEnableNetworkEventBreadcrumbs(false)
             options.setReportHistoricalAnrs(false)
             options.setAttachAnrThreadDump(false)
+            options.beforeBreadcrumb = SentryOptions.BeforeBreadcrumbCallback { breadcrumb, _ ->
+                breadcrumb.message?.let { breadcrumb.message = redactBreadcrumbUrls(it) }
+                breadcrumb.data.entries.toList().forEach { (key, value) ->
+                    if (value is String) breadcrumb.setData(key, redactBreadcrumbUrls(value))
+                }
+                breadcrumb
+            }
             options.beforeSend = SentryOptions.BeforeSendCallback { event, _ ->
                 event.request = null
                 event.user = null

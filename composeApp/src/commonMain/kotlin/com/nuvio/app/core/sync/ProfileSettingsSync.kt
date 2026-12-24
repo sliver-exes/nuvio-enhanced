@@ -150,6 +150,16 @@ object ProfileSettingsSync {
                     log.i { "pull(profileId=$profileId) — no remote settings blob found" }
                     return@withLock false
                 }
+                if ((remoteJson["features"] as? JsonObject)?.isEmpty() != false) {
+                    // A bare {} decodes to all defaults and would wipe every synced setting.
+                    log.i { "pull(profileId=$profileId) — remote settings blob is empty, keeping local settings" }
+                    return@withLock false
+                }
+                if (currentObservedStateSignature() != localSignature) {
+                    // Edited while the request ran: that edit is marked dirty and is pushed instead of overwritten.
+                    log.i { "pull(profileId=$profileId) — local settings changed during the pull, not applying remote" }
+                    return@withLock false
+                }
 
                 isApplyingRemoteBlob = true
                 try {

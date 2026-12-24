@@ -8,6 +8,9 @@ import okhttp3.Interceptor
 import okhttp3.Response
 import java.io.IOException
 
+internal fun redactBreadcrumbUrls(message: String): String =
+    message.replace(Regex("""(https?)://(?:[^@\s/"]*@)?([^/\s"?]+)[^\s"]*"""), "$1://$2/")
+
 class SentryNetworkBreadcrumbInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -53,18 +56,17 @@ class SentryNetworkBreadcrumbInterceptor : Interceptor {
         error: Throwable?,
     ) {
         val breadcrumb = if (statusCode == null) {
-            Breadcrumb.http(scrubbedUrl(url), method)
+            Breadcrumb.http(hostOnlyUrl(url), method)
         } else {
-            Breadcrumb.http(scrubbedUrl(url), method, statusCode)
+            Breadcrumb.http(hostOnlyUrl(url), method, statusCode)
         }
         breadcrumb.setCategory("http.client")
         breadcrumb.setLevel(levelFor(statusCode, error))
         breadcrumb.setData("host", url.host)
-        breadcrumb.setData("path", url.encodedPath)
         breadcrumb.setData("elapsed_ms", elapsedMs)
         if (error != null) {
             breadcrumb.setData("error_type", error.javaClass.name)
-            error.message?.let { breadcrumb.setData("error_message", it.take(240)) }
+            error.message?.let { breadcrumb.setData("error_message", redactBreadcrumbUrls(it).take(240)) }
         }
         Sentry.addBreadcrumb(breadcrumb)
     }
@@ -79,12 +81,8 @@ class SentryNetworkBreadcrumbInterceptor : Interceptor {
         }
     }
 
-    private fun scrubbedUrl(url: HttpUrl): String =
-        url.newBuilder()
-            .query(null)
-            .fragment(null)
-            .build()
-            .toString()
+    // Paths can carry credentials (Torrentio-style /realdebrid=KEY/, debrid tokens), so only the origin is kept.
+    private fun hostOnlyUrl(url: HttpUrl): String = "${url.scheme}://${url.host}/"
 
     private fun elapsedMs(startedAtNs: Long): Long =
         (System.nanoTime() - startedAtNs) / 1_000_000L

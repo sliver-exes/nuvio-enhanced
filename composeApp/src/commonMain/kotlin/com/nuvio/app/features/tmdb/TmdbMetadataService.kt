@@ -485,8 +485,12 @@ object TmdbMetadataService {
             ),
             rails = rails,
         )
-        // A header or rail that failed to load is left out of the cache so a revisit retries it.
-        if (header != null && !railFailed) {
+        // A fallback header or a rail that failed to load is left out of the cache so a revisit retries it.
+        // fetchEntityHeader returns a name-only fallback on failure, so check that a real header was cached.
+        val headerFetched = synchronized(cacheLock) {
+            entityHeaderCache["${entityKind.routeValue}:$entityId:$language:header"] != null
+        }
+        if (headerFetched && !railFailed) {
             synchronized(cacheLock) { entityBrowseCache[cacheKey] = data }
         }
         data

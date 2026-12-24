@@ -3,6 +3,7 @@ package com.nuvio.app.features.player
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.text.font.FontFamily
+import com.nuvio.app.features.simkl.SimklPkceCrypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -14,25 +15,34 @@ import kotlin.uuid.Uuid
 internal const val MaxSubtitleFontBytes = 10 * 1024 * 1024
 
 @Serializable
-internal data class SubtitleFont(val id: String, val name: String)
+internal data class SubtitleFont(val id: String, val name: String, val legacyIds: List<String> = emptyList())
 
 internal object SubtitleFonts {
+    private val json = Json { ignoreUnknownKeys = true }
+
     fun installed(): List<SubtitleFont> = installedOrNull().orEmpty()
 
     /** Null when the list exists but cannot be read, so callers do not overwrite it with an empty one. */
     private fun installedOrNull(): List<SubtitleFont>? = runCatching {
         val bytes = SubtitleFontStorage.read("fonts.json") ?: return@runCatching emptyList<SubtitleFont>()
-        Json.decodeFromString<List<SubtitleFont>>(bytes.decodeToString()).filter {
-            it.id.matches(Regex("custom-[a-f0-9-]{36}"))
-        }
+        migrateLegacyIds(
+            json.decodeFromString<List<SubtitleFont>>(bytes.decodeToString()).filter {
+                it.id.matches(Regex("custom-[a-f0-9-]{36}"))
+            },
+        )
     }.getOrNull()
 
-    @OptIn(ExperimentalUuidApi::class)
+    /** Maps an id saved before ids were derived from the file to the id the same font has now. */
+    fun currentId(id: String): String =
+        if (!id.startsWith("custom-")) id
+        else runCatching { installed().firstOrNull { id in it.legacyIds }?.id }.getOrNull() ?: id
+
     fun import(name: String, bytes: ByteArray): SubtitleFont {
         require(isSupportedSubtitleFont(name, bytes))
         val fonts = installed()
-        fonts.firstOrNull { SubtitleFontStorage.read(it.id)?.contentEquals(bytes) == true }?.let { return it }
-        val font = SubtitleFont("custom-${Uuid.random()}", name.substringBeforeLast('.').take(80))
+        val id = subtitleFontId(bytes)
+        fonts.firstOrNull { it.id == id }?.let { return it }
+        val font = SubtitleFont(id, name.substringBeforeLast('.').take(80))
         SubtitleFontStorage.write(font.id, bytes)
         try {
             requireNotNull(SubtitleFontStorage.fontFamily(font.id))
@@ -50,6 +60,47 @@ internal object SubtitleFonts {
         }
         SubtitleFontStorage.remove(id)
     }
+
+    /**
+     * Fonts imported with a random id are moved to the id of their content, so the same file has the
+     * same id on every device. The old id stays in [SubtitleFont.legacyIds] for saved choices.
+     */
+    private fun migrateLegacyIds(fonts: List<SubtitleFont>): List<SubtitleFont> {
+        if (fonts.all { isContentId(it.id) }) return fonts
+        val migrated = LinkedHashMap<String, SubtitleFont>()
+        val oldFiles = mutableListOf<String>()
+        for (font in fonts) {
+            val bytes = if (isContentId(font.id)) null else SubtitleFontStorage.read(font.id)
+            if (bytes == null) {
+                // Already content-addressed, or the file cannot be read: keep the entry as it is.
+                val existing = migrated[font.id]
+                migrated[font.id] = if (existing == null) font else existing.copy(legacyIds = (existing.legacyIds + font.legacyIds).distinct())
+                continue
+            }
+            val id = subtitleFontId(bytes)
+            SubtitleFontStorage.write(id, bytes)
+            oldFiles += font.id
+            val existing = migrated[id]
+            val legacyIds = (font.legacyIds + font.id + existing?.legacyIds.orEmpty()).distinct()
+            migrated[id] = SubtitleFont(id, existing?.name ?: font.name, legacyIds)
+        }
+        val result = migrated.values.toList()
+        SubtitleFontStorage.write("fonts.json", Json.encodeToString(result).encodeToByteArray())
+        oldFiles.forEach { SubtitleFontStorage.remove(it) }
+        return result
+    }
+
+    // Version nibble 8 marks an id built by subtitleFontId; random ids are version 4.
+    private fun isContentId(id: String): Boolean = id.getOrNull("custom-".length + 14) == '8'
+}
+
+/** Same file, same id on every device: a UUIDv8 built from the file's SHA-256. */
+@OptIn(ExperimentalUuidApi::class)
+internal fun subtitleFontId(bytes: ByteArray): String {
+    val hash = SimklPkceCrypto.sha256(bytes).copyOf(16)
+    hash[6] = ((hash[6].toInt() and 0x0f) or 0x80).toByte()
+    hash[8] = ((hash[8].toInt() and 0x3f) or 0x80).toByte()
+    return "custom-${Uuid.fromByteArray(hash)}"
 }
 
 internal fun isSupportedSubtitleFont(name: String, bytes: ByteArray): Boolean {

@@ -2,6 +2,11 @@ package com.nuvio.app.features.plugins
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 internal const val PLUGIN_REPOSITORY_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1_000L
 
@@ -103,6 +108,8 @@ data class PluginsUiState(
     val groupStreamsByRepository: Boolean = false,
     val repositories: List<PluginRepositoryItem> = emptyList(),
     val scrapers: List<PluginScraper> = emptyList(),
+    /** Enabled choice per scraper id, kept apart from [scrapers] so it survives a sign-in before the repositories are fetched again. */
+    val scraperStateOverrides: Map<String, Boolean> = emptyMap(),
 )
 
 sealed interface AddPluginRepositoryResult {
@@ -116,6 +123,7 @@ internal data class StoredPluginsState(
     val groupStreamsByRepository: Boolean = false,
     val repositories: List<StoredPluginRepository> = emptyList(),
     val scrapers: List<StoredPluginScraper> = emptyList(),
+    val scraperStateOverrides: Map<String, Boolean> = emptyMap(),
 )
 
 @Serializable
@@ -166,7 +174,52 @@ internal fun PluginsUiState.toStoredPluginsState(): StoredPluginsState =
             )
         },
         scrapers = scrapers.map(PluginScraper::toStoredPluginScraper),
+        scraperStateOverrides = scraperStateOverrides,
     )
+
+private const val SYNC_PLUGINS_ENABLED = "plugins_enabled"
+private const val SYNC_GROUP_STREAMS = "group_streams_by_repository"
+private const val SYNC_SCRAPER_STATES = "scraper_states"
+
+/** The plugin choices that ride the profile settings blob: master switch, grouping and each scraper's enabled flag. */
+internal fun PluginsUiState.toSyncState(): JsonObject {
+    val states = scraperStateOverrides + scrapers
+        .filter { it.manifestEnabled }
+        .associate { it.id to it.enabled }
+    return buildJsonObject {
+        put(SYNC_PLUGINS_ENABLED, pluginsEnabled)
+        put(SYNC_GROUP_STREAMS, groupStreamsByRepository)
+        put(
+            SYNC_SCRAPER_STATES,
+            buildJsonObject { states.entries.sortedBy { it.key }.forEach { put(it.key, it.value) } },
+        )
+    }
+}
+
+/** Applies a blob written by [toSyncState]. An empty or older blob without these keys changes nothing. */
+internal fun PluginsUiState.withSyncState(sync: JsonObject): PluginsUiState {
+    if (sync.isEmpty()) return this
+    val remoteStates = (sync[SYNC_SCRAPER_STATES] as? JsonObject)
+        ?.mapNotNull { (id, value) ->
+            (value as? JsonPrimitive)?.booleanOrNull?.let { id to it }
+        }
+        ?.toMap()
+    val overrides = remoteStates ?: scraperStateOverrides
+    return copy(
+        pluginsEnabled = (sync[SYNC_PLUGINS_ENABLED] as? JsonPrimitive)?.booleanOrNull ?: pluginsEnabled,
+        groupStreamsByRepository = (sync[SYNC_GROUP_STREAMS] as? JsonPrimitive)?.booleanOrNull
+            ?: groupStreamsByRepository,
+        scrapers = scrapers.map { scraper ->
+            val remote = overrides[scraper.id]
+            when {
+                !scraper.manifestEnabled -> scraper
+                remote != null -> scraper.copy(enabled = remote)
+                else -> scraper
+            }
+        },
+        scraperStateOverrides = overrides,
+    )
+}
 
 internal fun PluginScraper.toStoredPluginScraper(): StoredPluginScraper =
     StoredPluginScraper(

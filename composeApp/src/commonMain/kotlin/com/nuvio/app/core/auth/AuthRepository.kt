@@ -3,6 +3,8 @@ package com.nuvio.app.core.auth
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.core.storage.LocalAccountDataCleaner
+import com.nuvio.app.core.sync.ProfileSettingsSync
+import com.nuvio.app.features.home.HomeCatalogSettingsSyncService
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.exception.AuthRestException
 import io.github.jan.supabase.auth.providers.builtin.Email
@@ -22,11 +24,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
 private const val KEY_HAD_ACCOUNT_SESSION = "had_account_session"
 private const val KEY_SIGNED_OUT_NOTICE = "signed_out_notice"
+private const val SIGN_OUT_FLUSH_TIMEOUT_MS = 4_000L
 
 object AuthRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -167,6 +171,7 @@ object AuthRepository {
         AuthStorage.saveFlag(KEY_HAD_ACCOUNT_SESSION, false)
         AuthStorage.saveFlag(KEY_SIGNED_OUT_NOTICE, false)
         validatedRemoteUserId = null
+        if (!wasAnonymous && accountUserId != null) flushUnsyncedSettingsBeforeSignOut()
         val remoteSignOut = if (wasAnonymous) {
             Result.success(Unit)
         } else {
@@ -198,6 +203,20 @@ object AuthRepository {
                 getString(Res.string.auth_sign_out_failed)
             }.getOrDefault("Sign out failed")
             Result.failure(failure)
+        }
+    }
+
+    /** Local data is wiped on sign-out, so edits still waiting for their push get a short, bounded chance to reach the account. */
+    private suspend fun flushUnsyncedSettingsBeforeSignOut() {
+        withTimeoutOrNull(SIGN_OUT_FLUSH_TIMEOUT_MS) {
+            try {
+                ProfileSettingsSync.flushIfDirty()
+                HomeCatalogSettingsSyncService.flushPendingPush()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.w(e) { "Could not push unsynced settings before sign-out" }
+            }
         }
     }
 

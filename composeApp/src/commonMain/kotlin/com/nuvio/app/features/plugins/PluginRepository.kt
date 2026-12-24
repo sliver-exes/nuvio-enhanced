@@ -1,6 +1,7 @@
 package com.nuvio.app.features.plugins
 
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.json.JsonObject
 
 expect object PluginRepository {
     val uiState: StateFlow<PluginsUiState>
@@ -28,6 +29,11 @@ expect object PluginRepository {
     fun setPluginsEnabled(enabled: Boolean)
 
     fun setGroupStreamsByRepository(enabled: Boolean)
+
+    /** Plugin choices for the profile settings blob; empty where plugins do not exist. */
+    fun exportSyncState(): JsonObject
+
+    fun applySyncState(state: JsonObject)
 
     fun setLocalPluginSearchPaused(paused: Boolean)
 

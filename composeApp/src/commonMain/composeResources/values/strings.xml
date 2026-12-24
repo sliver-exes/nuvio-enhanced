@@ -609,7 +609,7 @@
     <string name="settings_advanced_debugging_no_filter_matches">No logs match the selected filters.</string>
     <string name="settings_advanced_debugging_showing_logs">Showing latest %1$d of %2$d filtered logs · %3$d/%4$d retained</string>
     <string name="settings_advanced_remember_last_profile">Remember Last Profile</string>
-    <string name="settings_advanced_remember_last_profile_description">Remember last selected profile at startup</string>
+    <string name="settings_advanced_remember_last_profile_description">Open the last selected profile at startup. A locked profile still asks for its PIN.</string>
     <string name="settings_advanced_sentry_reports">Sentry Crash Reports</string>
     <string name="settings_advanced_sentry_reports_subtitle">Send crash and ANR reports with safe context. On by default.</string>
     <string name="sentry_enable_dialog_title">Turn on crash reports?</string>

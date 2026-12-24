@@ -49,6 +49,7 @@ object ServerRepository {
 
     @Volatile
     private var loadedProfileId: Int? = null
+    private var connectionsReadFailed = false
 
     @Volatile
     private var generation = 0L
@@ -280,7 +281,8 @@ object ServerRepository {
 
     fun remove(connectionId: String) {
         val connection = connection(connectionId) ?: return
-        val session = session(connectionId)
+        // Read the token directly so a disabled connection is still signed out remotely.
+        val session = token(connection.credentialRef)?.let { ServerSession(connection, it) }
         saveConnections(_uiState.value.connections.filterNot { it.id == connectionId }, invalidate = true)
         deleteCredential(connection.credentialRef)
         setFailure(connectionId, null)
@@ -363,8 +365,10 @@ object ServerRepository {
         loadedProfileId = profileId
         syncState = readSyncState(profileId)
         ServerMatcher.shared.clear()
+        val stored = readConnectionsResult(profileId)
+        connectionsReadFailed = stored.isFailure
         _uiState.value = ServersUiState(
-            connections = readConnections(profileId),
+            connections = stored.getOrDefault(emptyList()),
             revision = _uiState.value.revision + 1,
         )
     }
@@ -382,7 +386,8 @@ object ServerRepository {
             localVersion++
             persistSyncState()
         }
-        runCatching {
+        // An unreadable list is left as is, so a later successful read still finds it.
+        if (!connectionsReadFailed) runCatching {
             ServerStorage.write(
                 connectionsKey(profileId),
                 json.encodeToString(ListSerializer(ServerConnection.serializer()), connections),
@@ -419,11 +424,15 @@ object ServerRepository {
         }
     }
 
-    private fun readConnections(profileId: Int): List<ServerConnection> =
+    private fun readConnectionsResult(profileId: Int): Result<List<ServerConnection>> =
         runCatching {
             ServerStorage.read(connectionsKey(profileId))
                 ?.let { json.decodeFromString(ListSerializer(ServerConnection.serializer()), it) }
-        }.getOrNull().orEmpty()
+                .orEmpty()
+        }
+
+    private fun readConnections(profileId: Int): List<ServerConnection> =
+        readConnectionsResult(profileId).getOrDefault(emptyList())
 
     private fun readCredential(ref: String): String? =
         runCatching { ServerStorage.read(credentialKey(ref)) }.getOrNull()

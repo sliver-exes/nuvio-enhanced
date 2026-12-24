@@ -120,7 +120,8 @@ class PublicMetaDbAuthStore(
         true
     }
 
-    private fun load(profileId: Int): PublicMetaDbStoredAuth = persistence.read(profileId)?.let { value ->
+    // A transient read failure leaves the stored credential untouched and shows as signed out.
+    private fun load(profileId: Int): PublicMetaDbStoredAuth = runCatching { persistence.read(profileId) }.getOrNull()?.let { value ->
         runCatching { publicMetaDbJson.decodeFromString(PublicMetaDbStoredAuth.serializer(), value) }.getOrNull()
     } ?: PublicMetaDbStoredAuth()
 

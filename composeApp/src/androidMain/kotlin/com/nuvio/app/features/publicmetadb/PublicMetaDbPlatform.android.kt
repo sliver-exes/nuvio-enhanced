@@ -3,10 +3,13 @@ package com.nuvio.app.features.publicmetadb
 import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.io.IOException
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
+import javax.crypto.BadPaddingException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -33,7 +36,9 @@ internal actual object PlatformPublicMetaDbAuthPersistence : PublicMetaDbAuthPer
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, decode(parts[0])))
             cipher.updateAAD("$keyAlias:$key".toByteArray(Charsets.UTF_8))
             cipher.doFinal(decode(parts[1])).toString(Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            // Transient Keystore failures must not delete the stored key.
+            if (!isPermanentFailure(error)) throw error
             if (!preferences.edit().remove(key).commit()) throw IOException("Unable to clear protected credentials")
             null
         }
@@ -58,6 +63,12 @@ internal actual object PlatformPublicMetaDbAuthPersistence : PublicMetaDbAuthPer
         if (!::preferences.isInitialized) return@synchronized
         if (!preferences.edit().clear().commit()) throw IOException("Unable to clear protected credentials")
     }
+
+    private fun isPermanentFailure(error: Exception): Boolean =
+        error is BadPaddingException ||
+            error is IllegalArgumentException ||
+            error is UnrecoverableKeyException ||
+            error is KeyPermanentlyInvalidatedException
 
     private fun secretKey(): SecretKey {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

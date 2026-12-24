@@ -132,6 +132,7 @@ object WatchedRepository {
     private const val watchedDiagnosticSampleLimit = 10
 
     private val accountScopeLock = SynchronizedObject()
+    private val persistLock = SynchronizedObject()
     private var accountScopeJob: Job = SupervisorJob()
     private var accountScope = CoroutineScope(accountScopeJob + Dispatchers.Default)
     private val log = Logger.withTag("WatchedRepository")
@@ -1279,7 +1280,8 @@ object WatchedRepository {
         extraKeysObserverJob = null
     }
 
-    private fun persist() {
+    private fun persist() = synchronized(persistLock) {
+        val profileId = currentProfileId
         val storedPayload = itemsStore.read { nuvioItems, providerItems, dirtyNuvioKeys, dirtyProviderKeys ->
             val providerIds = buildSet {
                 addAll(providerItems.keys)
@@ -1315,7 +1317,7 @@ object WatchedRepository {
             )
         }
         WatchedStorage.savePayload(
-            currentProfileId,
+            profileId,
             json.encodeToString(storedPayload),
         )
     }

@@ -754,13 +754,14 @@ internal fun MainAppContent(
                     is AppDeepLink.Meta -> {
                         InAppLogger.info("App/DeepLink", "meta type=${deepLink.type} id=${deepLink.id}")
                         activateTab(AppScreenTab.Home)
-                        val routeTitle = try {
+                        val fetchedTitle: String? = try {
                             MetaDetailsRepository.fetch(deepLink.type, deepLink.id)?.name
                         } catch (error: CancellationException) {
                             throw error
                         } catch (_: Exception) {
                             null
-                        }.orEmpty().ifBlank { detailsFallbackTitle }
+                        }
+                        val routeTitle = fetchedTitle.orEmpty().ifBlank { detailsFallbackTitle }
                         navController.navigate(
                             DetailRoute(
                                 type = deepLink.type,

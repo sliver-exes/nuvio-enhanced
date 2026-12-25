@@ -375,8 +375,10 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 onHeaders = onHeaders,
                 onProgress = onProgress,
             )
-            // Last look before the caller completes the file: it must not be a saved web page.
+            // Last look before the caller completes the file: it must not be a saved web page,
+            // and it must be as long as the server said.
             verifyNotWebPage(sink)
+            verifyDownloadedSize(sink, store.get(transfer.item.fileName)?.item?.totalBytes)
         }
         if (transfer.item.torrent != null) {
             AndroidTorrentDownload.withLocalSource(transfer.item, run)

@@ -204,6 +204,61 @@ class AndroidDownloadTransferTest {
     }
 
     @Test
+    fun resumeAfterEveryCutPointRebuildsTheExactBytes(): Unit = runBlocking {
+        for (size in listOf(1, 2, 7, 64, 1_000, 65_536, 65_537, 200_000)) {
+            val data = ByteArray(size) { (it * 31 + 7).toByte() }
+            MockWebServer().use { server ->
+                server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                    var first = true
+                    override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                        val range = request.getHeader("Range")
+                        val start = range?.let { Regex("bytes=(\\d+)-").matchEntire(it)!!.groupValues[1].toInt() } ?: 0
+                        val body = okio.Buffer().write(data.copyOfRange(start, size))
+                        val response = if (range == null) MockResponse() else MockResponse().setResponseCode(206)
+                            .setHeader("Content-Range", "bytes $start-${size - 1}/$size")
+                        response.setHeader("ETag", "\"v1\"").setBody(body)
+                        // The first connection dies half way through, like a pause or a dropped network.
+                        if (first && size > 1) response.setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+                        first = false
+                        return response
+                    }
+                }
+                val part = File(temporary.newFolder(), "video.mkv.part")
+                val item = downloadItem(server.url("/video").toString())
+                if (size > 1) {
+                    assertFailsWith<IOException> {
+                        transferAndroidDownload(item, FileDownloadSink(part), "\"v1\"",
+                            onHeaders = { _, _ -> }, onProgress = { _, _ -> })
+                    }
+                    assertTrue(part.length() < size, "size $size: cut left ${part.length()} bytes")
+                    assertTrue(data.copyOf(part.length().toInt()).contentEquals(part.readBytes()), "size $size: cut bytes differ")
+                }
+                val kept = part.length()
+                val log = mutableListOf<String>()
+                transferAndroidDownload(item, FileDownloadSink(part), "\"v1\"",
+                    log = { log += it }, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
+                assertTrue(data.contentEquals(part.readBytes()), "size $size: resumed file differs from the source")
+                verifyDownloadedSize(FileDownloadSink(part), size.toLong())
+                if (kept > 0L) {
+                    assertTrue(log.any { "offset=$kept" in it && "HTTP 206" in it && "bytes $kept-" in it }, "size $size: $log")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun sizeCheckRejectsShortAndLongFiles() {
+        val part = File(temporary.newFolder(), "video.mkv.part")
+        part.writeBytes(ByteArray(10))
+        verifyDownloadedSize(FileDownloadSink(part), 10L)
+        verifyDownloadedSize(FileDownloadSink(part), null)
+        val short = assertFailsWith<DownloadIncompleteException> { verifyDownloadedSize(FileDownloadSink(part), 11L) }
+        assertTrue("10 of 11" in short.message.orEmpty())
+        assertFailsWith<DownloadIncompleteException> { verifyDownloadedSize(FileDownloadSink(part), 9L) }
+        assertTrue(shouldRetryAndroidDownload(short, 0))
+    }
+
+    @Test
     fun retryPolicyDistinguishesTransientAndPermanentFailures() {
         assertFalse(shouldRetryAndroidDownload(DownloadNotMediaException(), 0))
         assertTrue(shouldRetryAndroidDownload(IOException("connection lost"), 0))

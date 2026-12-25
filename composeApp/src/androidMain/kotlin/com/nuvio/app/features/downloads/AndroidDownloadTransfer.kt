@@ -1,6 +1,7 @@
 package com.nuvio.app.features.downloads
 
 import android.os.Process
+import android.util.Log
 import com.nuvio.app.features.p2p.TorrentDownloadEngine
 import java.io.File
 import java.io.IOException
@@ -41,6 +42,28 @@ internal class DownloadHttpException(val statusCode: Int) : IOException("Downloa
 /** The source answered with a web page or API reply instead of media; retrying the same link won't help. */
 internal class DownloadNotMediaException : IOException(DOWNLOAD_NOT_MEDIA_MESSAGE)
 
+/** The file on disk is not the size the server announced, so it can't be the whole video. */
+internal class DownloadIncompleteException(expected: Long, actual: Long) :
+    IOException("Download is incomplete: $actual of $expected bytes on disk")
+
+/**
+ * Fails unless the file holds exactly [expectedTotal] bytes. A short or long file would play with gaps or
+ * garbage, so it is never completed; the retry then resumes a short file or restarts a long one.
+ * A null total (the server never said) cannot be checked.
+ */
+internal fun verifyDownloadedSize(sink: DownloadSink, expectedTotal: Long?) {
+    if (expectedTotal == null || expectedTotal <= 0L) return
+    val actual = sink.length()
+    if (actual != expectedTotal) throw DownloadIncompleteException(expectedTotal, actual)
+}
+
+private const val TAG = "NuvioDownloadTransfer"
+
+private fun logResume(message: String) {
+    // Plain JVM tests have no Android log.
+    runCatching { Log.i(TAG, message) }
+}
+
 /** Fails when the start of what was written is a web page, so it is never completed as the video. */
 internal fun verifyNotWebPage(sink: DownloadSink) {
     val length = sink.length()
@@ -64,6 +87,7 @@ internal suspend fun transferAndroidDownload(
     minSegmentBytes: Long = MIN_SEGMENT_BYTES,
     /** Called once a partial file adopted from another source has been checked against this one. */
     onResumeVerified: () -> Unit = {},
+    log: (String) -> Unit = ::logResume,
     onHeaders: (totalBytes: Long?, validator: String?) -> Unit,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
 ): Unit = coroutineScope {
@@ -137,6 +161,11 @@ internal suspend fun transferAndroidDownload(
                     )
                     val responseValidator = response.header("ETag")?.takeUnless { it.startsWith("W/") }
                         ?: response.header("Last-Modified")
+                    log(
+                        "${item.fileName}: requested offset=$offset, got HTTP ${response.code}, " +
+                            "Content-Range=${response.header("Content-Range")}, " +
+                            "Content-Length=${response.header("Content-Length")}, outcome=$outcome",
+                    )
                     // A server that ignores Range sends the whole file again: keep the partial file and
                     // skip the bytes already on disk instead of starting over.
                     val catchUp = if (outcome is RangeOutcome.Restart && response.code == 200 && resumeState == null) {

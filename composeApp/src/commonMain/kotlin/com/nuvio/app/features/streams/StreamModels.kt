@@ -246,6 +246,8 @@ data class StreamBehaviorHints(
     val proxyHeaders: StreamProxyHeaders? = null,
     // ClearKey DRM pairs as `kid:key,kid:key` (hex), see [toStreamClearKeys].
     val clearKeys: String? = null,
+    // Offset the add-on asks the player to start this stream with; a delay the user set wins.
+    val audioDelayMs: Int? = null,
 )
 
 data class StreamProxyHeaders(

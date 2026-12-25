@@ -58,6 +58,7 @@ data class PartyStream(
     val badges: List<StreamBadge> = emptyList(),
     // Guests need the host's ClearKey pairs to play the same stream.
     @SerialName("clear_keys") val clearKeys: String? = null,
+    @SerialName("audio_delay_ms") val audioDelayMs: Int? = null,
 ) {
     fun toStreamItem(): StreamItem = StreamItem(
         name = name,
@@ -73,6 +74,7 @@ data class PartyStream(
             filename = filename,
             proxyHeaders = StreamProxyHeaders(request = headers, response = responseHeaders),
             clearKeys = clearKeys?.let(::JsonPrimitive).toStreamClearKeys(),
+            audioDelayMs = audioDelayMs,
         ),
         badges = badges,
     )

@@ -745,7 +745,7 @@ object ProfileRepository {
         }
 
         val attempts = loadAttemptState(profileIndex)
-        val lockedFor = attempts.remainingLockSeconds(epochMs(), bootUptimeMs())
+        val lockedFor = attempts.remainingLockSeconds(epochMs(), bootUptimeMs(), bootId())
         if (lockedFor > 0) {
             return PinVerifyResult(unlocked = false, retryAfterSeconds = lockedFor)
         }
@@ -755,12 +755,12 @@ object ProfileRepository {
             ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
             PinVerifyResult(unlocked = true)
         } else {
-            val next = attempts.afterFailure(epochMs(), bootUptimeMs())
+            val next = attempts.afterFailure(epochMs(), bootUptimeMs(), bootId())
             ProfilePinCacheStorage.savePayload(
                 PIN_ATTEMPT_STORAGE_OFFSET + profileIndex,
                 json.encodeToString(next),
             )
-            val locked = next.remainingLockSeconds(epochMs(), bootUptimeMs())
+            val locked = next.remainingLockSeconds(epochMs(), bootUptimeMs(), bootId())
             if (locked > 0) {
                 PinVerifyResult(unlocked = false, retryAfterSeconds = locked)
             } else {

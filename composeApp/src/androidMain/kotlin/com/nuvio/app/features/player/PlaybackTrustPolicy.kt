@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.InetAddress
 import java.net.Socket
 import java.security.KeyStore
@@ -34,6 +35,12 @@ internal object PlaybackTrustPolicy {
         if (allowAll) return true
         return isLocalNetworkHost(host)
     }
+
+    /** For handing a source to a player that validates TLS itself: true when any of [urls] may skip it. */
+    fun mayBeUntrustedUrl(vararg urls: String?, allowAll: Boolean = allowAnyHost()): Boolean =
+        urls.any { url ->
+            url?.toHttpUrlOrNull()?.let { mayBeUntrusted(it.host, allowAll) } == true
+        }
 
     fun isLocalNetworkHost(rawHost: String?): Boolean {
         val host = rawHost?.trim()?.trim('[', ']')?.lowercase(Locale.ROOT)?.trimEnd('.')

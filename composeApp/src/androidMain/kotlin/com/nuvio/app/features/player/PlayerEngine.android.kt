@@ -3177,6 +3177,9 @@ private class NuvioLibmpvView(
         applyDrmNow(sourceUrl)
         // Global like the headers, so it is set again (or cleared) before every file.
         mpv.setPropertyString("demuxer-lavf-o", currentClearKeys?.let(::clearKeyLavfOptions).orEmpty())
+        // Same rule as the OkHttp and Exo paths: only local hosts, or every host when the user allows it.
+        val skipTlsVerify = PlaybackTrustPolicy.mayBeUntrustedUrl(sourceUrl, currentSourceAudioUrl)
+        mpv.setPropertyString("tls-verify", if (skipTlsVerify) "no" else "yes")
         setPausedNow(!playWhenReady)
         mpv.setPropertyString("aid", "auto")
         fileLoaded = false

@@ -4,7 +4,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -30,11 +30,11 @@ class IdleCatchUpTest {
         catchUp.run { runs++ }
         catchUp.run { runs++ }
         catchUp.run { runs++ }
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(0, runs)
 
         PlaybackActivity.exit()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, runs)
     }
 }

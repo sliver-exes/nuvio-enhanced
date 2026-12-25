@@ -158,24 +158,66 @@ object DownloadsRepository {
         videoId: String? = null,
     ): DownloadItem? {
         ensureLoaded()
+        return selectPlayableDownload(
+            items = _uiState.value.items,
+            parentMetaId = parentMetaId,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            videoId = videoId,
+            resolve = { it.playableOrReplaced() },
+        )
+    }
+
+    /**
+     * The finished download for a title and the URI that plays it, or null. The file checks (a `content:`
+     * document answers through its provider) run off the main thread; only the record update, which
+     * [playableLocalFileUri] does inline, is applied back on the caller's thread. Call from the main thread.
+     */
+    internal suspend fun findPlayableLocalDownload(
+        parentMetaId: String,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
+        videoId: String? = null,
+    ): PlayableLocalDownload? {
+        ensureLoaded()
         val items = _uiState.value.items
-        val normalizedParentMetaId = parentMetaId.trim()
+        val startedAt = DownloadsClock.nowEpochMs()
+        val found = withContext(Dispatchers.Default) {
+            val item = selectPlayableDownload(items, parentMetaId, seasonNumber, episodeNumber, videoId) { it.playableOrReplaced() }
+                ?: return@withContext null
+            val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName)
+                ?: return@withContext null
+            PlayableLocalDownload(item, uri)
+        }
+        val tookMs = DownloadsClock.nowEpochMs() - startedAt
+        if (found != null) {
+            InAppLogger.info(
+                "Downloads",
+                "local source resolved in $tookMs ms scheme=${found.uri.substringBefore(':')} videoId=${found.item.videoId}",
+            )
+            adoptResolvedUri(found.item, found.uri)
+        }
+        return found
+    }
 
-        findPlayableDownloadByVideoId(videoId)?.let { return it }
+    /** [playableLocalFileUri] with the file check off the main thread. Call from the main thread. */
+    internal suspend fun resolvePlayableUri(item: DownloadItem): String? {
+        ensureLoaded()
+        if (item.status != DownloadStatus.Completed) return null
+        val uri = withContext(Dispatchers.Default) {
+            DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName)
+        } ?: return null
+        adoptResolvedUri(item, uri)
+        return uri
+    }
 
-        return if (seasonNumber != null && episodeNumber != null) {
-            items.firstNotNullOfOrNull { item ->
-                if (item.parentMetaId == normalizedParentMetaId &&
-                    item.seasonNumber == seasonNumber &&
-                    item.episodeNumber == episodeNumber
-                ) item.playableOrReplaced() else null
-            }
-        } else {
-            items.firstNotNullOfOrNull { item ->
-                if (item.parentMetaId == normalizedParentMetaId &&
-                    item.seasonNumber == null &&
-                    item.episodeNumber == null
-                ) item.playableOrReplaced() else null
+    private fun adoptResolvedUri(item: DownloadItem, resolvedUri: String) {
+        if (resolvedUri == item.localFileUri) return
+        mutateItem(item.id) { current ->
+            if (current.fileName == item.fileName) {
+                current.copy(localFileUri = resolvedUri, updatedAtEpochMs = DownloadsClock.nowEpochMs())
+            } else {
+                current
             }
         }
     }
@@ -214,18 +256,7 @@ object DownloadsRepository {
             destinationFileName = item.fileName,
         ) ?: return null
 
-        if (resolvedUri != item.localFileUri) {
-            mutateItem(item.id) { current ->
-                if (current.fileName == item.fileName) {
-                    current.copy(
-                        localFileUri = resolvedUri,
-                        updatedAtEpochMs = DownloadsClock.nowEpochMs(),
-                    )
-                } else {
-                    current
-                }
-            }
-        }
+        adoptResolvedUri(item, resolvedUri)
 
         return resolvedUri
     }
@@ -1039,6 +1070,9 @@ object DownloadsRepository {
         }
     }
 }
+
+/** A finished download and the URI that plays it. */
+internal data class PlayableLocalDownload(val item: DownloadItem, val uri: String)
 
 internal fun DownloadItem.hasPlayableLocalFile(): Boolean =
     status == DownloadStatus.Completed &&

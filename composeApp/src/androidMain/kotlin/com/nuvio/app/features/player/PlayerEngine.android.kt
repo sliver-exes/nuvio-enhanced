@@ -99,6 +99,7 @@ import com.nuvio.app.features.audiosync.AudioSyncSettings
 import com.nuvio.app.features.audiosync.AudioSyncTaps
 import com.nuvio.app.features.audiosync.MpvAudioSyncHost
 import com.nuvio.app.features.downloads.GrowingLocalFiles
+import com.nuvio.app.features.downloads.isLocalPlaybackSource
 import com.nuvio.app.features.downloads.SeekCaches
 import com.nuvio.app.features.autosync.AutoSyncExtractorsFactory
 import com.nuvio.app.features.autosync.AutoSyncPreferencesRepository
@@ -1181,8 +1182,26 @@ private fun ExoPlayerSurface(
             latestOnError.value(runBlocking { error.toDisplayMessage() })
         }
 
+        val localSource = isLocalPlaybackSource(sourceUrl)
+        val localSeekTimer = LocalSeekTimer("ExoPlayer", listOf("firstFrame", "ready"), SystemClock::elapsedRealtime)
+        fun markLocalSeek(milestone: String) {
+            if (!localSource) return
+            localSeekTimer.mark(milestone, sourceScheme(sourceUrl))?.let { InAppLogger.info("ExoPlayer/Android", it) }
+        }
+
         val listener = object : Player.Listener {
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (localSource && reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    localSeekTimer.begin(oldPosition.positionMs, newPosition.positionMs)
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
+                localSeekTimer.cancel()
                 syncPlayerViewKeepScreenOn()
                 InAppLogger.error(
                     "ExoPlayer/Android",
@@ -1316,6 +1335,7 @@ private fun ExoPlayerSurface(
                 Log.d(TAG, "onPlaybackStateChanged: $stateName")
                 InAppLogger.debug("ExoPlayer/Android", "state=$stateName playWhenReady=${exoPlayer.playWhenReady}")
                 if (playbackState == Player.STATE_READY) UsenetPlayback.markStartup(sourceUrl, "player_ready")
+                if (playbackState == Player.STATE_READY) markLocalSeek("ready")
                 Log.i(
                     PLAYER_DIAGNOSTIC_TAG,
                     "state=$stateName attempt=${playbackDiagnostics.attempt} " +
@@ -1378,6 +1398,9 @@ private fun ExoPlayerSurface(
             }
 
             override fun onRenderedFirstFrame() {
+                markLocalSeek("firstFrame")
+                // An in-buffer seek never leaves READY, so there is no later transition to wait for.
+                if (exoPlayer.playbackState == Player.STATE_READY) markLocalSeek("ready")
                 firstFrameRendered.set(true)
                 if (fractionResume.seekIssued) releaseFractionResumeHold()
                 InAppLogger.info(
@@ -2406,6 +2429,7 @@ private fun LibmpvPlayerSurface(
                     }
                     MPV.mpvEvent.MPV_EVENT_FILE_LOADED,
                     MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                        if (eventId == MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART) view.onPlaybackRestart()
                         if (eventId == MPV.mpvEvent.MPV_EVENT_FILE_LOADED) {
                             view.onFileLoaded()
                             view.attachStartupSubtitles()
@@ -3316,7 +3340,23 @@ private class NuvioLibmpvView(
         executeMpv { setPausedNow(paused) }
     }
 
+    private val localSeekTimer = LocalSeekTimer("libmpv", listOf("restart"), SystemClock::elapsedRealtime)
+
+    private fun beginLocalSeekTiming(toMs: Long) {
+        val source = currentSourceUrl ?: return
+        if (!isLocalPlaybackSource(source)) return
+        localSeekTimer.begin(latestSnapshot.positionMs, toMs)
+    }
+
+    /** mpv's playback-restart event: the seek is done and output resumed. Logs how long a local seek took. */
+    fun onPlaybackRestart() {
+        val source = currentSourceUrl ?: return
+        if (!isLocalPlaybackSource(source)) return
+        localSeekTimer.mark("restart", sourceScheme(source))?.let { InAppLogger.info("MPV/Android", it) }
+    }
+
     fun seekToMs(positionMs: Long) {
+        beginLocalSeekTiming(positionMs.coerceAtLeast(0L))
         executeMpv {
             mpv.command("seek", (positionMs.coerceAtLeast(0L) / 1000.0).toString(), "absolute")
         }
@@ -3690,6 +3730,7 @@ private class NuvioLibmpvView(
     }
 
     fun seekByMs(offsetMs: Long) {
+        beginLocalSeekTiming((latestSnapshot.positionMs + offsetMs).coerceAtLeast(0L))
         executeMpv {
             mpv.command("seek", (offsetMs / 1000.0).toString(), "relative")
         }

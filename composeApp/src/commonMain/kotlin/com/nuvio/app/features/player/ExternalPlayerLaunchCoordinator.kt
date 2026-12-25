@@ -149,7 +149,10 @@ internal fun List<SkipInterval>.toSkipSegmentsJson(): String =
             addJsonObject {
                 put("type", if (interval.type == "movie-credits") "end-credits" else interval.type)
                 put("start", interval.startTime)
-                put("end", interval.endTime)
+                // Open-ended segments (Anime-Skip sentinel) have no end the player could seek to.
+                if (interval.endTime.isFinite() && interval.endTime * 1000.0 < Long.MAX_VALUE.toDouble()) {
+                    put("end", interval.endTime)
+                }
             }
         }
     }.toString()

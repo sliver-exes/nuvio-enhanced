@@ -124,18 +124,21 @@ internal fun PlaybackPlayerSettings(
                     )
                 }
             }
-            SettingsSection(
-                title = stringResource(Res.string.settings_playback_section_network),
-                isTablet = isTablet,
-            ) {
-                SettingsGroup(isTablet = isTablet) {
-                    SettingsSwitchRow(
-                        title = stringResource(Res.string.settings_playback_allow_untrusted_https),
-                        description = stringResource(Res.string.settings_playback_allow_untrusted_https_description),
-                        checked = settings.allowUntrustedHttpsCertificates,
-                        isTablet = isTablet,
-                        onCheckedChange = PlayerSettingsRepository::setAllowUntrustedHttpsCertificates,
-                    )
+            // The iPhone player does not verify certificates, so the switch would do nothing there.
+            if (!isIos) {
+                SettingsSection(
+                    title = stringResource(Res.string.settings_playback_section_network),
+                    isTablet = isTablet,
+                ) {
+                    SettingsGroup(isTablet = isTablet) {
+                        SettingsSwitchRow(
+                            title = stringResource(Res.string.settings_playback_allow_untrusted_https),
+                            description = stringResource(Res.string.settings_playback_allow_untrusted_https_description),
+                            checked = settings.allowUntrustedHttpsCertificates,
+                            isTablet = isTablet,
+                            onCheckedChange = PlayerSettingsRepository::setAllowUntrustedHttpsCertificates,
+                        )
+                    }
                 }
             }
         }

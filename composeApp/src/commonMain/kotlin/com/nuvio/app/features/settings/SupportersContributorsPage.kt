@@ -303,6 +303,9 @@ private fun SupportersContributorsBody(
     isTablet: Boolean,
 ) {
     val uriHandler = LocalUriHandler.current
+    fun openLink(url: String) {
+        runCatching { uriHandler.openUri(url) }
+    }
     val scope = rememberCoroutineScope()
     val donateUrl = remember { CommunityConfig.DONATIONS_DONATE_URL.trim().removeSuffix("/") }
     val donationsConfigured = remember { CommunityConfig.DONATIONS_BASE_URL.trim().isNotBlank() }
@@ -401,7 +404,7 @@ private fun SupportersContributorsBody(
                 } else {
                     donateUrl
                 }
-                if (url.isNotBlank()) uriHandler.openUri(url)
+                if (url.isNotBlank()) openLink(url)
             },
             onRefresh = MembershipOverviewRepository::refresh,
         )
@@ -461,14 +464,14 @@ private fun SupportersContributorsBody(
             } else {
                 null
             },
-            onPrimaryAction = contributor.profileUrl?.let { url -> { uriHandler.openUri(url) } },
+            onPrimaryAction = contributor.profileUrl?.let { url -> { openLink(url) } },
             secondaryActionLabel = if (AppFeaturePolicy.donationActionsEnabled && supportUrl != null) {
                 stringResource(Res.string.action_donate)
             } else {
                 null
             },
             onSecondaryAction = if (AppFeaturePolicy.donationActionsEnabled) {
-                supportUrl?.let { url -> { uriHandler.openUri(url) } }
+                supportUrl?.let { url -> { openLink(url) } }
             } else {
                 null
             },

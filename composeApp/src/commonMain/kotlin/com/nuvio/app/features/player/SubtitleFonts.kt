@@ -57,8 +57,8 @@ internal object SubtitleFonts {
     fun remove(id: String) {
         installedOrNull()?.let { fonts ->
             SubtitleFontStorage.write("fonts.json", Json.encodeToString(fonts.filterNot { it.id == id }).encodeToByteArray())
+            SubtitleFontStorage.remove(id)
         }
-        SubtitleFontStorage.remove(id)
     }
 
     /**

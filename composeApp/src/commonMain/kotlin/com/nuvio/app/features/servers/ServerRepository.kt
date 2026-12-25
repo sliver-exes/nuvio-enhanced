@@ -211,6 +211,7 @@ object ServerRepository {
 
     suspend fun connect(provider: ServerProvider, signIn: suspend () -> ServerSignIn): ServerConnection {
         ensureLoaded()
+        retryFailedRead()
         val startedGeneration = generation
         val profileId = loadedProfileId ?: ProfileRepository.activeProfileId
         val signIn = signIn()
@@ -281,6 +282,8 @@ object ServerRepository {
     }
 
     fun remove(connectionId: String) {
+        ensureLoaded()
+        retryFailedRead()
         val connection = connection(connectionId) ?: return
         // Read the token directly so a disabled connection is still signed out remotely.
         val session = token(connection.credentialRef)?.let { ServerSession(connection, it) }
@@ -374,8 +377,17 @@ object ServerRepository {
         )
     }
 
+    // A list that failed to read at load is picked up again before the first change, so the change is not lost.
+    // Entries added since the failed read exist only in memory and would be dropped by a reload, so they keep it as is.
+    private fun retryFailedRead() {
+        if (!connectionsReadFailed || _uiState.value.connections.isNotEmpty()) return
+        val profileId = loadedProfileId ?: return
+        if (readConnectionsResult(profileId).isSuccess) load(profileId)
+    }
+
     private fun updateConnection(connectionId: String, transform: (ServerConnection) -> ServerConnection) {
         ensureLoaded()
+        retryFailedRead()
         val connections = _uiState.value.connections.map { if (it.id == connectionId) transform(it) else it }
         saveConnections(connections, invalidate = true)
     }

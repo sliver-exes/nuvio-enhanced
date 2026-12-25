@@ -116,4 +116,12 @@ class PlayerSeekGateTest {
         assertEquals(PlayerBufferedRange(0f, 1f), playerBufferedRange(-5L, 90_000L, 60_000L))
         assertTrue(playerBufferedRange(0L, 10L, 0L).isEmpty)
     }
+
+    @Test
+    fun aLocalFileNeverHasASeekCacheSoNoSeekWaitsForOne() {
+        assertEquals(null, seekCacheViewFor("content://com.android.externalstorage.documents/tree/a/document/b"))
+        assertEquals(null, seekCacheViewFor("file:///data/user/0/app/files/downloads/a.mkv"))
+        // With no cache the gate only asks the engine, and a seekable local file is always allowed, however far back.
+        assertEquals(SeekGateDecision(allowed = true, showHint = false), decideSeek(open, false, seekCacheViewFor("content://x/y"), targetMs = 1L))
+    }
 }

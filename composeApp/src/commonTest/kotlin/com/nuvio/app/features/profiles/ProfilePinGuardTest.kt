@@ -88,4 +88,23 @@ class ProfilePinGuardTest {
         assertEquals(10, state.remainingLockSeconds(nowMs = 1_020_000L, uptimeMs = 1_000L))
         assertEquals(0, state.remainingLockSeconds(nowMs = 1_030_000L, uptimeMs = 1_000L))
     }
+
+    @Test
+    fun `a reboot is told by the boot id even when the new uptime is larger`() {
+        var state = PinAttemptState()
+        repeat(PIN_FREE_ATTEMPTS) { state = state.afterFailure(nowMs = 1_000_000L, uptimeMs = 1_000L, bootId = "41") }
+        val later = 1_000_000L + 86_400_000L
+        // Same boot: the uptime still counts the lock down after the date was moved forward.
+        assertEquals(PIN_BASE_LOCK_SECONDS - 10, state.remainingLockSeconds(later, uptimeMs = 11_000L, bootId = "41"))
+        // New boot with a longer uptime than at the lock: only the wall clock counts.
+        assertEquals(0, state.remainingLockSeconds(later, uptimeMs = 11_000L, bootId = "42"))
+    }
+
+    @Test
+    fun `an unknown boot id keeps the uptime rule`() {
+        var state = PinAttemptState()
+        repeat(PIN_FREE_ATTEMPTS) { state = state.afterFailure(nowMs = 1_000_000L, uptimeMs = 1_000L) }
+        val later = 1_000_000L + 86_400_000L
+        assertEquals(PIN_BASE_LOCK_SECONDS - 10, state.remainingLockSeconds(later, uptimeMs = 11_000L, bootId = "42"))
+    }
 }

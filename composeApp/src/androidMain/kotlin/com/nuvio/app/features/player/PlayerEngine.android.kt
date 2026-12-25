@@ -99,6 +99,7 @@ import com.nuvio.app.features.audiosync.AudioSyncSettings
 import com.nuvio.app.features.audiosync.AudioSyncTaps
 import com.nuvio.app.features.audiosync.MpvAudioSyncHost
 import com.nuvio.app.features.downloads.GrowingLocalFiles
+import com.nuvio.app.features.downloads.isLocalPlaybackSource
 import com.nuvio.app.features.downloads.SeekCaches
 import com.nuvio.app.features.autosync.AutoSyncExtractorsFactory
 import com.nuvio.app.features.autosync.AutoSyncPreferencesRepository
@@ -1039,6 +1040,7 @@ private fun ExoPlayerSurface(
             getSubtitleDelayMs = { latestSubtitleDelayMs.value },
             getAudioDelayUs = audioDelayUs::get,
             presentCues = { cues -> subtitlePresenter.present(cues, sidecarControllerRef?.subtitleMimeType != MimeTypes.TEXT_SSA) },
+            shouldStripSdh = { currentSubtitleStyle.stripSdh },
         ).also { sidecarControllerRef = it }
     }
 
@@ -1166,6 +1168,7 @@ private fun ExoPlayerSurface(
                     "Decoder failure ${error.errorCodeName}; retrying with preferred app decoders. " +
                         "cause=${error.cause?.let(InAppLogger::throwableSummary) ?: InAppLogger.throwableSummary(error)}",
                 )
+                preserveAudioSelectionForReload("decoder fallback")
                 fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 decoderPriorityOverride = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 latestOnError.value(null)
@@ -1179,8 +1182,26 @@ private fun ExoPlayerSurface(
             latestOnError.value(runBlocking { error.toDisplayMessage() })
         }
 
+        val localSource = isLocalPlaybackSource(sourceUrl)
+        val localSeekTimer = LocalSeekTimer("ExoPlayer", listOf("firstFrame", "ready"), SystemClock::elapsedRealtime)
+        fun markLocalSeek(milestone: String) {
+            if (!localSource) return
+            localSeekTimer.mark(milestone, sourceScheme(sourceUrl))?.let { InAppLogger.info("ExoPlayer/Android", it) }
+        }
+
         val listener = object : Player.Listener {
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (localSource && reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    localSeekTimer.begin(oldPosition.positionMs, newPosition.positionMs)
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
+                localSeekTimer.cancel()
                 syncPlayerViewKeepScreenOn()
                 InAppLogger.error(
                     "ExoPlayer/Android",
@@ -1314,6 +1335,7 @@ private fun ExoPlayerSurface(
                 Log.d(TAG, "onPlaybackStateChanged: $stateName")
                 InAppLogger.debug("ExoPlayer/Android", "state=$stateName playWhenReady=${exoPlayer.playWhenReady}")
                 if (playbackState == Player.STATE_READY) UsenetPlayback.markStartup(sourceUrl, "player_ready")
+                if (playbackState == Player.STATE_READY) markLocalSeek("ready")
                 Log.i(
                     PLAYER_DIAGNOSTIC_TAG,
                     "state=$stateName attempt=${playbackDiagnostics.attempt} " +
@@ -1376,6 +1398,9 @@ private fun ExoPlayerSurface(
             }
 
             override fun onRenderedFirstFrame() {
+                markLocalSeek("firstFrame")
+                // An in-buffer seek never leaves READY, so there is no later transition to wait for.
+                if (exoPlayer.playbackState == Player.STATE_READY) markLocalSeek("ready")
                 firstFrameRendered.set(true)
                 if (fractionResume.seekIssued) releaseFractionResumeHold()
                 InAppLogger.info(
@@ -1481,6 +1506,7 @@ private fun ExoPlayerSurface(
                             pendingSubtitleTrackIndex.clear()
                             pendingSubtitleTrackIndex.add(selectedSubIdx)
                         }
+                        preserveAudioSelectionForReload("assVideoEffects")
                         fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                         videoEffectsNeeded = true
                     }
@@ -1613,6 +1639,7 @@ private fun ExoPlayerSurface(
                     "ExoPlayer/Android",
                     "Retrying with preferred app decoders" + if (canMapDv7) " and DV7 mapped to HEVC" else "",
                 )
+                preserveAudioSelectionForReload(if (canMapDv7) "decoder fallback dv7" else "decoder fallback")
                 fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 decoderPriorityOverride = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 if (canMapDv7) mapDv7Override = true
@@ -2402,6 +2429,7 @@ private fun LibmpvPlayerSurface(
                     }
                     MPV.mpvEvent.MPV_EVENT_FILE_LOADED,
                     MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                        if (eventId == MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART) view.onPlaybackRestart()
                         if (eventId == MPV.mpvEvent.MPV_EVENT_FILE_LOADED) {
                             view.onFileLoaded()
                             view.attachStartupSubtitles()
@@ -2878,6 +2906,7 @@ private class NuvioLibmpvView(
     private var currentClearKeys: String? = null
     private var currentExternalSubtitles: List<com.nuvio.app.features.streams.StreamSubtitle> = emptyList()
     private val subtitleFetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val subtitleRequestId = AtomicInteger()
     private val downloadedSubtitleFiles = ConcurrentHashMap<String, String>()
     @Volatile
     private var latestSnapshot = PlayerPlaybackSnapshot()
@@ -3148,6 +3177,9 @@ private class NuvioLibmpvView(
         applyDrmNow(sourceUrl)
         // Global like the headers, so it is set again (or cleared) before every file.
         mpv.setPropertyString("demuxer-lavf-o", currentClearKeys?.let(::clearKeyLavfOptions).orEmpty())
+        // Same rule as the OkHttp and Exo paths: only local hosts, or every host when the user allows it.
+        val skipTlsVerify = PlaybackTrustPolicy.mayBeUntrustedUrl(sourceUrl, currentSourceAudioUrl)
+        mpv.setPropertyString("tls-verify", if (skipTlsVerify) "no" else "yes")
         setPausedNow(!playWhenReady)
         mpv.setPropertyString("aid", "auto")
         fileLoaded = false
@@ -3236,25 +3268,24 @@ private class NuvioLibmpvView(
     }
 
     fun attachStartupSubtitles() {
-        val attach = {
+        val attach = { index: Int, subtitle: com.nuvio.app.features.streams.StreamSubtitle ->
             executeMpv {
-                currentExternalSubtitles.forEachIndexed { index, subtitle ->
-                    val flag = if (index == 0) "auto" else "cached"
-                    val source = subtitle.url.toMpvSource()
-                    commandOwningFd(source) {
-                        mpv.command("sub-add", source, flag, subtitle.name ?: subtitle.language, subtitle.language)
-                    }
+                val flag = if (index == 0) "auto" else "cached"
+                val source = subtitle.url.toMpvSource()
+                commandOwningFd(source) {
+                    mpv.command("sub-add", source, flag, subtitle.name ?: subtitle.language, subtitle.language)
                 }
             }
         }
-        val gated = currentExternalSubtitles.filter { MpvSubtitleDownloader.needsLocalCopy(it.url, it.headers) }
-        if (gated.isEmpty()) {
-            attach()
-            return
-        }
-        subtitleFetchScope.launch {
-            gated.forEach { prefetchSubtitle(it) }
-            if (!released.get()) attach()
+        currentExternalSubtitles.forEachIndexed { index, subtitle ->
+            if (!MpvSubtitleDownloader.needsLocalCopy(subtitle.url, subtitle.headers)) {
+                attach(index, subtitle)
+            } else {
+                subtitleFetchScope.launch {
+                    prefetchSubtitle(subtitle)
+                    if (!released.get()) attach(index, subtitle)
+                }
+            }
         }
     }
 
@@ -3312,7 +3343,23 @@ private class NuvioLibmpvView(
         executeMpv { setPausedNow(paused) }
     }
 
+    private val localSeekTimer = LocalSeekTimer("libmpv", listOf("restart"), SystemClock::elapsedRealtime)
+
+    private fun beginLocalSeekTiming(toMs: Long) {
+        val source = currentSourceUrl ?: return
+        if (!isLocalPlaybackSource(source)) return
+        localSeekTimer.begin(latestSnapshot.positionMs, toMs)
+    }
+
+    /** mpv's playback-restart event: the seek is done and output resumed. Logs how long a local seek took. */
+    fun onPlaybackRestart() {
+        val source = currentSourceUrl ?: return
+        if (!isLocalPlaybackSource(source)) return
+        localSeekTimer.mark("restart", sourceScheme(source))?.let { InAppLogger.info("MPV/Android", it) }
+    }
+
     fun seekToMs(positionMs: Long) {
+        beginLocalSeekTiming(positionMs.coerceAtLeast(0L))
         executeMpv {
             mpv.command("seek", (positionMs.coerceAtLeast(0L) / 1000.0).toString(), "absolute")
         }
@@ -3686,6 +3733,7 @@ private class NuvioLibmpvView(
     }
 
     fun seekByMs(offsetMs: Long) {
+        beginLocalSeekTiming((latestSnapshot.positionMs + offsetMs).coerceAtLeast(0L))
         executeMpv {
             mpv.command("seek", (offsetMs / 1000.0).toString(), "relative")
         }
@@ -3881,6 +3929,7 @@ private class NuvioLibmpvView(
 
             override fun selectSubtitleTrack(index: Int) {
                 InAppLogger.info("MPV/Android", "select subtitle track index=$index")
+                subtitleRequestId.incrementAndGet()
                 if (index < 0) {
                     executeMpv { mpv.setPropertyString("sid", "no") }
                 } else {
@@ -3894,10 +3943,13 @@ private class NuvioLibmpvView(
             override fun setSubtitleUri(url: String) {
                 InAppLogger.info("MPV/Android", "set external subtitle url=${InAppLogger.redactUrl(url)}")
                 val subtitle = currentExternalSubtitles.firstOrNull { it.url == url }
+                val requestId = subtitleRequestId.incrementAndGet()
                 if (subtitle != null && MpvSubtitleDownloader.needsLocalCopy(subtitle.url, subtitle.headers)) {
                     subtitleFetchScope.launch {
                         val source = prefetchSubtitle(subtitle) ?: url
-                        executeMpv { mpv.command("sub-add", source, "select") }
+                        if (requestId == subtitleRequestId.get() && !released.get()) {
+                            executeMpv { mpv.command("sub-add", source, "select") }
+                        }
                     }
                 } else {
                     executeMpv { mpv.command("sub-add", url, "select") }
@@ -3906,6 +3958,7 @@ private class NuvioLibmpvView(
 
             override fun clearExternalSubtitle() {
                 InAppLogger.info("MPV/Android", "clear external subtitle")
+                subtitleRequestId.incrementAndGet()
                 executeMpv { mpv.setPropertyString("sid", "no") }
             }
 

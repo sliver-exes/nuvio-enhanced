@@ -1232,7 +1232,7 @@ private fun LazyListScope.streamSection(
                 },
                 onLongClick = {
                     if (stream.playableDirectUrl != null || stream.shouldOpenExternally || stream.isAddonDebridCandidate ||
-                        stream.isTorrentDownloadCandidate()) {
+                        stream.needsServerPreparation || stream.isTorrentDownloadCandidate()) {
                         onStreamLongPress(stream)
                     }
                 },

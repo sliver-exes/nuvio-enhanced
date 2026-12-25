@@ -44,6 +44,14 @@ object DebridSettingsRepository {
         loadFromDisk()
     }
 
+    /** After an account reset: drop the old keys from memory; the wiped storage is reloaded on next use. */
+    fun clearLocalState() {
+        hasLoaded = false
+        enabled = false
+        providerApiKeys = emptyMap()
+        _uiState.value = DebridSettings()
+    }
+
     fun snapshot(): DebridSettings {
         ensureLoaded()
         return _uiState.value

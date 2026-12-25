@@ -4,6 +4,8 @@
 
 #include <dlfcn.h>
 #include <jni.h>
+#include <limits.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -125,6 +127,26 @@ static void include(ARect *rect, int left, int top, int right, int bottom) {
     if (top < rect->top) rect->top = top;
     if (right > rect->right) rect->right = right;
     if (bottom > rect->bottom) rect->bottom = bottom;
+}
+
+// Copies `image` clipped to a width x height buffer; false when nothing is left inside.
+static int clip(const ASS_Image *image, int width, int height, ASS_Image *out) {
+    *out = *image;
+    if (out->w <= 0 || out->h <= 0) return 0;
+    if (out->dst_x < 0) {
+        out->bitmap += -out->dst_x;
+        out->w += out->dst_x;
+        out->dst_x = 0;
+    }
+    if (out->dst_y < 0) {
+        out->bitmap += (ptrdiff_t) -out->dst_y * out->stride;
+        out->h += out->dst_y;
+        out->dst_y = 0;
+    }
+    if (out->dst_x >= width || out->dst_y >= height) return 0;
+    if (out->w > width - out->dst_x) out->w = width - out->dst_x;
+    if (out->h > height - out->dst_y) out->h = height - out->dst_y;
+    return out->w > 0 && out->h > 0;
 }
 
 #define METHOD(name) Java_com_nuvio_app_features_player_aiostreams_AssSurface_##name
@@ -315,8 +337,9 @@ JNIEXPORT jboolean JNICALL METHOD(nativeDraw)(JNIEnv *env, jclass clazz, jlong h
     Surface *surface = (Surface *) handle;
     ARect next = {0, 0, 0, 0};
     for (ASS_Image *image = surface->images; image; image = image->next) {
-        if (image->w > 0 && image->h > 0) {
-            include(&next, image->dst_x, image->dst_y, image->dst_x + image->w, image->dst_y + image->h);
+        ASS_Image part;
+        if (clip(image, INT_MAX, INT_MAX, &part)) {
+            include(&next, part.dst_x, part.dst_y, part.dst_x + part.w, part.dst_y + part.h);
         }
     }
     ARect dirty = surface->drawn;
@@ -325,16 +348,18 @@ JNIEXPORT jboolean JNICALL METHOD(nativeDraw)(JNIEnv *env, jclass clazz, jlong h
     // The window copies the rest from the buffer before, and may widen the rectangle.
     if (ANativeWindow_lock(surface->window, &surface->buffer, &dirty) != 0) return JNI_FALSE;
     ANativeWindow_Buffer *buffer = &surface->buffer;
+    if (dirty.left < 0) dirty.left = 0;
+    if (dirty.top < 0) dirty.top = 0;
     if (dirty.right > buffer->width) dirty.right = buffer->width;
     if (dirty.bottom > buffer->height) dirty.bottom = buffer->height;
     uint32_t *bits = buffer->bits;
-    for (int y = dirty.top; y < dirty.bottom; y++) {
+    for (int y = dirty.top; y < dirty.bottom && dirty.left < dirty.right; y++) {
         memset(bits + y * buffer->stride + dirty.left, 0, (dirty.right - dirty.left) * 4);
     }
     for (ASS_Image *image = surface->images; image; image = image->next) {
-        if (image->w > 0 && image->h > 0 &&
-            image->dst_x + image->w <= buffer->width && image->dst_y + image->h <= buffer->height) {
-            blend(image, bits, buffer->stride);
+        ASS_Image part;
+        if (clip(image, buffer->width, buffer->height, &part)) {
+            blend(&part, bits, buffer->stride);
         }
     }
     surface->drawn = next;

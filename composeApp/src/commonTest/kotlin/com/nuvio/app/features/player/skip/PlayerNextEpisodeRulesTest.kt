@@ -80,4 +80,31 @@ class PlayerNextEpisodeRulesTest {
         assertTrue(shouldShowWithOutro(positionMs = 2_490_000L, durationMs = 2_550_000L))
         assertTrue(shouldShowWithOutro(positionMs = 2_540_000L, durationMs = 2_550_000L))
     }
+
+    // 2026-06-01T12:00:00Z
+    private val now = 1_780_315_200_000L
+
+    @Test
+    fun anEpisodeWithAPastDateHasAired() {
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("2026-05-31", now))
+    }
+
+    @Test
+    fun anEpisodeWithAFutureDateHasNotAired() {
+        assertFalse(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-02", now))
+    }
+
+    @Test
+    fun aZonedTimestampUsesTheExactReleaseTime() {
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-01T11:59:59Z", now))
+        assertFalse(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-01T20:00:00Z", now))
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-01T20:00:00+09:00", now))
+    }
+
+    @Test
+    fun blankOrUnparseableReleaseCountsAsAired() {
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired(null, now))
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("  ", now))
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("soon", now))
+    }
 }

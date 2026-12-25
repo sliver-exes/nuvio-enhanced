@@ -401,7 +401,7 @@ private fun SupportersContributorsBody(
                 } else {
                     donateUrl
                 }
-                if (url.isNotBlank()) uriHandler.openUri(url)
+                if (url.isNotBlank()) runCatching { uriHandler.openUri(url) }
             },
             onRefresh = MembershipOverviewRepository::refresh,
         )
@@ -461,14 +461,14 @@ private fun SupportersContributorsBody(
             } else {
                 null
             },
-            onPrimaryAction = contributor.profileUrl?.let { url -> { uriHandler.openUri(url) } },
+            onPrimaryAction = contributor.profileUrl?.let { url -> { runCatching { uriHandler.openUri(url) } } },
             secondaryActionLabel = if (AppFeaturePolicy.donationActionsEnabled && supportUrl != null) {
                 stringResource(Res.string.action_donate)
             } else {
                 null
             },
             onSecondaryAction = if (AppFeaturePolicy.donationActionsEnabled) {
-                supportUrl?.let { url -> { uriHandler.openUri(url) } }
+                supportUrl?.let { url -> { runCatching { uriHandler.openUri(url) } } }
             } else {
                 null
             },

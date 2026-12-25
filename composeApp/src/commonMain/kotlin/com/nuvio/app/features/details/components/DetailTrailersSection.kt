@@ -52,6 +52,14 @@ import nuvio.composeapp.generated.resources.detail_trailer_category_count
 import nuvio.composeapp.generated.resources.detail_trailers_title
 import org.jetbrains.compose.resources.stringResource
 
+// TMDB sends the type as an English string; this one is the only type with a localized label.
+internal const val TRAILER_CATEGORY_KEY = "Trailer"
+
+internal fun trailerCategoryLabel(category: String, trailerLabel: String): String {
+    val trimmed = category.trim()
+    return if (trimmed.isEmpty() || trimmed.equals(TRAILER_CATEGORY_KEY, ignoreCase = true)) trailerLabel else trimmed
+}
+
 @Composable
 fun DetailTrailersSection(
     trailers: List<MetaTrailer>,
@@ -72,7 +80,7 @@ fun DetailTrailersSection(
         }
         linkedMapOf<String, MutableList<MetaTrailer>>().apply {
             orderedTrailers.forEach { trailer ->
-                val category = trailer.type.ifBlank { trailerLabel }
+                val category = trailer.type.ifBlank { TRAILER_CATEGORY_KEY }
                 getOrPut(category) { mutableListOf() }.add(trailer)
             }
         }
@@ -81,7 +89,7 @@ fun DetailTrailersSection(
     if (grouped.isEmpty()) return
 
     val initialCategory = remember(grouped) {
-        grouped.keys.firstOrNull { it.equals(trailerLabel, ignoreCase = true) }
+        grouped.keys.firstOrNull { it.equals(TRAILER_CATEGORY_KEY, ignoreCase = true) }
             ?: grouped.keys.first()
     }
     var selectedCategory by remember(grouped) { mutableStateOf(initialCategory) }
@@ -128,7 +136,7 @@ fun DetailTrailersSection(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = selectedCategory,
+                                text = trailerCategoryLabel(selectedCategory, trailerLabel),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelLarge.copy(
@@ -152,7 +160,11 @@ fun DetailTrailersSection(
                         grouped.keys.forEach { category ->
                             val count = grouped[category]?.size ?: 0
                             MenuItem(
-                                text = stringResource(Res.string.detail_trailer_category_count, category, count),
+                                text = stringResource(
+                                    Res.string.detail_trailer_category_count,
+                                    trailerCategoryLabel(category, trailerLabel),
+                                    count,
+                                ),
                                 selected = category == selectedCategory,
                                 onClick = {
                                     selectedCategory = category

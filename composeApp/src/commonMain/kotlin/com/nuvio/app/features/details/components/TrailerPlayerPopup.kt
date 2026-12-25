@@ -56,7 +56,7 @@ fun TrailerPlayerPopup(
 ) {
     if (!visible) return
 
-    val headerType = trailerType.trim().ifBlank { stringResource(Res.string.detail_tab_trailer) }
+    val headerType = trailerCategoryLabel(trailerType, stringResource(Res.string.detail_tab_trailer))
     val headerSubtitle = buildList {
         if (trailerTitle.isNotBlank() && !trailerTitle.equals(headerType, ignoreCase = true)) {
             add(trailerTitle)

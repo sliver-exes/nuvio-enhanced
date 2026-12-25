@@ -39,6 +39,7 @@ internal class SidecarSubtitleController(
     private val getSubtitleDelayMs: () -> Int = { 0 },
     private val getAudioDelayUs: () -> Long = { 0L },
     private val presentCues: (List<Cue>) -> List<Cue> = { it },
+    private val shouldStripSdh: () -> Boolean = { false },
 ) {
     private var sidecarSubtitleJob: Job? = null
     private var sidecarGenerationCounter = 0L
@@ -189,6 +190,12 @@ internal class SidecarSubtitleController(
         return true
     }
 
+    private fun stripSidecarCueSdh(cue: Cue): Cue? {
+        val text = cue.text?.toString() ?: return cue
+        val filtered = SubtitleSdhFilter.filter(text) ?: return null
+        return if (filtered == text) cue else cue.buildUpon().setText(filtered).build()
+    }
+
     fun renderSidecarCuesAtCurrentPosition() {
         val cues = sidecarTimedCues
         if (cues.isEmpty() || activeSidecarSubtitleKey == null) return
@@ -200,13 +207,15 @@ internal class SidecarSubtitleController(
         val active = activeSidecarCuesOrNull(cues, positionUs) ?: return
         val currentKey = activeSidecarSubtitleKey ?: return
         val currentGeneration = activeSidecarGeneration.takeIf { it != 0L } ?: return
+        // Only the cues shown are filtered; sidecarTimedCues keeps the full text for AutoSync timing.
+        val shown = if (shouldStripSdh()) active.mapNotNull(::stripSidecarCueSdh) else active
         postToSubtitleView { view ->
             if (
                 activeSidecarSubtitleKey == currentKey &&
                 activeSidecarGeneration == currentGeneration &&
                 view.getTag(R.id.player_view_sidecar_generation_tag) == currentGeneration
             ) {
-                view.setCues(presentCues(active))
+                view.setCues(presentCues(shown))
             }
         }
     }

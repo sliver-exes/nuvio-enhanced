@@ -69,4 +69,23 @@ class AddonManifestParserCatalogTest {
             ).shouldShowOnHome(),
         )
     }
+
+    @Test
+    fun `a null behaviorHints falls back to the default hints`() {
+        val manifest = AddonManifestParser.parse(
+            manifestUrl = "https://example.test/manifest.json",
+            payload = """
+                {
+                  "id": "test.addon",
+                  "name": "Test",
+                  "version": "1.0.0",
+                  "resources": ["catalog"],
+                  "types": ["movie"],
+                  "catalogs": [],
+                  "behaviorHints": null
+                }
+            """.trimIndent(),
+        )
+        assertEquals(AddonBehaviorHints(), manifest.behaviorHints)
+    }
 }

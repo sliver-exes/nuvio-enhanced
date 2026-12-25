@@ -18,6 +18,8 @@ import com.nuvio.app.features.collection.CollectionRepository
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.details.OmdbSettingsRepository
+import com.nuvio.app.features.cloud.CloudLibraryRepository
+import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.BatchDownloadCoordinator
 import com.nuvio.app.features.downloads.SmartDownloadsManager
@@ -137,6 +139,8 @@ internal object LocalAccountDataCleaner {
         StreamBadgeSettingsRepository.clearLocalState()
         P2pSettingsRepository.clearLocalState()
         UsenetRepository.clearLocalState()
+        DebridSettingsRepository.clearLocalState()
+        CloudLibraryRepository.onProfileChanged()
         LiveTvRepository.onProfileChanged()
         CatalogRepository.clear()
         StreamsRepository.clear()

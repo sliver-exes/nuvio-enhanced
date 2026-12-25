@@ -37,9 +37,11 @@ class IdleCatchUp(scope: CoroutineScope) {
 
     init {
         scope.launch {
-            for (action in queued) {
+            for (first in queued) {
                 PlaybackActivity.awaitIdle()
-                action()
+                // Requests that piled up while waiting collapse into the latest one.
+                val latest = queued.tryReceive().getOrNull() ?: first
+                latest()
             }
         }
     }

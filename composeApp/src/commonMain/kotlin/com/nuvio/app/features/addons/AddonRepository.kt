@@ -14,6 +14,7 @@ import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import com.nuvio.app.core.memory.IdleCatchUp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -576,7 +577,11 @@ object AddonRepository {
      * Re-runs the normal refresh for enabled addons that never produced a manifest or whose last
      * attempt failed. Called when the app returns to the foreground and when connectivity comes back.
      */
-    fun refreshStale() {
+    private val staleCatchUp = IdleCatchUp(scope)
+
+    fun refreshStale() = staleCatchUp.run(::refreshStaleNow)
+
+    private fun refreshStaleNow() {
         val stale = _uiState.value.addons
             .filter { it.enabled && !it.isRefreshing && (it.manifest == null || it.errorMessage != null) }
             .distinctBy { it.manifestUrl }

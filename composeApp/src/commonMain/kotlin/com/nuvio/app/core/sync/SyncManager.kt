@@ -4,6 +4,8 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.build.AppFeaturePolicy
+import com.nuvio.app.core.memory.IdleCatchUp
+import com.nuvio.app.core.memory.PlaybackActivity
 import com.nuvio.app.core.time.EpisodeReleaseDatePlatform
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.collection.CollectionSyncService
@@ -277,6 +279,7 @@ object SyncManager {
     private var accountScopeJob: Job = SupervisorJob()
     private var accountScope = CoroutineScope(accountScopeJob + Dispatchers.Default)
     private val pullStateLock = SynchronizedObject()
+    private val foregroundPullCatchUp = IdleCatchUp(CoroutineScope(SupervisorJob() + Dispatchers.Default))
     private var foregroundPullJob: Job? = null
     private var foregroundPullProfileId: Int? = null
     private var periodicNuvioSyncPullJob: Job? = null
@@ -342,7 +345,10 @@ object SyncManager {
         accountScope
     }
 
-    fun requestForegroundPull(profileId: Int, force: Boolean = false) {
+    fun requestForegroundPull(profileId: Int, force: Boolean = false) =
+        foregroundPullCatchUp.run { requestForegroundPullNow(profileId, force) }
+
+    private fun requestForegroundPullNow(profileId: Int, force: Boolean) {
         val authState = AuthRepository.state.value
         if (authState !is AuthState.Authenticated || authState.isAnonymous) return
 
@@ -529,6 +535,7 @@ object SyncManager {
         periodicNuvioSyncPullJob = accountScopeSnapshot().launch {
             while (isActive) {
                 delay(PERIODIC_NUVIO_SYNC_PULL_INTERVAL_MS)
+                PlaybackActivity.awaitIdle()
 
                 val currentAuthState = AuthRepository.state.value
                 if (currentAuthState !is AuthState.Authenticated || currentAuthState.isAnonymous) {

@@ -1167,6 +1167,7 @@ private fun ExoPlayerSurface(
                     "Decoder failure ${error.errorCodeName}; retrying with preferred app decoders. " +
                         "cause=${error.cause?.let(InAppLogger::throwableSummary) ?: InAppLogger.throwableSummary(error)}",
                 )
+                preserveAudioSelectionForReload("decoder fallback")
                 fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 decoderPriorityOverride = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 latestOnError.value(null)
@@ -1482,6 +1483,7 @@ private fun ExoPlayerSurface(
                             pendingSubtitleTrackIndex.clear()
                             pendingSubtitleTrackIndex.add(selectedSubIdx)
                         }
+                        preserveAudioSelectionForReload("assVideoEffects")
                         fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                         videoEffectsNeeded = true
                     }
@@ -1614,6 +1616,7 @@ private fun ExoPlayerSurface(
                     "ExoPlayer/Android",
                     "Retrying with preferred app decoders" + if (canMapDv7) " and DV7 mapped to HEVC" else "",
                 )
+                preserveAudioSelectionForReload(if (canMapDv7) "decoder fallback dv7" else "decoder fallback")
                 fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 decoderPriorityOverride = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 if (canMapDv7) mapDv7Override = true

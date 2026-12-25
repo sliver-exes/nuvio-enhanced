@@ -22,6 +22,10 @@ import platform.CoreFoundation.kCFStringEncodingUTF8
 import platform.Foundation.NSData
 import platform.Foundation.NSFileHandle
 import platform.Foundation.fileHandleForReadingAtPath
+import platform.Foundation.closeFile
+import platform.Foundation.readDataOfLength
+import platform.Foundation.seekToEndOfFile
+import platform.Foundation.seekToFileOffset
 import platform.Foundation.NSURL
 import platform.Foundation.NSString
 import platform.Foundation.NSStringEncoding

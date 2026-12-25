@@ -1175,23 +1175,11 @@ object WatchProgressRepository {
         key: WatchProgressMetadataKey,
         entries: List<WatchProgressEntry>,
     ): RemoteMetadataResolutionResult {
-        PlaybackActivity.awaitIdle()
-        var meta: MetaDetails? = null
-        for (attempt in 1..WATCH_PROGRESS_METADATA_FETCH_ATTEMPTS) {
-            if (attempt > 1) {
-                val retryDelayMs = WATCH_PROGRESS_METADATA_RETRY_BASE_DELAY_MS *
-                    (1L shl (attempt - 2))
-                delay(retryDelayMs)
-            }
-            meta = try {
-                MetaDetailsRepository.fetch(key.metaType, key.metaId)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                null
-            }
-            if (meta != null) break
-        }
+        val meta = fetchMetadataWithRetries(
+            attempts = WATCH_PROGRESS_METADATA_FETCH_ATTEMPTS,
+            baseDelayMs = WATCH_PROGRESS_METADATA_RETRY_BASE_DELAY_MS,
+            awaitIdle = PlaybackActivity::awaitIdle,
+        ) { MetaDetailsRepository.fetch(key.metaType, key.metaId) }
         return RemoteMetadataResolutionResult(
             key = key,
             entries = entries,
@@ -2050,3 +2038,27 @@ private fun WatchProgressEntry.isLiveTvEntry(): Boolean =
 
 
 private const val DIRTY_PUSH_BATCH_SIZE = 50
+
+/** Waits for an idle player before every attempt, not only the first, so a retry never lands under playback. */
+internal suspend fun <T : Any> fetchMetadataWithRetries(
+    attempts: Int,
+    baseDelayMs: Long,
+    awaitIdle: suspend () -> Unit,
+    fetch: suspend () -> T?,
+): T? {
+    for (attempt in 1..attempts) {
+        if (attempt > 1) {
+            delay(baseDelayMs * (1L shl (attempt - 2)))
+        }
+        awaitIdle()
+        val result = try {
+            fetch()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            null
+        }
+        if (result != null) return result
+    }
+    return null
+}

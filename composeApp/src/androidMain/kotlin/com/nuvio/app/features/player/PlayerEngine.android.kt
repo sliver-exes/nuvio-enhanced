@@ -2878,6 +2878,7 @@ private class NuvioLibmpvView(
     private var currentClearKeys: String? = null
     private var currentExternalSubtitles: List<com.nuvio.app.features.streams.StreamSubtitle> = emptyList()
     private val subtitleFetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val subtitleRequestId = AtomicInteger()
     private val downloadedSubtitleFiles = ConcurrentHashMap<String, String>()
     @Volatile
     private var latestSnapshot = PlayerPlaybackSnapshot()
@@ -3236,25 +3237,24 @@ private class NuvioLibmpvView(
     }
 
     fun attachStartupSubtitles() {
-        val attach = {
+        val attach = { index: Int, subtitle: com.nuvio.app.features.streams.StreamSubtitle ->
             executeMpv {
-                currentExternalSubtitles.forEachIndexed { index, subtitle ->
-                    val flag = if (index == 0) "auto" else "cached"
-                    val source = subtitle.url.toMpvSource()
-                    commandOwningFd(source) {
-                        mpv.command("sub-add", source, flag, subtitle.name ?: subtitle.language, subtitle.language)
-                    }
+                val flag = if (index == 0) "auto" else "cached"
+                val source = subtitle.url.toMpvSource()
+                commandOwningFd(source) {
+                    mpv.command("sub-add", source, flag, subtitle.name ?: subtitle.language, subtitle.language)
                 }
             }
         }
-        val gated = currentExternalSubtitles.filter { MpvSubtitleDownloader.needsLocalCopy(it.url, it.headers) }
-        if (gated.isEmpty()) {
-            attach()
-            return
-        }
-        subtitleFetchScope.launch {
-            gated.forEach { prefetchSubtitle(it) }
-            if (!released.get()) attach()
+        currentExternalSubtitles.forEachIndexed { index, subtitle ->
+            if (!MpvSubtitleDownloader.needsLocalCopy(subtitle.url, subtitle.headers)) {
+                attach(index, subtitle)
+            } else {
+                subtitleFetchScope.launch {
+                    prefetchSubtitle(subtitle)
+                    if (!released.get()) attach(index, subtitle)
+                }
+            }
         }
     }
 
@@ -3881,6 +3881,7 @@ private class NuvioLibmpvView(
 
             override fun selectSubtitleTrack(index: Int) {
                 InAppLogger.info("MPV/Android", "select subtitle track index=$index")
+                subtitleRequestId.incrementAndGet()
                 if (index < 0) {
                     executeMpv { mpv.setPropertyString("sid", "no") }
                 } else {
@@ -3894,10 +3895,13 @@ private class NuvioLibmpvView(
             override fun setSubtitleUri(url: String) {
                 InAppLogger.info("MPV/Android", "set external subtitle url=${InAppLogger.redactUrl(url)}")
                 val subtitle = currentExternalSubtitles.firstOrNull { it.url == url }
+                val requestId = subtitleRequestId.incrementAndGet()
                 if (subtitle != null && MpvSubtitleDownloader.needsLocalCopy(subtitle.url, subtitle.headers)) {
                     subtitleFetchScope.launch {
                         val source = prefetchSubtitle(subtitle) ?: url
-                        executeMpv { mpv.command("sub-add", source, "select") }
+                        if (requestId == subtitleRequestId.get() && !released.get()) {
+                            executeMpv { mpv.command("sub-add", source, "select") }
+                        }
                     }
                 } else {
                     executeMpv { mpv.command("sub-add", url, "select") }
@@ -3906,6 +3910,7 @@ private class NuvioLibmpvView(
 
             override fun clearExternalSubtitle() {
                 InAppLogger.info("MPV/Android", "clear external subtitle")
+                subtitleRequestId.incrementAndGet()
                 executeMpv { mpv.setPropertyString("sid", "no") }
             }
 

@@ -353,7 +353,7 @@ JNIEXPORT jboolean JNICALL METHOD(nativeDraw)(JNIEnv *env, jclass clazz, jlong h
     if (dirty.right > buffer->width) dirty.right = buffer->width;
     if (dirty.bottom > buffer->height) dirty.bottom = buffer->height;
     uint32_t *bits = buffer->bits;
-    for (int y = dirty.top; y < dirty.bottom; y++) {
+    for (int y = dirty.top; y < dirty.bottom && dirty.left < dirty.right; y++) {
         memset(bits + y * buffer->stride + dirty.left, 0, (dirty.right - dirty.left) * 4);
     }
     for (ASS_Image *image = surface->images; image; image = image->next) {

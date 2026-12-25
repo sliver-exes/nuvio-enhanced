@@ -168,6 +168,60 @@ object DownloadsRepository {
         )
     }
 
+    /**
+     * The finished download for a title and the URI that plays it, or null. The file checks (a `content:`
+     * document answers through its provider) run off the main thread; only the record update, which
+     * [playableLocalFileUri] does inline, is applied back on the caller's thread. Call from the main thread.
+     */
+    internal suspend fun findPlayableLocalDownload(
+        parentMetaId: String,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null,
+        videoId: String? = null,
+    ): PlayableLocalDownload? {
+        ensureLoaded()
+        val items = _uiState.value.items
+        val startedAt = DownloadsClock.nowEpochMs()
+        val found = withContext(Dispatchers.Default) {
+            val item = selectPlayableDownload(items, parentMetaId, seasonNumber, episodeNumber, videoId) { it.playableOrReplaced() }
+                ?: return@withContext null
+            val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName)
+                ?: return@withContext null
+            PlayableLocalDownload(item, uri)
+        }
+        val tookMs = DownloadsClock.nowEpochMs() - startedAt
+        if (found != null) {
+            InAppLogger.info(
+                "Downloads",
+                "local source resolved in $tookMs ms scheme=${found.uri.substringBefore(':')} videoId=${found.item.videoId}",
+            )
+            adoptResolvedUri(found.item, found.uri)
+        }
+        return found
+    }
+
+    /** [playableLocalFileUri] with the file check off the main thread. Call from the main thread. */
+    internal suspend fun resolvePlayableUri(item: DownloadItem): String? {
+        ensureLoaded()
+        if (item.status != DownloadStatus.Completed) return null
+        val uri = withContext(Dispatchers.Default) {
+            DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName)
+        } ?: return null
+        adoptResolvedUri(item, uri)
+        return uri
+    }
+
+    private fun adoptResolvedUri(item: DownloadItem, resolvedUri: String) {
+        if (resolvedUri == item.localFileUri) return
+        mutateItem(item.id) { current ->
+            if (current.fileName == item.fileName) {
+                current.copy(localFileUri = resolvedUri, updatedAtEpochMs = DownloadsClock.nowEpochMs())
+            } else {
+                current
+            }
+        }
+    }
+
     /** A finished download in a picked folder whose access grant is gone. */
     fun isFolderAccessLost(item: DownloadItem): Boolean =
         item.status == DownloadStatus.Completed &&
@@ -202,18 +256,7 @@ object DownloadsRepository {
             destinationFileName = item.fileName,
         ) ?: return null
 
-        if (resolvedUri != item.localFileUri) {
-            mutateItem(item.id) { current ->
-                if (current.fileName == item.fileName) {
-                    current.copy(
-                        localFileUri = resolvedUri,
-                        updatedAtEpochMs = DownloadsClock.nowEpochMs(),
-                    )
-                } else {
-                    current
-                }
-            }
-        }
+        adoptResolvedUri(item, resolvedUri)
 
         return resolvedUri
     }
@@ -1027,6 +1070,9 @@ object DownloadsRepository {
         }
     }
 }
+
+/** A finished download and the URI that plays it. */
+internal data class PlayableLocalDownload(val item: DownloadItem, val uri: String)
 
 internal fun DownloadItem.hasPlayableLocalFile(): Boolean =
     status == DownloadStatus.Completed &&

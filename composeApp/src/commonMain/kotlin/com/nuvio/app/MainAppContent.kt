@@ -880,7 +880,7 @@ internal fun MainAppContent(
             }
         }
 
-        fun openDownloadedItem(item: DownloadItem) {
+        suspend fun openDownloadedItemResolved(item: DownloadItem) {
             val partial = item.takeIf { it.status != DownloadStatus.Completed }?.let { running ->
                 // Read before the switch: afterwards the download is no longer in the background session.
                 val inBackgroundSession = running.status == DownloadStatus.Downloading &&
@@ -895,7 +895,7 @@ internal fun MainAppContent(
                     awaitingTransfer = inBackgroundSession,
                 )?.also { local -> local.growing?.let { GrowingLocalFiles.put(local.url, it) } }
             }
-            val sourceUrl = partial?.url ?: DownloadsRepository.playableLocalFileUri(item)
+            val sourceUrl = partial?.url ?: DownloadsRepository.resolvePlayableUri(item)
             if (sourceUrl == null) {
                 if (DownloadsRepository.isFolderAccessLost(item)) folderAccessPromptVisible = true
                 return
@@ -940,6 +940,10 @@ internal fun MainAppContent(
             }
             val launchId = PlayerLaunchStore.put(playerLaunch)
             navController.navigate(PlayerRoute(launchId = launchId, title = playerLaunch.title))
+        }
+
+        fun openDownloadedItem(item: DownloadItem) {
+            coroutineScope.launch { openDownloadedItemResolved(item) }
         }
 
         fun openExternalStreamUrl(url: String): Boolean {
@@ -1094,61 +1098,64 @@ internal fun MainAppContent(
             }
 
             if (!manualSelection) {
-                val downloadedItem = DownloadsRepository.findPlayableDownload(
-                    parentMetaId = parentMetaId,
-                    seasonNumber = seasonNumber,
-                    episodeNumber = episodeNumber,
-                    videoId = videoId,
-                )
-                val localSourceUrl = downloadedItem?.let(DownloadsRepository::playableLocalFileUri)
-                if (!localSourceUrl.isNullOrBlank()) {
-                    val playerLaunch = PlayerLaunch(
-                        profileId = activePlaybackProfileId,
-                        title = title,
-                        sourceUrl = localSourceUrl,
-                        sourceHeaders = emptyMap(),
-                        sourceResponseHeaders = emptyMap(),
-                        externalSubtitles = DownloadSubtitles.localSubtitles(localSourceUrl),
-                        logo = logo,
-                        poster = poster,
-                        background = background,
+                // The file checks hit the document provider: look off the main thread, then carry on here.
+                coroutineScope.launch {
+                    val local = DownloadsRepository.findPlayableLocalDownload(
+                        parentMetaId = parentMetaId,
                         seasonNumber = seasonNumber,
                         episodeNumber = episodeNumber,
-                        episodeTitle = episodeTitle,
-                        episodeThumbnail = episodeThumbnail,
-                        streamTitle = downloadedItem.streamTitle.ifBlank { title },
-                        streamSubtitle = downloadedItem.streamSubtitle,
-                        pauseDescription = pauseDescription,
-                        providerName = downloadedItem.providerName.ifBlank { downloadedProviderLabel },
-                        providerAddonId = downloadedItem.providerAddonId,
-                        contentType = type,
                         videoId = videoId,
-                        parentMetaId = parentMetaId,
-                        parentMetaType = parentMetaType,
-                        initialPositionMs = targetResumePositionMs,
-                        initialProgressFraction = targetResumeProgressFraction,
                     )
-                    if (forceExternalPlayer || playerSettingsUiState.externalPlayerEnabled) {
-                        coroutineScope.launch { openExternalPlayback(playerLaunch) }
-                        return
+                    val downloadedItem = local?.item
+                    val localSourceUrl = local?.uri
+                    if (downloadedItem != null && !localSourceUrl.isNullOrBlank()) {
+                        val playerLaunch = PlayerLaunch(
+                            profileId = activePlaybackProfileId,
+                            title = title,
+                            sourceUrl = localSourceUrl,
+                            sourceHeaders = emptyMap(),
+                            sourceResponseHeaders = emptyMap(),
+                            externalSubtitles = DownloadSubtitles.localSubtitles(localSourceUrl),
+                            logo = logo,
+                            poster = poster,
+                            background = background,
+                            seasonNumber = seasonNumber,
+                            episodeNumber = episodeNumber,
+                            episodeTitle = episodeTitle,
+                            episodeThumbnail = episodeThumbnail,
+                            streamTitle = downloadedItem.streamTitle.ifBlank { title },
+                            streamSubtitle = downloadedItem.streamSubtitle,
+                            pauseDescription = pauseDescription,
+                            providerName = downloadedItem.providerName.ifBlank { downloadedProviderLabel },
+                            providerAddonId = downloadedItem.providerAddonId,
+                            contentType = type,
+                            videoId = videoId,
+                            parentMetaId = parentMetaId,
+                            parentMetaType = parentMetaType,
+                            initialPositionMs = targetResumePositionMs,
+                            initialProgressFraction = targetResumeProgressFraction,
+                        )
+                        if (forceExternalPlayer || playerSettingsUiState.externalPlayerEnabled) {
+                            openExternalPlayback(playerLaunch)
+                            return@launch
+                        }
+                        val launchId = PlayerLaunchStore.put(playerLaunch)
+                        navController.navigate(PlayerRoute(launchId = launchId, title = playerLaunch.title))
+                        return@launch
                     }
-                    val launchId = PlayerLaunchStore.put(playerLaunch)
-                    navController.navigate(PlayerRoute(launchId = launchId, title = playerLaunch.title))
-                    return
-                }
-                if (DownloadsRepository.findFolderAccessLostDownload(parentMetaId, seasonNumber, episodeNumber, videoId) != null) {
-                    NuvioToastController.show(localCopyUnavailableMessage)
-                }
-                if (downloadedItem == null) {
-                    // The partial-file check can hit a document provider: look off the main thread.
-                    coroutineScope.launch {
+                    if (DownloadsRepository.findFolderAccessLostDownload(parentMetaId, seasonNumber, episodeNumber, videoId) != null) {
+                        NuvioToastController.show(localCopyUnavailableMessage)
+                    }
+                    if (local == null) {
                         val partialItem = withContext(Dispatchers.Default) {
                             DownloadsRepository.findPartialPlayableDownload(parentMetaId, seasonNumber, episodeNumber, videoId)
                         }
                         if (partialItem != null) openDownloadedItem(partialItem) else openStreams()
+                    } else {
+                        openStreams()
                     }
-                    return
                 }
+                return
             }
 
             openStreams()

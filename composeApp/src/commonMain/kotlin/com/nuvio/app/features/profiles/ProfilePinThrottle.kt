@@ -14,6 +14,10 @@ internal const val PIN_ATTEMPT_STORAGE_OFFSET = 1000
 // be moved by the user, so a lock measured with it survives a changed system date.
 internal expect fun bootUptimeMs(): Long
 
+// Changes on every reboot, or empty when the platform cannot tell. The uptime alone cannot show a
+// reboot once the device has been up longer than it was when the lock started.
+internal expect fun bootId(): String
+
 @Serializable
 internal data class PinAttemptState(
     val failures: Int = 0,
@@ -24,19 +28,23 @@ internal data class PinAttemptState(
     // How long the current lock lasts, and the boot uptime it started at (-1 = unknown).
     val lockMs: Long = 0L,
     val lockedAtUptimeMs: Long = -1L,
+    // The boot the lock started in; empty for locks saved before this was recorded.
+    val lockedBootId: String = "",
 )
 
-internal fun PinAttemptState.remainingLockSeconds(nowMs: Long, uptimeMs: Long = -1L): Int {
+internal fun PinAttemptState.remainingLockSeconds(nowMs: Long, uptimeMs: Long = -1L, bootId: String = ""): Int {
     val wallRemainingMs = lockedUntilMs - maxOf(nowMs, lastSeenMs)
     // Within the same boot the uptime clock still counts down the lock when the date was
-    // moved forward. After a reboot the uptime is lower and only the wall clock is left.
-    val sameBoot = uptimeMs >= 0L && lockedAtUptimeMs >= 0L && uptimeMs >= lockedAtUptimeMs
+    // moved forward. After a reboot only the wall clock is left; without a boot id on either
+    // side a reboot is told by the uptime being lower than it was.
+    val sameBoot = uptimeMs >= 0L && lockedAtUptimeMs >= 0L && uptimeMs >= lockedAtUptimeMs &&
+        (bootId.isEmpty() || lockedBootId.isEmpty() || bootId == lockedBootId)
     val uptimeRemainingMs = if (sameBoot) lockMs - (uptimeMs - lockedAtUptimeMs) else 0L
     val remainingMs = maxOf(wallRemainingMs, uptimeRemainingMs)
     return if (remainingMs <= 0L) 0 else ((remainingMs + 999L) / 1000L).toInt()
 }
 
-internal fun PinAttemptState.afterFailure(nowMs: Long, uptimeMs: Long = -1L): PinAttemptState {
+internal fun PinAttemptState.afterFailure(nowMs: Long, uptimeMs: Long = -1L, bootId: String = ""): PinAttemptState {
     val failures = failures + 1
     val seen = maxOf(nowMs, lastSeenMs)
     val over = failures - PIN_FREE_ATTEMPTS
@@ -49,5 +57,6 @@ internal fun PinAttemptState.afterFailure(nowMs: Long, uptimeMs: Long = -1L): Pi
         lastSeenMs = seen,
         lockMs = seconds * 1000L,
         lockedAtUptimeMs = uptimeMs,
+        lockedBootId = bootId,
     )
 }

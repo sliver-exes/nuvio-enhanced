@@ -120,20 +120,31 @@ private fun PlayerSettingsUiState.nativeReadAheadBytes(): Long = when {
     else -> PlaybackMemoryInfo.safeBufferLimitMb() / 2 * MB
 }
 
+/**
+ * Which urls go through the disk cache / read-ahead layer. A file on this device never does, so a big
+ * local video is not copied into the cache. With the user's toggles on, loopback streams (torrent
+ * engine) stay eligible; otherwise only remote http(s).
+ */
+internal fun selectBufferedUrls(bufferedUrls: Set<String>, userEnabledBuffering: Boolean): Set<String> =
+    bufferedUrls.filterTo(HashSet()) { url ->
+        val local = url.startsWith("file:", ignoreCase = true) || url.startsWith("content:", ignoreCase = true)
+        when {
+            local -> false
+            userEnabledBuffering -> true
+            else -> (url.startsWith("http://") || url.startsWith("https://")) && !isLoopbackUrl(url)
+        }
+    }
+
 internal fun DataSource.Factory.withPlaybackBuffering(
     context: Context,
     settings: PlayerSettingsUiState,
     bufferedUrls: Set<String>,
 ): DataSource.Factory {
     val autoReadAhead = settings.autoNativeReadAhead()
-    val urls = if (settings.vodDiskCacheEnabled || settings.exoNativeMemoryEnabled) {
-        bufferedUrls
-    } else {
-        // Remote http(s) only: the torrent engine and the growing-file server are loopback http.
-        bufferedUrls.filterTo(HashSet()) { url ->
-            (url.startsWith("http://") || url.startsWith("https://")) && !isLoopbackUrl(url)
-        }
-    }
+    val urls = selectBufferedUrls(
+        bufferedUrls = bufferedUrls,
+        userEnabledBuffering = settings.vodDiskCacheEnabled || settings.exoNativeMemoryEnabled,
+    )
     if (urls.isEmpty() || (!settings.vodDiskCacheEnabled && !settings.exoNativeMemoryEnabled && !autoReadAhead)) return this
     val plainFactory = this
     val cacheDirectory = context.cacheDir

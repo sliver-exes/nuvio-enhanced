@@ -1181,10 +1181,10 @@ private fun ExoPlayerSurface(
         }
 
         val localSource = isLocalPlaybackSource(sourceUrl)
-        val localSeekTimer = LocalSeekTimer(SystemClock::elapsedRealtime)
-        fun settleLocalSeek() {
+        val localSeekTimer = LocalSeekTimer("ExoPlayer", listOf("firstFrame", "ready"), SystemClock::elapsedRealtime)
+        fun markLocalSeek(milestone: String) {
             if (!localSource) return
-            localSeekTimer.settle("ExoPlayer", sourceScheme(sourceUrl))?.let { InAppLogger.info("ExoPlayer/Android", it) }
+            localSeekTimer.mark(milestone, sourceScheme(sourceUrl))?.let { InAppLogger.info("ExoPlayer/Android", it) }
         }
 
         val listener = object : Player.Listener {
@@ -1333,7 +1333,7 @@ private fun ExoPlayerSurface(
                 Log.d(TAG, "onPlaybackStateChanged: $stateName")
                 InAppLogger.debug("ExoPlayer/Android", "state=$stateName playWhenReady=${exoPlayer.playWhenReady}")
                 if (playbackState == Player.STATE_READY) UsenetPlayback.markStartup(sourceUrl, "player_ready")
-                if (playbackState == Player.STATE_READY) settleLocalSeek()
+                if (playbackState == Player.STATE_READY) markLocalSeek("ready")
                 Log.i(
                     PLAYER_DIAGNOSTIC_TAG,
                     "state=$stateName attempt=${playbackDiagnostics.attempt} " +
@@ -1396,7 +1396,9 @@ private fun ExoPlayerSurface(
             }
 
             override fun onRenderedFirstFrame() {
-                settleLocalSeek()
+                markLocalSeek("firstFrame")
+                // An in-buffer seek never leaves READY, so there is no later transition to wait for.
+                if (exoPlayer.playbackState == Player.STATE_READY) markLocalSeek("ready")
                 firstFrameRendered.set(true)
                 if (fractionResume.seekIssued) releaseFractionResumeHold()
                 InAppLogger.info(
@@ -2376,7 +2378,6 @@ private fun LibmpvPlayerSurface(
                     mpvPaused.set(value)
                     if (!value) coroutineScope.launch(Dispatchers.Main.immediate) { audioFocus.request() }
                 }
-                if (property == "seeking" && !value) view.onSeekFinished()
                 if (property == "eof-reached" || property == "pause" || property == "paused-for-cache" || property == "seeking") {
                     dispatchSnapshot(updateKeepScreenOn = true)
                 }
@@ -2424,6 +2425,7 @@ private fun LibmpvPlayerSurface(
                     }
                     MPV.mpvEvent.MPV_EVENT_FILE_LOADED,
                     MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                        if (eventId == MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART) view.onPlaybackRestart()
                         if (eventId == MPV.mpvEvent.MPV_EVENT_FILE_LOADED) {
                             view.onFileLoaded()
                             view.attachStartupSubtitles()
@@ -3334,7 +3336,7 @@ private class NuvioLibmpvView(
         executeMpv { setPausedNow(paused) }
     }
 
-    private val localSeekTimer = LocalSeekTimer(SystemClock::elapsedRealtime)
+    private val localSeekTimer = LocalSeekTimer("libmpv", listOf("restart"), SystemClock::elapsedRealtime)
 
     private fun beginLocalSeekTiming(toMs: Long) {
         val source = currentSourceUrl ?: return
@@ -3342,11 +3344,11 @@ private class NuvioLibmpvView(
         localSeekTimer.begin(latestSnapshot.positionMs, toMs)
     }
 
-    /** mpv's `seeking` went false: the seek is done and playback restarted. Logs how long a local seek took. */
-    fun onSeekFinished() {
+    /** mpv's playback-restart event: the seek is done and output resumed. Logs how long a local seek took. */
+    fun onPlaybackRestart() {
         val source = currentSourceUrl ?: return
         if (!isLocalPlaybackSource(source)) return
-        localSeekTimer.settle("libmpv", sourceScheme(source))?.let { InAppLogger.info("MPV/Android", it) }
+        localSeekTimer.mark("restart", sourceScheme(source))?.let { InAppLogger.info("MPV/Android", it) }
     }
 
     fun seekToMs(positionMs: Long) {

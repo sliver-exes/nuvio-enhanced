@@ -44,12 +44,10 @@ internal fun PlayerSettingsUiState.buildPlaybackLoadControl(localFileSource: Boo
     val heapLimitBytes = PlaybackMemoryInfo.javaHeapBufferLimitMb() * MB
     val builder = DefaultLoadControl.Builder()
     when {
-        // Downloaded files are read from disk, so a long forward buffer only wastes memory: keep it small
-        // and let the byte cap win over the time thresholds (upstream offline playback fix). The back
-        // buffer is kept past a 10 s skip: with none, every step back misses the buffer and re-reads the
-        // file from its document provider, so it is never instant.
+        // Downloaded files are read from disk, so a long buffer only wastes memory: keep it small
+        // and let the byte cap win over the time thresholds (upstream offline playback fix).
         localFileSource && !customPlaybackBuffersEnabled -> builder
-            .setBackBuffer(LOCAL_FILE_BACK_BUFFER_MS, true)
+            .setBackBuffer(0, false)
             .setBufferDurationsMs(
                 LOCAL_FILE_MIN_BUFFER_MS,
                 LOCAL_FILE_MAX_BUFFER_MS,
@@ -437,9 +435,7 @@ private class NativeReadAheadDataSource(
 
 private const val LOCAL_FILE_MIN_BUFFER_MS = 5_000
 private const val LOCAL_FILE_MAX_BUFFER_MS = 15_000
-private const val LOCAL_FILE_BACK_BUFFER_MS = 12_000
-// Holds the back buffer as well as the 5-15 s ahead, which a remux bitrate would otherwise starve.
-private const val LOCAL_FILE_TARGET_BUFFER_MB = 128
+private const val LOCAL_FILE_TARGET_BUFFER_MB = 48
 
 private fun isLoopbackUrl(url: String): Boolean {
     val host = url.substringAfter("://").substringBefore('/').substringBefore('?')

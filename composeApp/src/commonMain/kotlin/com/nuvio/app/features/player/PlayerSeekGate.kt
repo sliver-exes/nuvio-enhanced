@@ -7,6 +7,7 @@ import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.downloads.SeekCacheMode
 import com.nuvio.app.features.downloads.SeekCacheView
 import com.nuvio.app.features.downloads.SeekCaches
+import com.nuvio.app.features.downloads.isLocalPlaybackSource
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
@@ -56,16 +57,23 @@ internal fun decideSeek(
     else SeekGateDecision(allowed = false, showHint = !hintShown, refusal = refusal)
 }
 
+/**
+ * The seek cache for [sourceUrl], which only exists for a remote server that ignores Range. A file on this
+ * device is read at any offset at once, so it never has one and no seek into it waits for a cache.
+ */
+internal fun seekCacheViewFor(sourceUrl: String): SeekCacheView? =
+    if (isLocalPlaybackSource(sourceUrl)) null else SeekCaches.session(sourceUrl)?.view
+
 /** Returns true when a seek to [targetMs] (when known) may run; otherwise tells the user once per playback and returns false. */
 internal fun PlayerScreenRuntime.seekAllowed(targetMs: Long? = null): Boolean {
     val decision = decideSeek(
         snapshot = playbackSnapshot,
         hintShown = seekHintPlaybackKey == activePlaybackKey,
-        cache = SeekCaches.session(activeSourceUrl)?.view,
+        cache = seekCacheViewFor(activeSourceUrl),
         targetMs = targetMs,
     )
     decision.refusal?.let { refusal ->
-        val span = SeekCaches.session(activeSourceUrl)?.view?.cachedSpanMs(playbackSnapshot.durationMs)
+        val span = seekCacheViewFor(activeSourceUrl)?.cachedSpanMs(playbackSnapshot.durationMs)
         InAppLogger.info(
             "SeekGate",
             "refused seek to ${targetMs ?: "?"} ms: $refusal (position ${playbackSnapshot.positionMs} ms, " +

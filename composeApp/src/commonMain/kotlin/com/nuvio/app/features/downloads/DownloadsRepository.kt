@@ -158,26 +158,14 @@ object DownloadsRepository {
         videoId: String? = null,
     ): DownloadItem? {
         ensureLoaded()
-        val items = _uiState.value.items
-        val normalizedParentMetaId = parentMetaId.trim()
-
-        findPlayableDownloadByVideoId(videoId)?.let { return it }
-
-        return if (seasonNumber != null && episodeNumber != null) {
-            items.firstNotNullOfOrNull { item ->
-                if (item.parentMetaId == normalizedParentMetaId &&
-                    item.seasonNumber == seasonNumber &&
-                    item.episodeNumber == episodeNumber
-                ) item.playableOrReplaced() else null
-            }
-        } else {
-            items.firstNotNullOfOrNull { item ->
-                if (item.parentMetaId == normalizedParentMetaId &&
-                    item.seasonNumber == null &&
-                    item.episodeNumber == null
-                ) item.playableOrReplaced() else null
-            }
-        }
+        return selectPlayableDownload(
+            items = _uiState.value.items,
+            parentMetaId = parentMetaId,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            videoId = videoId,
+            resolve = { it.playableOrReplaced() },
+        )
     }
 
     /** A finished download in a picked folder whose access grant is gone. */

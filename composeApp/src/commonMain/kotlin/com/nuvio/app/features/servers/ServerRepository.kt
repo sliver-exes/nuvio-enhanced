@@ -211,6 +211,7 @@ object ServerRepository {
 
     suspend fun connect(provider: ServerProvider, signIn: suspend () -> ServerSignIn): ServerConnection {
         ensureLoaded()
+        retryFailedRead()
         val startedGeneration = generation
         val profileId = loadedProfileId ?: ProfileRepository.activeProfileId
         val signIn = signIn()
@@ -245,7 +246,6 @@ object ServerRepository {
 
     internal fun store(connection: ServerConnection, token: String) {
         ensureLoaded()
-        retryFailedRead()
         writeCredential(connection.credentialRef, token)
         saveConnections(
             _uiState.value.connections.filterNot { it.id == connection.id } + connection,
@@ -378,8 +378,9 @@ object ServerRepository {
     }
 
     // A list that failed to read at load is picked up again before the first change, so the change is not lost.
+    // Entries added since the failed read exist only in memory and would be dropped by a reload, so they keep it as is.
     private fun retryFailedRead() {
-        if (!connectionsReadFailed) return
+        if (!connectionsReadFailed || _uiState.value.connections.isNotEmpty()) return
         val profileId = loadedProfileId ?: return
         if (readConnectionsResult(profileId).isSuccess) load(profileId)
     }

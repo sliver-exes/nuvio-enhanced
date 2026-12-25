@@ -1546,6 +1546,93 @@ private fun ExoPlayerSurface(
                 dispatchExoPlayerSnapshot()
             }
 
+            // Silent stretches leave no error line: an underrun or a format change is the only trace.
+            override fun onAudioUnderrun(
+                eventTime: AnalyticsListener.EventTime,
+                bufferSize: Int,
+                bufferSizeMs: Long,
+                elapsedSinceLastFeedMs: Long,
+            ) {
+                InAppLogger.warn(
+                    "ExoPlayer/Audio",
+                    "underrun pos=${eventTime.currentPlaybackPositionMs}ms bufferSize=$bufferSize " +
+                        "bufferMs=$bufferSizeMs sinceLastFeedMs=$elapsedSinceLastFeedMs",
+                )
+            }
+
+            override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
+                InAppLogger.error(
+                    "ExoPlayer/Audio",
+                    "sinkError pos=${eventTime.currentPlaybackPositionMs}ms ${InAppLogger.throwableSummary(audioSinkError)}",
+                )
+            }
+
+            override fun onAudioCodecError(eventTime: AnalyticsListener.EventTime, audioCodecError: Exception) {
+                InAppLogger.error(
+                    "ExoPlayer/Audio",
+                    "codecError pos=${eventTime.currentPlaybackPositionMs}ms ${InAppLogger.throwableSummary(audioCodecError)}",
+                )
+            }
+
+            override fun onAudioInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+            ) {
+                InAppLogger.info(
+                    "ExoPlayer/Audio",
+                    "inputFormat pos=${eventTime.currentPlaybackPositionMs}ms mime=${format.sampleMimeType} " +
+                        "channels=${format.channelCount} sampleRate=${format.sampleRate} bitrate=${format.bitrate}",
+                )
+            }
+
+            override fun onAudioEnabled(
+                eventTime: AnalyticsListener.EventTime,
+                decoderCounters: androidx.media3.exoplayer.DecoderCounters,
+            ) {
+                InAppLogger.info("ExoPlayer/Audio", "enabled pos=${eventTime.currentPlaybackPositionMs}ms")
+            }
+
+            override fun onAudioDisabled(
+                eventTime: AnalyticsListener.EventTime,
+                decoderCounters: androidx.media3.exoplayer.DecoderCounters,
+            ) {
+                InAppLogger.info(
+                    "ExoPlayer/Audio",
+                    "disabled pos=${eventTime.currentPlaybackPositionMs}ms " +
+                        "droppedBuffers=${decoderCounters.droppedBufferCount} skippedBuffers=${decoderCounters.skippedOutputBufferCount}",
+                )
+            }
+
+            override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
+                InAppLogger.info("ExoPlayer/Audio", "positionAdvancing pos=${eventTime.currentPlaybackPositionMs}ms")
+            }
+
+            override fun onVolumeChanged(eventTime: AnalyticsListener.EventTime, volume: Float) {
+                InAppLogger.info("ExoPlayer/Audio", "volume=$volume pos=${eventTime.currentPlaybackPositionMs}ms")
+            }
+
+            override fun onSkipSilenceEnabledChanged(eventTime: AnalyticsListener.EventTime, skipSilenceEnabled: Boolean) {
+                InAppLogger.info("ExoPlayer/Audio", "skipSilence=$skipSilenceEnabled pos=${eventTime.currentPlaybackPositionMs}ms")
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(eventTime: AnalyticsListener.EventTime, playbackSuppressionReason: Int) {
+                InAppLogger.info(
+                    "ExoPlayer/Audio",
+                    "suppressionReason=$playbackSuppressionReason pos=${eventTime.currentPlaybackPositionMs}ms",
+                )
+            }
+
+            override fun onAudioAttributesChanged(
+                eventTime: AnalyticsListener.EventTime,
+                audioAttributes: androidx.media3.common.AudioAttributes,
+            ) {
+                InAppLogger.info(
+                    "ExoPlayer/Audio",
+                    "attributes usage=${audioAttributes.usage} contentType=${audioAttributes.contentType}",
+                )
+            }
+
             override fun onLoadError(
                 eventTime: AnalyticsListener.EventTime,
                 loadEventInfo: LoadEventInfo,

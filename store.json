@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.7.1",
+          "buildVersion": "211",
+          "date": "2026-12-25T15:25:15Z",
+          "localizedDescription": "## Fixed\n\n### Playback\n- Steadier audio on downloaded movies. On phones that are not made by Google, the phone's own Dolby decoder is used again, and the audio buffer is bigger so sound no longer breaks up under load.\n- Downloaded files now play the same offline or online, with no background network work running while you watch.\n- The player opens faster.\n- The seek preview is released quickly when you close the player.\n\n### Diagnostics\n- Audio playback details are now written to the logs, which makes sound problems easier to track down.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.7.1/nuvio-3.7.1-enhanced-release.ipa",
+          "size": 84038186,
+          "sha256": "73176be64ea720e92a3d5c31d1088b09e4f634dea349de7858022e7e768ea9be",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.6.0",
           "buildVersion": "206",
           "date": "2026-12-24T17:33:28Z",

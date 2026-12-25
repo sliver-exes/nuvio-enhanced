@@ -365,7 +365,7 @@ internal suspend fun fetchXtreamSeriesEpisodes(
                 extension = extension,
             )
         }
-    }.sortedWith(compareBy({ it.season }, { it.episodeNumber }))
+    }.distinctBy { it.id }.sortedWith(compareBy({ it.season }, { it.episodeNumber }))
 }
 
 internal fun xtreamMovieStreamUrl(settings: LiveTvXtreamSettings, item: LiveTvVodItem): String {

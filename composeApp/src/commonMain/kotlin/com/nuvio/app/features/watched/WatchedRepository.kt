@@ -1,6 +1,8 @@
 package com.nuvio.app.features.watched
 
+import com.nuvio.app.features.watching.sync.hasNoNuvioSyncUpstream
 import com.nuvio.app.features.watching.sync.isNuvioSyncEligible
+import com.nuvio.app.features.watching.sync.trimToNewest
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
@@ -1220,7 +1222,7 @@ object WatchedRepository {
     ) {
         val profileId = currentProfileId
         if (trackerHistorySync == WatchedTrackerHistorySync.Mirror) ServerWatched.mirror(items, played = false)
-        if (source.providerId == null) {
+        if (source.providerId == null && !AuthRepository.state.value.hasNoNuvioSyncUpstream()) {
             val toRemember = items.filter { item ->
                 !ServerWatched.isServerItem(item) && item.isNuvioSyncEligible()
             }
@@ -1229,6 +1231,7 @@ object WatchedRepository {
                     toRemember.forEach { item ->
                         pendingNuvioDeletes[watchedItemKey(item.type, item.id, item.season, item.episode)] = item
                     }
+                    pendingNuvioDeletes.trimToNewest()
                 }
                 persist()
             }

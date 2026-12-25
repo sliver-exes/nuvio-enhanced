@@ -1,7 +1,9 @@
 package com.nuvio.app.features.watchprogress
 
 import com.nuvio.app.core.memory.PlaybackActivity
+import com.nuvio.app.features.watching.sync.hasNoNuvioSyncUpstream
 import com.nuvio.app.features.watching.sync.isNuvioSyncEligible
+import com.nuvio.app.features.watching.sync.trimToNewest
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
@@ -1619,11 +1621,14 @@ object WatchProgressRepository {
     }
 
     private fun pushDeleteToServer(entries: Collection<WatchProgressEntry>) {
+        // Nothing to replay later when no Nuvio Sync account will ever receive these removals.
+        if (AuthRepository.state.value.hasNoNuvioSyncUpstream()) return
         val entries = entries.filter { !ServerItemRef.isServerId(it.parentMetaId) && it.isNuvioSyncEligible() }
         val profileId = currentProfileId
         if (entries.isNotEmpty()) {
             synchronized(entriesLock) {
                 entries.forEach { entry -> pendingDeletes[entry.resolvedProgressKey()] = entry }
+                pendingDeletes.trimToNewest()
             }
             persist()
         }

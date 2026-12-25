@@ -32,4 +32,13 @@ class PlaybackTrustPolicyTest {
     fun settingAllowsEveryHost() {
         assertTrue(PlaybackTrustPolicy.mayBeUntrusted("example.com", allowAll = true))
     }
+
+    @Test
+    fun sourceUrlsAreJudgedByHost() {
+        assertTrue(PlaybackTrustPolicy.mayBeUntrustedUrl("https://192.168.1.20:8920/v.mkv", allowAll = false))
+        assertTrue(PlaybackTrustPolicy.mayBeUntrustedUrl("https://example.com/v.mkv", "https://nas.local/a.m4a", allowAll = false))
+        assertFalse(PlaybackTrustPolicy.mayBeUntrustedUrl("https://example.com/v.mkv", null, allowAll = false))
+        assertFalse(PlaybackTrustPolicy.mayBeUntrustedUrl("file:///data/v.mkv", "not a url", allowAll = false))
+        assertTrue(PlaybackTrustPolicy.mayBeUntrustedUrl("https://example.com/v.mkv", allowAll = true))
+    }
 }

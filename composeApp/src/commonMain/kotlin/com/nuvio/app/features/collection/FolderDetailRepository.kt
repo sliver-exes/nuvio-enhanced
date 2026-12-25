@@ -398,7 +398,8 @@ object FolderDetailRepository {
                     tab.copy(
                         isLoading = false,
                         isLoadingMore = false,
-                        nextSkip = if (reset) null else tab.nextSkip,
+                        // A failed page ends paging; otherwise the grid asks for the same page again at once.
+                        nextSkip = null,
                         error = error.message,
                     )
                 }

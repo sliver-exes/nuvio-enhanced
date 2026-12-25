@@ -6,9 +6,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.SupervisorJob
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
@@ -16,7 +14,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 internal fun playbackMediaItemFromUrl(
     url: String,
@@ -49,14 +46,8 @@ private fun inferPlaybackMimeType(
  */
 private fun inferMimeTypeFromLocalContent(url: String): String? {
     if (!isLocalUri(url)) return null
-    localMimeTypeCache[url]?.let { return it }
-    // A slow provider can outlive the wait; the result is still cached for the next call.
-    return runOnBackgroundDispatcherIfNeeded {
-        sniffLocalMimeType(url)?.also { detected ->
-            if (localMimeTypeCache.size >= LOCAL_MIME_TYPE_CACHE_LIMIT) localMimeTypeCache.clear()
-            localMimeTypeCache[url] = detected
-        }
-    }
+    val onMain = Looper.myLooper() == Looper.getMainLooper()
+    return localMimeSniffer.lookup(url, waitMs = if (onMain) MAIN_THREAD_SNIFF_TIMEOUT_MS else null)
 }
 
 private fun isLocalUri(url: String): Boolean {
@@ -115,19 +106,6 @@ private fun ByteArray.matchesBytesAt(offset: Int, expected: ByteArray): Boolean 
     if (size < offset + expected.size) return false
     return expected.indices.all { this[offset + it] == expected[it] }
 }
-
-/**
- * File reads must not happen on the main thread, but [playbackMediaItemFromUrl] is synchronous.
- * The actual IO therefore runs on a background dispatcher and the main thread waits for it only
- * briefly; a slow provider yields null so the caller falls back to the extension based type.
- */
-private fun <T> runOnBackgroundDispatcherIfNeeded(block: () -> T): T? =
-    if (Looper.myLooper() == Looper.getMainLooper()) {
-        val pending = CoroutineScope(Dispatchers.IO).async { block() }
-        runBlocking { withTimeoutOrNull(MAIN_THREAD_SNIFF_TIMEOUT_MS) { pending.await() } }
-    } else {
-        block()
-    }
 
 private fun inferMimeTypeFromStreamType(streamType: String?): String? {
     val normalized = streamType
@@ -358,7 +336,11 @@ private val RIFF_HEADER = "RIFF".toByteArray(Charsets.US_ASCII)
 private val AVI_HEADER = "AVI ".toByteArray(Charsets.US_ASCII)
 private val FLV_HEADER = "FLV".toByteArray(Charsets.US_ASCII)
 private val OGG_HEADER = "OggS".toByteArray(Charsets.US_ASCII)
-private val localMimeTypeCache = ConcurrentHashMap<String, String>()
+private val localMimeSniffer = LocalMimeSniffer(
+    scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    cacheLimit = LOCAL_MIME_TYPE_CACHE_LIMIT,
+    sniff = ::sniffLocalMimeType,
+)
 private val DELIMITED_M3U8_PATTERN = Regex("(^|[=/_.?&%-])m3u8($|[=/_.?&%-])")
 private val DELIMITED_HLS_PATTERN = Regex("(^|[=/_.?&%-])hls($|[=/_.?&%-])")
 private val DELIMITED_MPD_PATTERN = Regex("(^|[=/_.?&%-])mpd($|[=/_.?&%-])")

@@ -65,6 +65,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
@@ -1245,6 +1246,29 @@ private fun ExoPlayerSurface(
 
                 val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                // A platform Dolby decoder that fails to start or decode: remember it and rebuild once,
+                // now with the platform Dolby decoders hidden so ffmpeg takes over from this position.
+                val decoderInit = error.cause as? androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException
+                val failingDecoder = decoderInit?.codecInfo?.name ?: initializedAudioDecoderName
+                if (!PlatformDolbyDecoderPolicy.alreadyFailed() &&
+                    isPlatformDolbyDecoderFailure(
+                        errorCodeIsDecoderFailure = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                            error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED,
+                        decoderName = failingDecoder,
+                        mimeType = decoderInit?.mimeType,
+                    )
+                ) {
+                    PlatformDolbyDecoderPolicy.markFailed()
+                    InAppLogger.warn(
+                        "ExoPlayer/Audio",
+                        "platform Dolby decoder $failingDecoder failed (${error.errorCodeName}); reopening with ffmpeg at ${positionMs}ms",
+                    )
+                    preserveAudioSelectionForReload("dolbyDecoderFallback")
+                    fallbackStartPositionMs = positionMs
+                    animeRebuildGeneration += 1
+                    latestOnError.value(null)
+                    return
+                }
                 if (
                     stallSession.onFailure(
                         failure = error.toPlaybackSourceFailure(),
@@ -1544,6 +1568,93 @@ private fun ExoPlayerSurface(
                     "audioDecoder=$decoderName acceleration=${decoderName.decoderAccelerationHint()} initMs=$initializationDurationMs",
                 )
                 dispatchExoPlayerSnapshot()
+            }
+
+            // Silent stretches leave no error line: an underrun or a format change is the only trace.
+            override fun onAudioUnderrun(
+                eventTime: AnalyticsListener.EventTime,
+                bufferSize: Int,
+                bufferSizeMs: Long,
+                elapsedSinceLastFeedMs: Long,
+            ) {
+                InAppLogger.warn(
+                    "ExoPlayer/Audio",
+                    "underrun pos=${eventTime.currentPlaybackPositionMs}ms bufferSize=$bufferSize " +
+                        "bufferMs=$bufferSizeMs sinceLastFeedMs=$elapsedSinceLastFeedMs",
+                )
+            }
+
+            override fun onAudioSinkError(eventTime: AnalyticsListener.EventTime, audioSinkError: Exception) {
+                InAppLogger.error(
+                    "ExoPlayer/Audio",
+                    "sinkError pos=${eventTime.currentPlaybackPositionMs}ms ${InAppLogger.throwableSummary(audioSinkError)}",
+                )
+            }
+
+            override fun onAudioCodecError(eventTime: AnalyticsListener.EventTime, audioCodecError: Exception) {
+                InAppLogger.error(
+                    "ExoPlayer/Audio",
+                    "codecError pos=${eventTime.currentPlaybackPositionMs}ms ${InAppLogger.throwableSummary(audioCodecError)}",
+                )
+            }
+
+            override fun onAudioInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+            ) {
+                InAppLogger.info(
+                    "ExoPlayer/Audio",
+                    "inputFormat pos=${eventTime.currentPlaybackPositionMs}ms mime=${format.sampleMimeType} " +
+                        "channels=${format.channelCount} sampleRate=${format.sampleRate} bitrate=${format.bitrate}",
+                )
+            }
+
+            override fun onAudioEnabled(
+                eventTime: AnalyticsListener.EventTime,
+                decoderCounters: androidx.media3.exoplayer.DecoderCounters,
+            ) {
+                InAppLogger.info("ExoPlayer/Audio", "enabled pos=${eventTime.currentPlaybackPositionMs}ms")
+            }
+
+            override fun onAudioDisabled(
+                eventTime: AnalyticsListener.EventTime,
+                decoderCounters: androidx.media3.exoplayer.DecoderCounters,
+            ) {
+                InAppLogger.info(
+                    "ExoPlayer/Audio",
+                    "disabled pos=${eventTime.currentPlaybackPositionMs}ms " +
+                        "droppedBuffers=${decoderCounters.droppedBufferCount} skippedBuffers=${decoderCounters.skippedOutputBufferCount}",
+                )
+            }
+
+            override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
+                InAppLogger.info("ExoPlayer/Audio", "positionAdvancing pos=${eventTime.currentPlaybackPositionMs}ms")
+            }
+
+            override fun onVolumeChanged(eventTime: AnalyticsListener.EventTime, volume: Float) {
+                InAppLogger.info("ExoPlayer/Audio", "volume=$volume pos=${eventTime.currentPlaybackPositionMs}ms")
+            }
+
+            override fun onSkipSilenceEnabledChanged(eventTime: AnalyticsListener.EventTime, skipSilenceEnabled: Boolean) {
+                InAppLogger.info("ExoPlayer/Audio", "skipSilence=$skipSilenceEnabled pos=${eventTime.currentPlaybackPositionMs}ms")
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(eventTime: AnalyticsListener.EventTime, playbackSuppressionReason: Int) {
+                InAppLogger.info(
+                    "ExoPlayer/Audio",
+                    "suppressionReason=$playbackSuppressionReason pos=${eventTime.currentPlaybackPositionMs}ms",
+                )
+            }
+
+            override fun onAudioAttributesChanged(
+                eventTime: AnalyticsListener.EventTime,
+                audioAttributes: androidx.media3.common.AudioAttributes,
+            ) {
+                InAppLogger.info(
+                    "ExoPlayer/Audio",
+                    "attributes usage=${audioAttributes.usage} contentType=${audioAttributes.contentType}",
+                )
             }
 
             override fun onLoadError(
@@ -5712,6 +5823,19 @@ private class SubtitleOffsetRenderersFactory(
     private val videoBoundsFractionProvider: () -> RectF?,
     private val onTextOutputCreated: (CueNormalizingTextOutput) -> Unit = {},
 ) : DefaultRenderersFactory(context) {
+    /**
+     * Software E-AC-3 (ffmpeg) plus 4K video can starve the audio thread for a moment. media3 1.8.0's
+     * DefaultAudioTrackBufferSizeProvider sizes a PCM AudioTrack at 4x the platform minimum clamped to
+     * 250..750 ms (MIN/MAX_PCM_BUFFER_DURATION_US, DefaultAudioTrackBufferSizeProvider.java:42,45,48,
+     * getPcmBufferSizeInBytes). Raising the clamp to 750..1500 ms gives about three times the headroom
+     * (about 144 KB of 48 kHz 16-bit stereo) at the cost of roughly half a second more audio latency
+     * after a start or seek, which the player clock absorbs. Passthrough keeps the media3 defaults.
+     */
+    private fun pcmAudioTrackBufferSizeProvider() = DefaultAudioTrackBufferSizeProvider.Builder()
+        .setMinPcmBufferDurationUs(750_000)
+        .setMaxPcmBufferDurationUs(1_500_000)
+        .build()
+
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
@@ -5720,6 +5844,7 @@ private class SubtitleOffsetRenderersFactory(
         val sink = DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(false)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .setAudioTrackBufferSizeProvider(pcmAudioTrackBufferSizeProvider())
             .setAudioProcessors(
                 arrayOf(
                     GainAudioProcessor(audioAmplificationDbProvider),
@@ -5842,13 +5967,15 @@ private class SubtitleOffsetRenderersFactory(
 }
 
 /**
- * Hides the crashing platform Dolby decoders (e.g. `c2.dolby.eac3.decoder.eac3`) from the
- * MediaCodec audio renderer so the bundled ffmpeg extension renderer handles AC-3/E-AC-3
- * (including E-AC-3 JOC) from the very first prepare attempt instead of failing once and retrying.
+ * Hides the platform Dolby decoders (e.g. `c2.dolby.eac3.decoder.eac3`) from the MediaCodec audio
+ * renderer where [PlatformDolbyDecoderPolicy] says they crash, so the bundled ffmpeg extension renderer
+ * handles AC-3/E-AC-3 (including E-AC-3 JOC) from the very first prepare attempt. Elsewhere the platform
+ * decoder is offered first and ffmpeg stays behind it.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 private class DolbyFreeMediaCodecSelector(
     private val delegate: MediaCodecSelector,
+    private val hidePlatformDecoders: () -> Boolean = PlatformDolbyDecoderPolicy::hidePlatformDecoders,
 ) : MediaCodecSelector {
     override fun getDecoderInfos(
         mimeType: String,
@@ -5860,13 +5987,8 @@ private class DolbyFreeMediaCodecSelector(
             requiresSecureDecoder,
             requiresTunnelingDecoder,
         )
-        if (mimeType != MimeTypes.AUDIO_AC3 &&
-            mimeType != MimeTypes.AUDIO_E_AC3 &&
-            mimeType != MimeTypes.AUDIO_E_AC3_JOC
-        ) {
-            return decoderInfos
-        }
-        return decoderInfos.filterNot { it.name.contains("dolby", ignoreCase = true) }
+        val hide = hidePlatformDecoders()
+        return decoderInfos.filterNot { isHiddenPlatformDolbyDecoder(mimeType, it.name, hide) }
     }
 }
 

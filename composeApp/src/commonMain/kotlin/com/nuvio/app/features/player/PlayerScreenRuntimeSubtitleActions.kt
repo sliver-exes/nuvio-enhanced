@@ -4,11 +4,12 @@ import com.nuvio.app.core.i18n.localizedNoSubtitleLinesFound
 import com.nuvio.app.core.i18n.localizedSubtitleLinesLoadError
 import com.nuvio.app.features.autosync.AutoSyncSubtitleHttp
 import com.nuvio.app.features.autosync.AutoSyncPlayerController
+import com.nuvio.app.features.downloads.isLocalPlaybackSource
 import com.nuvio.app.features.streams.StreamLinkCacheRepository
 import kotlinx.coroutines.launch
 
 internal fun PlayerScreenRuntime.fetchAddonSubtitlesForActiveItem() {
-    if (activeSourceUrl.startsWith("file:") && externalSubtitles.isNotEmpty()) {
+    if (isLocalPlaybackSource(activeSourceUrl) && externalSubtitles.isNotEmpty()) {
         SubtitleRepository.clear()
         return
     }

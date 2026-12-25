@@ -28,6 +28,7 @@ import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.OfflineMetadataRepository
 import com.nuvio.app.features.downloads.SmartDownloadsManager
 import com.nuvio.app.features.downloads.GrowingLocalFiles
+import com.nuvio.app.features.downloads.isLocalPlaybackSource
 import com.nuvio.app.features.downloads.SeekCaches
 import com.nuvio.app.features.downloads.StreamingPriority
 import com.nuvio.app.features.p2p.P2pSettingsRepository
@@ -78,16 +79,17 @@ private data class PlayerSnapshotSignals(
     val positionSeconds: Long,
 )
 
-/**
- * True when the app already knows it has no usable connection. Unknown/Checking states are
- * treated as "not offline" so we never suppress work we are not sure about.
- */
 private fun savedDownloadSkipIntervals(videoId: String?): List<SkipInterval> =
     DownloadsRepository.findPlayableDownloadByVideoId(videoId)?.skipIntervals.orEmpty()
         .map { SkipInterval(it.startTime, it.endTime, it.type, it.provider) }
 
+/**
+ * True when the app already knows it has no usable connection or its addon hosts do not answer
+ * (see [isOfflineCondition]). Unknown/Checking states are
+ * treated as "not offline" so we never suppress work we are not sure about.
+ */
 internal fun isNetworkOffline(): Boolean =
-    NetworkStatusRepository.uiState.value.condition == NetworkCondition.NoInternet
+    isOfflineCondition(NetworkStatusRepository.uiState.value.condition)
 
 @Composable
 private fun rememberNetworkCondition(): NetworkCondition {
@@ -116,6 +118,9 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
             }
         }
         if (playerMeta?.videos.isNullOrEmpty()) {
+            // A local file starts first; its metadata is only a bonus (next episode, genres).
+            if (isLocalPlaybackSource(activeSourceUrl)) delay(LOCAL_PLAYER_META_FETCH_DELAY_MS)
+            if (!shouldFetchPlayerMeta(videosEmpty = true, offline = isNetworkOffline())) return@LaunchedEffect
             MetaDetailsRepository.fetch(parentMetaType, parentMetaId)?.let { meta ->
                 playerMeta = meta
                 playerMetaVideos = meta.videos
@@ -388,7 +393,7 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         addonSubtitleFetchKey,
         networkCondition,
     ) {
-        if (activeSourceUrl.startsWith("file:") && externalSubtitles.isNotEmpty()) return@LaunchedEffect
+        if (isLocalPlaybackSource(activeSourceUrl) && externalSubtitles.isNotEmpty()) return@LaunchedEffect
         val fetchKey = addonSubtitleFetchKey ?: return@LaunchedEffect
         // For P2P streams, wait until the local engine URL is available before
         // triggering the fetch so that hash computation can use the real HTTP URL.
@@ -396,7 +401,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
         val effectiveFetchKey = if (p2pResolvedSourceUrl != null) "$fetchKey|p2p" else fetchKey
         if (autoFetchedAddonSubtitlesForKey == effectiveFetchKey) return@LaunchedEffect
         // Offline: leave the key unset so the fetch can run once connectivity returns.
-        if (isNetworkOffline()) return@LaunchedEffect
+        // Local files: leave it to the subtitle panel.
+        if (!shouldAutoFetchAddonSubtitles(activeSourceUrl, offline = isNetworkOffline())) return@LaunchedEffect
         autoFetchedAddonSubtitlesForKey = effectiveFetchKey
         fetchAddonSubtitlesForActiveItem()
     }

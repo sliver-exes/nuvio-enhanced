@@ -8,6 +8,7 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioFocusRequestCompat
 import androidx.media3.common.audio.AudioManagerCompat
 import androidx.media3.common.util.UnstableApi
+import com.nuvio.app.core.logging.InAppLogger
 
 internal val playbackAudioAttributes: AudioAttributes = AudioAttributes.Builder()
     .setUsage(C.USAGE_MEDIA)
@@ -33,6 +34,7 @@ internal class PlayerAudioFocus(
     private val request = AudioFocusRequestCompat.Builder(AudioManagerCompat.AUDIOFOCUS_GAIN)
         .setAudioAttributes(playbackAudioAttributes)
         .setOnAudioFocusChangeListener { focusChange ->
+            InAppLogger.info("ExoPlayer/Audio", "focusChange=${focusChangeName(focusChange)} hadFocus=$hasFocus")
             when (focusChange) {
                 AudioManager.AUDIOFOCUS_GAIN -> {
                     hasFocus = true
@@ -50,6 +52,8 @@ internal class PlayerAudioFocus(
                     resumeOnGain = resumeOnGain || playWhenReady()
                     pause()
                 }
+                // Not handled: the system lowers the volume itself. Logged above so a quiet stretch can be matched to it.
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> Unit
             }
         }
         .build()
@@ -57,13 +61,22 @@ internal class PlayerAudioFocus(
     fun request() {
         resumeOnGain = false
         if (hasFocus) return
-        hasFocus = AudioManagerCompat.requestAudioFocus(audioManager, request) ==
-            AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        val result = AudioManagerCompat.requestAudioFocus(audioManager, request)
+        hasFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        InAppLogger.info("ExoPlayer/Audio", "focusRequest result=$result granted=$hasFocus")
     }
 
     fun abandon() {
         hasFocus = false
         resumeOnGain = false
         AudioManagerCompat.abandonAudioFocusRequest(audioManager, request)
+    }
+
+    private fun focusChangeName(change: Int): String = when (change) {
+        AudioManager.AUDIOFOCUS_GAIN -> "GAIN"
+        AudioManager.AUDIOFOCUS_LOSS -> "LOSS"
+        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> "LOSS_TRANSIENT"
+        AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> "LOSS_TRANSIENT_CAN_DUCK"
+        else -> change.toString()
     }
 }

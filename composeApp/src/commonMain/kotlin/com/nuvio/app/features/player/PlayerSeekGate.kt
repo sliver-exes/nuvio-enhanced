@@ -79,6 +79,9 @@ internal fun PlayerScreenRuntime.seekAllowed(targetMs: Long? = null): Boolean {
             "refused seek to ${targetMs ?: "?"} ms: $refusal (position ${playbackSnapshot.positionMs} ms, " +
                 "engine seekable=${playbackSnapshot.seekable}, cached ${span?.let { "[${it.startMs}, ${it.endMs}) ms" } ?: "n/a"})",
         )
+        if (refusal == SeekRefusal.Unavailable && isLocalPlaybackSource(activeSourceUrl)) {
+            InAppLogger.info("SeekGate", "local file has no cues; seeking disabled")
+        }
     }
     if (decision.showHint) {
         seekHintPlaybackKey = activePlaybackKey

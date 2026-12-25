@@ -60,6 +60,7 @@ import com.nuvio.app.features.usenet.UsenetRepository
 import com.nuvio.app.navigation.PosterNavigationState
 import com.nuvio.app.navigation.posterNavigationEntry
 import com.nuvio.app.core.auth.AuthRepository
+import com.nuvio.app.core.memory.PlaybackActivity
 import com.nuvio.app.core.memory.PlaybackDiagnostics
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.auth.DeviceSessionRegistration
@@ -436,6 +437,7 @@ internal fun MainAppContent(
             .collectLatest {
                 val enabledAddons = AddonRepository.uiState.value.addons.enabledAddons()
                 if (enabledAddons.isWaitingForFirstEnabledManifest()) return@collectLatest
+                PlaybackActivity.awaitIdle()
                 val definitions = withContext(Dispatchers.Default) {
                     buildHomeCatalogDefinitions(enabledAddons)
                 }

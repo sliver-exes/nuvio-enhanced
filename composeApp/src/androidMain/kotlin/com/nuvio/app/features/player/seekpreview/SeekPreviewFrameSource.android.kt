@@ -170,7 +170,23 @@ private class ExoSeekPreviewFrameSource(
 ) : SeekPreviewFrameSource {
     private var grabber: ExoFrameGrabber? = null
 
-    override fun frameAt(positionMs: Long, maxWidthPx: Int): ImageBitmap? {
+    // The grabber while it is still opening too, so cancel() can reach a request that has not returned yet.
+    @Volatile
+    private var live: ExoFrameGrabber? = null
+
+    override fun frameAt(positionMs: Long, maxWidthPx: Int): ImageBitmap? = try {
+        grabFrame(positionMs, maxWidthPx)
+    } catch (_: java.util.concurrent.CancellationException) {
+        // cancel() released the wait; the controller is closing this source.
+        null
+    }
+
+    /** Ends a frame wait at once instead of after [FrameTimeoutSeconds], so close() is not queued behind it. */
+    override fun cancel() {
+        live?.cancelPending()
+    }
+
+    private fun grabFrame(positionMs: Long, maxWidthPx: Int): ImageBitmap? {
         val targetMs = positionMs.coerceAtLeast(0L)
         val activeGrabber = grabber
         if (activeGrabber == null) {
@@ -196,6 +212,7 @@ private class ExoSeekPreviewFrameSource(
         val created = onMainThread {
             ExoFrameGrabber(context, url, headers, targetHeight, mimeType, startPositionMs)
         }
+        live = created
         try {
             created.awaitFirstFrame()
         } catch (error: Throwable) {
@@ -208,6 +225,7 @@ private class ExoSeekPreviewFrameSource(
     override fun close() {
         val activeGrabber = grabber ?: return
         grabber = null
+        live = null
         runCatching { onMainThread { activeGrabber.release() } }
     }
 }
@@ -350,6 +368,10 @@ private class ExoFrameGrabber(
         } finally {
             pending.compareAndSet(request, null)
         }
+    }
+
+    fun cancelPending() {
+        pending.getAndSet(null)?.cancel(true)
     }
 
     fun release() {

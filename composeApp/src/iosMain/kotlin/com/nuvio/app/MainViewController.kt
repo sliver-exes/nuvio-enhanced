@@ -1,9 +1,15 @@
 package com.nuvio.app
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.uikit.OnFocusBehavior
 import androidx.compose.ui.window.ComposeUIViewController
+import com.nuvio.app.core.startup.StartupPreloader
 import com.nuvio.app.core.ui.LocalFold
 import com.nuvio.app.core.ui.LocalVerticalBarPadding
 import com.nuvio.app.core.ui.LocalVerticalBarWidth
@@ -24,12 +30,21 @@ fun MainViewController(
     return ComposeUIViewController(
         configure = { onFocusBehavior = OnFocusBehavior.DoNothing },
         content = {
-            CompositionLocalProvider(
-                LocalVerticalBarPadding provides verticalBar.padding,
-                LocalVerticalBarWidth provides verticalBar.width,
-                LocalFold provides hinge.fold,
-            ) {
-                App()
+            var ready by remember { mutableStateOf(StartupPreloader.isComplete) }
+            if (!ready) {
+                LaunchedEffect(Unit) {
+                    StartupPreloader.awaitReady()
+                    ready = true
+                }
+            }
+            if (ready) {
+                CompositionLocalProvider(
+                    LocalVerticalBarPadding provides verticalBar.padding,
+                    LocalVerticalBarWidth provides verticalBar.width,
+                    LocalFold provides hinge.fold,
+                ) {
+                    App()
+                }
             }
         },
     ).apply {

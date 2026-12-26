@@ -11,6 +11,7 @@ import com.nuvio.app.core.i18n.localizedP2pCacheReduced
 import com.nuvio.app.core.i18n.localizedP2pStorageLow
 import com.nuvio.app.core.i18n.localizedP2pUnknownTorrentError
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.core.logging.loggingExceptionHandler
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.engine.NuvioEngine
 import com.nuvio.engine.NuvioEngineConfig
@@ -154,7 +155,7 @@ actual object P2pStreamingEngine {
     private val _cacheState = MutableStateFlow(P2pCacheUiState())
     actual val cacheState: StateFlow<P2pCacheUiState> = _cacheState.asStateFlow()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + loggingExceptionHandler("P2p"))
     private val lifecycleLock = Any()
     private val startMutex = Mutex()
     private var statsJob: Job? = null

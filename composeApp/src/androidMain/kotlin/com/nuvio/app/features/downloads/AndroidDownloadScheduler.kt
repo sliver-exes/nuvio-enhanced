@@ -19,6 +19,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.nuvio.app.core.logging.loggingExceptionHandler
 import com.nuvio.app.features.p2p.downloadDiskNeedBytes
 import com.nuvio.app.features.p2p.hasRoomFor
 import java.io.File
@@ -43,7 +44,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
     val store = AndroidDownloadStore(File(context.filesDir, "download-transfers"))
     val directory = File(context.filesDir, "downloads")
     private val locks = ConcurrentHashMap<String, Mutex>()
-    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + loggingExceptionHandler("Downloads"))
 
     init {
         AndroidDownloadExport.initialize(context)

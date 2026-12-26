@@ -3,6 +3,8 @@ package com.nuvio.app.features.downloads
 import android.app.job.JobParameters
 import android.app.job.JobService
 import androidx.annotation.RequiresApi
+import com.nuvio.app.core.logging.loggingExceptionHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 @RequiresApi(34)
 class DownloadsTransferJobService : JobService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + loggingExceptionHandler("Downloads"))
     private val runs = ConcurrentHashMap<String, Job>()
 
     override fun onStartJob(params: JobParameters): Boolean = startTransfer(params)
@@ -35,14 +37,22 @@ class DownloadsTransferJobService : JobService() {
         setNotification(params, DownloadsLiveStatusPlatform.notificationId(transfer.item.id),
             DownloadsLiveStatusPlatform.buildNotification(this, transfer.item), JOB_END_NOTIFICATION_POLICY_REMOVE)
         val run = scope.launch(start = CoroutineStart.LAZY) {
+            var finished = false
             try {
                 val retry = scheduler.execute(transfer, params.network) { updated ->
                     updated.item.totalBytes?.let { updateEstimatedNetworkBytes(params, it, 0L) }
                     updateTransferredNetworkBytes(params, updated.item.downloadedBytes, 0L)
                     DownloadsLiveStatusPlatform.notifyTransfer(updated.item)
                 }
+                finished = true
                 jobFinished(params, retry)
                 scheduler.notifyCurrent(fileName)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                // The scope's handler logs it; the system must still be told the job is over.
+                if (!finished) jobFinished(params, false)
+                throw error
             } finally {
                 if (runs[generation] === currentCoroutineContext()[Job]) runs.remove(generation)
             }

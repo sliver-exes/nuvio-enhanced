@@ -2,11 +2,17 @@ package com.nuvio.app.features.p2p
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.StatFs
 import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
+import com.nuvio.app.core.i18n.localizedP2pCacheReduced
+import com.nuvio.app.core.i18n.localizedP2pStorageLow
 import com.nuvio.app.core.i18n.localizedP2pUnknownTorrentError
+import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.core.logging.loggingExceptionHandler
+import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.engine.NuvioEngine
 import com.nuvio.engine.NuvioEngineConfig
 import com.nuvio.engine.NuvioEventType
@@ -38,6 +44,7 @@ import kotlinx.coroutines.withContext
 private const val TAG = "P2pStreamingEngine"
 private const val DIAGNOSTIC_TAG = "NuvioP2PDiag"
 private const val DIAGNOSTIC_SAMPLE_INTERVAL_MS = 1_000L
+private const val BYTES_PER_MB = 1024L * 1024L
 
 internal fun buildNuvioEngineConfig(
     stateDirectory: File,
@@ -148,7 +155,7 @@ actual object P2pStreamingEngine {
     private val _cacheState = MutableStateFlow(P2pCacheUiState())
     actual val cacheState: StateFlow<P2pCacheUiState> = _cacheState.asStateFlow()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + loggingExceptionHandler("P2p"))
     private val lifecycleLock = Any()
     private val startMutex = Mutex()
     private var statsJob: Job? = null
@@ -173,6 +180,12 @@ actual object P2pStreamingEngine {
                 refreshCacheStateFromDisk()
             }
         }
+    }
+
+    /** The engine's own cache figures for the playback memory log line; null while no engine runs. */
+    fun memorySummary(): String? {
+        val stats = engine?.stats?.value ?: return null
+        return "engineMem=${stats.memoryCacheUsedBytes / BYTES_PER_MB}MB engineDisk=${stats.diskCacheUsedBytes / BYTES_PER_MB}MB"
     }
 
     actual suspend fun startStream(request: P2pStreamRequest): String = withContext(Dispatchers.IO) {
@@ -230,7 +243,7 @@ actual object P2pStreamingEngine {
             logPhase(requestSequence, startedAtMs, phase.get())
 
             phase.set("ensure_engine")
-            val resolvedEngine = ensureEngine()
+            val resolvedEngine = ensureEngine(fitStorage = true)
             activeEngine = resolvedEngine
             payloadDownloadBaseline = resolvedEngine.stats.value.totalPayloadDownloadBytes
             ensureCurrentGeneration(generation)
@@ -484,14 +497,14 @@ actual object P2pStreamingEngine {
         }
     }
 
-    private suspend fun ensureEngine(): NuvioEngine {
+    private suspend fun ensureEngine(fitStorage: Boolean = false): NuvioEngine {
         val startedAtMs = SystemClock.elapsedRealtime()
         P2pSettingsRepository.ensureLoaded()
         val settings = P2pSettingsRepository.uiState.value
         val configurationKey = EngineConfigurationKey(
             uploadEnabled = settings.enableUpload,
             torrentProfile = settings.torrentProfile,
-            cacheSize = settings.cacheSize,
+            cacheSize = if (fitStorage) fitCacheToStorage(settings.cacheSize) else settings.cacheSize,
         )
         engine?.takeIf { engineConfigurationKey == configurationKey }?.let {
             Log.i(
@@ -540,6 +553,33 @@ actual object P2pStreamingEngine {
                     "version=${NuvioEngine.version} backend=${NuvioEngine.protocolBackendVersion}",
             )
         }
+    }
+
+    /**
+     * The cache size the free storage can carry. The budget is a ceiling the engine fills while it
+     * streams, so a phone that is nearly full runs out of space for everything else (databases,
+     * preferences) long before the engine stops. Shrinks the cache and says so, or refuses when even
+     * the smallest does not fit.
+     */
+    private fun fitCacheToStorage(requested: P2pCacheSize): P2pCacheSize {
+        val context = requireContext()
+        val cacheRoot = File(context.cacheDir, "nuvio-engine")
+        val free = runCatching { StatFs(context.cacheDir.path).availableBytes }.getOrNull() ?: return requested
+        val alreadyCached = runCatching { measureP2pPayloadBytes(cacheRoot) }.getOrDefault(0L)
+        val fitted = affordableCacheSize(requested, free + alreadyCached)
+        if (fitted == null) {
+            InAppLogger.warn("P2p/Storage", "refusing to stream: free=${free / BYTES_PER_MB}MB cached=${alreadyCached / BYTES_PER_MB}MB")
+            throw P2pStreamingException(localizedP2pStorageLow())
+        }
+        if (fitted != requested) {
+            InAppLogger.warn(
+                "P2p/Storage",
+                "cache reduced from ${requested.name} to ${fitted.name}: free=${free / BYTES_PER_MB}MB cached=${alreadyCached / BYTES_PER_MB}MB",
+            )
+            val message = localizedP2pCacheReduced((fitted.bytes / (1024L * BYTES_PER_MB)).toInt())
+            scope.launch(Dispatchers.Main) { NuvioToastController.show(message, durationMillis = 4000L) }
+        }
+        return fitted
     }
 
     private suspend fun closeEngine(target: NuvioEngine?) {

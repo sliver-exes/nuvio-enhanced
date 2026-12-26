@@ -11,6 +11,10 @@ import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.CachePolicy
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
+import com.nuvio.app.core.logging.AppDiagnostics
+import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.core.logging.processMemorySummary
+import com.nuvio.app.core.logging.trimLevelName
 import com.nuvio.app.core.memory.PlaybackAliveStorage
 import com.nuvio.app.core.memory.PlaybackDiagnostics
 import com.nuvio.app.core.memory.PlatformMemoryProbe
@@ -18,6 +22,7 @@ import com.nuvio.app.core.network.DnsPlatform
 import com.nuvio.app.core.network.SharedOkHttpClient
 import com.nuvio.app.core.network.NetworkErrorInterceptor
 import com.nuvio.app.core.poster.CustomPosterFallbackInterceptor
+import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.servers.plex.PlexArtworkInterceptor
 import com.nuvio.app.features.servers.silo.SiloArtworkInterceptor
 import io.ktor.client.HttpClient
@@ -36,6 +41,10 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         DnsPlatform.initialize(this)
         PlatformMemoryProbe.initialize(this)
         PlaybackAliveStorage.initialize(this)
+        AppDiagnostics.install(this)
+        PlaybackDiagnostics.extraSample = {
+            listOfNotNull(processMemorySummary(), P2pStreamingEngine.memorySummary()).joinToString(" ")
+        }
     }
 
     // Only the foreground levels are memory pressure on a playing app; UI_HIDDEN and above fire on
@@ -43,6 +52,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        InAppLogger.info("Player/Memory", "onTrimMemory level=$level (${trimLevelName(level)})")
         if (level >= TRIM_MEMORY_RUNNING_LOW && level < TRIM_MEMORY_UI_HIDDEN) {
             PlaybackDiagnostics.onMemoryWarning("onTrimMemory($level)")
         }

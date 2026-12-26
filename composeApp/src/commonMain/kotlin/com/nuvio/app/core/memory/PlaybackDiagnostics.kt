@@ -28,6 +28,9 @@ internal object PlaybackDiagnostics {
     private var inBackground = false
     private var previousSessionReported = false
 
+    /** Extra facts for the heartbeat line (process memory, torrent engine); set by the platform at launch. */
+    var extraSample: (() -> String?)? = null
+
     /** Call at launch, before any playback starts; later calls do nothing. */
     fun reportPreviousSession() {
         if (previousSessionReported) return
@@ -40,6 +43,7 @@ internal object PlaybackDiagnostics {
     /** A playback starts. Also resets the shader downgrade and the one-time toast. */
     fun begin(titleId: String, engine: String) {
         PlaybackShaderGuard.reset()
+        PlaybackBufferShed.reset()
         toastShown = false
         record = PlaybackAliveRecord(startedAtEpochMs = nowEpochMs(), titleId = titleId, engine = engine)
         persist()
@@ -63,7 +67,13 @@ internal object PlaybackDiagnostics {
         val availableMb = PlatformMemoryProbe.availableMb()
         record = current.copy(lastAvailableMb = availableMb, lastSampleEpochMs = nowEpochMs())
         persist()
-        InAppLogger.info(TAG, "available=${availableMb ?: "unknown"}MB ${record?.describe(nowEpochMs())}")
+        val extra = runCatching { extraSample?.invoke() }.getOrNull()
+        InAppLogger.info(
+            TAG,
+            "available=${availableMb ?: "unknown"}MB ${record?.describe(nowEpochMs())}" +
+                (extra?.let { " $it" } ?: ""),
+        )
+        if (isLowAvailableMemory(availableMb)) onMemoryWarning("low available memory")
     }
 
     /** The app went to the background: an exit from here is the system's normal behaviour, not a crash. */
@@ -89,6 +99,9 @@ internal object PlaybackDiagnostics {
         val playing = record != null
         InAppLogger.warn(TAG, "memory warning source=$source available=${availableMb ?: "unknown"}MB playing=$playing")
         if (!playing) return
+        if (PlaybackBufferShed.engage()) {
+            InAppLogger.warn(TAG, "player buffer shed after memory warning: reading ahead capped at ${SHED_BUFFER_US / 1_000_000L}s")
+        }
         val lighter = PlaybackShaderGuard.onMemoryPressure() ?: return
         InAppLogger.warn(TAG, "shaders reduced after memory warning: now $lighter")
         if (toastShown) return

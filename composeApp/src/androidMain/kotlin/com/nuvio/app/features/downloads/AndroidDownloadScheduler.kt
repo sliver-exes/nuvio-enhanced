@@ -7,6 +7,7 @@ import android.content.Context
 import android.net.Network
 import android.os.Build
 import android.os.PersistableBundle
+import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
@@ -18,6 +19,9 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.nuvio.app.core.logging.loggingExceptionHandler
+import com.nuvio.app.features.p2p.downloadDiskNeedBytes
+import com.nuvio.app.features.p2p.hasRoomFor
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -40,7 +44,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
     val store = AndroidDownloadStore(File(context.filesDir, "download-transfers"))
     val directory = File(context.filesDir, "downloads")
     private val locks = ConcurrentHashMap<String, Mutex>()
-    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + loggingExceptionHandler("Downloads"))
 
     init {
         AndroidDownloadExport.initialize(context)
@@ -293,7 +297,10 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     transfer = transfer,
                     sink = FileDownloadSink(partialFile),
                     client = client,
-                    onHeaders = onHeaders,
+                    onHeaders = { total, validator ->
+                        requireRoomOnDisk(transfer, total)
+                        onHeaders(total, validator)
+                    },
                     onProgress = reportProgress,
                 )
             }
@@ -338,6 +345,17 @@ internal class AndroidDownloadScheduler(val context: Context) {
             subtitles.cancel()
             if (client !== downloadHttpClient) withContext(NonCancellable + Dispatchers.IO) { client.connectionPool.evictAll() }
         }
+    }
+
+    /** Fails the download up front, with a plain message, when the rest of the file cannot fit on the phone. */
+    private fun requireRoomOnDisk(transfer: AndroidDownloadTransfer, totalBytes: Long?) {
+        if (totalBytes == null) return
+        val free = runCatching { StatFs(directory.path).availableBytes }.getOrNull() ?: return
+        val need = downloadDiskNeedBytes(
+            remainingBytes = totalBytes - transfer.item.downloadedBytes,
+            torrent = transfer.item.torrent != null,
+        )
+        if (!hasRoomFor(free, need)) throw DownloadStorageFullException(needBytes = need, freeBytes = free)
     }
 
     /** Moves another download's partial file to this one's name, once its transfer has let go of it. */
@@ -467,7 +485,9 @@ internal class AndroidDownloadScheduler(val context: Context) {
 internal fun shouldRetryAndroidDownload(error: Exception, retries: Int): Boolean =
     retries < 4 && when (error) {
         is DownloadNotMediaException -> false
+        is DownloadStorageFullException -> false
         is DownloadHttpException -> error.statusCode == 408 || error.statusCode == 429 || error.statusCode in 500..599
-        is IOException -> true
+        // A full disk stays full; retrying only reopens a huge partial file four more times.
+        is IOException -> !error.message.orEmpty().contains("ENOSPC")
         else -> false
     }

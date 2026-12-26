@@ -40,7 +40,10 @@ internal fun isProgressivePlaybackSource(
     playbackMediaItemFromUrl(url, responseHeaders, streamType).localConfiguration?.mimeType,
 ) == C.CONTENT_TYPE_OTHER
 
-internal fun PlayerSettingsUiState.buildPlaybackLoadControl(localFileSource: Boolean = false): DefaultLoadControl {
+internal fun PlayerSettingsUiState.buildPlaybackLoadControl(
+    localFileSource: Boolean = false,
+    loopbackSource: Boolean = false,
+): DefaultLoadControl {
     val heapLimitBytes = PlaybackMemoryInfo.javaHeapBufferLimitMb() * MB
     val builder = DefaultLoadControl.Builder()
     when {
@@ -86,11 +89,22 @@ internal fun PlayerSettingsUiState.buildPlaybackLoadControl(localFileSource: Boo
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
                 DEFAULT_REBUFFER_MS,
             )
-            .setTargetBufferBytes(defaultOnHeapTargetBytes())
+            .setTargetBufferBytes(loopbackOnHeapCap(defaultOnHeapTargetBytes(), loopbackSource))
             .setPrioritizeTimeOverSizeThresholds(false)
     }
     return builder.build()
 }
+
+/**
+ * The torrent engine already keeps what it downloads on disk and serves it over loopback at disk
+ * speed, so a third of the heap in front of it only adds memory pressure next to the engine's
+ * native memory. 64 MB is about 5 s of a 100 Mbps remux and still above the 48 MB a downloaded
+ * file gets. A smaller default (small heap) is kept.
+ */
+internal const val LOOPBACK_ON_HEAP_CAP_BYTES = 64 * 1024 * 1024
+
+internal fun loopbackOnHeapCap(defaultBytes: Int, loopbackSource: Boolean): Int =
+    if (loopbackSource) minOf(defaultBytes, LOOPBACK_ON_HEAP_CAP_BYTES) else defaultBytes
 
 private fun defaultOnHeapTargetBytes(): Int =
     playbackBufferBudget(

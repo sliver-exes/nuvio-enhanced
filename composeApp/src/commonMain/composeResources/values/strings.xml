@@ -2889,6 +2889,8 @@
     <string name="p2p_consent_enable">Enable P2P</string>
     <string name="p2p_consent_cancel">Cancel</string>
     <string name="p2p_error_unknown">Unknown torrent error</string>
+    <string name="p2p_storage_low">Not enough free storage to stream this torrent. Free up some space and try again.</string>
+    <string name="p2p_storage_cache_reduced">Low on storage: the torrent cache is limited to %1$d GB for now.</string>
     <string name="settings_p2p_title">P2P Streaming</string>
     <string name="settings_playback_section_p2p">P2P STREAMING</string>
     <string name="settings_p2p_subtitle">Allow peer-to-peer (torrent) streams</string>

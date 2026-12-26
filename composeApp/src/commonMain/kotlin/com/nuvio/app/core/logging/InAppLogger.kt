@@ -29,8 +29,9 @@ data class InAppLogEntry(
 /**
  * In-memory app log buffer shown from Settings -> Advanced -> Debugging.
  *
- * This is intentionally process-local and non-persistent so playback URLs,
- * headers, or account state are not written to disk.
+ * Entries live in memory so playback URLs, headers, or account state are not written to disk.
+ * A platform may install a [sink] that keeps a filtered subset (see AppDiagnostics on Android)
+ * so a kill or crash still leaves evidence for the next launch.
  */
 object InAppLogger {
     val maxRetainedEntries: Int = DEFAULT_MAX_LOG_LINES
@@ -40,6 +41,9 @@ object InAppLogger {
     private val _lines = MutableStateFlow<List<String>>(emptyList())
 
     val entries: StateFlow<List<InAppLogEntry>> = _entries.asStateFlow()
+
+    /** Called with every new entry, after it is stored. Must not throw; failures are ignored. */
+    var sink: ((InAppLogEntry) -> Unit)? = null
 
     /**
      * Backward-compatible text-only view for existing callers.
@@ -71,16 +75,36 @@ object InAppLogger {
             append("] ")
             append(trimmedMessage)
         }
-        appendEntry(
-            InAppLogEntry(
-                timestamp = timestamp,
-                level = level,
-                tag = safeTag,
-                category = deriveCategory(safeTag),
-                message = trimmedMessage,
-                line = line,
-            ),
+        val entry = InAppLogEntry(
+            timestamp = timestamp,
+            level = level,
+            tag = safeTag,
+            category = deriveCategory(safeTag),
+            message = trimmedMessage,
+            line = line,
         )
+        appendEntry(entry)
+        sink?.let { runCatching { it(entry) } }
+    }
+
+    /** Puts lines kept from an earlier session at the top of the log, as they were written. */
+    fun restore(lines: List<String>) {
+        val restored = lines.filter { it.isNotBlank() }.map { raw ->
+            InAppLogEntry(
+                timestamp = "",
+                level = InAppLogLevel.Info,
+                tag = "Previous session",
+                category = "App",
+                message = raw,
+                line = raw,
+            )
+        }
+        if (restored.isEmpty()) return
+        _entries.update { current ->
+            val updated = (restored + current).takeLast(maxLines)
+            syncLines(updated)
+            updated
+        }
     }
 
     fun logMpv(platform: String, prefix: String, level: String, message: String) {

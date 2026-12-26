@@ -28,10 +28,9 @@ internal object TorrentDownloadEngine {
 
     private val slots = Semaphore(MAX_PARALLEL)
     private val lock = Mutex()
-    private var engine: NuvioEngine? = null
     private val held = HashMap<String, Held>()
     private val prepared = HashMap<String, Prepared>()
-    @Volatile private var users = 0
+    private val lease = EngineLease(lock, create = ::create, shutdown = { it.shutdown() }, onIdle = { held.clear() })
     private val streaming = AtomicInteger(0)
 
     /** Downloads currently transferring, a hint for how many segments each may open. */
@@ -134,25 +133,9 @@ internal object TorrentDownloadEngine {
         runCatching { active.removeTorrent(id) }
     }
 
-    private suspend fun acquire(): NuvioEngine = lock.withLock {
-        val current = engine ?: create().also { engine = it }
-        users++
-        current
-    }
+    private suspend fun acquire(): NuvioEngine = lease.acquire()
 
-    private suspend fun release(released: NuvioEngine) {
-        val shutDown = lock.withLock {
-            users--
-            if (users == 0 && engine === released) {
-                engine = null
-                held.clear()
-                released
-            } else {
-                null
-            }
-        }
-        shutDown?.let { runCatching { it.shutdown() } }
-    }
+    private suspend fun release(released: NuvioEngine) = lease.release(released)
 
     private suspend fun create(): NuvioEngine {
         val context = P2pStreamingEngine.requireContext()

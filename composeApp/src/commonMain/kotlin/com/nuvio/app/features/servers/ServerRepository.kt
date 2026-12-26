@@ -51,6 +51,8 @@ object ServerRepository {
     private var loadedProfileId: Int? = null
     @Volatile
     private var connectionsReadFailed = false
+    // The stored sync state could not be read: the in-memory default must not overwrite it.
+    private var syncStateReadFailed = false
 
     @Volatile
     private var generation = 0L
@@ -78,6 +80,7 @@ object ServerRepository {
         synchronized(lock) { tokens.clear() }
         loadedProfileId = null
         syncState = ServerSyncState()
+        syncStateReadFailed = false
         runCatching { ServerStorage.clear() }.onFailure { log.w(it) { "Unable to clear server storage" } }
         _uiState.value = ServersUiState(revision = _uiState.value.revision + 1)
         ServerMatcher.shared.clear()
@@ -367,7 +370,9 @@ object ServerRepository {
         generation++
         synchronized(lock) { tokens.clear() }
         loadedProfileId = profileId
-        syncState = readSyncState(profileId)
+        val syncRead = readSyncState(profileId)
+        syncStateReadFailed = syncRead.isFailure
+        syncState = syncRead.getOrNull() ?: ServerSyncState()
         ServerMatcher.shared.clear()
         val stored = readConnectionsResult(profileId)
         connectionsReadFailed = stored.isFailure
@@ -415,15 +420,20 @@ object ServerRepository {
 
     private fun persistSyncState() {
         val profileId = loadedProfileId ?: return
+        if (syncStateReadFailed) return
         runCatching {
             ServerStorage.write(syncKey(profileId), json.encodeToString(ServerSyncState.serializer(), syncState))
         }.onFailure { log.w(it) { "Unable to save server sync state" } }
     }
 
-    private fun readSyncState(profileId: Int): ServerSyncState =
+    private fun readSyncState(profileId: Int): Result<ServerSyncState> =
         runCatching {
             ServerStorage.read(syncKey(profileId))?.let { json.decodeFromString(ServerSyncState.serializer(), it) }
-        }.getOrNull() ?: ServerSyncState()
+                ?: ServerSyncState()
+        }.recoverCatching { error ->
+            // Only an unreadable store is a failure; text that reads but does not decode can never be recovered.
+            if (error is IllegalArgumentException) ServerSyncState() else throw error
+        }
 
     private fun token(ref: String): String? = synchronized(lock) {
         tokens[ref] ?: readCredential(ref)?.also { tokens[ref] = it }

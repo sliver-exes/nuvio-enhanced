@@ -9,6 +9,10 @@ internal expect object SimklPkceCrypto {
     fun sha256(value: ByteArray): ByteArray
 }
 
+/**
+ * Loads return null only when nothing is stored and throw when the store cannot be read; saves
+ * throw when the write fails. Callers must not treat a failure as "signed out".
+ */
 internal expect object SimklAuthStorage {
     fun loadMetadataPayload(): String?
     fun saveMetadataPayload(payload: String)

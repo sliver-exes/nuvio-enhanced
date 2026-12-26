@@ -2,6 +2,8 @@ package com.nuvio.app.features.discord
 
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.network.createApiHttpClient
+import com.nuvio.app.core.storage.StorageRead
+import com.nuvio.app.core.storage.readStorage
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -182,13 +184,18 @@ internal object DiscordRpcRepository {
 
     fun ensureLoaded() {
         if (hasLoaded) return
-        hasLoaded = true
+        val tokenRead = readStorage { DiscordRpcStorage.loadToken() }
+        // An unreadable token store is retried on the next call instead of being cached as "logged out".
+        hasLoaded = tokenRead !is StorageRead.Failed
+        if (tokenRead is StorageRead.Failed) {
+            InAppLogger.error(TAG, "Unable to read Discord token: ${tokenRead.error.message.orEmpty()}")
+        }
         val settings = DiscordRpcStorage.loadSettingsPayload()
             ?.let { payload -> runCatching { json.decodeFromString<DiscordRpcSettings>(payload) }.getOrNull() }
             ?: DiscordRpcSettings()
         val user = DiscordRpcStorage.loadUserPayload()
             ?.let { payload -> runCatching { json.decodeFromString<DiscordRpcUser>(payload) }.getOrNull() }
-        val storedToken = runCatching { DiscordRpcStorage.loadToken() }.getOrNull()?.takeIf { it.isNotBlank() }
+        val storedToken = discordTokenAfterLoad(tokenRead, token)
         token = storedToken
         _uiState.value = DiscordRpcUiState(
             isSupported = DiscordRpcPlatform.isSupported,
@@ -554,6 +561,7 @@ internal object DiscordRpcRepository {
         stopRpc()
         token = null
         runCatching { DiscordRpcStorage.saveToken(null) }
+            .onFailure { InAppLogger.error(TAG, "Unable to clear Discord token") }
         DiscordRpcStorage.saveUserPayload(null)
         DiscordExternalAssets.clear()
         DiscordRpcPlatform.clearLoginSession()

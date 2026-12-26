@@ -1,6 +1,8 @@
 package com.nuvio.app.features.simkl
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.storage.StorageRead
+import com.nuvio.app.core.storage.readStorage
 import com.nuvio.app.features.tracking.TrackingAuthProvider
 import com.nuvio.app.features.tracking.TrackingCapability
 import com.nuvio.app.features.tracking.TrackingProviderDescriptor
@@ -59,6 +61,8 @@ object SimklAuthRepository : TrackingAuthProvider {
     )
 
     private var hasLoaded = false
+    // True when the stored tokens could not be read. In-memory tokens are then kept and never wiped on the strength of that read.
+    private var credentialsUnreadable = false
     private var profileGeneration = 0L
     private var storedState = SimklStoredAuthState()
     private var accessToken: String? = null
@@ -71,12 +75,12 @@ object SimklAuthRepository : TrackingAuthProvider {
     }
 
     override fun ensureLoaded() {
-        if (hasLoaded) return
-        loadFromDisk()
+        if (hasLoaded && !credentialsUnreadable) return
+        loadFromDisk(keepInMemory = hasLoaded)
     }
 
     override fun onProfileChanged() {
-        loadFromDisk()
+        loadFromDisk(keepInMemory = false)
     }
 
     /** Changes whenever the active profile's credentials are reloaded or cleared. */
@@ -85,6 +89,7 @@ object SimklAuthRepository : TrackingAuthProvider {
     override fun clearLocalState() {
         profileGeneration += 1L
         hasLoaded = false
+        credentialsUnreadable = false
         pinPollingJob?.cancel()
         pinPollingJob = null
         storedState = SimklStoredAuthState()
@@ -145,7 +150,7 @@ object SimklAuthRepository : TrackingAuthProvider {
         }
 
         val material = generateSimklPkceMaterial()
-        SimklAuthStorage.saveCodeVerifier(material.verifier)
+        writeSecret { SimklAuthStorage.saveCodeVerifier(material.verifier) }
         storedState = storedState.copy(
             pendingAuthorizationState = material.state,
             pendingAuthorizationStartedAtEpochMs = SimklPlatformClock.nowEpochMs(),
@@ -300,7 +305,7 @@ object SimklAuthRepository : TrackingAuthProvider {
         ensureLoaded()
         val state = storedState.pendingAuthorizationState?.takeIf(String::isNotBlank) ?: return null
         if (pendingPinUserCode(state) != null) return pendingDeviceVerificationUrl()
-        val verifier = SimklAuthStorage.loadCodeVerifier()?.takeIf(String::isNotBlank) ?: run {
+        val verifier = readCodeVerifier()?.takeIf(String::isNotBlank) ?: run {
             clearPendingAuthorization()
             persistMetadata()
             publish(error = SimklAuthError.AUTHORIZATION_EXPIRED)
@@ -365,8 +370,8 @@ object SimklAuthRepository : TrackingAuthProvider {
         if (!tokenToRevoke.isNullOrBlank()) scope.launch { revokeToken(tokenToRevoke) }
         accessToken = null
         refreshToken = null
-        SimklAuthStorage.saveAccessToken(null)
-        SimklAuthStorage.saveRefreshToken(null)
+        writeSecret { SimklAuthStorage.saveAccessToken(null) }
+        writeSecret { SimklAuthStorage.saveRefreshToken(null) }
         clearPendingAuthorization()
         storedState = SimklStoredAuthState()
         persistMetadata()
@@ -493,7 +498,7 @@ object SimklAuthRepository : TrackingAuthProvider {
             val generation = profileGeneration
             publish(isLoading = true, error = null)
             val expectedState = storedState.pendingAuthorizationState
-            val verifier = SimklAuthStorage.loadCodeVerifier()
+            val verifier = readCodeVerifier()
             val isExpired = isSimklAuthorizationExpired(
                 startedAtEpochMs = storedState.pendingAuthorizationStartedAtEpochMs,
                 nowEpochMs = SimklPlatformClock.nowEpochMs(),
@@ -559,10 +564,10 @@ object SimklAuthRepository : TrackingAuthProvider {
     /** Persists an `/oauth2/token` response; the refresh token is kept when one isn't returned. */
     private fun storeTokens(token: SimklTokenResponse) {
         accessToken = token.accessToken
-        SimklAuthStorage.saveAccessToken(token.accessToken)
+        writeSecret { SimklAuthStorage.saveAccessToken(token.accessToken) }
         token.refreshToken?.takeIf(String::isNotBlank)?.let { newRefreshToken ->
             refreshToken = newRefreshToken
-            SimklAuthStorage.saveRefreshToken(newRefreshToken)
+            writeSecret { SimklAuthStorage.saveRefreshToken(newRefreshToken) }
         }
         storedState = storedState.copy(
             tokenExpiresAtEpochMs = token.expiresIn
@@ -645,7 +650,7 @@ object SimklAuthRepository : TrackingAuthProvider {
         return true
     }
 
-    private fun loadFromDisk() {
+    private fun loadFromDisk(keepInMemory: Boolean) {
         profileGeneration += 1L
         pinPollingJob?.cancel()
         pinPollingJob = null
@@ -660,13 +665,21 @@ object SimklAuthRepository : TrackingAuthProvider {
             }
             ?: SimklStoredAuthState()
         authenticationMethod = SimklAuthenticationMethod.fromStorageValue(storedState.authenticationMethod)
-        accessToken = SimklAuthStorage.loadAccessToken()?.takeIf(String::isNotBlank)
-        refreshToken = SimklAuthStorage.loadRefreshToken()?.takeIf(String::isNotBlank)
+        val accessRead = readStorage { SimklAuthStorage.loadAccessToken() }
+        val refreshRead = readStorage { SimklAuthStorage.loadRefreshToken() }
+        credentialsUnreadable = accessRead is StorageRead.Failed || refreshRead is StorageRead.Failed
+        if (credentialsUnreadable) {
+            val cause = ((accessRead as? StorageRead.Failed) ?: (refreshRead as StorageRead.Failed)).error
+            log.w { "Unable to read stored Simkl tokens: ${cause.message}" }
+        }
+        // A failed read never turns into signed-out state: keep the in-memory token of the same profile.
+        accessToken = simklTokenAfterLoad(accessRead, accessToken.takeIf { keepInMemory })
+        refreshToken = simklTokenAfterLoad(refreshRead, refreshToken.takeIf { keepInMemory })
         // An expired AUTH V2 access token is refreshed on next use; without a refresh token the
         // session is over and the user has to reconnect.
-        if (accessToken != null && refreshToken == null && isAccessTokenExpired()) {
+        if (!credentialsUnreadable && accessToken != null && refreshToken == null && isAccessTokenExpired()) {
             accessToken = null
-            SimklAuthStorage.saveAccessToken(null)
+            writeSecret { SimklAuthStorage.saveAccessToken(null) }
             storedState = SimklStoredAuthState(authenticationMethod = storedState.authenticationMethod)
             persistMetadata()
         }
@@ -684,8 +697,8 @@ object SimklAuthRepository : TrackingAuthProvider {
     private fun invalidateCredentials(error: SimklAuthError) {
         accessToken = null
         refreshToken = null
-        SimklAuthStorage.saveAccessToken(null)
-        SimklAuthStorage.saveRefreshToken(null)
+        writeSecret { SimklAuthStorage.saveAccessToken(null) }
+        writeSecret { SimklAuthStorage.saveRefreshToken(null) }
         clearPendingAuthorization()
         storedState = SimklStoredAuthState(authenticationMethod = storedState.authenticationMethod)
         persistMetadata()
@@ -694,12 +707,25 @@ object SimklAuthRepository : TrackingAuthProvider {
     }
 
     private fun clearPendingAuthorization() {
-        SimklAuthStorage.saveCodeVerifier(null)
+        writeSecret { SimklAuthStorage.saveCodeVerifier(null) }
         storedState = storedState.copy(
             pendingAuthorizationState = null,
             pendingAuthorizationStartedAtEpochMs = null,
             pendingVerificationUrl = null,
         )
+    }
+
+    private fun readCodeVerifier(): String? =
+        (readStorage { SimklAuthStorage.loadCodeVerifier() } as? StorageRead.Loaded<String>)?.value
+
+    /** One retry; a persistent failure keeps the in-memory session and the previous stored value. */
+    private fun writeSecret(write: () -> Unit) {
+        val saved = (0 until 2).any {
+            runCatching(write)
+                .onFailure { error -> log.w { "Failed to write Simkl credential: ${error.message}" } }
+                .isSuccess
+        }
+        if (!saved) log.e { "Simkl credential could not be saved; it may be lost on restart" }
     }
 
     private fun persistMetadata() {
@@ -759,3 +785,9 @@ private data class SimklAccount(
 /** A request result may only be applied if the profile generation is the one captured before the request. */
 internal fun simklResultStillCurrent(capturedGeneration: Long, currentGeneration: Long): Boolean =
     capturedGeneration == currentGeneration
+
+/** A token read that failed keeps [inMemory]; a successful read is authoritative, even when empty. */
+internal fun simklTokenAfterLoad(read: StorageRead<String>, inMemory: String?): String? = when (read) {
+    is StorageRead.Loaded -> read.value?.takeIf(String::isNotBlank)
+    is StorageRead.Failed -> inMemory
+}

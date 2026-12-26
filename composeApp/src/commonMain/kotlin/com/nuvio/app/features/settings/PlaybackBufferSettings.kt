@@ -44,6 +44,7 @@ internal fun PlaybackBufferSettings(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(if (isTablet) 18.dp else 12.dp)) {
+        PlaybackConnectionSettings(isTablet = isTablet)
         SettingsSection(
             title = stringResource(Res.string.settings_playback_page_buffer),
             isTablet = isTablet,

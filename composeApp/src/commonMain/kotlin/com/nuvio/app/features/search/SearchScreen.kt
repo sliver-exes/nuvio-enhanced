@@ -72,6 +72,7 @@ import com.nuvio.app.features.rclone.RcloneDiscoverActions
 import com.nuvio.app.features.rclone.RcloneIndexing
 import com.nuvio.app.features.rclone.RcloneLibrary
 import com.nuvio.app.features.rclone.rcloneDiscoverContent
+import com.nuvio.app.features.rclone.rcloneGridColumns
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.buildAddonCatalogRefreshSignature
 import com.nuvio.app.features.home.components.HomeCatalogRowSection
@@ -182,7 +183,10 @@ fun SearchScreen(
     }
 
     ScreenActivityEffect(cloudMode, discoverUiState.selectedCatalogKey, cloudRemotes) { screenActive ->
-        if (!screenActive || !cloudMode) return@ScreenActivityEffect
+        if (!screenActive || !cloudMode) {
+            RcloneDiscover.pause() // a live folder listing on its way stops when the user leaves
+            return@ScreenActivityEffect
+        }
         RcloneIndexing.refresh(cloudRemotes)
         RcloneDiscover.open(discoverUiState.selectedCatalogKey, cloudRemotes)
     }
@@ -274,6 +278,7 @@ fun SearchScreen(
         modifier = modifier.fillMaxSize(),
     ) {
         val discoverColumns = rememberPosterGridColumnCount(maxWidth)
+        val cloudGridColumns = rcloneGridColumns(maxWidth.value)
         val homeSectionPadding = remember(maxWidth) {
             homeSectionHorizontalPaddingForWidth(maxWidth.value)
         }
@@ -375,6 +380,7 @@ fun SearchScreen(
                     rcloneDiscoverContent(
                         state = cloudState,
                         index = cloudIndex,
+                        gridColumns = cloudGridColumns,
                         actions = RcloneDiscoverActions(
                             onGoTo = RcloneDiscover::goTo,
                             onEnter = RcloneDiscover::enter,
@@ -382,11 +388,13 @@ fun SearchScreen(
                             onIndexNow = { remotes -> RcloneIndexing.start(remotes) },
                             onVideo = { preview -> onPosterClick?.invoke(preview) },
                             onTitles = RcloneDiscover::setTitlesMode,
+                            onGridView = RcloneDiscover::setGridView,
                             onChip = RcloneDiscover::toggleChip,
                             onExclude = RcloneDiscover::setExcluded,
                             onHint = RcloneDiscover::setHint,
                             onPlaylist = { preview -> onPosterClick?.invoke(preview) },
                             onMore = RcloneDiscover::loadMore,
+                            onRetry = RcloneDiscover::retry,
                             onConnect = onConnectRcloneClick,
                         ),
                     )

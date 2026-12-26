@@ -16,23 +16,33 @@ internal data class RemoteHealth(val kind: RemoteHealthKind, val atMs: Long, val
 internal object RcloneHealthLogic {
     private const val DETAIL_MAX = 120
 
+    // Only wording that says the sign-in itself is dead. A bare "token" or "oauth" is not here: rclone words a failed
+    // token refresh over a bad network as "couldn't fetch token: ... dial tcp ... i/o timeout"
+    // (lib/oauthutil/oauthutil.go:377), which is an unreachable server, not an expired sign-in.
     private val authHints = listOf(
-        "401", "403", "unauthorized", "unauthorised", "invalid_grant", "invalid_client", "token", "oauth",
-        "expired", "authentication failed", "auth failed", "permission denied", "login failed", "access denied",
+        "unauthorized", "unauthorised", "invalid_grant", "invalid_client", "unauthorized_client", "token expired",
+        "refresh token", "config reconnect", "expired_access_token", "invalid_access_token", "authentication failed",
+        "auth failed", "login failed", "access denied", "permission denied",
     )
+    // HTTP codes only as whole numbers, so an id or a size that contains 401 is not an auth error.
+    private val authCodes = Regex("""\b40[13]\b""")
     private val networkHints = listOf(
         "did not answer", "timeout", "timed out", "connection refused", "connection reset", "no such host",
-        "no route to host", "network is unreachable", "dial tcp", "i/o timeout", "eof", "tls handshake", "502", "503", "504",
+        "no route to host", "network is unreachable", "dial tcp", "i/o timeout", "tls handshake", "unexpected eof",
     )
+    private val networkCodes = Regex("""\b50[234]\b""")
 
     fun classify(message: String?): RemoteHealthKind {
         val text = message.orEmpty().lowercase()
         return when {
-            authHints.any { it in text } -> RemoteHealthKind.AuthExpired
-            networkHints.any { it in text } -> RemoteHealthKind.Unreachable
+            authHints.any { it in text } || authCodes.containsMatchIn(text) -> RemoteHealthKind.AuthExpired
+            networkHints.any { it in text } || networkCodes.containsMatchIn(text) || text.endsWith("eof") -> RemoteHealthKind.Unreachable
             else -> RemoteHealthKind.Error
         }
     }
+
+    /** What a run reports when the remote's root listing came back with nothing at all (not merely no videos). */
+    const val EMPTY_INDEX = "This remote looks empty: check its folder and, for a crypt remote, its passwords"
 
     // key=value or key: value pairs that carry secrets, bearer tokens, and the query part of URLs.
     private val secretPair = Regex("""(?i)\b(pass(?:word)?|pwd|secret|token|access_token|refresh_token|client_secret|key|authorization|sig|signature)\b\s*[=:]\s*("[^"]*"|'[^']*'|\S+)""")
@@ -71,6 +81,16 @@ internal object RcloneHealth {
 
     fun recordFailure(remote: String, error: Throwable) {
         _state.update { it + (remote to RcloneHealthLogic.failure(error.message, LibraryClock.nowEpochMs())) }
+    }
+
+    /** A run of [remote] is starting: the last run's verdict no longer describes it. */
+    fun clear(remote: String) {
+        _state.update { if (remote in it) it - remote else it }
+    }
+
+    /** Records Ok unless the remote already shows it, so a long run does not rewrite the state on every page. */
+    fun confirmOk(remote: String) {
+        if (_state.value[remote]?.kind != RemoteHealthKind.Ok) recordOk(remote)
     }
 
     fun forget() {

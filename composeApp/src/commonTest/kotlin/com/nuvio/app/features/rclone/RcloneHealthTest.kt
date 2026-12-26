@@ -51,4 +51,42 @@ class RcloneHealthTest {
         assertEquals(RemoteHealthKind.Ok, ok.kind)
         assertNull(ok.detail)
     }
+
+    @Test
+    fun a_failed_token_refresh_over_a_bad_network_is_unreachable_not_expired() {
+        // lib/oauthutil/oauthutil.go:377 wraps every refresh failure as "couldn't fetch token: ..."
+        val refresh = "rclone operations/list failed (500): couldn't fetch token: Post \"https://api.dropboxapi.com/oauth2/token\": dial tcp: i/o timeout"
+        assertEquals(RemoteHealthKind.Unreachable, RcloneHealthLogic.classify(refresh))
+        assertEquals(RemoteHealthKind.Unreachable, RcloneHealthLogic.classify("couldn't fetch token: oauth2: cannot fetch token: 503 Service Unavailable"))
+    }
+
+    @Test
+    fun a_dead_refresh_token_is_still_expired() {
+        // maybeWrapOAuthError (oauthutil.go:308-311)
+        assertEquals(RemoteHealthKind.AuthExpired, RcloneHealthLogic.classify("couldn't fetch token: invalid_grant: maybe token expired? - try refreshing with \"rclone config reconnect pb-drop:\""))
+        assertEquals(RemoteHealthKind.AuthExpired, RcloneHealthLogic.classify("token expired and there's no refresh token - manually refresh"))
+    }
+
+    @Test
+    fun status_codes_only_count_as_whole_numbers() {
+        assertEquals(RemoteHealthKind.Error, RcloneHealthLogic.classify("directory not found: Show.S01/E4010.mkv geofence 5030"))
+        assertEquals(RemoteHealthKind.AuthExpired, RcloneHealthLogic.classify("rclone x failed (403): forbidden"))
+    }
+
+    @Test
+    fun a_new_run_clears_the_old_verdict_and_progress_confirms_it() {
+        RcloneHealth.forget()
+        RcloneHealth.recordFailure("r", IllegalStateException("rclone operations/list did not answer in 120 s"))
+        assertEquals(RemoteHealthKind.Unreachable, RcloneHealth.state.value["r"]?.kind)
+        RcloneHealth.clear("r")
+        assertNull(RcloneHealth.state.value["r"])
+        RcloneHealth.confirmOk("r")
+        assertEquals(RemoteHealthKind.Ok, RcloneHealth.state.value["r"]?.kind)
+        RcloneHealth.forget()
+    }
+
+    @Test
+    fun the_empty_index_note_is_a_plain_error() {
+        assertEquals(RemoteHealthKind.Error, RcloneHealthLogic.classify(RcloneHealthLogic.EMPTY_INDEX))
+    }
 }

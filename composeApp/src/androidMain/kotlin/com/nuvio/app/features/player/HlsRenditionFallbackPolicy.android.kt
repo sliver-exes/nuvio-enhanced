@@ -12,7 +12,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
  * under wrapper exceptions, which Media3's own check does not look through.
  */
 @OptIn(UnstableApi::class)
-internal class HlsRenditionFallbackPolicy : DefaultLoadErrorHandlingPolicy() {
+internal class HlsRenditionFallbackPolicy : NetworkResilientLoadErrorPolicy() {
     override fun getFallbackSelectionFor(
         fallbackOptions: LoadErrorHandlingPolicy.FallbackOptions,
         loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo,

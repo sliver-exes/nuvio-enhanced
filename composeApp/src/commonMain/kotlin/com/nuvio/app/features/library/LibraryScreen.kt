@@ -941,6 +941,8 @@ private fun LazyListScope.cloudLibraryContent(
             }
             val selectedItem = filteredItems.firstOrNull { it.stableKey == selectedCloudItemKey }
 
+            if (selectedItem == null) cloudLibraryRcloneLinkItem(onRcloneLinkClick)
+
             if (selectedItem != null) {
                 item {
                     CloudLibraryFilePicker(

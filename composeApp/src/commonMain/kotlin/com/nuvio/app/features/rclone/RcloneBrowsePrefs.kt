@@ -15,6 +15,8 @@ import kotlinx.serialization.json.Json
 /** What the user set while browsing the cloud index: the Titles toggle, excluded folders and folder type hints. */
 internal data class RcloneBrowseState(
     val titlesView: Boolean = false,
+    /** Folders as a grid of tiles (the default) or as a list. */
+    val gridView: Boolean = true,
     /** Remote to the excluded folders (paths from the remote's root). */
     val exclude: Map<String, List<String>> = emptyMap(),
     /** Remote to folder path to hint. */
@@ -40,6 +42,7 @@ internal data class RcloneBrowseState(
 @Serializable
 private data class BrowseFile(
     val titles: Boolean = false,
+    val grid: Boolean = true,
     val exclude: Map<String, List<String>> = emptyMap(),
     val hints: Map<String, Map<String, String>> = emptyMap(),
 )
@@ -53,6 +56,7 @@ internal object RcloneBrowseCodec {
             val file = json.decodeFromString<BrowseFile>(text)
             RcloneBrowseState(
                 titlesView = file.titles,
+                gridView = file.grid,
                 exclude = file.exclude.filterValues { it.isNotEmpty() },
                 hints = file.hints.mapValues { (_, byPath) ->
                     byPath.mapNotNull { (path, key) -> FolderHint.fromKey(key)?.let { path to it } }.toMap()
@@ -66,6 +70,7 @@ internal object RcloneBrowseCodec {
     fun encode(state: RcloneBrowseState): String = json.encodeToString(
         BrowseFile(
             titles = state.titlesView,
+            grid = state.gridView,
             exclude = state.exclude,
             hints = state.hints.mapValues { (_, byPath) -> byPath.mapValues { it.value.key } },
         ),
@@ -82,6 +87,8 @@ internal object RcloneBrowsePrefs {
     fun excluded(remote: String): List<String> = _state.value.excluded(remote)
 
     fun setTitlesView(on: Boolean) = change { it.copy(titlesView = on) }
+
+    fun setGridView(on: Boolean) = change { it.copy(gridView = on) }
 
     fun setExcluded(remote: String, path: String, on: Boolean) = change { it.withExcluded(remote, path, on) }
 

@@ -46,6 +46,17 @@ internal class PlaybackReopenSession(
         return true
     }
 
+    /**
+     * A network error reached the player: open the source again at [positionMs]. Unlike [onFailure]
+     * this has no one-shot limit, because every attempt waits for the network first. A live stream
+     * has no duration and no position to return to, so it reopens where it was asked to start.
+     */
+    fun onNetworkFailure(positionMs: Long, durationMs: Long) {
+        if (durationMs > 0L && positionMs >= 0L) fallbackStartPositionMs = positionMs
+        probeAttempted = true
+        resumeGeneration += 1
+    }
+
     fun markMimeProbe() {
         probeAttempted = true
     }

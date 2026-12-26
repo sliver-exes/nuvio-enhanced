@@ -105,8 +105,10 @@ internal object RcloneIndexing {
             for (remote in remotes) {
                 _state.update { it.copy(running = remote, runningFiles = it.status[remote]?.files ?: 0, queued = it.queued - remote) }
                 if (onlyIfDue && !RcloneIndexPolicy.isDue(withContext(Dispatchers.Default) { db.status(remote) }, LibraryClock.nowEpochMs())) continue
+                RcloneHealth.clear(remote)
                 try {
                     val result = indexer.run(remote, full) { progress ->
+                        RcloneHealth.confirmOk(remote)
                         _state.update { s -> if (s.running == remote) s.copy(runningFiles = progress.files) else s }
                     }
                     log.i {
@@ -114,7 +116,11 @@ internal object RcloneIndexing {
                             "in ${result.folders} folders, ${result.skippedSubtrees} left alone, ${result.oversizeFolders} too large, ${result.durationMs} ms"
                     }
                     RcloneIndexBackground.schedule(remote)
-                    RcloneHealth.recordOk(remote)
+                    if (withContext(Dispatchers.Default) { db.status(remote).files } == 0L && result.rootEmpty) {
+                        RcloneHealth.recordFailure(remote, IllegalStateException(RcloneHealthLogic.EMPTY_INDEX))
+                    } else {
+                        RcloneHealth.recordOk(remote)
+                    }
                     RcloneRecent.onIndexRun()
                 } catch (e: CancellationException) {
                     throw e

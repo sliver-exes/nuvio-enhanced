@@ -36,7 +36,23 @@ internal class RcloneIndexDb(
             db.execSQL("PRAGMA journal_mode = WAL")
             db.execSQL("PRAGMA synchronous = NORMAL")
             val migrated = migrateIfNeeded(db)
+            val version = db.query("PRAGMA user_version") { it.getLong(0) }.firstOrNull() ?: 0L
+            addSortColumns(db)
             for (sql in SCHEMA) db.execSQL(sql)
+            if (version < SORT_VERSION) {
+                // Once per database: fill the keys first, then build the index (cheaper than updating indexed rows).
+                // The version is set only after the backfill finished, so an interrupted one starts over next open.
+                val filled = try {
+                    backfillSortKeys(db)
+                    true
+                } catch (e: Exception) {
+                    false // Rows without a key only sort first; the next open tries again.
+                }
+                db.execSQL(SORT_INDEX)
+                if (filled) db.execSQL("PRAGMA user_version = $SORT_VERSION")
+            } else {
+                db.execSQL(SORT_INDEX)
+            }
             fts = try {
                 db.execSQL(FTS_TABLE)
                 for (sql in FTS_TRIGGERS) db.execSQL(sql)
@@ -70,6 +86,33 @@ internal class RcloneIndexDb(
             for (sql in MIGRATION) db.execSQL(sql)
         }
         return true
+    }
+
+    /** Version 2 to 3: the natural sort keys of folder paths and file names. A database made before has no such columns. */
+    private fun addSortColumns(db: SQLiteConnection) {
+        for ((table, column) in listOf("files" to "skey", "folders" to "kpath")) {
+            val columns = db.query("PRAGMA table_info($table)") { it.getText(1) }
+            if (columns.isNotEmpty() && column !in columns) {
+                db.execSQL("ALTER TABLE $table ADD COLUMN $column TEXT NOT NULL DEFAULT ''")
+            }
+        }
+    }
+
+    /** Gives every row without a sort key its key (rows of a version-2 database, or of the version-1 move). Idempotent. */
+    private fun backfillSortKeys(db: SQLiteConnection) {
+        RcloneSortKey.backfill(sortTable(db, "SELECT id, name FROM files WHERE skey = '' AND id > ? ORDER BY id LIMIT ?", "UPDATE files SET skey = ? WHERE id = ?"))
+        RcloneSortKey.backfill(sortTable(db, "SELECT id, path FROM folders WHERE kpath = '' AND path <> '' AND id > ? ORDER BY id LIMIT ?", "UPDATE folders SET kpath = ? WHERE id = ?"))
+    }
+
+    private fun sortTable(db: SQLiteConnection, select: String, update: String) = object : SortKeyTable {
+        override fun missing(afterId: Long, limit: Int): List<Pair<Long, String>> =
+            db.query(select, { it.bindLong(1, afterId); it.bindLong(2, limit.toLong()) }) { it.getLong(0) to it.getText(1) }
+
+        override fun assign(keys: List<Pair<Long, String>>) {
+            transaction(db) {
+                for ((id, key) in keys) db.execute(update) { it.bindText(1, key); it.bindLong(2, id) }
+            }
+        }
     }
 
     private fun openReader(): SQLiteConnection {
@@ -174,7 +217,7 @@ internal class RcloneIndexDb(
             val dirty = HashSet<String>()
             val fresh = HashSet<String>()
             val findFolder = db.prepare("SELECT id FROM folders WHERE remote = ? AND path = ?")
-            val addFolder = db.prepare("INSERT INTO folders(remote, path, changed, checked, seen) VALUES (?, ?, 0, ?, ?)")
+            val addFolder = db.prepare("INSERT INTO folders(remote, path, kpath, changed, checked, seen) VALUES (?, ?, ?, 0, ?, ?)")
             val markFolder = db.prepare("UPDATE folders SET checked = ?, seen = ? WHERE id = ?")
             val find = db.prepare("SELECT size, mod_time, kind, pv FROM files WHERE folder_id = ? AND name = ?")
             val touch = db.prepare("UPDATE files SET seen = ? WHERE folder_id = ? AND name = ?")
@@ -196,8 +239,9 @@ internal class RcloneIndexDb(
                     addFolder.reset()
                     addFolder.bindText(1, remote)
                     addFolder.bindText(2, folder)
-                    addFolder.bindLong(3, nowMs)
-                    addFolder.bindLong(4, run)
+                    addFolder.bindText(3, RcloneSortKey.of(folder))
+                    addFolder.bindLong(4, nowMs)
+                    addFolder.bindLong(5, run)
                     addFolder.step()
                     fresh += folder
                     db.query("SELECT last_insert_rowid()") { it.getLong(0) }.first()
@@ -254,6 +298,7 @@ internal class RcloneIndexDb(
                         bindOptionalText(upsert, 12, entry.title?.let(RcloneNameParser::normalizeTitle))
                         upsert.bindLong(13, entry.parserVersion.toLong())
                         upsert.bindLong(14, run)
+                        upsert.bindText(15, RcloneSortKey.of(entry.name))
                         upsert.step()
                     }
                 }
@@ -496,7 +541,7 @@ internal class RcloneIndexDb(
     override fun childVideos(remote: String, folder: String, offset: Int, limit: Int): List<IndexHit> = synchronized(readLock) {
         read().query(
             "SELECT $HIT_COLUMNS FROM files f JOIN folders d ON d.id = f.folder_id " +
-                "WHERE d.remote = ? AND d.path = ? AND f.kind = 0 ORDER BY f.name LIMIT ? OFFSET ?",
+                "WHERE d.remote = ? AND d.path = ? AND f.kind = 0 ORDER BY f.skey, f.name LIMIT ? OFFSET ?",
             { it.bindText(1, remote); it.bindText(2, folder); it.bindLong(3, limit.toLong()); it.bindLong(4, offset.toLong()) },
             ::readHit,
         )
@@ -504,13 +549,19 @@ internal class RcloneIndexDb(
 
     override fun childFolders(remote: String, folder: String, offset: Int, limit: Int): List<String> = synchronized(readLock) {
         val prefix = if (folder.isEmpty()) "" else "$folder/"
+        // Natural order, paged in SQL: each descendant row carries the key of its whole path (kpath), made segment by
+        // segment, so the key of the child is the first segment of what follows the key of the prefix.
         read().query(
-            "SELECT DISTINCT CASE WHEN instr(r, '/') > 0 THEN substr(r, 1, instr(r, '/') - 1) ELSE r END AS c FROM " +
-                "(SELECT substr(d.path, length(?) + 1) AS r FROM folders d WHERE d.remote = ? AND d.path >= ? AND d.path < ? " +
-                "AND EXISTS (SELECT 1 FROM files f WHERE f.folder_id = d.id AND f.kind = 0)) WHERE r <> '' ORDER BY c LIMIT ? OFFSET ?",
+            "SELECT c FROM (SELECT CASE WHEN instr(r, '/') > 0 THEN substr(r, 1, instr(r, '/') - 1) ELSE r END AS c, " +
+                "CASE WHEN instr(k, '/') > 0 THEN substr(k, 1, instr(k, '/') - 1) ELSE k END AS ck FROM " +
+                "(SELECT substr(d.path, length(?) + 1) AS r, substr(d.kpath, length(?) + 1) AS k FROM folders d " +
+                "WHERE d.remote = ? AND d.path >= ? AND d.path < ? " +
+                "AND EXISTS (SELECT 1 FROM files f WHERE f.folder_id = d.id AND f.kind = 0)) WHERE r <> '') " +
+                "GROUP BY c ORDER BY MIN(ck), c LIMIT ? OFFSET ?",
             {
-                it.bindText(1, prefix); it.bindText(2, remote); it.bindText(3, prefix); it.bindText(4, prefix + PATH_RANGE_END)
-                it.bindLong(5, limit.toLong()); it.bindLong(6, offset.toLong())
+                it.bindText(1, prefix); it.bindText(2, RcloneSortKey.of(prefix)); it.bindText(3, remote)
+                it.bindText(4, prefix); it.bindText(5, prefix + PATH_RANGE_END)
+                it.bindLong(6, limit.toLong()); it.bindLong(7, offset.toLong())
             },
         ) { it.getText(0) }
     }
@@ -640,13 +691,14 @@ internal class RcloneIndexDb(
             // A row for the folder, checked now and never "recent", so a recheck tries it again only once a week.
             val run = db.query("SELECT run FROM runs WHERE remote = ?", { it.bindText(1, remote) }) { it.getLong(0) }.firstOrNull() ?: 0L
             db.execute(
-                "INSERT INTO folders(remote, path, changed, checked, seen) VALUES (?, ?, 0, ?, ?) " +
+                "INSERT INTO folders(remote, path, kpath, changed, checked, seen) VALUES (?, ?, ?, 0, ?, ?) " +
                     "ON CONFLICT(remote, path) DO UPDATE SET checked = excluded.checked, seen = excluded.seen",
             ) {
                 it.bindText(1, remote)
                 it.bindText(2, path)
-                it.bindLong(3, nowMs)
-                it.bindLong(4, run)
+                it.bindText(3, RcloneSortKey.of(path))
+                it.bindLong(4, nowMs)
+                it.bindLong(5, run)
             }
         }
     }
@@ -697,11 +749,11 @@ internal class RcloneIndexDb(
         const val PATH_EXPR = "(CASE WHEN d.path = '' THEN f.name ELSE d.path || '/' || f.name END)"
         const val HIT_COLUMNS = "d.remote, $PATH_EXPR, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges, f.match_id"
 
-        const val UPSERT = "INSERT INTO files(folder_id, name, size, mod_time, kind, title, year, season, episode, badges, grp, norm_title, pv, seen) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        const val UPSERT = "INSERT INTO files(folder_id, name, size, mod_time, kind, title, year, season, episode, badges, grp, norm_title, pv, seen, skey) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
             "ON CONFLICT(folder_id, name) DO UPDATE SET size = excluded.size, mod_time = excluded.mod_time, kind = excluded.kind, " +
             "title = excluded.title, year = excluded.year, season = excluded.season, episode = excluded.episode, " +
-            "badges = excluded.badges, grp = excluded.grp, norm_title = excluded.norm_title, pv = excluded.pv, seen = excluded.seen"
+            "badges = excluded.badges, grp = excluded.grp, norm_title = excluded.norm_title, pv = excluded.pv, seen = excluded.seen, skey = excluded.skey"
 
         /** The parent folder of a version-1 row, from its full path ('' for a file at the root). */
         private const val OLD_PARENT = "substr(rtrim(path, replace(path, '/', '')), 1, length(rtrim(path, replace(path, '/', ''))) - 1)"
@@ -716,7 +768,7 @@ internal class RcloneIndexDb(
             "DROP INDEX IF EXISTS files_title",
             "ALTER TABLE files RENAME TO files_old",
             "CREATE TABLE folders (" +
-                "id INTEGER PRIMARY KEY, remote TEXT NOT NULL, path TEXT NOT NULL, " +
+                "id INTEGER PRIMARY KEY, remote TEXT NOT NULL, path TEXT NOT NULL, kpath TEXT NOT NULL DEFAULT '', " +
                 "changed INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0)",
             FILES_TABLE,
             "INSERT INTO folders(remote, path, changed, checked, seen) " +
@@ -735,12 +787,18 @@ internal class RcloneIndexDb(
             "id INTEGER PRIMARY KEY, folder_id INTEGER NOT NULL, name TEXT NOT NULL, " +
             "size INTEGER NOT NULL, mod_time INTEGER NOT NULL, kind INTEGER NOT NULL, " +
             "title TEXT, year INTEGER, season INTEGER, episode INTEGER, badges TEXT NOT NULL DEFAULT '', grp TEXT, " +
-            "norm_title TEXT, match_id TEXT, pv INTEGER NOT NULL, seen INTEGER NOT NULL)"
+            "norm_title TEXT, match_id TEXT, pv INTEGER NOT NULL, seen INTEGER NOT NULL, skey TEXT NOT NULL DEFAULT '')"
+
+        /** Schema version that has the sort keys filled and [SORT_INDEX] built. */
+        const val SORT_VERSION = 3L
+
+        /** A folder's videos in natural order, paged by LIMIT/OFFSET. Built after the key backfill. */
+        const val SORT_INDEX = "CREATE INDEX IF NOT EXISTS files_sort ON files(folder_id, skey)"
 
         val SCHEMA = listOf(
             // One row per folder path, so a path is stored once however many files sit in it.
             "CREATE TABLE IF NOT EXISTS folders (" +
-                "id INTEGER PRIMARY KEY, remote TEXT NOT NULL, path TEXT NOT NULL, " +
+                "id INTEGER PRIMARY KEY, remote TEXT NOT NULL, path TEXT NOT NULL, kpath TEXT NOT NULL DEFAULT '', " +
                 "changed INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0)",
             "CREATE UNIQUE INDEX IF NOT EXISTS folders_key ON folders(remote, path)",
             FILES_TABLE,
@@ -765,7 +823,6 @@ internal class RcloneIndexDb(
             "CREATE TABLE IF NOT EXISTS warnings (remote TEXT NOT NULL, path TEXT NOT NULL, chars INTEGER NOT NULL, at INTEGER NOT NULL, " +
                 "PRIMARY KEY (remote, path)) WITHOUT ROWID",
             "CREATE VIEW IF NOT EXISTS files_v AS SELECT f.id AS id, f.name AS name, d.path AS path FROM files f JOIN folders d ON d.id = f.folder_id",
-            "PRAGMA user_version = 2",
         )
 
         const val FTS_TABLE = "CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(" +

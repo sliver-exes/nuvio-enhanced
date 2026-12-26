@@ -1,5 +1,6 @@
 package com.nuvio.app.features.rclone
 
+import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,6 +26,8 @@ internal class IndexRunResult(
     val skippedSubtrees: Int = 0,
     /** Folders skipped for being too large to read. */
     val oversizeFolders: Int = 0,
+    /** The root listing returned no entry of any kind (no folders, no files, before exclusions). */
+    val rootEmpty: Boolean = false,
 )
 
 /**
@@ -40,6 +43,8 @@ internal class RcloneIndexer(
     private val source: RcloneIndexSource,
     private val now: () -> Long,
 ) {
+    private val log = Logger.withTag("RcloneIndex")
+
     /** Folders to leave out, per remote (the Exclude setting). Not listed, and their rows are not stamped, so a run drops them. */
     var excluded: (String) -> Collection<String> = { emptyList() }
 
@@ -53,6 +58,7 @@ internal class RcloneIndexer(
         var folderCount = 0
         var skipped = 0
         var warned = 0
+        var rootEmpty = false
         val skip = excluded(remote)
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -63,29 +69,32 @@ internal class RcloneIndexer(
                 skipped++
                 continue
             }
-            var page = if (RcloneExclude.isExcluded(task.path, skip)) IndexPage(emptyList(), emptyList()) else try {
-                source.list(remote, task.path, task.recursive).let {
+            suspend fun listOnce(recursive: Boolean): IndexPage = try {
+                source.list(remote, task.path, recursive).let {
                     IndexPage(RcloneExclude.filterEntries(it.entries, skip), RcloneExclude.filterFolders(it.folders, skip), it.rawCount, it.oversizeChars)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (!isMissingFolder(e)) throw e
+                if (task.path.isEmpty() || !isMissingFolder(e)) throw e
                 IndexPage(emptyList(), emptyList())
             }
             var task2 = task
-            if (page.oversize && task.recursive) {
+            var page = if (RcloneExclude.isExcluded(task.path, skip)) IndexPage(emptyList(), emptyList()) else try {
+                listOnce(task.recursive)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A slice that timed out (RcloneBridge.rpcWithin throws RcloneTimeoutException at the deadline) or
+                // could not reach the server is tried once more one level deep, like an oversize one. Not the root.
+                if (!task.recursive || task.path.isEmpty() || !isUnreachable(e)) throw e
+                log.i { "slice of '${task.path}' on $remote failed (${e.message}); listing one level instead" }
+                task2 = CrawlTask(task.id, task.path, false)
+                listOnce(false)
+            }
+            if (page.oversize && task.recursive && task2 === task) {
                 // The slice is too big to read: its top folder alone, one level, may still fit.
-                page = try {
-                    source.list(remote, task.path, false).let {
-                        IndexPage(RcloneExclude.filterEntries(it.entries, skip), RcloneExclude.filterFolders(it.folders, skip), it.rawCount, it.oversizeChars)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (!isMissingFolder(e)) throw e
-                    IndexPage(emptyList(), emptyList())
-                }
+                page = listOnce(false)
                 task2 = CrawlTask(task.id, task.path, false)
             }
             if (page.oversize) {
@@ -96,6 +105,7 @@ internal class RcloneIndexer(
             }
             // The root is listed one level deep first. A narrow listing sends its folders on as slices, a wide one
             // as one-level walks, which keeps every later answer small.
+            if (task2.path.isEmpty() && page.rawCount == 0) rootEmpty = true
             val sliceNext = page.rawCount <= RcloneIndexListing.WIDE_PAGE
             val next = page.folders.map { it to sliceNext }
             val commit = store.commit(remote, run, task2, page.entries, next)
@@ -108,9 +118,13 @@ internal class RcloneIndexer(
         val removed = store.finish(remote, run, now())
         val done = store.status(remote)
         onProgress(IndexProgress(remote, done.files, 0))
-        return IndexRunResult(true, added, changed, removed, folderCount, now() - startedMs, skipped, warned)
+        return IndexRunResult(true, added, changed, removed, folderCount, now() - startedMs, skipped, warned, rootEmpty)
     }
 
+    private fun isUnreachable(e: Exception): Boolean =
+        e is RcloneTimeoutException || RcloneHealthLogic.classify(e.message) == RemoteHealthKind.Unreachable
+
+    // A folder that vanished mid-run is empty. The root is not a folder that can vanish: the remote's own path is wrong.
     private fun isMissingFolder(e: Exception): Boolean =
         e is RcloneRpcException && (e.status == 404 || e.message.orEmpty().contains("not found", ignoreCase = true))
 }

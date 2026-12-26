@@ -1583,6 +1583,18 @@
     <string name="settings_playback_night_mode_button_description">Show a player button that evens out loud and quiet scenes, for listening at a low volume. Turning it off also turns night mode off. Has no effect on passthrough</string>
     <string name="settings_playback_exo_native_memory">ExoPlayer Native Memory (Experimental)</string>
     <string name="settings_playback_exo_native_memory_description">Keep playback buffers in native memory instead of the Java heap, so large files can buffer further without memory pressure. Use more RAM.</string>
+    <string name="settings_connection_title">Keep connection alive</string>
+    <string name="settings_connection_battery">Battery optimization</string>
+    <string name="settings_connection_battery_exempt">Nuvio is exempt, so battery saving will not cut streams or downloads.</string>
+    <string name="settings_connection_battery_limited">Nuvio is not exempt. Battery saving can cut the connection while you watch or download.</string>
+    <string name="settings_connection_battery_action">Exempt Nuvio from battery optimization</string>
+    <string name="settings_connection_data_saver">Data Saver</string>
+    <string name="settings_connection_data_saver_off">Data Saver is off.</string>
+    <string name="settings_connection_data_saver_exempt">Data Saver is on, and Nuvio is allowed to use data in the background.</string>
+    <string name="settings_connection_data_saver_on">Data Saver is on and can block Nuvio in the background.</string>
+    <string name="settings_connection_data_saver_action">Open Data Saver settings</string>
+    <string name="player_reconnecting">Reconnecting…</string>
+    <string name="player_reconnecting_hint">Battery saving may be cutting the connection. Tap to fix.</string>
     <string name="settings_playback_exo_native_memory_info">Device memory: %1$s GB. Safe buffer limit: %2$s MB.</string>
     <string name="settings_playback_custom_buffers">Custom Playback Buffers</string>
     <string name="settings_playback_custom_buffers_description">Override the player buffer. When off, ExoPlayer uses its normal buffer, or the native-memory defaults if that option is on.</string>
@@ -3321,6 +3333,7 @@
     <string name="season_download_already_downloaded">Already downloaded</string>
     <string name="season_download_no_source_found">No stream found</string>
     <string name="downloads_status_queued">Queued</string>
+    <string name="downloads_status_waiting_network">Waiting for network</string>
     <string name="downloads_status_fetching_metadata">Fetching metadata</string>
     <string name="player_seek_unavailable">Seeking isn't available for this source</string>
     <string name="player_seek_not_cached">That part isn't downloaded yet</string>
@@ -3468,17 +3481,42 @@
     <string name="rclone_discover_not_indexed">Not indexed yet</string>
     <string name="rclone_discover_no_remotes">Switch a remote on in Account settings to see it here.</string>
     <string name="rclone_discover_empty">No videos here.</string>
+    <string name="rclone_live_hint">Live from %1$s · not indexed yet</string>
+    <string name="rclone_live_saved_hint">Could not reach %1$s · showing the saved index</string>
+    <string name="rclone_live_timeout">The remote did not answer in time.</string>
+    <string name="rclone_live_failed">Could not list this folder.</string>
     <string name="rclone_unavailable_offline">Unavailable offline</string>
     <string name="rclone_downloaded_copy">Downloaded</string>
     <string name="rclone_discover_no_results">No matching files in the index.</string>
     <string name="rclone_discover_root">Cloud</string>
     <string name="rclone_discover_up">Up one folder</string>
     <string name="rclone_details_unavailable">This file is no longer in the index.</string>
-    <string name="rclone_summary">%1$d folders · %2$d videos</string>
+    <plurals name="rclone_folder_count">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <plurals name="rclone_video_count">
+        <item quantity="one">%1$d video</item>
+        <item quantity="other">%1$d videos</item>
+    </plurals>
+    <plurals name="rclone_movie_count">
+        <item quantity="one">%1$d movie</item>
+        <item quantity="other">%1$d movies</item>
+    </plurals>
+    <plurals name="rclone_season_count">
+        <item quantity="one">%1$d season</item>
+        <item quantity="other">%1$d seasons</item>
+    </plurals>
+    <plurals name="rclone_episode_count">
+        <item quantity="one">%1$d episode</item>
+        <item quantity="other">%1$d episodes</item>
+    </plurals>
+    <string name="rclone_view_grid">Grid view</string>
+    <string name="rclone_view_list">List view</string>
     <string name="rclone_view_folders">Folders</string>
     <string name="rclone_view_titles">Titles</string>
-    <string name="rclone_titles_summary">%1$d series · %2$d movies</string>
-    <string name="rclone_series_summary">%1$d seasons · %2$d episodes</string>
+    <string name="rclone_titles_summary">%1$d series · %2$s</string>
+    <string name="rclone_series_summary">%1$s · %2$s</string>
     <string name="rclone_excluded_count">Excluded (%1$d)</string>
     <string name="rclone_excluded_title">Excluded folders</string>
     <string name="rclone_restore">Restore</string>
@@ -3508,6 +3546,7 @@
     <string name="rclone_play_failed">Couldn't play this file.</string>
     <string name="rclone_index_now">Index now</string>
     <string name="rclone_index_running">Indexing %1$s · %2$s files</string>
+    <string name="rclone_index_waiting">Waiting for %1$s to finish</string>
     <string name="rclone_index_none">Not indexed yet</string>
     <string name="rclone_index_partial">Index incomplete · %1$s files</string>
     <string name="rclone_index_updated">Index updated %1$s · %2$s files</string>

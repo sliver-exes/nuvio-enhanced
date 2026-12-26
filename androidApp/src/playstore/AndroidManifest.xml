@@ -12,6 +12,11 @@
         android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
         tools:node="remove" />
 
+    <!-- Google Play policy restricts apps from requesting the battery optimization exemption directly. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        tools:node="remove" />
+
     <application>
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

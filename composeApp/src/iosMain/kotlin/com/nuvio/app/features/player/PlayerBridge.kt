@@ -137,6 +137,8 @@ interface NuvioPlayerBridge {
     fun getVideoWidth(): Int
     fun getVideoHeight(): Int
     fun getErrorMessage(): String
+    /** The connection dropped and the player is waiting to reopen the source at the same position. */
+    fun getIsReconnecting(): Boolean
     /** True once after playback started on the retry that dropped an unplayable audio track. */
     fun consumeAudioDroppedNotice(): Boolean
     fun getMediaInfoJson(): String

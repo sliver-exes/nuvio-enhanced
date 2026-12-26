@@ -18,7 +18,7 @@ internal object RcloneDetails {
             val playlist = RclonePlaylist.load(ref)
             return if (playlist != null) RclonePlaylist.meta(ref, playlist) else MetaDetails(id = ref.encode(), type = "series", name = ref.remote)
         }
-        val hit = RcloneIndexing.video(ref.remote, ref.path)
+        val hit = RcloneIndexing.video(ref.remote, ref.path) ?: RcloneLive.hitFor(ref)
         val name = hit?.name ?: RclonePaths.name(ref.path)
         val parsed = RcloneNameParser.parse(name)
         val where = "${ref.remote}:${ref.path}"

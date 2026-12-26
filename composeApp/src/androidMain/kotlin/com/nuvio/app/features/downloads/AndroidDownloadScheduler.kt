@@ -21,6 +21,8 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.nuvio.app.core.logging.loggingExceptionHandler
 import com.nuvio.app.features.p2p.downloadDiskNeedBytes
+import com.nuvio.app.features.player.PlaybackNetworkState
+import com.nuvio.app.features.rclone.RcloneDownloads
 import com.nuvio.app.features.p2p.hasRoomFor
 import java.io.File
 import java.io.IOException
@@ -32,6 +34,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -203,14 +207,16 @@ internal class AndroidDownloadScheduler(val context: Context) {
         val fileName = transfer.item.fileName
         if (!isActive(transfer)) return@withLock false
         val destination = File(directory, fileName)
-        // A torrent is read from the engine on localhost, which a network-bound socket can't reach.
-        val client = if (network != null && transfer.item.torrent == null) {
+        // A torrent or a cloud (rclone serve) file is read from a server on localhost, which a network-bound
+        // socket can't reach; 3.9.0 only exempted the torrent (v3.9.0 AndroidDownloadScheduler.kt:207).
+        val client = if (network != null && transfer.item.torrent == null && !isLoopbackDownloadUrl(transfer.item.sourceUrl)) {
             downloadHttpClient.newBuilder()
                 .socketFactory(network.socketFactory)
                 .dns { network.getAllByName(it).toList() }
                 .connectionPool(ConnectionPool())
                 .build()
         } else downloadHttpClient
+        val powerId = transfer.item.fileName
         val subtitles = CoroutineScope(currentCoroutineContext()).launch {
             try {
                 DownloadSubtitles.prepare(transfer.item, destination.toURI().toString())
@@ -232,6 +238,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 if (attemptStartBytes == null) attemptStartBytes = bytes
                 if (now - lastProgressAt >= 1_000L || bytes == total) {
                     lastProgressAt = now
+                    DownloadPowerLocks.hold(context, powerId)
                     updateActive(transfer) {
                         it.copy(
                             retryCount = if (madeNewProgress(bytes, it.item.downloadedBytes, attemptStartBytes ?: bytes)) 0 else it.retryCount,
@@ -262,6 +269,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
                         onHeaders(total, validator)
                     },
                     onProgress = reportProgress,
+                    onDrop = { DownloadPowerLocks.release(powerId) },
                 )
                 currentCoroutineContext().ensureActive()
                 subtitles.join()
@@ -305,6 +313,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
                         onHeaders(total, validator)
                     },
                     onProgress = reportProgress,
+                    onDrop = { DownloadPowerLocks.release(powerId) },
                 )
             }
             currentCoroutineContext().ensureActive()
@@ -345,6 +354,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
             }
             retry
         } finally {
+            DownloadPowerLocks.release(powerId)
+            DownloadNetworkWait.set(transfer.item.id, false)
             subtitles.cancel()
             if (client !== downloadHttpClient) withContext(NonCancellable + Dispatchers.IO) { client.connectionPool.evictAll() }
         }
@@ -388,7 +399,26 @@ internal class AndroidDownloadScheduler(val context: Context) {
         client: OkHttpClient,
         onHeaders: (Long?, String?) -> Unit,
         onProgress: (Long, Long?) -> Unit,
+        onDrop: () -> Unit,
     ) {
+        // A dropped connection never fails the download: wait (1 s, 2 s, 4 s, 8 s, then 10 s) and ask again
+        // from the bytes on disk. Each pass re-reads the file length and the saved segment state.
+        var drops = 0
+        var bytesAtDrop = -1L
+        var lastBytes = 0L
+        val dropBudget = DropRetryBudget()
+        val waitId = transfer.item.id
+        val progress: (Long, Long?) -> Unit = { bytes, total ->
+            lastBytes = bytes
+            if (bytes > bytesAtDrop && drops > 0) {
+                drops = 0
+                dropBudget.reset()
+                DownloadNetworkWait.set(waitId, false)
+            }
+            onProgress(bytes, total)
+        }
+        // The item the next pass reads from: a cloud (rclone) file's local address is renewed after a drop.
+        var source = transfer.item
         val run: suspend (DownloadItem) -> Unit = { item ->
             transferAndroidDownload(
                 item = item,
@@ -404,15 +434,61 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     updateActive(transfer) { it.copy(item = it.item.copy(resumeFromFileName = null)) }
                 },
                 onHeaders = onHeaders,
-                onProgress = onProgress,
+                onProgress = progress,
             )
             // Last look before the caller completes the file: it must not be a saved web page.
             verifyNotWebPage(sink)
         }
-        if (transfer.item.torrent != null) {
-            AndroidTorrentDownload.withLocalSource(transfer.item, run)
-        } else {
-            run(transfer.item)
+        val attempt: suspend () -> Unit = {
+            if (transfer.item.torrent != null) {
+                AndroidTorrentDownload.withLocalSource(transfer.item, run)
+            } else {
+                run(source)
+            }
+        }
+        // The connectivity callback tells offline from a dead host; it runs only while this download does.
+        PlaybackNetworkState.acquire(context)
+        try {
+        while (true) {
+            try {
+                attempt()
+                return
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (!isNetworkDrop(error) || !isActive(transfer)) throw error
+                // Online with no byte for 10 minutes (dead host, refused, no seeds): not waited out, so the slot frees.
+                if (!dropBudget.keepWaiting(SystemClock.elapsedRealtime(), PlaybackNetworkState.isOnline())) throw error
+                onDrop()
+                bytesAtDrop = lastBytes
+                drops++
+                DownloadNetworkWait.set(waitId, true)
+                Log.w(TAG, "Connection dropped for ${transfer.item.fileName} at $lastBytes bytes, try $drops", error)
+                // Offline: wait for the network callback instead of polling, and leave the rclone engine alone.
+                if (!PlaybackNetworkState.isOnline()) PlaybackNetworkState.online.first { it }
+                delay(downloadNetworkRetryDelayMillis(drops))
+                if (RcloneDownloads.isCloudDownload(source) && PlaybackNetworkState.isOnline()) {
+                    // The read-only server may have been stopped or moved while nothing flowed; ask for its address again.
+                    RcloneDownloads.keepEngineAlive()
+                    val renewed = try {
+                        RcloneDownloads.freshSource(source)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (renewed != null) {
+                        source = source.copy(sourceUrl = renewed.url, sourceHeaders = renewed.headers)
+                        updateActive(transfer) {
+                            it.copy(item = it.item.copy(sourceUrl = renewed.url, sourceHeaders = renewed.headers))
+                        }
+                    }
+                }
+            }
+        }
+        } finally {
+            PlaybackNetworkState.release()
         }
     }
 

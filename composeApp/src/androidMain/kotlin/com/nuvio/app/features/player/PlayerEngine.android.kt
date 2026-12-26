@@ -4942,8 +4942,10 @@ private fun ExoPlayer.captureSelectedTrack(trackType: Int): TrackSelectionSnapsh
 private fun ExoPlayer.restoreTrackSelection(selection: TrackSelectionSnapshot): Boolean {
     val formats = currentTracks.groups
         .filter { it.type == selection.trackType }
-        .map { it.mediaTrackGroup.getFormat(0) }
-    return selectTrackByIndex(selection.trackType, selection.restoreIndex(formats))
+        .map { it.mediaTrackGroup.getFormat(0).toDescriptor() }
+    val target = selection.restoreIndex(formats)
+    if (target < 0) return false
+    return selectTrackByIndex(selection.trackType, target)
 }
 
 private val LIVE_PROBE_ERROR_CODES = setOf(

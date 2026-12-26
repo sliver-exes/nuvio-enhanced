@@ -14,6 +14,9 @@ import com.nuvio.app.features.servers.ServerMediaKind
 import com.nuvio.app.features.servers.serverMessage
 import com.nuvio.app.features.servers.ServerRepository
 import com.nuvio.app.features.catalog.CATALOG_PAGE_SIZE
+import com.nuvio.app.features.rclone.RCLONE_DISCOVER_TYPE
+import com.nuvio.app.features.rclone.RcloneDiscover
+import com.nuvio.app.features.rclone.RcloneLibrary
 import com.nuvio.app.features.catalog.CatalogPage
 import com.nuvio.app.features.catalog.CatalogTarget
 import com.nuvio.app.features.catalog.buildCatalogUrl
@@ -247,7 +250,9 @@ object SearchRepository {
         val addonManifestErrorMessage = enabledAddons.firstEnabledManifestError()
         val activeAddons = enabledAddons.filter { it.manifest != null }
         val serverLibraries = ServerCatalog.titleLibraries()
-        if (activeAddons.isEmpty() && serverLibraries.isEmpty()) {
+        // Type "Cloud": the active rclone remotes, browsed from the local index (see RcloneDiscover).
+        val cloudSources = RcloneDiscover.catalogOptions(RcloneLibrary.activeRemotes.value)
+        if (activeAddons.isEmpty() && serverLibraries.isEmpty() && cloudSources.isEmpty()) {
             activeDiscoverJob?.cancel()
             discoverSources = emptyList()
             lastDiscoverRequestKey = null
@@ -275,7 +280,7 @@ object SearchRepository {
                 supportsPagination = true,
                 server = ref.target,
             )
-        }
+        } + cloudSources
         val current = _discoverUiState.value
         val hideUnreleasedContent = HomeCatalogSettingsRepository.snapshot().hideUnreleasedContent
         val requestKey = DiscoverRequestKey(
@@ -517,6 +522,17 @@ object SearchRepository {
         activeDiscoverJob?.cancel()
         val current = _discoverUiState.value
         val selectedCatalog = current.selectedCatalog ?: return
+        if (selectedCatalog.type == RCLONE_DISCOVER_TYPE) {
+            // The cloud folder view reads the index by itself; there is no catalogue page to fetch.
+            _discoverUiState.value = current.copy(
+                items = emptyList(),
+                isLoading = false,
+                nextSkip = null,
+                emptyStateReason = null,
+                errorMessage = null,
+            )
+            return
+        }
         val requestedSkip = if (reset) 0 else current.nextSkip ?: return
         val requestUrl = if (selectedCatalog.server != null) {
             selectedCatalog.key

@@ -1207,7 +1207,8 @@ private fun LazyListScope.streamSection(
                 )
             },
         ) { _, stream ->
-            val isDownloaded = stream.isLocalDownload
+            // The user's own rclone files look like the downloaded copy: same outline and badge.
+            val isDownloaded = stream.isLocalDownload || stream.isRcloneSource
             val isSelectable = stream.isSelectableForPlayback(debridEnabled)
             val isUnsupportedTorrentStream =
                 stream.needsLocalDebridResolve &&
@@ -1221,7 +1222,11 @@ private fun LazyListScope.streamSection(
                 showAddonLogo = showAddonLogo,
                 badgePlacement = badgePlacement,
                 isCurrent = isDownloaded,
-                currentLabel = if (isDownloaded) stringResource(Res.string.provider_downloaded) else null,
+                currentLabel = when {
+                    stream.isRcloneSource -> stringResource(Res.string.provider_rclone)
+                    isDownloaded -> stringResource(Res.string.provider_downloaded)
+                    else -> null
+                },
                 outlined = isDownloaded,
                 onClick = {
                     if (isSelectable || isDownloaded) {
@@ -1818,4 +1823,8 @@ internal fun StreamItem.displayAddonName(): String =
 
 @Composable
 internal fun displayAddonName(addonId: String, addonName: String): String =
-    if (addonId == DOWNLOADED_ADDON_ID) stringResource(Res.string.provider_downloaded) else addonName
+    when (addonId) {
+        DOWNLOADED_ADDON_ID -> stringResource(Res.string.provider_downloaded)
+        RCLONE_ADDON_ID -> stringResource(Res.string.provider_rclone)
+        else -> addonName
+    }

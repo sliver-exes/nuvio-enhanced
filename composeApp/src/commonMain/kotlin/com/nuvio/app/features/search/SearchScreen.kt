@@ -66,6 +66,12 @@ import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.firstEnabledManifestError
 import com.nuvio.app.features.addons.hasPendingEnabledManifests
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
+import com.nuvio.app.features.rclone.RCLONE_DISCOVER_TYPE
+import com.nuvio.app.features.rclone.RcloneDiscover
+import com.nuvio.app.features.rclone.RcloneDiscoverActions
+import com.nuvio.app.features.rclone.RcloneIndexing
+import com.nuvio.app.features.rclone.RcloneLibrary
+import com.nuvio.app.features.rclone.rcloneDiscoverContent
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.buildAddonCatalogRefreshSignature
 import com.nuvio.app.features.home.components.HomeCatalogRowSection
@@ -143,6 +149,11 @@ fun SearchScreen(
     val watchedUiState by WatchedRepository.uiState.collectAsStateWithLifecycle()
     val fullyWatchedSeriesKeys by WatchedRepository.fullyWatchedSeriesKeys.collectAsStateWithLifecycle()
     val networkStatusUiState by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
+    val cloudRemotes by RcloneLibrary.activeRemotes.collectAsStateWithLifecycle()
+    val cloudState by RcloneDiscover.state.collectAsStateWithLifecycle()
+    val cloudIndex by RcloneIndexing.state.collectAsStateWithLifecycle()
+    // Type "Cloud": the folder view and the search read the local index; no addon request is made for it.
+    val cloudMode = discoverUiState.selectedType == RCLONE_DISCOVER_TYPE
     var query by rememberSaveable { mutableStateOf("") }
     var lastRequestedQuery by rememberSaveable { mutableStateOf<String?>(null) }
     var observedOfflineState by remember { mutableStateOf(false) }
@@ -164,15 +175,27 @@ fun SearchScreen(
     }
     val addonManifestsLoading = addonsUiState.addons.hasPendingEnabledManifests()
 
-    ScreenActivityEffect(addonRefreshKey, homeCatalogSettingsUiState.hideUnreleasedContent) { screenActive ->
+    ScreenActivityEffect(addonRefreshKey, homeCatalogSettingsUiState.hideUnreleasedContent, cloudRemotes) { screenActive ->
         if (!screenActive) return@ScreenActivityEffect
         SearchRepository.refreshDiscover(addonsUiState.addons)
     }
 
-    ScreenActivityEffect(query, addonRefreshKey, homeCatalogSettingsUiState.hideUnreleasedContent) { screenActive ->
+    ScreenActivityEffect(cloudMode, discoverUiState.selectedCatalogKey, cloudRemotes) { screenActive ->
+        if (!screenActive || !cloudMode) return@ScreenActivityEffect
+        RcloneIndexing.refresh(cloudRemotes)
+        RcloneDiscover.open(discoverUiState.selectedCatalogKey, cloudRemotes)
+    }
+
+    ScreenActivityEffect(query, addonRefreshKey, homeCatalogSettingsUiState.hideUnreleasedContent, cloudMode) { screenActive ->
         if (!screenActive) return@ScreenActivityEffect
         val normalizedQuery = query.trim()
-        if (normalizedQuery.isBlank()) {
+        if (cloudMode) {
+            // Cloud search is the index only, so no addon is asked.
+            lastRequestedQuery = null
+            SearchRepository.clear()
+            delay(250)
+            RcloneDiscover.search(normalizedQuery)
+        } else if (normalizedQuery.isBlank()) {
             lastRequestedQuery = null
             SearchRepository.clear()
         } else {
@@ -327,7 +350,7 @@ fun SearchScreen(
                     androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(14.dp))
                     }
                     }
-                    if (query.isBlank()) {
+                    if (query.isBlank() || cloudMode) {
                         DiscoverFilterRow(
                             state = discoverUiState,
                             modifier = Modifier
@@ -347,7 +370,19 @@ fun SearchScreen(
                 listState = listState,
                 modifier = Modifier.weight(1f),
             ) {
-                if (query.isBlank()) {
+                if (cloudMode) {
+                    rcloneDiscoverContent(
+                        state = cloudState,
+                        index = cloudIndex,
+                        actions = RcloneDiscoverActions(
+                            onGoTo = RcloneDiscover::goTo,
+                            onEnter = RcloneDiscover::enter,
+                            onUp = RcloneDiscover::up,
+                            onIndexNow = { remotes -> RcloneIndexing.start(remotes) },
+                            onVideo = { preview -> onPosterClick?.invoke(preview) },
+                        ),
+                    )
+                } else if (query.isBlank()) {
                     if (isSearchFocused && recentSearches.isNotEmpty()) {
                         item(key = "recent_searches") {
                             SearchRecentSection(

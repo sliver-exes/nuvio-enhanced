@@ -56,6 +56,12 @@ internal object RcloneListing {
             put("noModTime", true)
             put("noMimeType", true)
         }
+        // A backend that does not answer ends the call by itself (the UI also gives up, see RcloneLibrary.LIST_TIMEOUT_MS).
+        putJsonObject("_config") {
+            put("ConnectTimeout", "15s")
+            put("Timeout", "30s")
+            put("LowLevelRetries", 1)
+        }
     }.toString()
 
     fun parse(output: String): RcloneFolder {

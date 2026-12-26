@@ -31,6 +31,7 @@ import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioSurfaceCard
+import com.nuvio.app.features.rclone.RcloneSettingsSection
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.nuvio
 import kotlinx.coroutines.launch
@@ -115,6 +116,8 @@ private fun AccountSettingsBody(
                 }
             }
         }
+
+        RcloneSettingsSection()
 
         NuvioPrimaryButton(
             text = if (isAnonymousGuest) {

@@ -97,12 +97,31 @@ internal object RcloneRpcPolicy {
         if (path.split('/', '\\').any { it == ".." }) reject(method, "path must stay inside the remote")
     }
 
-    // `_config` may only carry MaxDepth, a small whole number: it bounds how deep one listing goes.
+    // `_config` of operations/list: MaxDepth (a small whole number: how deep one listing goes) and the three limits
+    // that keep an unreachable backend from holding a call for minutes: ConnectTimeout and Timeout ("15s" style
+    // durations, at most 3 digits of seconds) and LowLevelRetries (0 to 3). Nothing else can be set per call.
+    private val durationText = Regex("[1-9][0-9]{0,2}s")
+    private val configKeys = setOf("MaxDepth", "ConnectTimeout", "Timeout", "LowLevelRetries")
+
     private fun checkListConfig(method: String, config: JsonElement) {
         val block = config as? JsonObject ?: reject(method, "_config must be an object")
-        if (block.keys != setOf("MaxDepth")) reject(method, "_config may only set MaxDepth")
-        val depth = (block.getValue("MaxDepth") as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
-        if (depth == null || depth !in 1..MAX_LIST_DEPTH) reject(method, "MaxDepth must be 1 to $MAX_LIST_DEPTH")
+        if (block.isEmpty() || !configKeys.containsAll(block.keys)) {
+            reject(method, "_config may only set MaxDepth, ConnectTimeout, Timeout or LowLevelRetries")
+        }
+        block["MaxDepth"]?.let {
+            val depth = (it as? JsonPrimitive)?.takeIf { p -> !p.isString }?.intOrNull
+            if (depth == null || depth !in 1..MAX_LIST_DEPTH) reject(method, "MaxDepth must be 1 to $MAX_LIST_DEPTH")
+        }
+        for (key in listOf("ConnectTimeout", "Timeout")) {
+            block[key]?.let {
+                val text = (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content
+                if (text == null || !durationText.matches(text)) reject(method, "$key must be a duration such as 15s")
+            }
+        }
+        block["LowLevelRetries"]?.let {
+            val retries = (it as? JsonPrimitive)?.takeIf { p -> !p.isString }?.intOrNull
+            if (retries == null || retries !in 0..3) reject(method, "LowLevelRetries must be 0 to 3")
+        }
     }
 
     private fun checkListOptions(method: String, opt: JsonElement) {

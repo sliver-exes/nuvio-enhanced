@@ -1722,25 +1722,6 @@ internal fun MainAppContent(
                                         }
                                     }
                                 },
-                                onRclonePlay = { remote, path ->
-                                    coroutineScope.launch {
-                                        val videoId = RclonePaths.videoId(remote, path)
-                                        val resumeItem = WatchProgressRepository
-                                            .progressForVideo(videoId = videoId, parentMetaId = videoId)
-                                            ?.takeIf { it.isResumable }
-                                            ?.toContinueWatchingItem()
-                                        if (
-                                            !launchRcloneFile(
-                                                remote = remote,
-                                                path = path,
-                                                resumePositionMs = resumeItem?.resumePositionMs,
-                                                resumeProgressFraction = resumeItem?.resumeProgressFraction,
-                                            )
-                                        ) {
-                                            NuvioToastController.show(cloudLibraryPlayFailedText)
-                                        }
-                                    }
-                                },
                                 onConnectCloudClick = {
                                     requestedSettingsPageName = "Debrid"
                                     activateTab(AppScreenTab.Settings)

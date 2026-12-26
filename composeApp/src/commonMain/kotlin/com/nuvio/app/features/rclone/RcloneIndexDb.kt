@@ -333,6 +333,42 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
         }
     }
 
+    override fun recentVideos(remote: String, offset: Int, limit: Int): List<IndexHit> = synchronized(readLock) {
+        read().query(
+            "SELECT $hitColumns FROM files f WHERE f.remote = ? AND f.kind = 0 ORDER BY f.mod_time DESC, f.id LIMIT ? OFFSET ?",
+            { it.bindText(1, remote); it.bindLong(2, limit.toLong()); it.bindLong(3, offset.toLong()) },
+            ::readHit,
+        )
+    }
+
+    override fun children(remote: String, folder: String, limit: Int): IndexChildren = synchronized(readLock) {
+        val prefix = if (folder.isEmpty()) "" else "$folder/"
+        val db = read()
+        // A range on the (remote, path) key: only the rows below the folder are touched. substr(path, length(prefix) + 1)
+        // is the part after the folder; no slash in it means the video sits right here.
+        val videos = db.query(
+            "SELECT $hitColumns FROM files f WHERE f.remote = ? AND f.kind = 0 AND f.path >= ? AND f.path < ? " +
+                "AND instr(substr(f.path, length(?) + 1), '/') = 0 LIMIT ?",
+            { it.bindText(1, remote); it.bindText(2, prefix); it.bindText(3, prefix + "\uffff"); it.bindText(4, prefix); it.bindLong(5, limit.toLong()) },
+            ::readHit,
+        )
+        val folders = db.query(
+            "SELECT DISTINCT substr(r, 1, instr(r, '/') - 1) FROM " +
+                "(SELECT substr(f.path, length(?) + 1) AS r FROM files f WHERE f.remote = ? AND f.kind = 0 AND f.path >= ? AND f.path < ?) " +
+                "WHERE instr(r, '/') > 0 LIMIT ?",
+            { it.bindText(1, prefix); it.bindText(2, remote); it.bindText(3, prefix); it.bindText(4, prefix + "\uffff"); it.bindLong(5, limit.toLong()) },
+        ) { it.getText(0) }
+        IndexChildren(folders, videos)
+    }
+
+    override fun video(remote: String, path: String): IndexHit? = synchronized(readLock) {
+        read().query(
+            "SELECT $hitColumns FROM files f WHERE f.remote = ? AND f.path = ? AND f.kind = 0",
+            { it.bindText(1, remote); it.bindText(2, path) },
+            ::readHit,
+        ).firstOrNull()
+    }
+
     override fun subtitleNames(remote: String, folder: String, namePrefix: String): List<String> {
         val prefix = if (folder.isEmpty()) namePrefix else "$folder/$namePrefix"
         return synchronized(readLock) {
@@ -424,6 +460,8 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
                 "norm_title TEXT, match_id TEXT, pv INTEGER NOT NULL, seen INTEGER NOT NULL)",
             "CREATE UNIQUE INDEX IF NOT EXISTS files_key ON files(remote, path)",
             "CREATE INDEX IF NOT EXISTS files_seen ON files(remote, seen)",
+            // The newest-first pages of a remote's catalogue read this in order.
+            "CREATE INDEX IF NOT EXISTS files_recent ON files(remote, kind, mod_time)",
             "CREATE INDEX IF NOT EXISTS files_title ON files(norm_title, year) WHERE kind = 0",
             // One row per id a matched file answers to, in the form the title page uses ("tt...", "tmdb:603").
             "CREATE TABLE IF NOT EXISTS file_ids (file_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY (id, file_id)) WITHOUT ROWID",

@@ -3,9 +3,12 @@ package com.nuvio.app.features.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,8 +32,15 @@ import com.nuvio.app.core.ui.nuvio
 import kotlin.math.abs
 import com.nuvio.app.core.ui.glass.ambientLiquidGlass
 
+// Both engines take these as they are: mpv "speed" on iPhone, ExoPlayer and mpv (clamped to 0.25..4) on Android.
 internal val PlayerPlaybackSpeedOptions: List<Float> =
-    listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+    listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f)
+
+/** The tap-to-cycle steps; the step after the last one wraps to normal speed. */
+internal val PlayerCycleSpeedOptions: List<Float> = listOf(1f, 1.25f, 1.5f, 2f, 3f, 4f)
+
+internal fun nextCyclePlaybackSpeed(current: Float): Float =
+    PlayerCycleSpeedOptions.firstOrNull { it > current + 0.01f } ?: PlayerCycleSpeedOptions.first()
 
 @Composable
 internal fun PlayerSpeedPopup(
@@ -52,6 +62,7 @@ internal fun PlayerSpeedPopup(
         Column(
             modifier = Modifier
                 .width(76.dp)
+                .heightIn(max = 300.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .ambientLiquidGlass(
                     shape = RoundedCornerShape(14.dp),
@@ -61,6 +72,7 @@ internal fun PlayerSpeedPopup(
                     refractionHeight = 10.dp,
                     refractionAmount = 18.dp,
                 )
+                .verticalScroll(rememberScrollState())
                 .padding(vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

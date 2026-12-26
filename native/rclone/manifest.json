@@ -5,21 +5,21 @@
   "android": {
     "arm64-v8a": {
       "file": "libnuviorclone-arm64-v8a.so",
-      "sha256": "3d4f58ea6e2836b456c922fb5595b7cd8bfec82a09fa2e5610ae8a44e9827cb8"
+      "sha256": "e09f58fb787f1e5ae0f0338d40af5e38de80efb709265a0a193e6faabdf740e9"
     },
     "armeabi-v7a": {
       "file": "libnuviorclone-armeabi-v7a.so",
-      "sha256": "4a4e086c3dc845b9d9ab4cfb6b1d2552f4f4aec871c72f6732f5a79c8411f902"
+      "sha256": "52494a8fc8cca831e66991208eb30178e3accb62751a98bea6b9a54a8200ac6d"
     }
   },
   "ios": {
     "arm64": {
       "file": "libnuviorclone-ios-arm64.a",
-      "sha256": "cf530c5651729f7c654a5b85dee45136a51cbc2bebc5fd0e9b2b1a3c62ac8d45"
+      "sha256": "afc61032b5e73601c6d8379c04e09fd7f12288af25b61c69345a7a4c25d9bb1b"
     },
     "arm64-simulator": {
       "file": "libnuviorclone-ios-arm64-simulator.a",
-      "sha256": "040ea2554171f19d3ef5482674e4f1daa978a3f23339441c2704f5388b8f0025"
+      "sha256": "c1c7c0a11c1846b3e5f80e542ed206d0690c35487639fb7a4a2245555a7aa551"
     }
   }
 }

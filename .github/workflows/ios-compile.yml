@@ -17,6 +17,18 @@ on:
       - native/rclone/**
       - scripts/prepare-ios-dependencies.sh
       - .github/workflows/ios-compile.yml
+  push:
+    branches: ['feature/**']
+    paths:
+      - composeApp/src/commonMain/**
+      - composeApp/src/iosMain/**
+      - composeApp/src/iosFull/**
+      - composeApp/src/iosAppStore/**
+      - composeApp/src/nativeInterop/**
+      - composeApp/build.gradle.kts
+      - native/rclone/**
+      - scripts/prepare-ios-dependencies.sh
+      - .github/workflows/ios-compile.yml
   workflow_dispatch:
 
 permissions:

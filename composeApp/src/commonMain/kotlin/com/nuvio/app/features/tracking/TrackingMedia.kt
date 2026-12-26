@@ -146,6 +146,8 @@ fun buildTrackingMediaReference(
     episodeNumber: Int? = null,
     episodeTitle: String? = null,
 ): TrackingMediaReference {
+    // A cloud (rclone) file is tracked only through the title its lookup matched; an unmatched one is never sent.
+    com.nuvio.app.features.rclone.RcloneTracking.mediaFor(parentMetaId, videoId, contentType)?.let { return it }
     val ids = parseTrackingExternalIds(parentMetaId)
         .mergeMissing(parseTrackingExternalIds(videoId))
     return TrackingMediaReference(

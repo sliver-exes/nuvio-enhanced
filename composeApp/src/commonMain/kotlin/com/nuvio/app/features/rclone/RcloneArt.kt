@@ -102,6 +102,16 @@ internal object RcloneArt {
         }
     }
 
+    /**
+     * What the cache already knows about this file's title: no request, never a lookup. Null for a file that was never
+     * looked up (its title page was not opened) and for a remembered miss. Safe to call for a list of rows.
+     */
+    suspend fun cached(path: String, name: String): RcloneMatchInfo? {
+        val query = RcloneLookupNames.query(path, RcloneNameParser.parse(name))
+        if (RcloneLookupNames.isWeak(query.title)) return null
+        return readStored(fileFor(query))?.match?.info()
+    }
+
     private fun fileFor(query: ArtQuery): String = "rclone/meta/${RcloneListCache.fnv1a64(query.key)}.json"
 
     private suspend fun readStored(file: String): StoredLookup? = withContext(Dispatchers.Default) {

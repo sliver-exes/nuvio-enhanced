@@ -3472,6 +3472,9 @@
     <string name="media_cloud">Cloud</string>
     <string name="rclone_show_in_streams">Show rclone files on title pages</string>
     <string name="rclone_disconnect">Disconnect rclone</string>
+    <string name="rclone_download_unavailable">Cloud is not ready. Connect rclone and try again.</string>
+    <string name="rclone_download_action">Download</string>
+    <string name="rclone_recent_row">New in your Cloud</string>
     <string name="rclone_play_failed">Couldn't play this file.</string>
     <string name="rclone_index_now">Index now</string>
     <string name="rclone_index_running">Indexing %1$s · %2$s files</string>

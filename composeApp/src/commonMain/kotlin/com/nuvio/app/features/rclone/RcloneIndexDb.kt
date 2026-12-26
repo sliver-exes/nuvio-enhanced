@@ -145,6 +145,7 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
             val find = db.prepare("SELECT size, mod_time, kind, pv FROM files WHERE remote = ? AND path = ?")
             val touch = db.prepare("UPDATE files SET seen = ? WHERE remote = ? AND path = ?")
             val upsert = db.prepare(UPSERT)
+            val noteAdded = db.prepare("INSERT OR REPLACE INTO added(remote, path, run) VALUES (?, ?, ?)")
             try {
                 for (entry in entries) {
                     find.reset()
@@ -166,7 +167,14 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
                     } else {
                         if (change == IndexChange.Added) {
                             added++
-                            if (entry.kind == INDEX_KIND_VIDEO) addedVideos++
+                            if (entry.kind == INDEX_KIND_VIDEO) {
+                                addedVideos++
+                                noteAdded.reset()
+                                noteAdded.bindText(1, remote)
+                                noteAdded.bindText(2, entry.path)
+                                noteAdded.bindLong(3, run)
+                                noteAdded.step()
+                            }
                         } else {
                             changed++
                         }
@@ -193,6 +201,7 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
                 find.close()
                 touch.close()
                 upsert.close()
+                noteAdded.close()
             }
             if (folders.isNotEmpty()) {
                 val queue = db.prepare("INSERT INTO tasks(remote, run, path, recursive) VALUES (?, ?, ?, ?)")
@@ -232,6 +241,7 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
             }
             db.execute("DELETE FROM files WHERE remote = ? AND seen < ?") { it.bindText(1, remote); it.bindLong(2, run) }
             db.execute("DELETE FROM tasks WHERE remote = ?") { it.bindText(1, remote) }
+            trimAdded(db, remote, run)
             db.execute(
                 "UPDATE runs SET state = $IDLE, last_complete = ?, pending = 0, " +
                     "files = (SELECT COUNT(*) FROM files WHERE remote = ? AND kind = 0) WHERE remote = ? AND run = ?",
@@ -242,6 +252,40 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
                 it.bindLong(4, run)
             }
             before.toInt()
+        }
+    }
+
+    /**
+     * Keeps the newest [ADDED_KEEP] files of this run, and drops the older runs' rows when this run added any
+     * (a run that found nothing new leaves the previous list as it was). Rows of files that vanished go too.
+     */
+    private fun trimAdded(db: SQLiteConnection, remote: String, run: Long) {
+        db.execute("DELETE FROM added WHERE remote = ? AND NOT EXISTS (SELECT 1 FROM files f WHERE f.remote = added.remote AND f.path = added.path)") {
+            it.bindText(1, remote)
+        }
+        db.execute(
+            "DELETE FROM added WHERE remote = ? AND run = ? AND rowid NOT IN (" +
+                "SELECT a.rowid FROM added a JOIN files f ON f.remote = a.remote AND f.path = a.path " +
+                "WHERE a.remote = ? AND a.run = ? ORDER BY f.mod_time DESC, f.id DESC LIMIT $ADDED_KEEP)",
+        ) { it.bindText(1, remote); it.bindLong(2, run); it.bindText(3, remote); it.bindLong(4, run) }
+        db.execute(
+            "DELETE FROM added WHERE remote = ? AND run < ? AND EXISTS (SELECT 1 FROM added b WHERE b.remote = ? AND b.run = ?)",
+        ) { it.bindText(1, remote); it.bindLong(2, run); it.bindText(3, remote); it.bindLong(4, run) }
+    }
+
+    override fun recentlyAdded(remotes: Collection<String>, limit: Int): List<IndexHit> {
+        if (remotes.isEmpty()) return emptyList()
+        return synchronized(readLock) {
+            val marks = remotes.joinToString(",") { "?" }
+            read().query(
+                "SELECT $hitColumns FROM added a JOIN files f ON f.remote = a.remote AND f.path = a.path " +
+                    "WHERE a.remote IN ($marks) AND f.kind = 0 ORDER BY f.mod_time DESC, f.id DESC LIMIT ?",
+                { st ->
+                    remotes.forEachIndexed { i, r -> st.bindText(1 + i, r) }
+                    st.bindLong(1 + remotes.size, limit.toLong())
+                },
+                ::readHit,
+            )
         }
     }
 
@@ -288,7 +332,7 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
         }
     }
 
-    private val hitColumns = "f.remote, f.path, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges"
+    private val hitColumns = "f.remote, f.path, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges, f.match_id"
 
     private fun readHit(it: SQLiteStatement) = IndexHit(
         remote = it.getText(0),
@@ -300,6 +344,7 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
         season = optionalLong(it, 6)?.toInt(),
         episode = optionalLong(it, 7)?.toInt(),
         badges = it.getText(8),
+        matchId = optionalText(it, 9),
     )
 
     override fun candidates(titleKeys: Collection<String>, matchId: String?, remotes: Collection<String>, limit: Int): List<IndexHit> {
@@ -389,6 +434,7 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
         transaction(db) {
             db.execute("DELETE FROM file_ids WHERE file_id IN (SELECT id FROM files WHERE remote = ?)") { it.bindText(1, remote) }
             db.execute("DELETE FROM files WHERE remote = ?") { it.bindText(1, remote) }
+            db.execute("DELETE FROM added WHERE remote = ?") { it.bindText(1, remote) }
             db.execute("DELETE FROM tasks WHERE remote = ?") { it.bindText(1, remote) }
             db.execute("DELETE FROM runs WHERE remote = ?") { it.bindText(1, remote) }
         }
@@ -445,6 +491,7 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
     companion object {
         private const val RUNNING = 1L
         private const val IDLE = 0L
+        private const val ADDED_KEEP = 200
 
         const val UPSERT = "INSERT INTO files(remote, path, name, size, mod_time, kind, title, year, season, episode, badges, grp, norm_title, pv, seen) " +
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
@@ -466,6 +513,8 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
             // One row per id a matched file answers to, in the form the title page uses ("tt...", "tmdb:603").
             "CREATE TABLE IF NOT EXISTS file_ids (file_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY (id, file_id)) WITHOUT ROWID",
             "CREATE INDEX IF NOT EXISTS file_ids_file ON file_ids(file_id)",
+            // The videos each remote's last productive run added: the "New in your Cloud" row reads this.
+            "CREATE TABLE IF NOT EXISTS added (remote TEXT NOT NULL, path TEXT NOT NULL, run INTEGER NOT NULL, PRIMARY KEY (remote, path))",
             "CREATE TABLE IF NOT EXISTS runs (" +
                 "remote TEXT PRIMARY KEY, run INTEGER NOT NULL, state INTEGER NOT NULL, started INTEGER NOT NULL, " +
                 "last_complete INTEGER NOT NULL DEFAULT 0, files INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0)",

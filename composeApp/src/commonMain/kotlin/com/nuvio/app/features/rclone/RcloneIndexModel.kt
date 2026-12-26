@@ -50,6 +50,8 @@ internal class IndexHit(
     val season: Int?,
     val episode: Int?,
     val badges: String,
+    /** The title this file was matched to by the on-the-fly lookup (see [RcloneMatchId]); null when unmatched or not read. */
+    val matchId: String? = null,
 )
 
 /** The direct contents of one indexed folder: sub-folders that hold videos (names only) and the videos right in it. */
@@ -108,6 +110,12 @@ internal interface RcloneIndexStore {
      * or whose matched id is [matchId]. The caller decides which candidates really fit.
      */
     fun candidates(titleKeys: Collection<String>, matchId: String?, remotes: Collection<String>, limit: Int): List<IndexHit> = emptyList()
+
+    /**
+     * The videos the last index run that added any file brought in, newest file first, across [remotes]. Only runs
+     * that added something replace the list, so it stays until a later run adds more.
+     */
+    fun recentlyAdded(remotes: Collection<String>, limit: Int): List<IndexHit> = emptyList()
 
     /** One page of the video files of [remote], newest first (the catalogue of that remote). */
     fun recentVideos(remote: String, offset: Int, limit: Int): List<IndexHit> = emptyList()

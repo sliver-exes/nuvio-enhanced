@@ -105,6 +105,7 @@ internal object RcloneIndexing {
                     }
                     log.i { "indexed $remote: +${result.added} ~${result.changed} -${result.removed} in ${result.folders} folders, ${result.durationMs} ms" }
                     RcloneIndexBackground.schedule(remote)
+                    RcloneRecent.onIndexRun()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -129,6 +130,12 @@ internal object RcloneIndexing {
     suspend fun recentVideos(remote: String, offset: Int, limit: Int): List<IndexHit> {
         val db = openStore() ?: return emptyList()
         return withContext(Dispatchers.Default) { db.recentVideos(remote, offset, limit) }
+    }
+
+    /** The files the last productive index run added to [remotes], newest first. See [RcloneIndexStore.recentlyAdded]. */
+    suspend fun recentlyAdded(remotes: Collection<String>, limit: Int): List<IndexHit> {
+        val db = openStore() ?: return emptyList()
+        return withContext(Dispatchers.Default) { db.recentlyAdded(remotes, limit) }
     }
 
     suspend fun children(remote: String, folder: String, limit: Int = 3000): IndexChildren {

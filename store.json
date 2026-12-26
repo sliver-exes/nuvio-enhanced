@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.7.2",
+          "buildVersion": "212",
+          "date": "2026-12-26T02:22:47Z",
+          "localizedDescription": "## Fixed\n\n### Playback\n- Fewer low-memory shutdowns during long torrent playback. The player now buffers less in memory for torrent streams, and under memory pressure it also stops reading ahead, in addition to turning off the heavier video shaders.\n- Torrent streaming and downloads now check your free storage first. If space is tight, the torrent cache is made smaller for now, or you get a clear message instead of the phone filling up. A download that cannot fit says so up front and is no longer retried.\n\n### Stability\n- A failure in a background torrent or download task is now logged instead of closing the app.\n- Starting a download right after another one finishes can no longer clash with the previous download session.\n\n### Diagnostics\n- Warnings, errors and memory details are now kept between launches, and the previous session's log appears at the top of the debug log.\n- Crash details and the reason the system gave for earlier exits are written to the log, so a sudden close can be explained.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.7.2/nuvio-3.7.2-enhanced-release.ipa",
+          "size": 84040638,
+          "sha256": "636a05877eb458c25c902757e19057a90aaabc0ed64de7e181e0f505869ba5bc",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.7.1",
           "buildVersion": "211",
           "date": "2026-12-25T15:25:15Z",

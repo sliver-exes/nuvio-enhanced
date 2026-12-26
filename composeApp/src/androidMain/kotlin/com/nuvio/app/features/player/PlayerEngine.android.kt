@@ -1153,6 +1153,8 @@ private fun ExoPlayerSurface(
     val firstFrameRendered = remember(exoPlayer) { AtomicBoolean(false) }
 
     DisposableEffect(exoPlayer) {
+        // Source and disc probes finish on another thread; once this player is gone their result is stale.
+        var playerDisposed = false
         PlayerPictureInPictureManager.registerPausePlaybackCallback {
             exoPlayer.pause()
         }
@@ -1308,7 +1310,9 @@ private fun ExoPlayerSurface(
                 if (discSession != null && discSession.canProbeAfterFailure && isContainerError && exoPlayer.duration == C.TIME_UNSET) {
                     val resumeMs = stallSession.prepareStartPositionMs(fallbackStartPositionMs) ?: positionMs
                     coroutineScope.launch {
-                        if (discSession.probeAfterFailure() != null) {
+                        val recovered = discSession.probeAfterFailure() != null
+                        if (playerDisposed) return@launch
+                        if (recovered) {
                             InAppLogger.warn(
                                 "ExoPlayer/Android",
                                 "Source error recovered by Blu-ray probe url=${InAppLogger.redactUrl(sourceUrl)}",
@@ -1332,6 +1336,7 @@ private fun ExoPlayerSurface(
                         val probedMime = withContext(Dispatchers.IO) {
                             probeMimeType(sourceUrl, sanitizedSourceHeaders)
                         }
+                        if (playerDisposed) return@launch
                         if (probedMime != null && probedMime != resolvedMediaItem.localConfiguration?.mimeType) {
                             Log.d(TAG, "Playback failed with source error. Probed MIME type: $probedMime. Retrying...")
                             InAppLogger.warn(
@@ -1708,6 +1713,7 @@ private fun ExoPlayerSurface(
         }
         exoPlayer.addAnalyticsListener(usenetStartupListener)
         onDispose {
+            playerDisposed = true
             PlayerPictureInPictureManager.registerPausePlaybackCallback(null)
             exoPlayer.removeListener(listener)
             exoPlayer.removeAnalyticsListener(analyticsListener)
@@ -2060,7 +2066,7 @@ private fun ExoPlayerSurface(
                     }
                     subtitleSelectionJob = coroutineScope.launch {
                         val currentPosition = exoPlayer.currentPosition
-                        val wasPlaying = exoPlayer.isPlaying
+                        val wasPlaying = exoPlayer.playWhenReady
                         val currentMediaItem = exoPlayer.currentMediaItem ?: run {
                             Log.e(TAG, "setSubtitleUri: currentMediaItem is null, aborting")
                             InAppLogger.warn("ExoPlayer/Android", "set external subtitle aborted: currentMediaItem is null")
@@ -2113,7 +2119,7 @@ private fun ExoPlayerSurface(
                     selectedExternalSubtitleMimeType = null
                     attachedAddonSubtitleConfig = null
                     val currentPosition = exoPlayer.currentPosition
-                    val wasPlaying = exoPlayer.isPlaying
+                    val wasPlaying = exoPlayer.playWhenReady
                     val currentMediaItem = exoPlayer.currentMediaItem ?: run {
                         InAppLogger.warn("ExoPlayer/Android", "clear external subtitle aborted: currentMediaItem is null")
                         return
@@ -2142,7 +2148,7 @@ private fun ExoPlayerSurface(
                     selectedExternalSubtitleMimeType = null
                     attachedAddonSubtitleConfig = null
                     val currentPosition = exoPlayer.currentPosition
-                    val wasPlaying = exoPlayer.isPlaying
+                    val wasPlaying = exoPlayer.playWhenReady
                     val currentMediaItem = exoPlayer.currentMediaItem ?: run {
                         InAppLogger.warn("ExoPlayer/Android", "clear external subtitle/select aborted: currentMediaItem is null")
                         return
@@ -2475,6 +2481,7 @@ private fun LibmpvPlayerSurface(
                 }
             }
         }
+        val timePosGate = MinIntervalGate(250L)
         val observer = object : MPV.EventObserver {
             override fun eventProperty(property: String) {
                 if (property == "sub-text" || property == "sid") view.updateStyledSubtitle()
@@ -2508,7 +2515,10 @@ private fun LibmpvPlayerSurface(
                 if (property == "sub-text" || property == "sid") view.updateStyledSubtitle()
             }
             override fun eventProperty(property: String, value: Double) {
-                if (property == "duration" || property == "time-pos" || property == "speed") {
+                // time-pos fires per frame; the 250 ms poll loop already covers it, so it is thinned out here.
+                if (property == "time-pos") {
+                    if (timePosGate.tryPass(SystemClock.elapsedRealtime())) dispatchSnapshot()
+                } else if (property == "duration" || property == "speed") {
                     dispatchSnapshot()
                 }
             }
@@ -2516,6 +2526,7 @@ private fun LibmpvPlayerSurface(
                 when (property) {
                     "track-list" -> {
                         InAppLogger.info("MPV/Android", "track-list updated")
+                        view.invalidateMediaInfo()
                         view.refreshTracks(context)
                         view.updateStyledSubtitle()
                         dispatchSnapshot()
@@ -2797,8 +2808,16 @@ private fun LibmpvPlayerSurface(
             view.keepScreenOn = snapshot.isPlaying || snapshot.isLoading
             val nowMs = SystemClock.elapsedRealtime()
             if (snapshot.isLoading && !snapshot.isEnded && view.isFileLoaded() && latestPlayWhenReady.value) {
-                if (snapshot.positionMs != lastProgressPositionMs ||
-                    snapshot.bufferedPositionMs != lastProgressBufferedMs
+                val stallUrl = latestSourceUrl.value
+                val stallLimitMs = MpvStallWatchdogPolicy.limitMs(
+                    loopbackSource = isLoopbackPlaybackSource(stallUrl),
+                    growingFileSource = GrowingLocalFiles.forUrl(stallUrl) != null,
+                )
+                if (MpvStallWatchdogPolicy.isMakingProgress(
+                        positionChanged = snapshot.positionMs != lastProgressPositionMs,
+                        bufferChanged = snapshot.bufferedPositionMs != lastProgressBufferedMs,
+                        cacheSpeedBytesPerSecond = view.cacheSpeedBytesPerSecond,
+                    )
                 ) {
                     lastProgressPositionMs = snapshot.positionMs
                     lastProgressBufferedMs = snapshot.bufferedPositionMs
@@ -2806,11 +2825,11 @@ private fun LibmpvPlayerSurface(
                     stallReported = false
                 } else if (stallSinceMs == 0L) {
                     stallSinceMs = nowMs
-                } else if (!stallReported && nowMs - stallSinceMs >= 30_000L) {
+                } else if (!stallReported && nowMs - stallSinceMs >= stallLimitMs) {
                     stallReported = true
                     InAppLogger.warn(
                         "MPV/Android",
-                        "stall watchdog: no position/buffer progress for 30s " +
+                        "stall watchdog: no position/buffer progress for ${stallLimitMs / 1000}s " +
                             "positionMs=${snapshot.positionMs} bufferedMs=${snapshot.bufferedPositionMs}",
                     )
                     latestOnError.value("Playback stalled while buffering")
@@ -3363,11 +3382,13 @@ private class NuvioLibmpvView(
 
     fun onFileStarted() {
         fileLoaded = false
+        invalidateMediaInfo()
         startupAttemptId.incrementAndGet()
     }
 
     fun onFileLoaded() {
         fileLoaded = true
+        invalidateMediaInfo()
         executeMpv {
             applyBackBuffer()
             val sourceUrl = currentSourceUrl
@@ -3523,7 +3544,8 @@ private class NuvioLibmpvView(
     }
 
     @Volatile
-    private var cacheSpeedBytesPerSecond: Long? = null
+    var cacheSpeedBytesPerSecond: Long? = null
+        private set
 
     private var cachedChapters: List<PlayerChapter> = emptyList()
     private var cachedChaptersKey: String? = null
@@ -3572,7 +3594,7 @@ private class NuvioLibmpvView(
             playbackSpeed = (mpv.getPropertyDouble("speed") ?: 1.0).toFloat(),
             videoWidth = videoWidth,
             videoHeight = videoHeight,
-            mediaInfoJson = buildLibmpvMediaInfoJson(),
+            mediaInfoJson = mediaInfoJsonThrottled(),
             chapters = chaptersFor(durationMs),
             animeEnhancement = AnimeShaders.mpvStatus(
                 context = context,
@@ -3595,6 +3617,21 @@ private class NuvioLibmpvView(
         return cachedChapters
     }
 
+
+    private val mediaInfoGate = MinIntervalGate(2_000L)
+    @Volatile
+    private var cachedMediaInfoJson: String? = null
+
+    fun invalidateMediaInfo() {
+        mediaInfoGate.reset()
+    }
+
+    /** The track list and codec facts change rarely; rebuilding them on every snapshot is wasted work. */
+    private fun mediaInfoJsonThrottled(): String {
+        val cached = cachedMediaInfoJson
+        if (cached != null && !mediaInfoGate.tryPass(SystemClock.elapsedRealtime())) return cached
+        return buildLibmpvMediaInfoJson().also { cachedMediaInfoJson = it }
+    }
 
     private fun buildLibmpvMediaInfoJson(): String {
         return try {

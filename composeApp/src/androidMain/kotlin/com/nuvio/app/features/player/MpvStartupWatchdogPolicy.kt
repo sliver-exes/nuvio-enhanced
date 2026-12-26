@@ -111,3 +111,42 @@ internal object MpvStartupWatchdogPolicy {
         )
     }
 }
+
+/** Mid-playback stall limits for libmpv; the progress signals live in the playback loop. */
+internal object MpvStallWatchdogPolicy {
+    const val DEFAULT_LIMIT_MS = 30_000L
+    // A local engine (torrent, Usenet) can hold a read past a seek until its own 65 s timeout.
+    const val LOOPBACK_LIMIT_MS = 120_000L
+    // A growing download file is read with a 600 s network timeout; wait that long for the data.
+    const val GROWING_FILE_LIMIT_MS = 660_000L
+
+    fun limitMs(loopbackSource: Boolean, growingFileSource: Boolean): Long = when {
+        growingFileSource -> GROWING_FILE_LIMIT_MS
+        loopbackSource -> LOOPBACK_LIMIT_MS
+        else -> DEFAULT_LIMIT_MS
+    }
+
+    /** Data still arriving (a positive cache speed) counts as progress even while position stands still. */
+    fun isMakingProgress(
+        positionChanged: Boolean,
+        bufferChanged: Boolean,
+        cacheSpeedBytesPerSecond: Long?,
+    ): Boolean = positionChanged || bufferChanged || (cacheSpeedBytesPerSecond ?: 0L) > 0L
+}
+
+/** Lets an action through at most once per [intervalMs]; [reset] lets the next one through at once. */
+internal class MinIntervalGate(private val intervalMs: Long) {
+    private var lastMs = Long.MIN_VALUE
+
+    @Synchronized
+    fun tryPass(nowMs: Long): Boolean {
+        if (lastMs != Long.MIN_VALUE && nowMs - lastMs in 0 until intervalMs) return false
+        lastMs = nowMs
+        return true
+    }
+
+    @Synchronized
+    fun reset() {
+        lastMs = Long.MIN_VALUE
+    }
+}

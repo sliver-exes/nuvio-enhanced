@@ -2,7 +2,7 @@ name: rclone library
 
 # Builds rclone as the in-process library behind Library > Cloud: libnuviorclone.so for Android
 # (arm64-v8a, armeabi-v7a) and libnuviorclone.a for iOS (device and simulator, arm64), then publishes them
-# on the prerelease rclone-<version> of this repo. The app build downloads them from there and checks the
+# on a prerelease named after the tag (rclone/v1.76.0-r6 -> rclone-v1.76.0-r6) of this repo. The app build downloads them from there and checks the
 # SHA-256 pinned in native/rclone/manifest.json; no binary is committed.
 # Tag rclone/v1.76.0 (re-run of the same version: rclone/v1.76.0-r2). The release is always a prerelease
 # and never "latest", and it carries no APK, so the in-app updater never offers it.
@@ -234,7 +234,8 @@ jobs:
 
       - name: Publish
         run: |
-          release="rclone-${RCLONE_VERSION}"
+          # One release per tag (rclone-v1.76.0-r6): an older release and the sha256 pinned against it are never touched.
+          release="rclone-${GITHUB_REF_NAME#rclone/}"
           cat > notes.md <<NOTES
           rclone ${RCLONE_VERSION} as an in-process library for Nuvio's cloud browser, built from tag ${GITHUB_REF_NAME} at ${GITHUB_SHA}.
           Source: https://github.com/rclone/rclone/releases/tag/${RCLONE_VERSION} (MIT, see LICENSE-rclone.txt), plus the wrapper in native/rclone.

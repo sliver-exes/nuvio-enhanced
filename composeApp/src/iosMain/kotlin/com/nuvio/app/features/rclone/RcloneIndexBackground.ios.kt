@@ -31,7 +31,7 @@ internal actual object RcloneIndexBackground {
         BGTaskScheduler.sharedScheduler.registerForTaskWithIdentifier(RCLONE_INDEX_TASK_ID, null) { task ->
             val processing = task as? BGProcessingTask
             if (processing == null) {
-                task?.setTaskCompleted(false)
+                task?.setTaskCompletedWithSuccess(false)
             } else {
                 runCheck(processing)
             }
@@ -81,7 +81,7 @@ internal actual object RcloneIndexBackground {
                 done = true
                 !was
             }
-            if (first) task.setTaskCompleted(success)
+            if (first) task.setTaskCompletedWithSuccess(success)
         }
     }
 }

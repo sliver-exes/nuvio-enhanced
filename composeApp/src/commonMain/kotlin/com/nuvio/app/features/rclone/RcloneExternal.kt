@@ -32,11 +32,8 @@ internal object RcloneExternal {
     /** [request] ready for an external player; any request that is not a local cloud stream comes back unchanged. */
     fun prepare(request: ExternalPlayerPlaybackRequest): ExternalPlayerPlaybackRequest {
         if (!isServeUrl(request.sourceUrl)) return request
-        // TODO(rc-engine): keep the serve alive while the player runs. The engine part (part/rc-engine, not on main
-        //  yet) adds RcloneIdleTracker.EXTERNAL_PLAYER_HOLD_MS (RcloneIdle.kt) and RcloneLibrary.holdEngine(ms)
-        //  (RcloneLibrary.kt). Once it is merged, call here:
-        //      RcloneLibrary.holdEngine(RcloneIdleTracker.EXTERNAL_PLAYER_HOLD_MS)
-        //  and delete this note. Until then the idle stop does not exist either, so nothing can cut the serve.
+        // Keep the serve up while the player runs; the idle stop must not cut a film in the middle.
+        RcloneLibrary.holdEngine(RcloneIdleTracker.EXTERNAL_PLAYER_HOLD_MS)
         val (user, password) = credentialsFrom(request.sourceHeaders) ?: return request
         return request.copy(
             sourceUrl = withUserInfo(request.sourceUrl, user, password),

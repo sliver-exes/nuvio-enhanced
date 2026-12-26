@@ -203,6 +203,7 @@ private suspend fun fetchSegment(
 ) {
     sink.openAt(segment.start + done.get(index)).use { channel ->
         var failures = 0
+        var drops = 0
         val buffer = ByteArray(64 * 1024)
         while (done.get(index) < segment.length) {
             currentCoroutineContext().ensureActive()
@@ -234,16 +235,25 @@ private suspend fun fetchSegment(
                         currentCoroutineContext().ensureActive()
                         val wanted = minOf(buffer.size.toLong(), segment.length - done.get(index)).toInt()
                         val size = input.read(buffer, 0, wanted)
-                        if (size == -1) throw IOException("Segment ended before all bytes were received")
+                        if (size == -1) throw DownloadTruncatedException("Segment ended before all bytes were received")
                         val chunk = ByteBuffer.wrap(buffer, 0, size)
                         while (chunk.hasRemaining()) channel.write(chunk)
                         done.addAndGet(index, size.toLong())
+                        drops = 0
                     }
                 }
                 failures = 0
+                drops = 0
             } catch (error: IOException) {
                 currentCoroutineContext().ensureActive()
-                if (error is DownloadHttpException || error is DownloadNotMediaException || ++failures > SEGMENT_RETRIES) throw error
+                if (error is DownloadHttpException || error is DownloadNotMediaException) throw error
+                if (isNetworkDrop(error)) {
+                    // A dropped connection is waited out: this segment asks again from its own offset, never giving up.
+                    drops++
+                    delay(downloadNetworkRetryDelayMillis(drops))
+                    continue
+                }
+                if (++failures > SEGMENT_RETRIES) throw error
                 delay(1_000L * failures)
             } finally {
                 calls -= call

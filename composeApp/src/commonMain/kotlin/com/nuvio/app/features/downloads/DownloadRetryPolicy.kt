@@ -10,3 +10,30 @@ internal fun shouldRetryIosDownload(retries: Int, bytesAtAttemptStart: Long, byt
     retries < IOS_MAX_AUTO_RETRIES && bytesNow > bytesAtAttemptStart
 
 internal fun iosRetryDelayMillis(retry: Int): Long = (1_000L shl (retry - 1).coerceIn(0, 4)).coerceAtMost(8_000L)
+
+/** Longest wait between two tries after a dropped connection; a drop is never given up on, so it stays short. */
+internal const val NETWORK_RETRY_MAX_DELAY_MS = 10_000L
+
+/** 1 s, 2 s, 4 s, 8 s, then 10 s for every further [attempt] (1-based). */
+internal fun downloadNetworkRetryDelayMillis(attempt: Int): Long =
+    (1_000L shl (attempt - 1).coerceIn(0, 4)).coerceAtMost(NETWORK_RETRY_MAX_DELAY_MS)
+
+/**
+ * Whether an NSURLErrorDomain [code] is a dropped or missing connection that a later try can cure:
+ * timed out (-1001), cannot find host (-1003), cannot connect to host (-1004), connection lost (-1005),
+ * DNS lookup failed (-1006), not connected to the internet (-1009), roaming off (-1018),
+ * call is active (-1019), data not allowed (-1020).
+ */
+internal fun isRetryableNetworkErrorCode(code: Long): Boolean = code in NETWORK_ERROR_CODES
+
+private val NETWORK_ERROR_CODES = setOf(-1001L, -1003L, -1004L, -1005L, -1006L, -1009L, -1018L, -1019L, -1020L)
+
+/** Downloads (by item id) that are running but have lost their connection and are trying again. */
+internal object DownloadNetworkWait {
+    private val _waiting = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    val waiting: kotlinx.coroutines.flow.StateFlow<Set<String>> = _waiting
+
+    fun set(id: String, isWaiting: Boolean) {
+        _waiting.value = if (isWaiting) _waiting.value + id else _waiting.value - id
+    }
+}

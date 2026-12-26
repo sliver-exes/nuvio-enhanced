@@ -27,3 +27,32 @@ class DownloadRetryPolicyTest {
         assertEquals(8_000L, iosRetryDelayMillis(9))
     }
 }
+
+class DownloadNetworkRetryTest {
+    @Test
+    fun networkBackoffIsCappedAtTenSeconds() {
+        assertEquals(1_000L, downloadNetworkRetryDelayMillis(1))
+        assertEquals(2_000L, downloadNetworkRetryDelayMillis(2))
+        assertEquals(8_000L, downloadNetworkRetryDelayMillis(4))
+        assertEquals(10_000L, downloadNetworkRetryDelayMillis(5))
+        assertEquals(10_000L, downloadNetworkRetryDelayMillis(500))
+        assertEquals(1_000L, downloadNetworkRetryDelayMillis(0))
+    }
+
+    @Test
+    fun onlyConnectionErrorCodesAreRetried() {
+        listOf(-1001L, -1003L, -1004L, -1005L, -1006L, -1009L, -1020L).forEach { assertTrue(isRetryableNetworkErrorCode(it), "$it") }
+        // Cancelled, bad URL, bad server response, TLS failure: retrying cannot cure these.
+        listOf(-999L, -1002L, -1011L, -1200L, 0L).forEach { assertFalse(isRetryableNetworkErrorCode(it), "$it") }
+    }
+
+    @Test
+    fun waitingSetTracksIds() {
+        DownloadNetworkWait.set("a", true)
+        DownloadNetworkWait.set("b", true)
+        DownloadNetworkWait.set("a", false)
+        assertEquals(setOf("b"), DownloadNetworkWait.waiting.value)
+        DownloadNetworkWait.set("b", false)
+        assertTrue(DownloadNetworkWait.waiting.value.isEmpty())
+    }
+}

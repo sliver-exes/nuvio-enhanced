@@ -234,7 +234,7 @@ internal suspend fun transferAndroidDownload(
                             while (!verifier.isDone) {
                                 ensureActive()
                                 val read = input.read(buffer, 0, verifier.nextChunk(buffer.size))
-                                if (read < 0) throw IOException("Download ended before all bytes were received")
+                                if (read < 0) throw DownloadTruncatedException("Download ended before all bytes were received")
                                 verifier.accept(buffer, read)
                             }
                             if (!verifier.matches) {
@@ -263,7 +263,7 @@ internal suspend fun transferAndroidDownload(
                     if (restartFromZero) return@use
                     ensureActive()
                     if (totalBytes != null && downloaded != totalBytes) {
-                        throw IOException("Download ended before all bytes were received")
+                        throw DownloadTruncatedException("Download ended before all bytes were received")
                     }
                     return@async
                 }

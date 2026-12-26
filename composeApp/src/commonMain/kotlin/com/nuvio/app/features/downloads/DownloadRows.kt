@@ -63,6 +63,7 @@ import nuvio.composeapp.generated.resources.downloads_episodes
 import nuvio.composeapp.generated.resources.downloads_speed
 import nuvio.composeapp.generated.resources.downloads_status_failed
 import nuvio.composeapp.generated.resources.downloads_status_queued
+import nuvio.composeapp.generated.resources.downloads_status_waiting_network
 import nuvio.composeapp.generated.resources.downloads_status_fetching_metadata
 import nuvio.composeapp.generated.resources.episodes_cd_watched
 import nuvio.composeapp.generated.resources.home_continue_watching_watched
@@ -450,7 +451,8 @@ private fun activeStateText(item: DownloadItem, fetchingInfo: Boolean): String =
     DownloadStatus.Paused -> stringResource(Res.string.downloads_status_paused_plain)
     DownloadStatus.Failed -> item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
     DownloadStatus.Downloading -> stringResource(
-        if (item.downloadedBytes <= 0L) Res.string.downloads_status_connecting else Res.string.downloads_status_downloading_plain,
+        if (item.id in DownloadNetworkWait.waiting.collectAsState().value) Res.string.downloads_status_waiting_network
+        else if (item.downloadedBytes <= 0L) Res.string.downloads_status_connecting else Res.string.downloads_status_downloading_plain,
     )
     DownloadStatus.Completed -> stringResource(Res.string.downloads_status_downloading_plain)
 }

@@ -1,6 +1,7 @@
 package com.nuvio.app.features.downloads
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -13,8 +14,13 @@ internal fun downloadStatusText(item: DownloadItem): String {
         formatBytes(item.downloadedBytes)
     }
 
+    val waitingForNetwork = item.id in DownloadNetworkWait.waiting.collectAsState().value
     return when (item.status) {
-        DownloadStatus.Downloading -> stringResource(Res.string.downloads_status_downloading, size)
+        DownloadStatus.Downloading -> if (waitingForNetwork) {
+            stringResource(Res.string.downloads_status_waiting_network)
+        } else {
+            stringResource(Res.string.downloads_status_downloading, size)
+        }
         DownloadStatus.Queued -> stringResource(Res.string.downloads_status_queued)
         DownloadStatus.Paused -> stringResource(Res.string.downloads_status_paused, size)
         DownloadStatus.Completed -> stringResource(

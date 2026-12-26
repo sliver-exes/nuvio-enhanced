@@ -185,6 +185,7 @@ internal object RcloneLibrary {
         scope.launch {
             connectLock.withLock {
                 RcloneIndexing.wipe()
+                RcloneHealth.forget()
                 RcloneDiskCache.clear()
                 pendingConfig = null
                 val live = bridge
@@ -291,6 +292,7 @@ internal object RcloneLibrary {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            RcloneHealth.recordFailure(remote, e)
             return null
         }
         val headers = RclonePaths.basicAuthHeader(server.credentials.user, server.credentials.password)

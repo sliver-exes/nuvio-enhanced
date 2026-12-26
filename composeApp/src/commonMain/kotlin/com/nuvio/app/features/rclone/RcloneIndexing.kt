@@ -105,11 +105,13 @@ internal object RcloneIndexing {
                     }
                     log.i { "indexed $remote: +${result.added} ~${result.changed} -${result.removed} in ${result.folders} folders, ${result.durationMs} ms" }
                     RcloneIndexBackground.schedule(remote)
+                    RcloneHealth.recordOk(remote)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     allDone = false
                     log.w { "index of $remote stopped: ${e.message?.take(200)}" }
+                    RcloneHealth.recordFailure(remote, e)
                     _state.update { it.copy(error = e.message?.take(200) ?: "unknown error") }
                 }
                 val status = withContext(Dispatchers.Default) { db.status(remote) }

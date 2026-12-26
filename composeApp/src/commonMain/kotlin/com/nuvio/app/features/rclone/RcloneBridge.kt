@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -32,11 +33,14 @@ internal class RcloneBridge(
      * because that is the only time rclone builds its limiter (see native/rclone/nuviorclone/core.go), and is then
      * read back with options/get. A mismatch is an error, not a warning.
      */
-    suspend fun initialize(configPath: String) {
+    suspend fun initialize(configPath: String, configPassword: String? = null) {
         initLock.withLock {
             if (ready) return
             withContext(Dispatchers.IO) {
                 engine.initialize(configPath, tpsLimit)?.let { error("rclone did not start: $it") }
+                // An encrypted config is unlocked before rclone reads it. The password must already be verified
+                // (RcloneConfigCrypto): rclone exits the whole process when it cannot decrypt its config.
+                configPassword?.let { unlockBlocking(it) }
                 val options = Json.parseToJsonElement(call(RcloneRpcPolicy.OPTIONS_GET, JsonObject(emptyMap()))).jsonObject
                 val active = options["main"]?.jsonObject?.get("TPSLimit")?.jsonPrimitive?.doubleOrNull
                 check(active == tpsLimit) { "rclone tpslimit is $active, expected $tpsLimit" }
@@ -45,9 +49,25 @@ internal class RcloneBridge(
         }
     }
 
+    /** Hands the password of an encrypted rclone.conf to rclone (config/unlock). Not reachable through [rpc]. */
+    suspend fun unlockConfig(password: String) = withContext(Dispatchers.IO) {
+        check(ready) { "rclone is not initialized" }
+        unlockBlocking(password)
+    }
+
+    private fun unlockBlocking(password: String) {
+        call(RcloneRpcPolicy.CONFIG_UNLOCK, buildJsonObject { put("configPassword", password) })
+    }
+
     /** Runs an allowlisted rc call and returns rclone's JSON output. */
     suspend fun rpc(method: String, json: String = "{}"): String = withContext(Dispatchers.IO) {
         rpcBlocking(method, json)
+    }
+
+    /** The remote names rclone reads from its (unlocked) config: config/listremotes. */
+    suspend fun remoteNames(): List<String> {
+        val reply = Json.parseToJsonElement(rpc(RcloneRpcPolicy.LIST_REMOTES)).jsonObject
+        return reply["remotes"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
     }
 
     /** Starts a read-only server for [fs] ("remote:path") on 127.0.0.1 with fresh random credentials. */
@@ -114,6 +134,7 @@ internal class RcloneBridge(
         const val DEFAULT_TPS_LIMIT = 12.0
 
         /** Null when this build has no rclone library (for example an ABI that is not packaged). */
-        fun createOrNull(): RcloneBridge? = createRcloneEngine()?.let { RcloneBridge(it) }
+        fun createOrNull(tpsLimit: Double = DEFAULT_TPS_LIMIT): RcloneBridge? =
+            createRcloneEngine()?.let { RcloneBridge(it, tpsLimit) }
     }
 }

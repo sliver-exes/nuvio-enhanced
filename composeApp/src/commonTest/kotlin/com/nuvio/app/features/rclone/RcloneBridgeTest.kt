@@ -33,6 +33,7 @@ private class FakeEngine(
         return when (method) {
             "options/get" -> RcloneEngineResult(200, """{"main":{"TPSLimit":${reportedTpsLimit ?: tpsLimit}}}""")
             "serve/start" -> RcloneEngineResult(200, serveReply)
+            "config/listremotes" -> RcloneEngineResult(200, """{"remotes":["box","vault"]}""")
             "operations/list" ->
                 if ("fail:" in input) {
                     RcloneEngineResult(500, """{"error":"couldn't login","input":{"pass":"hunter2"}}""")
@@ -180,5 +181,35 @@ class RcloneBridgeTest {
         val credentials = RcloneServeCredentials.random(seeded)
         assertFalse(credentials.toString().contains(credentials.password))
         assertFalse(credentials.toString().contains(credentials.user))
+    }
+
+    @Test
+    fun anEncryptedConfigIsUnlockedBeforeRcloneReadsAnything() = runTest {
+        val engine = FakeEngine()
+        RcloneBridge(engine).initialize("/private/rclone.conf", configPassword = "pw")
+        assertEquals(listOf("config/unlock", "options/get"), engine.calls.map { it.first })
+        assertEquals("pw", Json.parseToJsonElement(engine.calls.first().second).jsonObject.getValue("configPassword").jsonPrimitive.content)
+    }
+
+    @Test
+    fun aPlainConfigIsNeverUnlocked() = runTest {
+        val engine = FakeEngine()
+        RcloneBridge(engine).initialize("/private/rclone.conf")
+        assertFalse(engine.calls.any { it.first == "config/unlock" })
+    }
+
+    @Test
+    fun unlockIsNotReachableThroughRpc() = runTest {
+        val bridge = ready()
+        assertFailsWith<RcloneRejectedException> { bridge.rpc("config/unlock", """{"configPassword":"x"}""") }
+    }
+
+    @Test
+    fun aRunningBridgeCanBeUnlockedAgainAndListsRemoteNames() = runTest {
+        val engine = FakeEngine()
+        val bridge = RcloneBridge(engine).also { it.initialize("/private/rclone.conf") }
+        bridge.unlockConfig("pw2")
+        assertEquals("config/unlock", engine.calls.last().first)
+        assertEquals(listOf("box", "vault"), bridge.remoteNames())
     }
 }

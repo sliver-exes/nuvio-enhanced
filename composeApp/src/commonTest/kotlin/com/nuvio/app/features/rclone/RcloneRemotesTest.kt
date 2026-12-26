@@ -50,3 +50,44 @@ class RcloneRemotesTest {
         assertEquals(emptyList(), RcloneRemotes.parse(""))
     }
 }
+
+class RcloneRemoteSelectionTest {
+    private val config = """
+        [box]
+        type = dropbox
+
+        [vault]
+        type = crypt
+        remote = box:vault
+
+        [drive]
+        type = drive
+
+        [azure]
+        type = azureblob
+
+        [lonely-crypt]
+        type = crypt
+        remote = missing:x
+    """.trimIndent()
+
+    private val remotes = RcloneRemotes.parse(config)
+
+    @Test
+    fun aCryptRemoteRecordsWhatItWraps() {
+        assertEquals("box:vault", remotes.single { it.name == "vault" }.wraps)
+        assertEquals(null, remotes.single { it.name == "box" }.wraps)
+    }
+
+    @Test
+    fun everythingSupportedIsSelectedExceptTheBaseBehindACrypt() {
+        assertEquals(setOf("vault", "drive", "lonely-crypt"), RcloneRemotes.defaultSelection(remotes))
+    }
+
+    @Test
+    fun aSavedChoiceKeepsOnlyRemotesThatStillExistAndWork() {
+        assertEquals(setOf("box", "drive"), resolveRcloneSelection(listOf("box", "drive", "gone", "azure"), remotes))
+        assertEquals(emptySet(), resolveRcloneSelection(emptyList(), remotes))
+        assertEquals(RcloneRemotes.defaultSelection(remotes), resolveRcloneSelection(null, remotes))
+    }
+}

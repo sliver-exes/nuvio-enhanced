@@ -188,6 +188,7 @@ internal object RcloneDiscover {
      * catalogue named "Cloud". Types with no hinted folder get none. Other has no type.
      */
     fun hintCatalogOptions(active: List<String>): List<DiscoverCatalogOption> {
+        if (active.isEmpty()) return emptyList() // no cloud remote: the prefs file is not read
         val hints = RcloneBrowsePrefs.state.value.hints.filterKeys { it in active }
         if (hints.isEmpty()) return emptyList()
         val label = runBlocking { getString(Res.string.media_cloud) }

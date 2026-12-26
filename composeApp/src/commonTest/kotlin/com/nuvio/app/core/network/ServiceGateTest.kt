@@ -46,14 +46,12 @@ class ServiceGateTest {
 
     @Test
     fun everyLimitIsUnderTheDocumentedOne() {
-        val tmdb = GatedService.Tmdb.reads.single()
-        assertTrue(tmdb.count * 1000 / tmdb.windowMs < 40)
+        assertTrue(GatedService.Tmdb.readBucket!!.refillPerSec < 40)
         val ani = GatedService.AniList.reads.first { it.windowMs == 60_000L }
         assertTrue(ani.count < 30)
-        val traktRead = GatedService.Trakt.reads.first { it.windowMs == 300_000L }
-        assertTrue(traktRead.count < 1_000)
-        val traktWrite = GatedService.Trakt.writes.single()
-        assertTrue(traktWrite.windowMs / traktWrite.count > 1_000)
+        // Sustained, 5 minutes of refill is 900 reads, under the 1000 per 5 minutes Trakt documents.
+        assertTrue(GatedService.Trakt.readBucket!!.refillPerSec * 300 < 1_000)
+        assertTrue(GatedService.Trakt.writeBucket!!.refillPerSec <= 1.0)
     }
 
     @Test
@@ -83,22 +81,41 @@ class ServiceGateTest {
     }
 
     @Test
-    fun aNoMatchIsRememberedForSevenDays() {
-        var now = 0L
-        val cache = NegativeCache({ now }, RateLimitPolicy.NEGATIVE_TTL_MS)
-        assertFalse(cache.has("a"))
-        cache.put("a")
-        now = 6L * 24 * 60 * 60 * 1000
-        assertTrue(cache.has("a"))
-        now = 7L * 24 * 60 * 60 * 1000
-        assertFalse(cache.has("a"))
+    fun aBurstNeverWaitsThenTheRefillPaces() {
+        val bucket = TokenBucket(100, 30.0)
+        val burst = (1..100).map { bucket.reserve(0) }
+        assertTrue(burst.all { it == 0L })
+        // The 101st waits one refill interval (1000 / 30 ms, rounded up); the 103rd is queued behind two others.
+        assertEquals(34L, bucket.reserve(0))
+        assertEquals(67L, bucket.reserve(0))
+        assertEquals(100L, bucket.reserve(0))
     }
 
     @Test
-    fun theNegativeCacheIsBounded() {
-        val cache = NegativeCache({ 0L }, 1_000, max = 2)
-        cache.put("a"); cache.put("b"); cache.put("c")
-        assertFalse(cache.has("a"))
-        assertTrue(cache.has("c"))
+    fun aBucketRefillsWhileIdle() {
+        val bucket = TokenBucket(100, 3.0)
+        repeat(100) { bucket.reserve(0) }
+        assertEquals(334L, bucket.reserve(0))
+        // Ten idle seconds give back 30 tokens, minus the one that is still owed.
+        assertEquals(0L, bucket.reserve(10_000))
+        // Never more than the capacity, however long it was idle.
+        val idle = TokenBucket(5, 3.0)
+        assertEquals(0L, idle.reserve(0))
+        assertTrue((1..5).map { idle.reserve(1_000_000) }.all { it == 0L })
+        assertTrue(idle.reserve(1_000_000) > 0L)
+    }
+
+    @Test
+    fun aNormalTraktAndTmdbLoadIsNeverQueued() = runTest {
+        for (service in listOf(GatedService.Trakt, GatedService.Tmdb)) {
+            val pauses = ArrayList<Long>()
+            val limiter = ServiceLimiter(service, { 0L }, { pauses += it })
+            repeat(100) { limiter.acquire(write = false) }
+            assertTrue(pauses.isEmpty(), service.label)
+        }
+        assertEquals(100, GatedService.Trakt.readBucket?.capacity)
+        assertEquals(3.0, GatedService.Trakt.readBucket?.refillPerSec)
+        assertEquals(100, GatedService.Tmdb.readBucket?.capacity)
+        assertEquals(30.0, GatedService.Tmdb.readBucket?.refillPerSec)
     }
 }

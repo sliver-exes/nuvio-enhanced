@@ -51,6 +51,7 @@ import nuvio.composeapp.generated.resources.action_clear
 import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.storage_cache_approximate
 import nuvio.composeapp.generated.resources.storage_cache_cap
+import nuvio.composeapp.generated.resources.storage_cache_system_default
 import nuvio.composeapp.generated.resources.storage_cache_clear_all
 import nuvio.composeapp.generated.resources.storage_cache_clear_all_confirm_message
 import nuvio.composeapp.generated.resources.storage_cache_clear_all_confirm_title
@@ -234,14 +235,13 @@ private fun StorageRowView(row: StorageRow, busy: Boolean, art: ArtDiskAccess?) 
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        val capMb = row.capMb
-        if (capMb != null) CapField(row, capMb, art)
+        if (row.capMb != null || row.kind == CacheKind.Art) CapField(row, row.capMb, art)
     }
 }
 
 @Composable
-private fun CapField(row: StorageRow, capMb: Int, art: ArtDiskAccess?) {
-    var text by rememberSaveable(row.kind) { mutableStateOf(capMb.toString()) }
+private fun CapField(row: StorageRow, capMb: Int?, art: ArtDiskAccess?) {
+    var text by rememberSaveable(row.kind) { mutableStateOf(capMb?.toString().orEmpty()) }
     val parsed = StorageCachePlan.parseCapMb(text)
     val fill = StorageCachePlan.fill(row.bytes, capMb)
     // Applied once typing stops: a limit that passes through "5" on the way to "50" would trim the cache for nothing.
@@ -259,12 +259,13 @@ private fun CapField(row: StorageRow, capMb: Int, art: ArtDiskAccess?) {
         onValueChange = { value -> text = value.filter(Char::isDigit).take(3) },
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
-        isError = parsed == null,
+        isError = parsed == null && !(capMb == null && text.isEmpty()),
         label = { Text(stringResource(Res.string.storage_cache_cap)) },
+        placeholder = if (capMb == null) ({ Text(stringResource(Res.string.storage_cache_system_default)) }) else null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
     )
     row.inForceMb?.let { inForce ->
-        if (inForce != capMb) {
+        if (capMb != null && inForce != capMb) {
             Text(
                 text = stringResource(Res.string.storage_cache_in_force, inForce),
                 style = MaterialTheme.typography.bodySmall,

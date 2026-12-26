@@ -15,7 +15,7 @@ internal const val ADDON_STREAM_MAX_ATTEMPTS = 2
 private const val ADDON_REQUEST_RETRY_BASE_DELAY_MS = 1_500L
 
 /** A non-2xx addon response; carries the status so the retry layer can tell 404 from 503. */
-internal class AddonHttpStatusException(val status: Int, message: String) : IllegalStateException(message)
+internal class AddonHttpStatusException(val status: Int, message: String, val retryAfter: String? = null) : IllegalStateException(message)
 
 /** Deterministic client errors will not change on a retry; only 408 and 429 can. */
 internal fun isRetryableAddonFailure(error: Throwable): Boolean {

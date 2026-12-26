@@ -70,12 +70,17 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         return ImageLoader.Builder(context)
             .crossfade(true)
             .diskCachePolicy(CachePolicy.ENABLED)
-            // Same folder Coil uses by default, now with the limit from Account > Storage & cache.
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(context.cacheDir.resolve("image_cache").toOkioPath())
-                    .maxSizeBytes(StorageCache.loadCaps().artMb * 1024L * 1024L)
-                    .build()
+            // Coil's own disk cache unless the user set a limit in Account > Storage & cache (same folder either way).
+            .apply {
+                val capMb = StorageCache.loadCaps().artMb
+                if (capMb != null) {
+                    diskCache {
+                        DiskCache.Builder()
+                            .directory(context.cacheDir.resolve("image_cache").toOkioPath())
+                            .maxSizeBytes(capMb * 1024L * 1024L)
+                            .build()
+                    }
+                }
             }
             .memoryCachePolicy(CachePolicy.ENABLED)
             .components {

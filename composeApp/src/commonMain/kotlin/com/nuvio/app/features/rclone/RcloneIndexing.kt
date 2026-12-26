@@ -160,6 +160,7 @@ internal object RcloneIndexing {
 
     /** The files the last productive index run added to [remotes], newest first. See [RcloneIndexStore.recentlyAdded]. */
     suspend fun recentlyAdded(remotes: Collection<String>, limit: Int): List<IndexHit> {
+        if (remotes.isEmpty()) return emptyList()
         val db = openStore() ?: return emptyList()
         return withContext(Dispatchers.Default) { db.recentlyAdded(remotes, limit) }
     }

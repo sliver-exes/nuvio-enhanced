@@ -16,11 +16,27 @@ class MpvStallWatchdogPolicyTest {
 
     @Test
     fun incomingDataCountsAsProgress() {
-        assertTrue(MpvStallWatchdogPolicy.isMakingProgress(false, false, 4_096L))
-        assertTrue(MpvStallWatchdogPolicy.isMakingProgress(true, false, null))
+        assertTrue(MpvStallWatchdogPolicy.isMakingProgress(false, false, MpvStallWatchdogPolicy.MIN_PROGRESS_BYTES))
+        assertTrue(MpvStallWatchdogPolicy.isMakingProgress(true, false, 0L))
         assertTrue(MpvStallWatchdogPolicy.isMakingProgress(false, true, 0L))
         assertFalse(MpvStallWatchdogPolicy.isMakingProgress(false, false, 0L))
-        assertFalse(MpvStallWatchdogPolicy.isMakingProgress(false, false, null))
+        assertFalse(MpvStallWatchdogPolicy.isMakingProgress(false, false, MpvStallWatchdogPolicy.MIN_PROGRESS_BYTES - 1))
+    }
+
+    @Test
+    fun aTrickleIsNotProgressButRealDataIs() {
+        val meter = MpvStallWatchdogPolicy.DataMeter()
+        // 2 KB/s for 60 s is 120 KB: still stalled.
+        repeat(240) { meter.add(2_048L, 250L) }
+        assertFalse(MpvStallWatchdogPolicy.isMakingProgress(false, false, meter.newDataBytes))
+        // 1 MB/s for one second is 1 MB: progress.
+        val fast = MpvStallWatchdogPolicy.DataMeter()
+        repeat(4) { fast.add(1_048_576L, 250L) }
+        assertTrue(MpvStallWatchdogPolicy.isMakingProgress(false, false, fast.newDataBytes))
+        fast.reset()
+        assertEquals(0L, fast.newDataBytes)
+        meter.add(null, 250L)
+        assertEquals(120L * 1024L, meter.newDataBytes)
     }
 }
 

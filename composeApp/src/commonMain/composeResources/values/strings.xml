@@ -3536,6 +3536,7 @@
     <string name="storage_cache_kind_index">Cloud index</string>
     <string name="storage_cache_kind_downloads">Downloads</string>
     <string name="storage_cache_cap">Limit (MB)</string>
+    <string name="storage_cache_system_default">System default</string>
     <string name="storage_cache_in_force">Running with %1$d MB until the app restarts</string>
     <string name="storage_cache_approximate">about %1$s</string>
     <string name="storage_cache_downloads_hint">Your downloaded files. Remove them from Downloads in the Library.</string>

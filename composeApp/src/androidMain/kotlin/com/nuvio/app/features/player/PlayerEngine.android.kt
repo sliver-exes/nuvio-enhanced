@@ -2801,6 +2801,8 @@ private fun LibmpvPlayerSurface(
         var lastProgressBufferedMs = -1L
         var stallSinceMs = 0L
         var stallReported = false
+        val dataMeter = MpvStallWatchdogPolicy.DataMeter()
+        var meterStartMs = 0L
         while (isActive) {
             val snapshot = view.snapshot()
             latestOnSnapshot.value(snapshot)
@@ -2813,12 +2815,19 @@ private fun LibmpvPlayerSurface(
                     loopbackSource = isLoopbackPlaybackSource(stallUrl),
                     growingFileSource = GrowingLocalFiles.forUrl(stallUrl) != null,
                 )
+                // The new data has to come within one default window (30 s), so a slow trickle never adds up to progress.
+                if (nowMs - meterStartMs >= MpvStallWatchdogPolicy.DEFAULT_LIMIT_MS) {
+                    dataMeter.reset()
+                    meterStartMs = nowMs
+                }
+                dataMeter.add(view.cacheSpeedBytesPerSecond, STALL_POLL_MS)
                 if (MpvStallWatchdogPolicy.isMakingProgress(
                         positionChanged = snapshot.positionMs != lastProgressPositionMs,
                         bufferChanged = snapshot.bufferedPositionMs != lastProgressBufferedMs,
-                        cacheSpeedBytesPerSecond = view.cacheSpeedBytesPerSecond,
+                        newDataBytes = dataMeter.newDataBytes,
                     )
                 ) {
+                    dataMeter.reset()
                     lastProgressPositionMs = snapshot.positionMs
                     lastProgressBufferedMs = snapshot.bufferedPositionMs
                     stallSinceMs = nowMs
@@ -2839,8 +2848,9 @@ private fun LibmpvPlayerSurface(
                 lastProgressBufferedMs = snapshot.bufferedPositionMs
                 stallSinceMs = 0L
                 stallReported = false
+                dataMeter.reset()
             }
-            delay(250L)
+            delay(STALL_POLL_MS)
         }
     }
 
@@ -6438,3 +6448,5 @@ private class SdrToneMapVideoRenderer(
                 colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG
     }
 }
+
+private const val STALL_POLL_MS = 250L

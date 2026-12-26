@@ -126,12 +126,31 @@ internal object MpvStallWatchdogPolicy {
         else -> DEFAULT_LIMIT_MS
     }
 
-    /** Data still arriving (a positive cache speed) counts as progress even while position stands still. */
+    /** New data counts as progress only in real amounts: a few bytes of trickle on a dead connection must not hold the watchdog off. */
+    const val MIN_PROGRESS_BYTES = 256L * 1024L
+
+    /** Position or buffered position moved, or [MIN_PROGRESS_BYTES] of new data arrived since the last progress. */
     fun isMakingProgress(
         positionChanged: Boolean,
         bufferChanged: Boolean,
-        cacheSpeedBytesPerSecond: Long?,
-    ): Boolean = positionChanged || bufferChanged || (cacheSpeedBytesPerSecond ?: 0L) > 0L
+        newDataBytes: Long,
+    ): Boolean = positionChanged || bufferChanged || newDataBytes >= MIN_PROGRESS_BYTES
+
+    /** Adds up the cache speed readings of the playback loop into bytes of new data. */
+    class DataMeter {
+        private var bytes = 0.0
+
+        fun add(cacheSpeedBytesPerSecond: Long?, tickMs: Long) {
+            val speed = cacheSpeedBytesPerSecond ?: 0L
+            if (speed > 0L) bytes += speed * tickMs / 1_000.0
+        }
+
+        val newDataBytes: Long get() = bytes.toLong()
+
+        fun reset() {
+            bytes = 0.0
+        }
+    }
 }
 
 /** Lets an action through at most once per [intervalMs]; [reset] lets the next one through at once. */

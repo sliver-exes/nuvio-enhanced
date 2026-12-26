@@ -488,7 +488,7 @@ internal class RcloneIndexDb(
             "SELECT DISTINCT CASE WHEN instr(r, '/') > 0 THEN substr(r, 1, instr(r, '/') - 1) ELSE r END FROM " +
                 "(SELECT substr(d.path, length(?) + 1) AS r FROM folders d WHERE d.remote = ? AND d.path >= ? AND d.path < ? " +
                 "AND EXISTS (SELECT 1 FROM files f WHERE f.folder_id = d.id AND f.kind = 0)) WHERE r <> '' LIMIT ?",
-            { it.bindText(1, prefix); it.bindText(2, remote); it.bindText(3, prefix); it.bindText(4, prefix + "\uffff"); it.bindLong(5, limit.toLong()) },
+            { it.bindText(1, prefix); it.bindText(2, remote); it.bindText(3, prefix); it.bindText(4, prefix + PATH_RANGE_END); it.bindLong(5, limit.toLong()) },
         ) { it.getText(0) }
         IndexChildren(folders, videos)
     }
@@ -509,7 +509,7 @@ internal class RcloneIndexDb(
                 "(SELECT substr(d.path, length(?) + 1) AS r FROM folders d WHERE d.remote = ? AND d.path >= ? AND d.path < ? " +
                 "AND EXISTS (SELECT 1 FROM files f WHERE f.folder_id = d.id AND f.kind = 0)) WHERE r <> '' ORDER BY c LIMIT ? OFFSET ?",
             {
-                it.bindText(1, prefix); it.bindText(2, remote); it.bindText(3, prefix); it.bindText(4, prefix + "\uffff")
+                it.bindText(1, prefix); it.bindText(2, remote); it.bindText(3, prefix); it.bindText(4, prefix + PATH_RANGE_END)
                 it.bindLong(5, limit.toLong()); it.bindLong(6, offset.toLong())
             },
         ) { it.getText(0) }
@@ -530,7 +530,7 @@ internal class RcloneIndexDb(
             read().query(
                 "SELECT f.name FROM files f JOIN folders d ON d.id = f.folder_id " +
                     "WHERE d.remote = ? AND d.path = ? AND f.name >= ? AND f.name < ? AND f.kind = 1",
-                { it.bindText(1, remote); it.bindText(2, folder); it.bindText(3, namePrefix); it.bindText(4, namePrefix + "\uffff") },
+                { it.bindText(1, remote); it.bindText(2, folder); it.bindText(3, namePrefix); it.bindText(4, namePrefix + PATH_RANGE_END) },
             ) { it.getText(0) }
         }
 
@@ -686,6 +686,12 @@ internal class RcloneIndexDb(
         private const val RUNNING = 1L
         private const val IDLE = 0L
         private const val ADDED_KEEP = 200
+
+        /**
+         * The greatest character, U+10FFFF (F4 8F BF BF in UTF-8). The end of a prefix range "path >= p AND path < p + this":
+         * SQLite compares UTF-8 bytes, and the old U+FFFF (EF BF BF) sorted below any name that starts with an emoji.
+         */
+        const val PATH_RANGE_END = "\uDBFF\uDFFF"
 
         /** A file's full path, from its folder's path and its own name. */
         const val PATH_EXPR = "(CASE WHEN d.path = '' THEN f.name ELSE d.path || '/' || f.name END)"

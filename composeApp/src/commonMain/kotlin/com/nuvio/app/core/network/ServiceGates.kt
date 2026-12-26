@@ -1,7 +1,6 @@
 package com.nuvio.app.core.network
 
 import co.touchlab.kermit.Logger
-import com.nuvio.app.features.addons.RawHttpResponse
 import io.ktor.util.date.GMTDate
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
@@ -11,10 +10,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 
+/** The status of a finished call and its Retry-After header, which is all the gate reads from an answer. */
+internal class GateOutcome(val status: Int, val retryAfter: String?)
+
 /**
  * The one place every call to TMDB, AniList, Kitsu and Trakt passes through (see the http helpers in AddonHttp.kt):
- * a limiter shared by the whole app per service, one request for the same GET asked twice at once, a cooldown that
- * honours Retry-After after a 429 (or a 503 that carries one), and a 7-day memory of TMDB 404s.
+ * a limiter shared by the whole app per service, one request for the same GET asked twice at once, and a cooldown that
+ * honours Retry-After after a 429 (or a 503 that carries one). The gate only paces and dedupes: the request itself,
+ * its body handling and its errors are the caller's own and pass through untouched.
  * Hosts that are not one of these services never get here.
  */
 internal object ServiceGates {
@@ -22,46 +25,46 @@ internal object ServiceGates {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = SynchronizedObject()
     private val limiters = HashMap<GatedService, ServiceLimiter>()
-    private val inFlight = HashMap<String, Deferred<RawHttpResponse>>()
-    private val negative = NegativeCache({ GMTDate().timestamp }, RateLimitPolicy.NEGATIVE_TTL_MS)
+    private val inFlight = HashMap<String, Deferred<Result<Any?>>>()
 
     private fun limiterFor(service: GatedService): ServiceLimiter = synchronized(lock) {
         limiters.getOrPut(service) { ServiceLimiter(service, { GMTDate().timestamp }) }
     }
 
-    suspend fun execute(
+    /**
+     * Runs [send] when the service's limiter allows it. [outcome] tells the gate the status of the result or of the
+     * failure ([send] threw), or null when there is none to read. A GET asked twice at once shares one [send];
+     * [dedupeKey] separates calls whose answers differ in shape (text or raw).
+     */
+    suspend fun <T> execute(
         service: GatedService,
         method: String,
         url: String,
         headers: Map<String, String>,
-        send: suspend () -> RawHttpResponse,
-    ): RawHttpResponse {
+        dedupeKey: String = "",
+        outcome: (Result<T>) -> GateOutcome?,
+        send: suspend () -> T,
+    ): T {
         val read = method.equals("GET", ignoreCase = true) || method.equals("HEAD", ignoreCase = true)
         val get = method.equals("GET", ignoreCase = true)
-        val negativeKey = if (get && service == GatedService.Tmdb) url else null
-        if (negativeKey != null && negative.has(negativeKey)) {
-            return RawHttpResponse(404, "Not Found", url, "", emptyMap())
-        }
         val limiter = limiterFor(service)
 
-        suspend fun once(): RawHttpResponse {
+        suspend fun once(): Result<T> {
             limiter.acquire(write = !read)
-            val response = send()
-            val retryAfter = response.headers.entries.firstOrNull { it.key.equals("retry-after", ignoreCase = true) }?.value
-            if (RateLimitPolicy.isLimited(response.status, retryAfter)) {
-                val ms = limiter.coolDown(retryAfter)
+            val result = runCatching { send() }
+            val seen = outcome(result)
+            if (seen != null && RateLimitPolicy.isLimited(seen.status, seen.retryAfter)) {
+                val ms = limiter.coolDown(seen.retryAfter)
                 // No URL here: a TMDB URL carries the API key.
-                log.w { "${service.label} answered ${response.status}; all ${service.label} calls wait ${ms / 1000} s (Retry-After: ${retryAfter ?: "none"})" }
-            } else if (negativeKey != null && response.status == 404) {
-                negative.put(negativeKey)
+                log.w { "${service.label} answered ${seen.status}; all ${service.label} calls wait ${ms / 1000} s (Retry-After: ${seen.retryAfter ?: "none"})" }
             }
-            return response
+            return result
         }
 
-        if (!get) return once()
-        val key = "$url\n${headers.entries.sortedBy { it.key.lowercase() }.joinToString("\n") { "${it.key}=${it.value}" }}"
+        if (!get) return once().getOrThrow()
+        val key = "$dedupeKey\n$url\n${headers.entries.sortedBy { it.key.lowercase() }.joinToString("\n") { "${it.key}=${it.value}" }}"
         val shared = synchronized(lock) {
-            inFlight[key] ?: scope.async {
+            inFlight[key] ?: scope.async<Result<Any?>> {
                 try {
                     once()
                 } finally {
@@ -69,6 +72,7 @@ internal object ServiceGates {
                 }
             }.also { inFlight[key] = it }
         }
-        return shared.await()
+        @Suppress("UNCHECKED_CAST")
+        return (shared.await() as Result<T>).getOrThrow()
     }
 }

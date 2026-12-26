@@ -159,6 +159,7 @@ private suspend fun readAddonPayload(response: HttpResponse): String {
         throw AddonHttpStatusException(
             response.status.value,
             runBlocking { getString(Res.string.network_request_failed_http, response.status.value) },
+            retryAfter = response.headers[HttpHeaders.RetryAfter],
         )
     }
     val payload = readBoundedResponseBody(response.bodyAsChannel(), response.contentLength())

@@ -277,6 +277,7 @@ private suspend fun executeTextRequest(
                                 throw AddonHttpStatusException(
                                     current.code,
                                     runBlocking { getString(Res.string.network_request_failed_http, current.code) },
+                                    retryAfter = current.header("Retry-After"),
                                 )
                             }
                             if (payload.isBlank()) {

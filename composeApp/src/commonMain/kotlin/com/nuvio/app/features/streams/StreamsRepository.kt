@@ -542,7 +542,8 @@ object StreamsRepository {
 
             // A file of the user's own beats the addons: auto-play gives the local index a short head start and, when it
             // has a match, plays it without waiting for any addon. A slow or empty index only costs the wait.
-            if (isDirectAutoPlayFlow) {
+            // No selected cloud remote: nothing to wait for, and the index is never opened.
+            if (isDirectAutoPlayFlow && com.nuvio.app.features.rclone.RcloneLibrary.activeRemotes.value.isNotEmpty()) {
                 val rcloneGroup = withTimeoutOrNull(RCLONE_AUTOPLAY_WAIT_MS) { rcloneResult.await() }
                 val localStream = rcloneGroup?.streams?.firstOrNull()
                 if (localStream != null && _uiState.value.requestToken == requestToken) {

@@ -168,7 +168,8 @@ internal object RcloneStreamSource {
      * or rclone is not usable. Never throws: a broken index must not break the stream list.
      */
     suspend fun group(query: RcloneStreamQuery, streamType: String): AddonStreamGroup? {
-        if (!RcloneLibrary.showInStreams() || query.title.isBlank()) return null
+        // No selected remote (no rclone config): return before the settings or the index are read.
+        if (RcloneLibrary.activeRemotes.value.isEmpty() || query.title.isBlank() || !RcloneLibrary.showInStreams()) return null
         return try {
             val indexed = RcloneIndexing.indexedRemotes()
             if (indexed.isEmpty()) return null

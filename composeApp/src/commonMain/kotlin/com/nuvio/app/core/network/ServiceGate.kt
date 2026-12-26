@@ -5,6 +5,9 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.delay
 
+/** A token bucket's size and refill. */
+internal class BucketSpec(val capacity: Int, val refillPerSec: Double)
+
 /** At most [count] calls in any window of [windowMs]. */
 internal class LimitRule(val count: Int, val windowMs: Long)
 
@@ -36,6 +39,25 @@ internal class SlotLimiter(private val rules: List<LimitRule>) {
     }
 }
 
+/**
+ * Token bucket: up to [capacity] calls at once, refilled at [refillPerSec]. Normal use (a Home load fans out a few
+ * dozen calls) never waits; only a sustained flood is paced to the refill rate. [reserve] never blocks, like [SlotLimiter].
+ */
+internal class TokenBucket(val capacity: Int, val refillPerSec: Double) {
+    private val lock = SynchronizedObject()
+    private var tokens = capacity.toDouble()
+    private var lastMs = Long.MIN_VALUE
+
+    fun reserve(nowMs: Long): Long = synchronized(lock) {
+        if (lastMs == Long.MIN_VALUE) lastMs = nowMs
+        val elapsed = (nowMs - lastMs).coerceAtLeast(0L)
+        tokens = minOf(capacity.toDouble(), tokens + elapsed * refillPerSec / 1_000.0)
+        lastMs = maxOf(lastMs, nowMs)
+        tokens -= 1.0
+        if (tokens >= 0.0) 0L else kotlin.math.ceil(-tokens * 1_000.0 / refillPerSec).toLong()
+    }
+}
+
 /** One service whose calls share a limit. [documented] says where the numbers come from, or that they are unknown. */
 internal enum class GatedService(
     val label: String,
@@ -43,14 +65,19 @@ internal enum class GatedService(
     val reads: List<LimitRule>,
     val writes: List<LimitRule>,
     val documented: String,
+    /** When set, replaces the sliding-window rules of that direction: a burst that never queues, then a steady refill. */
+    val readBucket: BucketSpec? = null,
+    val writeBucket: BucketSpec? = null,
 ) {
     // developer.themoviedb.org/docs/rate-limiting: the old 40 per 10 s limit is gone; "upper limits ... somewhere in
-    // the 40 requests per second range". 25 per second stays well under it.
+    // the 40 requests per second range". A burst of 100 never queues a normal load; the steady rate is 30 per second.
     Tmdb(
         "TMDB", listOf("api.themoviedb.org", "api.tmdb.org"),
-        reads = listOf(LimitRule(25, 1_000)),
-        writes = listOf(LimitRule(25, 1_000)),
+        reads = emptyList(),
+        writes = emptyList(),
         documented = "documented: about 40 requests per second upper limit",
+        readBucket = BucketSpec(100, 30.0),
+        writeBucket = BucketSpec(100, 30.0),
     ),
 
     // docs.anilist.co/guide/rate-limiting: 90 per minute, "currently ... degraded ... 30 requests per minute", plus an
@@ -72,12 +99,15 @@ internal enum class GatedService(
 
     // Trakt API docs, "Rate Limiting": 1000 GET calls per 5 minutes and 1 POST/PUT/DELETE call per second for an
     // authenticated user. The docs site could not be re-read when this was written, so treat the numbers as to be
-    // re-checked. 800 per 5 minutes and 3 per second stay under them.
+    // re-checked. Reads: a burst of 100 (a Home load never queues), then 3 per second, which is 900 per 5 minutes.
+    // Writes: a burst of 10, then 1 per second.
     Trakt(
         "Trakt", listOf("api.trakt.tv"),
-        reads = listOf(LimitRule(3, 1_000), LimitRule(800, 300_000)),
-        writes = listOf(LimitRule(1, 1_100)),
+        reads = emptyList(),
+        writes = emptyList(),
         documented = "documented (to re-check): 1000 GET per 5 min, 1 write per second",
+        readBucket = BucketSpec(100, 3.0),
+        writeBucket = BucketSpec(10, 1.0),
     );
 
     companion object {
@@ -99,7 +129,6 @@ internal enum class GatedService(
 internal object RateLimitPolicy {
     const val MAX_COOLDOWN_MS = 120_000L
     const val DEFAULT_COOLDOWN_MS = 5_000L
-    const val NEGATIVE_TTL_MS = 7L * 24 * 60 * 60 * 1000
 
     fun isLimited(status: Int, retryAfter: String?): Boolean =
         status == 429 || (status == 503 && !retryAfter.isNullOrBlank())
@@ -126,13 +155,15 @@ internal class ServiceLimiter(
     private val nowMs: () -> Long,
     private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
-    private val reads = SlotLimiter(service.reads)
-    private val writes = SlotLimiter(service.writes)
+    private val reads: (Long) -> Long = service.readBucket?.let { TokenBucket(it.capacity, it.refillPerSec) }?.let { b -> { now: Long -> b.reserve(now) } }
+        ?: SlotLimiter(service.reads).let { l -> { now: Long -> l.reserve(now) } }
+    private val writes: (Long) -> Long = service.writeBucket?.let { TokenBucket(it.capacity, it.refillPerSec) }?.let { b -> { now: Long -> b.reserve(now) } }
+        ?: SlotLimiter(service.writes).let { l -> { now: Long -> l.reserve(now) } }
     private val lock = SynchronizedObject()
     private var cooldownUntil = 0L
 
     suspend fun acquire(write: Boolean) {
-        val wait = (if (write) writes else reads).reserve(nowMs())
+        val wait = (if (write) writes else reads)(nowMs())
         if (wait > 0) pause(wait)
         while (true) {
             val remaining = synchronized(lock) { cooldownUntil } - nowMs()
@@ -147,27 +178,5 @@ internal class ServiceLimiter(
         val ms = RateLimitPolicy.cooldownMs(retryAfter, now)
         synchronized(lock) { cooldownUntil = maxOf(cooldownUntil, now + ms) }
         return ms
-    }
-}
-
-/** A "no match" answer remembered for [ttlMs]; bounded, oldest first. */
-internal class NegativeCache(private val nowMs: () -> Long, private val ttlMs: Long, private val max: Int = 500) {
-    private val lock = SynchronizedObject()
-    private val entries = LinkedHashMap<String, Long>()
-
-    fun has(key: String): Boolean = synchronized(lock) {
-        val at = entries[key] ?: return false
-        if (nowMs() - at >= ttlMs) {
-            entries.remove(key)
-            false
-        } else {
-            true
-        }
-    }
-
-    fun put(key: String) = synchronized(lock) {
-        entries.remove(key)
-        entries[key] = nowMs()
-        while (entries.size > max) entries.remove(entries.keys.first())
     }
 }

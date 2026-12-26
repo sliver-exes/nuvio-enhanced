@@ -189,6 +189,7 @@ internal object RcloneDiscover {
      */
     fun hintCatalogOptions(active: List<String>): List<DiscoverCatalogOption> {
         val hints = RcloneBrowsePrefs.state.value.hints.filterKeys { it in active }
+        if (hints.isEmpty()) return emptyList()
         val label = runBlocking { getString(Res.string.media_cloud) }
         return FolderHint.values().mapNotNull { hint ->
             val type = hint.discoverType ?: return@mapNotNull null

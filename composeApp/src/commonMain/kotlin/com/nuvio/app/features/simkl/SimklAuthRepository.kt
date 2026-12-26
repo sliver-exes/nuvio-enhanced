@@ -252,6 +252,7 @@ object SimklAuthRepository : TrackingAuthProvider {
 
     /** Returns null once the device grant succeeded, otherwise how polling should continue. */
     private suspend fun pollDeviceToken(deviceCode: String): SimklDevicePollOutcome? {
+        val generation = profileGeneration
         val response = try {
             SimklApi.client.execute(
                 SimklApiRequest(
@@ -286,8 +287,12 @@ object SimklAuthRepository : TrackingAuthProvider {
             return SimklDevicePollOutcome.PENDING
         }
 
+        // The profile changed while the poll was in flight: these tokens belong to another profile.
+        if (!simklResultStillCurrent(generation, profileGeneration)) return null
         val token = parseTokenResponse(response.body) ?: return SimklDevicePollOutcome.FAILED
-        authorizationMutex.withLock { applyTokens(token) }
+        authorizationMutex.withLock {
+            if (simklResultStillCurrent(generation, profileGeneration)) applyTokens(token)
+        }
         return null
     }
 
@@ -485,6 +490,7 @@ object SimklAuthRepository : TrackingAuthProvider {
 
     private suspend fun completeAuthorization(callback: SimklAuthCallback.AuthorizationCode) =
         authorizationMutex.withLock {
+            val generation = profileGeneration
             publish(isLoading = true, error = null)
             val expectedState = storedState.pendingAuthorizationState
             val verifier = SimklAuthStorage.loadCodeVerifier()
@@ -526,11 +532,14 @@ object SimklAuthRepository : TrackingAuthProvider {
                 throw error
             } catch (error: Throwable) {
                 log.w { "Simkl token exchange failed: ${error.message}" }
+                if (!simklResultStillCurrent(generation, profileGeneration)) return@withLock
                 clearPendingAuthorization()
                 persistMetadata()
                 publish(isLoading = false, error = SimklAuthError.TOKEN_EXCHANGE_FAILED)
                 return@withLock
             }
+            // The profile changed during the exchange: drop the tokens instead of storing them under the new profile.
+            if (!simklResultStillCurrent(generation, profileGeneration)) return@withLock
             val token = parseTokenResponse(response.body)
             if (token == null) {
                 clearPendingAuthorization()
@@ -638,6 +647,8 @@ object SimklAuthRepository : TrackingAuthProvider {
 
     private fun loadFromDisk() {
         profileGeneration += 1L
+        pinPollingJob?.cancel()
+        pinPollingJob = null
         hasLoaded = true
         storedState = SimklAuthStorage.loadMetadataPayload()
             ?.trim()
@@ -744,3 +755,7 @@ private data class SimklUser(
 private data class SimklAccount(
     val id: Long? = null,
 )
+
+/** A request result may only be applied if the profile generation is the one captured before the request. */
+internal fun simklResultStillCurrent(capturedGeneration: Long, currentGeneration: Long): Boolean =
+    capturedGeneration == currentGeneration

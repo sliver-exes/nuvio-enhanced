@@ -156,7 +156,10 @@ actual suspend fun httpPostJsonWithHeaders(
 // Same 16 MB cap as Android: stop reading instead of buffering an endless body.
 private suspend fun readAddonPayload(response: HttpResponse): String {
     if (!response.status.isSuccess()) {
-        error(runBlocking { getString(Res.string.network_request_failed_http, response.status.value) })
+        throw AddonHttpStatusException(
+            response.status.value,
+            runBlocking { getString(Res.string.network_request_failed_http, response.status.value) },
+        )
     }
     val payload = readBoundedResponseBody(response.bodyAsChannel(), response.contentLength())
     if (payload.isBlank()) {

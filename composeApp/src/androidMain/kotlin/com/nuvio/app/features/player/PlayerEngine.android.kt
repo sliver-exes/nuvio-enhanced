@@ -118,6 +118,8 @@ import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.memory.PlaybackShaderGuard
 import com.nuvio.app.core.memory.ShaderLoad
 import com.nuvio.app.core.network.NetworkHold
+import com.nuvio.app.core.network.SourceKind
+import com.nuvio.app.core.network.sourceKind
 import com.nuvio.app.features.streams.normalizeStreamType
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
@@ -1740,9 +1742,17 @@ private fun ExoPlayerSurface(
         exoPlayer.addAnalyticsListener(analyticsListener)
         val networkSource = NetworkRetry.isNetworkSource(sourceUrl)
         var holdingNetwork = false
+        var onlineHoldJob: Job? = null
         fun syncNetworkHold() {
-            val want = networkSource && exoPlayer.playWhenReady &&
-                (exoPlayer.playbackState != Player.STATE_ENDED || reconnectPending)
+            val state = exoPlayer.playbackState
+            val want = NetworkRetry.wantsNetworkHold(
+                networkSource = networkSource,
+                playWhenReady = exoPlayer.playWhenReady,
+                playing = state == Player.STATE_READY || state == Player.STATE_BUFFERING,
+                hasError = exoPlayer.playerError != null,
+                reconnecting = reconnectPending,
+                online = PlaybackNetworkState.isOnline(),
+            )
             if (want == holdingNetwork) return
             holdingNetwork = want
             if (want) NetworkHold.acquire("player") else NetworkHold.release("player")
@@ -1756,6 +1766,8 @@ private fun ExoPlayerSurface(
             PlaybackNetworkState.acquire(context)
             exoPlayer.addListener(networkHoldListener)
             syncNetworkHold()
+            // Offline the locks are let go; they are taken again when the network returns (ConnectivityManager callback).
+            onlineHoldJob = coroutineScope.launch { PlaybackNetworkState.online.collect { syncNetworkHold() } }
         }
         val usenetStartupListener = object : AnalyticsListener {
             override fun onVideoDecoderInitialized(
@@ -1775,6 +1787,7 @@ private fun ExoPlayerSurface(
             exoPlayer.removeListener(listener)
             if (networkSource) {
                 exoPlayer.removeListener(networkHoldListener)
+                onlineHoldJob?.cancel()
                 if (holdingNetwork) NetworkHold.release("player")
                 PlaybackNetworkState.release()
             }
@@ -2872,7 +2885,8 @@ private fun LibmpvPlayerSurface(
         try {
         while (isActive) {
             val snapshot = view.snapshot()
-            val wantHold = view.isNetworkSource() && latestPlayWhenReady.value && !snapshot.isEnded
+            val wantHold = view.isNetworkSource() && latestPlayWhenReady.value && !snapshot.isEnded &&
+                PlaybackNetworkState.isOnline()
             if (wantHold != holdingNetwork) {
                 holdingNetwork = wantHold
                 if (wantHold) NetworkHold.acquire("player") else NetworkHold.release("player")
@@ -3427,7 +3441,7 @@ private class NuvioLibmpvView(
         // ffmpeg's http reconnect only after this source played; before that a dead source fails as in 3.9.0.
         mpv.setPropertyString(
             "stream-lavf-o",
-            if (sourceRendered && isNetworkSource()) MpvNetworkOptions.streamLavfOptions else "",
+            if (sourceRendered && sourceKind(currentSourceUrl) == SourceKind.Remote) MpvNetworkOptions.streamLavfOptions else "",
         )
         setPausedNow(!playWhenReady)
         mpv.setPropertyString("aid", "auto")

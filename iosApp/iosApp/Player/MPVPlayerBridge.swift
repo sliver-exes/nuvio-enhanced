@@ -3023,18 +3023,31 @@ final class MPVPlayerViewController: UIViewController {
     private var pendingNetworkResume: (request: PendingLoadRequest, startSeconds: Double)?
     private var networkResumeWork: DispatchWorkItem?
 
+    /// A remote http(s) source: loopback servers (rclone serve, torrent and Usenet engines on 127.0.0.1, localhost
+    /// or ::1) are not, so a dead local engine is reported as an error instead of being reopened.
     static func isRemoteHttpSource(_ urlString: String) -> Bool {
         let lower = urlString.lowercased()
-        return lower.hasPrefix("http://") || lower.hasPrefix("https://")
+        guard lower.hasPrefix("http://") || lower.hasPrefix("https://") else { return false }
+        let host = URL(string: urlString)?.host?.lowercased() ?? ""
+        return !["127.0.0.1", "localhost", "::1"].contains(host)
     }
 
-    private func resumeAfterNetworkLoss() -> Bool {
+    /// End-file error codes that are not a lost connection (mpv client.h): the stream opened but cannot be played.
+    private static func isNonNetworkEndError(_ code: Int32) -> Bool {
+        [MPV_ERROR_UNKNOWN_FORMAT, MPV_ERROR_NOTHING_TO_PLAY, MPV_ERROR_VO_INIT_FAILED, MPV_ERROR_AO_INIT_FAILED,
+         MPV_ERROR_UNSUPPORTED, MPV_ERROR_INVALID_PARAMETER]
+            .contains { Int32($0.rawValue) == code }
+    }
+
+    private func resumeAfterNetworkLoss(errorCode: Int32) -> Bool {
         guard !isPlayerDestroyed, mpv != nil, sourceRendered, isFileLoaded || isReconnecting,
-              let request = lastLoadRequest, Self.isRemoteHttpSource(request.urlString) else { return false }
+              let request = lastLoadRequest, Self.isRemoteHttpSource(request.urlString),
+              !Self.isNonNetworkEndError(errorCode) else { return false }
+        // A server answer (4xx or 5xx, FFmpeg's "HTTP error N") is a real failure, shown as before.
         errorStateLock.lock()
-        let clientHttpError = recentPlaybackLogs.contains { $0.contains("HTTP error 4") }
+        let serverAnswered = recentPlaybackLogs.contains { $0.contains("HTTP error ") }
         errorStateLock.unlock()
-        if clientHttpError { return false }
+        if serverAnswered { return false }
         let startSeconds = isFileLoaded ? Double(positionMs) / 1000.0 : (pendingNetworkResume?.startSeconds ?? 0)
         isReconnecting = true
         clearPlaybackError()
@@ -3339,7 +3352,7 @@ final class MPVPlayerViewController: UIViewController {
                             DispatchQueue.main.async {
                                 self.cancelPendingDeviceLossResume()
                                 if audioRelated { self.retryLoadWithoutAudio(after: errorText) }
-                                else { _ = self.resumeAfterNetworkLoss() }
+                                else { _ = self.resumeAfterNetworkLoss(errorCode: endFile.error) }
                             }
                             InAppLogBridge.shared.error(tag: "MPV/iOS", message: "End file error: \(errorText)")
                             print("[MPV] End file error: \(errorText)")

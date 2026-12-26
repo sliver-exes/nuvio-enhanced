@@ -42,11 +42,4 @@ internal object DownloadNetworkWait {
  * Whether [url] points at this device (127.0.0.1, localhost, ::1): rclone serve, the torrent and Usenet engines.
  * A socket bound to a cellular or Wi-Fi Network cannot reach loopback, so such a download is never bound.
  */
-internal fun isLoopbackDownloadUrl(url: String): Boolean {
-    val authority = url.trim().substringAfter("://", "").substringBefore('/').substringBefore('?').substringAfterLast('@')
-    val host = if (authority.startsWith("[")) authority.substringBefore("]").removePrefix("[") else authority.substringBeforeLast(':')
-    return when (host.lowercase()) {
-        "127.0.0.1", "localhost", "::1" -> true
-        else -> false
-    }
-}
+internal fun isLoopbackDownloadUrl(url: String): Boolean = com.nuvio.app.core.network.isLoopbackUrl(url)

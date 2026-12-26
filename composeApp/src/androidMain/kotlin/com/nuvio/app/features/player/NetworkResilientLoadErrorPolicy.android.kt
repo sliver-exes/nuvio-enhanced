@@ -12,11 +12,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.nuvio.app.core.network.SourceKind
+import com.nuvio.app.core.network.isLoopbackUrl
+import com.nuvio.app.core.network.sourceKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.EOFException
 import java.io.FileNotFoundException
+import java.net.ConnectException
 import java.net.ProtocolException
 import java.net.SocketException
 import java.net.SocketTimeoutException
@@ -43,13 +47,15 @@ internal object NetworkRetry {
     /** While the device is offline, retries are polled this often so a returning network is used within a second. */
     const val OFFLINE_POLL_MS = 1_000L
 
-    fun isNetworkSource(url: String?): Boolean {
-        val scheme = url?.trim()?.substringBefore("://", "")?.lowercase().orEmpty()
-        return scheme == "http" || scheme == "https"
-    }
+    /** Remote or loopback http(s): the kinds that hold the Wi-Fi and wake locks (see [SourceKind]). */
+    fun isNetworkSource(url: String?): Boolean = sourceKind(url) != SourceKind.Local
 
-    /** True when [error] is a connection that dropped, timed out or could not be made, on an http(s) [scheme]. */
-    fun isNetworkDrop(error: Throwable?, scheme: String?): Boolean {
+    /**
+     * True when [error] is a connection that dropped, timed out or could not be made, on an http(s) [scheme].
+     * For a [loopback] server (torrent or Usenet engine, rclone serve) only a timeout counts: a refused connection
+     * means the engine is gone, which is an error as before.
+     */
+    fun isNetworkDrop(error: Throwable?, scheme: String?, loopback: Boolean = false): Boolean {
         if (error == null) return false
         val s = scheme?.lowercase()
         if (s != "http" && s != "https") return false
@@ -61,6 +67,7 @@ internal object NetworkRetry {
                 it is ParserException
         }
         if (realError) return false
+        if (loopback) return chain.none { it is ConnectException } && chain.any { it is SocketTimeoutException }
         return chain.any {
             it is HttpDataSource.HttpDataSourceException ||
                 it is SocketException ||
@@ -75,11 +82,31 @@ internal object NetworkRetry {
     @OptIn(UnstableApi::class)
     fun isNetworkPlaybackError(error: PlaybackException, sourceUrl: String?): Boolean {
         val scheme = sourceUrl?.trim()?.substringBefore("://", "")
-        if (!isNetworkSource(sourceUrl)) return false
-        return error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
-            isNetworkDrop(error, scheme)
+        return when (sourceKind(sourceUrl)) {
+            SourceKind.Local -> false
+            SourceKind.Loopback ->
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    isNetworkDrop(error, scheme, loopback = true)
+            SourceKind.Remote ->
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    isNetworkDrop(error, scheme)
+        }
     }
+
+    /**
+     * Whether a player holds the Wi-Fi and wake locks: a network source that is playing or buffering without an
+     * error, or reconnecting, and only while the device is online (offline, nothing flows, so the locks are let go
+     * and taken again when the network returns).
+     */
+    fun wantsNetworkHold(
+        networkSource: Boolean,
+        playWhenReady: Boolean,
+        playing: Boolean,
+        hasError: Boolean,
+        reconnecting: Boolean,
+        online: Boolean,
+    ): Boolean = networkSource && playWhenReady && online && ((playing && !hasError) || reconnecting)
 
     /** Wait before re-preparing after a network error: 0.5 s, 1 s, 2 s, 4 s, then 5 s. */
     fun reconnectDelayMs(attempt: Int): Long {
@@ -155,9 +182,9 @@ internal open class NetworkResilientLoadErrorPolicy : DefaultLoadErrorHandlingPo
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val backoff = super.getRetryDelayMsFor(loadErrorInfo)
         if (backoff == C.TIME_UNSET) return backoff
-        val scheme = loadErrorInfo.loadEventInfo.uri.scheme
+        val uri = loadErrorInfo.loadEventInfo.uri
         if (NetworkRetry.retriesWithoutLimit(
-                NetworkRetry.isNetworkDrop(loadErrorInfo.exception, scheme),
+                NetworkRetry.isNetworkDrop(loadErrorInfo.exception, uri.scheme, isLoopbackUrl(uri.toString())),
                 NetworkRetry.sourceRendered,
             )
         ) {

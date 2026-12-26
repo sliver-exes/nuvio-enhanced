@@ -3,6 +3,7 @@ package com.nuvio.app.features.player
 import java.io.EOFException
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.test.Test
@@ -105,5 +106,32 @@ class NetworkRetryTest {
         assertTrue(mpvReconnectsForever(networkSource = true, sourceRendered = true))
         assertFalse(mpvReconnectsForever(networkSource = false, sourceRendered = true))
         assertEquals(MpvStallAction.ReportError, mpvStallAction(mpvReconnectsForever(true, false)))
+    }
+
+    @Test
+    fun loopbackEngineRetriesTimeoutsButNotARefusedConnection() {
+        assertTrue(NetworkRetry.isNetworkDrop(SocketTimeoutException("t"), "http", loopback = true))
+        assertTrue(NetworkRetry.isNetworkDrop(IOException("w", SocketTimeoutException("t")), "http", loopback = true))
+        assertFalse(NetworkRetry.isNetworkDrop(ConnectException("Connection refused"), "http", loopback = true))
+        assertFalse(NetworkRetry.isNetworkDrop(IOException("w", ConnectException("refused")), "http", loopback = true))
+        assertFalse(NetworkRetry.isNetworkDrop(EOFException(), "http", loopback = true))
+        // A remote host still retries a refused connection.
+        assertTrue(NetworkRetry.isNetworkDrop(ConnectException("refused"), "https"))
+    }
+
+    @Test
+    fun networkHoldNeedsAPlayingSourceWithoutErrorAndAConnection() {
+        fun hold(
+            playing: Boolean = true, error: Boolean = false, reconnecting: Boolean = false,
+            online: Boolean = true, source: Boolean = true, play: Boolean = true,
+        ) = NetworkRetry.wantsNetworkHold(source, play, playing, error, reconnecting, online)
+        assertTrue(hold())
+        assertFalse(hold(error = true))
+        assertFalse(hold(playing = false))
+        assertTrue(hold(playing = false, reconnecting = true))
+        assertFalse(hold(online = false))
+        assertFalse(hold(reconnecting = true, online = false))
+        assertFalse(hold(source = false))
+        assertFalse(hold(play = false))
     }
 }

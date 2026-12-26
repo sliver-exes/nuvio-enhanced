@@ -34,6 +34,7 @@ actual object DownloadsStoragePlatform {
 }
 
 /** Bytes of the regular files under [path], for what the torrent engine already holds on disk. */
+@OptIn(ExperimentalForeignApi::class)
 internal fun iosDirectoryBytes(path: String): Long {
     val manager = NSFileManager.defaultManager
     val names = manager.subpathsOfDirectoryAtPath(path, null) ?: return 0L

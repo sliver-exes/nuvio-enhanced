@@ -137,6 +137,12 @@ internal object RcloneStreamMatcher {
             .filter { it.isNotEmpty() }
             .joinToString(" · ")
 
+    /** "remote:path · 2160p HDR HEVC · 12.1 GB", the second line of a stream row. */
+    fun detail(hit: IndexHit): String =
+        listOf("${hit.remote}:${hit.path}", hit.badges.trim(), formatSize(hit.size))
+            .filter { it.isNotEmpty() }
+            .joinToString(" · ")
+
     fun formatSize(bytes: Long): String {
         if (bytes <= 0) return ""
         val gb = 1024.0 * 1024 * 1024
@@ -184,14 +190,26 @@ internal object RcloneStreamSource {
         }
     }
 
+    /** The one stream of a file opened from Discover; null when the file is not in the index or rclone cannot serve it. */
+    suspend fun groupForFile(ref: RcloneItemRef, streamType: String): AddonStreamGroup? = try {
+        val hit = RcloneIndexing.video(ref.remote, ref.path)
+        val stream = hit?.let { streamFor(it, streamType) }
+        stream?.let { AddonStreamGroup(addonName = RCLONE_ADDON_ID, addonId = RCLONE_ADDON_ID, streams = listOf(it)) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
     private suspend fun streamFor(hit: IndexHit, streamType: String): StreamItem? {
         val folder = RclonePaths.parent(hit.path)
         val base = hit.name.substringBeforeLast('.')
         val subtitleNames = RcloneIndexing.subtitleNames(hit.remote, folder, base)
         val playback = RcloneLibrary.playback(hit.remote, hit.path, subtitleNames) ?: return null
         return StreamItem(
-            name = RcloneStreamMatcher.label(hit),
-            description = hit.name,
+            // Same layout as the downloaded copy: the file name on top, where it is and what it is under it.
+            name = hit.name,
+            description = RcloneStreamMatcher.detail(hit),
             url = playback.url,
             addonName = RCLONE_ADDON_ID,
             addonId = RCLONE_ADDON_ID,

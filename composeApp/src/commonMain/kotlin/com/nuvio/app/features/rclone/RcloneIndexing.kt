@@ -126,6 +126,21 @@ internal object RcloneIndexing {
         return withContext(Dispatchers.Default) { db.search(query, remotes, limit) }
     }
 
+    suspend fun recentVideos(remote: String, offset: Int, limit: Int): List<IndexHit> {
+        val db = openStore() ?: return emptyList()
+        return withContext(Dispatchers.Default) { db.recentVideos(remote, offset, limit) }
+    }
+
+    suspend fun children(remote: String, folder: String, limit: Int = 3000): IndexChildren {
+        val db = openStore() ?: return IndexChildren(emptyList(), emptyList())
+        return withContext(Dispatchers.Default) { db.children(remote, folder, limit) }
+    }
+
+    suspend fun video(remote: String, path: String): IndexHit? {
+        val db = openStore() ?: return null
+        return withContext(Dispatchers.Default) { db.video(remote, path) }
+    }
+
     /** Stores the id of the title a file was matched to, if the remote has an index. See [RcloneIndexStore.setMatch]. */
     suspend fun setMatch(remote: String, path: String, normTitle: String, year: Int?, matchId: String, replace: Boolean) {
         val db = openStore() ?: return

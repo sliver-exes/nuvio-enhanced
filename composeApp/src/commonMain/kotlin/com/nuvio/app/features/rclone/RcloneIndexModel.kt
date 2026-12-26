@@ -52,6 +52,9 @@ internal class IndexHit(
     val badges: String,
 )
 
+/** The direct contents of one indexed folder: sub-folders that hold videos (names only) and the videos right in it. */
+internal class IndexChildren(val folders: List<String>, val videos: List<IndexHit>)
+
 /** How an incoming listing row relates to what the index already holds. */
 internal enum class IndexChange { Added, Changed, Unchanged }
 
@@ -105,6 +108,18 @@ internal interface RcloneIndexStore {
      * or whose matched id is [matchId]. The caller decides which candidates really fit.
      */
     fun candidates(titleKeys: Collection<String>, matchId: String?, remotes: Collection<String>, limit: Int): List<IndexHit> = emptyList()
+
+    /** One page of the video files of [remote], newest first (the catalogue of that remote). */
+    fun recentVideos(remote: String, offset: Int, limit: Int): List<IndexHit> = emptyList()
+
+    /**
+     * The folder [folder] of [remote] ("" is the root) as the index knows it, without asking the remote: its videos,
+     * and the names of the sub-folders that have a video somewhere below. At most [limit] of each.
+     */
+    fun children(remote: String, folder: String, limit: Int): IndexChildren = IndexChildren(emptyList(), emptyList())
+
+    /** The indexed video at [path] of [remote], or null. */
+    fun video(remote: String, path: String): IndexHit? = null
 
     /** Names of the indexed subtitle files in [folder] of [remote] that start with [namePrefix]. */
     fun subtitleNames(remote: String, folder: String, namePrefix: String): List<String> = emptyList()

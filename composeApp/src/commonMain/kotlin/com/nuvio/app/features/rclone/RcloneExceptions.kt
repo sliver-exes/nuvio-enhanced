@@ -10,3 +10,7 @@ internal class RcloneRejectedException(val method: String, reason: String) :
  */
 internal class RcloneRpcException(val method: String, val status: Int, detail: String) :
     Exception("rclone $method failed ($status): $detail")
+
+/** A call did not answer in time. The native call may still be running; the caller has moved on. */
+internal class RcloneTimeoutException(val method: String, val timeoutMs: Long) :
+    Exception("rclone $method did not answer in ${timeoutMs / 1000} s")

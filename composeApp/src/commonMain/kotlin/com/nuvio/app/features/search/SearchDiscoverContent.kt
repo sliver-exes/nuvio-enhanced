@@ -1,5 +1,6 @@
 package com.nuvio.app.features.search
 
+import com.nuvio.app.features.rclone.RCLONE_DISCOVER_TYPE
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -154,22 +155,24 @@ internal fun DiscoverFilterRow(
         )
 
         val selectedCatalog = state.selectedCatalog
-        val genreOptions = buildList {
-            if (selectedCatalog?.genreRequired != true) {
-                add(NuvioDropdownOption(key = "", label = stringResource(Res.string.discover_all_genres)))
+        if (state.selectedType != RCLONE_DISCOVER_TYPE) {
+            val genreOptions = buildList {
+                if (selectedCatalog?.genreRequired != true) {
+                    add(NuvioDropdownOption(key = "", label = stringResource(Res.string.discover_all_genres)))
+                }
+                addAll(state.genreOptions.map { genre -> NuvioDropdownOption(key = genre, label = genre) })
             }
-            addAll(state.genreOptions.map { genre -> NuvioDropdownOption(key = genre, label = genre) })
+            NuvioDropdownChip(
+                title = stringResource(Res.string.discover_select_genre),
+                label = state.selectedGenre ?: stringResource(Res.string.discover_all_genres),
+                selectedKey = state.selectedGenre ?: "",
+                options = genreOptions,
+                enabled = genreOptions.size > 1 || selectedCatalog?.genreRequired == true,
+                onSelected = { option ->
+                    onGenreSelected(option.key.ifBlank { null })
+                },
+            )
         }
-        NuvioDropdownChip(
-            title = stringResource(Res.string.discover_select_genre),
-            label = state.selectedGenre ?: stringResource(Res.string.discover_all_genres),
-            selectedKey = state.selectedGenre ?: "",
-            options = genreOptions,
-            enabled = genreOptions.size > 1 || selectedCatalog?.genreRequired == true,
-            onSelected = { option ->
-                onGenreSelected(option.key.ifBlank { null })
-            },
-        )
     }
 }
 

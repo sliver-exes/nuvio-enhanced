@@ -1,7 +1,11 @@
 package com.nuvio.app.features.rclone
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -25,6 +29,7 @@ internal class RcloneBridge(
     private val tpsLimit: Double = DEFAULT_TPS_LIMIT,
     private val randomBytes: (Int) -> ByteArray = ::secureRandomBytes,
 ) {
+    private val detached = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val initLock = Mutex()
     private var ready = false
 
@@ -64,6 +69,20 @@ internal class RcloneBridge(
         rpcBlocking(method, json)
     }
 
+    /**
+     * [rpc] that gives up after [timeoutMs]. A native call cannot be interrupted: cancelling the caller leaves the
+     * thread blocked inside rclone until the backend answers. So the call runs in a scope of its own and the caller
+     * only waits for it, which frees the caller (and any lock it holds) at the deadline. The late answer is dropped.
+     */
+    suspend fun rpcWithin(method: String, json: String, timeoutMs: Long): String {
+        val call = detached.async { rpcBlocking(method, json) }
+        return withTimeoutOrNull(timeoutMs) { call.await() } ?: run {
+            // Nobody will read the result: observe it so a late error is not reported anywhere.
+            call.invokeOnCompletion { }
+            throw RcloneTimeoutException(method, timeoutMs)
+        }
+    }
+
     /** The remote names rclone reads from its (unlocked) config: config/listremotes. */
     suspend fun remoteNames(): List<String> {
         val reply = Json.parseToJsonElement(rpc(RcloneRpcPolicy.LIST_REMOTES)).jsonObject
@@ -72,6 +91,15 @@ internal class RcloneBridge(
 
     /** Starts a read-only server for [fs] ("remote:path") on 127.0.0.1 with fresh random credentials. */
     suspend fun startServer(fs: String): RcloneServer = withContext(Dispatchers.IO) { startServerBlocking(fs) }
+
+    /** [startServer] with the same deadline rule as [rpcWithin]: connecting to a dead remote must not hold the caller. */
+    suspend fun startServerWithin(fs: String, timeoutMs: Long): RcloneServer {
+        val call = detached.async { startServerBlocking(fs) }
+        return withTimeoutOrNull(timeoutMs) { call.await() } ?: run {
+            call.invokeOnCompletion { }
+            throw RcloneTimeoutException(RcloneRpcPolicy.SERVE_START, timeoutMs)
+        }
+    }
 
     suspend fun stopServer(id: String) {
         rpc(RcloneRpcPolicy.SERVE_STOP, buildJsonObject { put("id", id) }.toString())

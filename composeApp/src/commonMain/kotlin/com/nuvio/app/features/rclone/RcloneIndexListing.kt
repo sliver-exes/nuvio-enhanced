@@ -53,6 +53,9 @@ internal object RcloneIndexListing {
         putJsonObject("_config") { put("MaxDepth", depth) }
     }.toString()
 
+    /** One list call of the index gives up after this; the run of that remote stops and the next remote goes on. */
+    const val CALL_TIMEOUT_MS = 120_000L
+
     /** Levels one slice call reaches below its folder. */
     const val SLICE_DEPTH = 2
 

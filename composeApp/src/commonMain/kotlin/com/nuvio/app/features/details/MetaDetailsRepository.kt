@@ -17,6 +17,8 @@ import com.nuvio.app.features.home.filterReleasedItems
 import com.nuvio.app.features.mdblist.MdbListMetadataService
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.servers.ServerCatalog
+import com.nuvio.app.features.rclone.RcloneDetails
+import com.nuvio.app.features.rclone.RcloneItemRef
 import com.nuvio.app.features.servers.ServerItemRef
 import com.nuvio.app.features.servers.ServerUserStateProjection
 import com.nuvio.app.features.servers.message
@@ -75,6 +77,10 @@ object MetaDetailsRepository {
         val requestKey = "$type:$id"
         ServerItemRef.parse(id)?.let { ref ->
             loadServerMeta(requestKey, ref)
+            return
+        }
+        RcloneItemRef.parse(id)?.let { ref ->
+            loadRcloneMeta(requestKey, ref)
             return
         }
         val currentState = _uiState.value
@@ -314,6 +320,11 @@ object MetaDetailsRepository {
         if (useCache) {
             cachedMetaByRequestKey[requestKey]?.let { return it.baseMeta }
         }
+        RcloneItemRef.parse(id)?.let { ref ->
+            return runCatching { RcloneDetails.baseMeta(ref) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        }
         ServerItemRef.parse(id)?.let { ref ->
             return runCatching { ServerCatalog.details(ref).meta }
                 .onFailure { if (it is CancellationException) throw it }
@@ -420,6 +431,33 @@ object MetaDetailsRepository {
     private const val DEFAULT_BACKGROUND_BACKOFF_MS = 2L * 60_000L
     private const val MIN_BACKGROUND_BACKOFF_MS = 30_000L
     private const val MAX_BACKGROUND_BACKOFF_MS = 15L * 60_000L
+
+    /** A cloud file: the page shows at once from the index, then the on-the-fly lookup fills in the title. */
+    private fun loadRcloneMeta(requestKey: String, ref: RcloneItemRef) {
+        if (_uiState.value.isLoading && activeRequestKey == requestKey) return
+        activeRequestKey = requestKey
+        cachedMetaByRequestKey[requestKey]?.let { cached ->
+            _uiState.value = MetaDetailsUiState(meta = cached.baseMeta)
+            return
+        }
+        _uiState.value = MetaDetailsUiState(isLoading = true)
+        scope.launch {
+            val base = RcloneDetails.baseMeta(ref)
+            if (activeRequestKey != requestKey) return@launch
+            cachedMetaByRequestKey[requestKey] = CachedMetaEntry(baseMeta = base)
+            _uiState.value = MetaDetailsUiState(isLoading = true, meta = base)
+            val enriched = try {
+                RcloneDetails.enrich(base, ref)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                base
+            }
+            if (activeRequestKey != requestKey) return@launch
+            cachedMetaByRequestKey[requestKey] = CachedMetaEntry(baseMeta = enriched)
+            _uiState.value = MetaDetailsUiState(meta = enriched)
+        }
+    }
 
     private fun loadServerMeta(requestKey: String, ref: ServerItemRef) {
         if (_uiState.value.isLoading && activeRequestKey == requestKey) return

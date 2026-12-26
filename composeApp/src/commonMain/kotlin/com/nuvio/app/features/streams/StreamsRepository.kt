@@ -15,6 +15,7 @@ import com.nuvio.app.features.downloads.displayTitle
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.rclone.RcloneItemRef
 import com.nuvio.app.features.rclone.RcloneStreamQuery
 import com.nuvio.app.features.rclone.RcloneStreamSource
 import com.nuvio.app.features.plugins.PluginsUiState
@@ -180,6 +181,32 @@ object StreamsRepository {
 
         val downloadedGroup = findDownloadedStreamGroup(type, videoId, parentMetaId, season, episode)
         val rcloneResult = launchRcloneGroup(type, videoId, parentMetaId, season, episode, requestToken)
+
+        if (RcloneItemRef.isRcloneId(parentMetaId ?: videoId)) {
+            // A cloud file has no addon to ask: the one group comes from the index (launchRcloneGroup above).
+            _uiState.update { it.copy(isAnyLoading = it.groups.isEmpty(), autoPlayDecided = true) }
+            activeJob = scope.launch {
+                val group = withTimeoutOrNull(RCLONE_FILE_WAIT_MS) { rcloneResult.await() }
+                _uiState.update { current ->
+                    when {
+                        current.requestToken != requestToken -> current
+                        group == null -> current.copy(
+                            isAnyLoading = false,
+                            isDirectAutoPlayFlow = false,
+                            showDirectAutoPlayOverlay = false,
+                            emptyStateReason = StreamsEmptyStateReason.NoStreamsFound,
+                        )
+                        else -> current.copy(
+                            isAnyLoading = false,
+                            autoPlayStream = if (isDirectAutoPlayFlow) group.streams.firstOrNull() else current.autoPlayStream,
+                            autoPlayCandidates = if (isDirectAutoPlayFlow) group.streams else current.autoPlayCandidates,
+                            emptyStateReason = null,
+                        )
+                    }
+                }
+            }
+            return
+        }
 
         val embeddedStreams = MetaDetailsRepository.findEmbeddedStreams(videoId)
         if (embeddedStreams.isNotEmpty()) {
@@ -812,17 +839,23 @@ object StreamsRepository {
         rcloneJob = scope.launch {
             try {
                 val metaId = parentMetaId ?: if (season != null && episode != null) videoId.removeSuffix(":$season:$episode") else videoId
-                val meta = MetaDetailsRepository.peek(type, metaId) ?: return@launch
-                val year = meta.releaseInfo?.let { Regex("(19|20)\\d{2}").find(it)?.value?.toIntOrNull() }
-                val isEpisode = type != "movie" && episode != null
-                val query = RcloneStreamQuery(
-                    title = meta.name,
-                    year = if (isEpisode) null else year,
-                    season = if (isEpisode) season else null,
-                    episode = if (isEpisode) episode else null,
-                    metaId = metaId,
-                )
-                val group = RcloneStreamSource.group(query, type) ?: return@launch
+                val file = RcloneItemRef.parse(metaId)
+                val group = if (file != null) {
+                    // A file opened from Discover: it is the one stream, no matching needed.
+                    RcloneStreamSource.groupForFile(file, type)
+                } else {
+                    val meta = MetaDetailsRepository.peek(type, metaId) ?: return@launch
+                    val year = meta.releaseInfo?.let { Regex("(19|20)\\d{2}").find(it)?.value?.toIntOrNull() }
+                    val isEpisode = type != "movie" && episode != null
+                    val query = RcloneStreamQuery(
+                        title = meta.name,
+                        year = if (isEpisode) null else year,
+                        season = if (isEpisode) season else null,
+                        episode = if (isEpisode) episode else null,
+                        metaId = metaId,
+                    )
+                    RcloneStreamSource.group(query, type)
+                } ?: return@launch
                 _uiState.update { current ->
                     if (current.requestToken != requestToken) return@update current
                     current.copy(
@@ -889,3 +922,6 @@ private const val SMART_AUTOPLAY_UNLIMITED_WAIT_MS = 60_000L
 
 /** How long auto-play waits for the local rclone index before it goes on with the addons. */
 private const val RCLONE_AUTOPLAY_WAIT_MS = 500L
+
+/** How long a cloud file's page waits for its one stream (the index read plus the local server start). */
+private const val RCLONE_FILE_WAIT_MS = 20_000L

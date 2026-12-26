@@ -81,7 +81,7 @@ internal class BridgeIndexSource(private val bridge: RcloneBridge) : RcloneIndex
     override suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage {
         val depth = if (recursive) RcloneIndexListing.SLICE_DEPTH else 1
         val request = if (recursive) RcloneIndexListing.sliceRequest(remote, path, depth) else RcloneIndexListing.levelRequest(remote, path)
-        val output = bridge.rpc(RcloneRpcPolicy.LIST, request)
+        val output = bridge.rpcWithin(RcloneRpcPolicy.LIST, request, RcloneIndexListing.CALL_TIMEOUT_MS)
         return withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, path, depth) }
     }
 }

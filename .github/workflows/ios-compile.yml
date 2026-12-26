@@ -2,7 +2,7 @@ name: iOS compile
 
 # Compiles the iOS Kotlin/Native code (and links a debug framework) on the xcode-27 runner. check.yml runs on Linux,
 # where Apple targets are skipped, so without this an error in iosMain, a cinterop or the iOS dependencies only
-# shows in the release IPA run. Runs on pull requests that touch iOS-relevant files, and by hand.
+# shows in the release IPA run. It also runs the Swift preflight of the release build. Runs on pull requests that touch iOS-relevant files, and by hand.
 
 on:
   pull_request:
@@ -15,6 +15,9 @@ on:
       - composeApp/src/nativeInterop/**
       - composeApp/build.gradle.kts
       - native/rclone/**
+      - iosApp/iosApp/**
+      - ci/swift-stubs/**
+      - scripts/ci-swift-preflight.sh
       - scripts/prepare-ios-dependencies.sh
       - .github/workflows/ios-compile.yml
   push:
@@ -27,6 +30,9 @@ on:
       - composeApp/src/nativeInterop/**
       - composeApp/build.gradle.kts
       - native/rclone/**
+      - iosApp/iosApp/**
+      - ci/swift-stubs/**
+      - scripts/ci-swift-preflight.sh
       - scripts/prepare-ios-dependencies.sh
       - .github/workflows/ios-compile.yml
   workflow_dispatch:
@@ -62,6 +68,10 @@ jobs:
 
       - name: Select Xcode
         run: ./scripts/ci-select-xcode.sh
+
+      # Same first step as the release build: type-check the Swift sources against the SDK before the Kotlin link.
+      - name: Preflight - type-check the iOS Swift sources against the SDK
+        run: ./scripts/ci-swift-preflight.sh
 
       - name: Read the Kotlin version
         id: kotlin

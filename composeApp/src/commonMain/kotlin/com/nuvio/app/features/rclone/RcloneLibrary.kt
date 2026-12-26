@@ -128,6 +128,9 @@ internal object RcloneLibrary {
         namespace = stored.generation,
     )
 
+    /** True when an rclone.conf is stored. A file read, so it runs off the caller's thread; it does not start rclone. */
+    suspend fun hasConfig(): Boolean = withContext(Dispatchers.Default) { RcloneFiles.read(RCLONE_CONFIG_FILE) != null }
+
     fun ensureLoaded() {
         if (started) return
         started = true

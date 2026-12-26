@@ -112,6 +112,7 @@ fun SearchScreen(
     onPosterLongClick: ((MetaPreview) -> Unit)? = null,
     searchFocusRequestCount: Int = 0,
     scrollToTopRequests: Flow<Unit> = emptyFlow(),
+    onConnectRcloneClick: (() -> Unit)? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
     var isSearchFocused by remember { mutableStateOf(false) }
@@ -386,6 +387,7 @@ fun SearchScreen(
                             onHint = RcloneDiscover::setHint,
                             onPlaylist = { preview -> onPosterClick?.invoke(preview) },
                             onMore = RcloneDiscover::loadMore,
+                            onConnect = onConnectRcloneClick,
                         ),
                     )
                 } else if (query.isBlank()) {

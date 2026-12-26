@@ -151,6 +151,7 @@ internal data class AppTabActions(
     val onLibrarySectionViewAllClick: ((LibrarySection, LibrarySortOption) -> Unit)? = null,
     val onCloudFilePlay: ((CloudLibraryItem, CloudLibraryFile) -> Unit)? = null,
     val onConnectCloudClick: (() -> Unit)? = null,
+    val onConnectRcloneClick: (() -> Unit)? = null,
     val onDownloadsClick: () -> Unit = {},
     val onOpenDownload: ((DownloadItem) -> Unit)? = null,
     val onCalendarClick: () -> Unit = {},
@@ -220,6 +221,7 @@ internal fun AppTabHost(
                     onPosterLongClick = actions.onPosterLongClick,
                     searchFocusRequestCount = state.searchFocusRequestCount,
                     scrollToTopRequests = requests.searchScrollToTopRequests,
+                    onConnectRcloneClick = actions.onConnectRcloneClick,
                 )
             }
 
@@ -232,6 +234,7 @@ internal fun AppTabHost(
                     onSectionViewAllClick = actions.onLibrarySectionViewAllClick,
                     onCloudFilePlay = actions.onCloudFilePlay,
                     onConnectCloudClick = actions.onConnectCloudClick,
+                    onConnectRcloneClick = actions.onConnectRcloneClick,
                     onCatalogClick = actions.onCatalogClick,
                     onPreviewClick = actions.onPosterClick,
                     onPreviewLongClick = actions.onPosterLongClick,

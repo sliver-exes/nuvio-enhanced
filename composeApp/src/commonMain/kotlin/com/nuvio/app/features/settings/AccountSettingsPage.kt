@@ -1,6 +1,12 @@
 package com.nuvio.app.features.settings
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +37,7 @@ import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioSurfaceCard
+import com.nuvio.app.features.rclone.RcloneSettingsFocus
 import com.nuvio.app.features.rclone.RcloneSettingsSection
 import com.nuvio.app.features.storage.StorageCacheEntry
 import com.nuvio.app.core.ui.NuvioTokens
@@ -118,7 +125,9 @@ private fun AccountSettingsBody(
             }
         }
 
-        RcloneSettingsSection()
+        RcloneSectionAnchor {
+            RcloneSettingsSection()
+        }
 
         StorageCacheEntry()
 
@@ -275,4 +284,20 @@ private fun AccountInfoRow(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/** Wraps the Cloud (rclone) section so a link from elsewhere in the app can scroll it into view. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RcloneSectionAnchor(content: @Composable () -> Unit) {
+    val requester = remember { BringIntoViewRequester() }
+    val pending by RcloneSettingsFocus.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(pending) {
+        if (!pending) return@LaunchedEffect
+        // One frame, so the section has been measured before it is scrolled to.
+        withFrameNanos { }
+        requester.bringIntoView()
+        RcloneSettingsFocus.consume()
+    }
+    Box(modifier = Modifier.bringIntoViewRequester(requester)) { content() }
 }

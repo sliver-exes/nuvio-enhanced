@@ -1,5 +1,6 @@
 package com.nuvio.app.features.settings
 
+import com.nuvio.app.features.rclone.RcloneSettingsFocus
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.rememberScrollState
@@ -551,6 +552,10 @@ private fun MobileSettingsScreen(
                 SettingsSearchTarget.Collections -> onCollectionsClick()
                 SettingsSearchTarget.SwitchProfile -> onSwitchProfile?.invoke()
                 SettingsSearchTarget.CheckForUpdates -> onCheckForUpdatesClick?.invoke()
+                SettingsSearchTarget.RcloneSection -> {
+                    RcloneSettingsFocus.request()
+                    onAccountClick()
+                }
             }
         }
 
@@ -993,6 +998,10 @@ private fun TabletSettingsScreen(
                     SettingsSearchTarget.Collections -> onCollectionsClick()
                     SettingsSearchTarget.SwitchProfile -> onSwitchProfile?.invoke()
                     SettingsSearchTarget.CheckForUpdates -> onCheckForUpdatesClick?.invoke()
+                    SettingsSearchTarget.RcloneSection -> {
+                        RcloneSettingsFocus.request()
+                        openInlinePage(SettingsPage.Account)
+                    }
                 }
             }
 

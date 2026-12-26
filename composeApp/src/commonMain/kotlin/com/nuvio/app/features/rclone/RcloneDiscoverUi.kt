@@ -70,6 +70,7 @@ import nuvio.composeapp.generated.resources.rclone_series_summary
 import nuvio.composeapp.generated.resources.rclone_titles_summary
 import nuvio.composeapp.generated.resources.rclone_view_folders
 import nuvio.composeapp.generated.resources.rclone_view_titles
+import nuvio.composeapp.generated.resources.rclone_connect_button
 import nuvio.composeapp.generated.resources.rclone_discover_no_remotes
 import nuvio.composeapp.generated.resources.rclone_discover_no_results
 import nuvio.composeapp.generated.resources.rclone_discover_not_indexed
@@ -97,6 +98,8 @@ internal class RcloneDiscoverActions(
     val onPlaylist: (MetaPreview) -> Unit = {},
     /** The list reached its end and the folder has more pages in the index. */
     val onMore: () -> Unit = {},
+    /** The empty state without remotes: opens Account settings at the Cloud (rclone) section. Null hides the button. */
+    val onConnect: (() -> Unit)? = null,
 )
 
 /** The content under Discover's filter row while Type is Cloud: a search result list, or the folder view. */
@@ -111,6 +114,8 @@ internal fun LazyListScope.rcloneDiscoverContent(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 title = stringResource(Res.string.rclone_discover_root),
                 message = stringResource(Res.string.rclone_discover_no_remotes),
+                actionLabel = actions.onConnect?.let { stringResource(Res.string.rclone_connect_button) },
+                onActionClick = actions.onConnect,
             )
         }
         return

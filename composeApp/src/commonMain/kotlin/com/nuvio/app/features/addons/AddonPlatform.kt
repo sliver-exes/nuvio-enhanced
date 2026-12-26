@@ -23,28 +23,30 @@ data class RawHttpResponse(
 /** Default safety limit for generic and plugin-provided HTTP responses. */
 internal const val DefaultRawHttpResponseMaxBytes = 1024 * 1024
 
-expect suspend fun httpGetText(url: String): String
+// The platform side of the HTTP helpers. Callers use httpGetText and friends (AddonHttp.kt), which add the shared
+// per-service rate limit for TMDB, AniList, Kitsu and Trakt and pass every other host straight through.
+expect suspend fun platformHttpGetText(url: String): String
 
-expect suspend fun httpPostJson(url: String, body: String): String
+expect suspend fun platformHttpPostJson(url: String, body: String): String
 
-expect suspend fun httpGetTextWithHeaders(
+expect suspend fun platformHttpGetTextWithHeaders(
     url: String,
     headers: Map<String, String>,
 ): String
 
-expect suspend fun httpPostJsonWithHeaders(
+expect suspend fun platformHttpPostJsonWithHeaders(
     url: String,
     body: String,
     headers: Map<String, String>,
 ): String
 
-expect suspend fun httpRequestRaw(
+expect suspend fun platformHttpRequestRaw(
     method: String,
     url: String,
     headers: Map<String, String>,
     body: String,
-    followRedirects: Boolean = true,
-    maxResponseBodyBytes: Int = DefaultRawHttpResponseMaxBytes,
+    followRedirects: Boolean,
+    maxResponseBodyBytes: Int,
     /** When present, sends these bytes verbatim instead of UTF-8 encoding [body]. */
-    bodyBytes: ByteArray? = null,
+    bodyBytes: ByteArray?,
 ): RawHttpResponse

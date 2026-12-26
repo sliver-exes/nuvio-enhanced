@@ -20,6 +20,7 @@ internal class RcloneCappedStore(
     private var entries: LinkedHashMap<String, ArtFileInfo>? = null
     private var unsaved = 0
     private var cap = capBytes
+    private val prefixCaps = HashMap<String, Long>()
 
     override fun read(path: String): String? {
         val text = base.read(path)?.takeIf { it.isNotEmpty() } ?: return null
@@ -36,12 +37,8 @@ internal class RcloneCappedStore(
         val due = synchronized(lock) {
             val map = loaded()
             map[path] = ArtFileInfo(path, text.length.toLong(), now())
-            val evicted = RcloneLru.evictions(map.values.toList(), cap)
-            for (name in evicted) {
-                map.remove(name)
-                base.write(name, "")
-            }
-            noteChange() || evicted.isNotEmpty()
+            val evicted = trim(map)
+            noteChange() || evicted
         }
         if (due) save()
     }
@@ -49,18 +46,58 @@ internal class RcloneCappedStore(
     fun setCap(capBytes: Long) {
         val due = synchronized(lock) {
             cap = capBytes
-            val map = loaded()
-            val evicted = RcloneLru.evictions(map.values.toList(), cap)
-            for (name in evicted) {
-                map.remove(name)
-                base.write(name, "")
-            }
-            evicted.isNotEmpty()
+            trim(loaded())
+        }
+        if (due) save()
+    }
+
+    /**
+     * A cap for the files under [prefix] alone (one kind of cache), next to the cap of the whole store. Applied at
+     * once and on every write after.
+     */
+    fun setPrefixCap(prefix: String, capBytes: Long) {
+        val due = synchronized(lock) {
+            prefixCaps[prefix] = capBytes
+            trim(loaded())
         }
         if (due) save()
     }
 
     fun totalBytes(): Long = synchronized(lock) { loaded().values.sumOf { it.size } }
+
+    fun bytesUnder(prefix: String): Long = synchronized(lock) { loaded().values.filter { it.name.startsWith(prefix) }.sumOf { it.size } }
+
+    /** Removes every file under [prefix], leaving the other kinds alone. */
+    fun clearUnder(prefix: String) {
+        synchronized(lock) {
+            val map = loaded()
+            val names = map.keys.filter { it.startsWith(prefix) }
+            for (name in names) {
+                base.write(name, "")
+                map.remove(name)
+            }
+        }
+        save()
+    }
+
+    /** Evicts least recently used files until each prefix cap and the store cap hold. True when something went. */
+    private fun trim(map: LinkedHashMap<String, ArtFileInfo>): Boolean {
+        var any = false
+        for ((prefix, capBytes) in prefixCaps) {
+            val group = map.values.filter { it.name.startsWith(prefix) }
+            for (name in RcloneLru.evictions(group, capBytes)) {
+                map.remove(name)
+                base.write(name, "")
+                any = true
+            }
+        }
+        for (name in RcloneLru.evictions(map.values.toList(), cap)) {
+            map.remove(name)
+            base.write(name, "")
+            any = true
+        }
+        return any
+    }
 
     /** Removes every file this store knows. */
     fun clear() {
@@ -125,6 +162,10 @@ internal object RcloneDiskCache {
         now = { LibraryClock.nowEpochMs() },
         capBytes = DEFAULT_CAP_MB * 1024L * 1024L,
     )
+
+    /** The folders the kinds of cache live in; the Storage & cache screen sizes, caps and clears them separately. */
+    const val META_PREFIX = "rclone/meta/"
+    const val LIST_PREFIX = "rclone/list/"
 
     fun setCapMb(mb: Int) = store.setCap(mb.coerceIn(MIN_CAP_MB, MAX_CAP_MB) * 1024L * 1024L)
 

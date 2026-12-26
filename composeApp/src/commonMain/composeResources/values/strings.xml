@@ -3482,4 +3482,21 @@
     <string name="rclone_index_age_minutes">%1$d min ago</string>
     <string name="rclone_index_age_hours">%1$d h ago</string>
     <string name="rclone_index_age_days">%1$d d ago</string>
+    <string name="storage_cache_title">Storage &amp; cache</string>
+    <string name="storage_cache_summary">%1$s in caches</string>
+    <string name="storage_cache_kind_metadata">Metadata</string>
+    <string name="storage_cache_kind_art">Posters and artwork</string>
+    <string name="storage_cache_kind_listings">Folder listings</string>
+    <string name="storage_cache_kind_index">Cloud index</string>
+    <string name="storage_cache_kind_downloads">Downloads</string>
+    <string name="storage_cache_cap">Limit (MB)</string>
+    <string name="storage_cache_in_force">Running with %1$d MB until the app restarts</string>
+    <string name="storage_cache_approximate">about %1$s</string>
+    <string name="storage_cache_downloads_hint">Your downloaded files. Remove them from Downloads in the Library.</string>
+    <string name="storage_cache_trim_hint">When a cache is over its limit, the least recently used entries go first.</string>
+    <string name="storage_cache_clear_all">Clear all caches</string>
+    <string name="storage_cache_include_index">Also clear the cloud index (indexing runs again)</string>
+    <string name="storage_cache_include_downloads">Also delete downloaded files</string>
+    <string name="storage_cache_clear_all_confirm_title">Delete downloads too?</string>
+    <string name="storage_cache_clear_all_confirm_message">Every downloaded file will be deleted from this device. This cannot be undone.</string>
 </resources>

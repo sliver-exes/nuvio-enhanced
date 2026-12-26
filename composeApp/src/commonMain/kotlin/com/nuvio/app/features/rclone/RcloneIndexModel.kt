@@ -129,6 +129,9 @@ internal interface RcloneIndexStore {
 
     fun clear(remote: String)
 
+    /** Size of the index file in bytes (pages in use times page size); 0 when unknown. */
+    fun sizeBytes(): Long = 0L
+
     /**
      * Records which title a file was matched to ([matchId], see [RcloneMatchId]): the file itself, and the other
      * rows of the remote with the same parsed title and year. Rows that already carry an id keep it unless [replace].

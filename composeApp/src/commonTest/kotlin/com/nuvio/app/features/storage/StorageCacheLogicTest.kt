@@ -7,10 +7,12 @@ import kotlin.test.assertTrue
 
 class StorageCacheLogicTest {
     @Test
-    fun defaultsAreFiftyMbForMetadataAndArt() {
+    fun metadataDefaultsToFiftyMbAndArtToTheSystemDefault() {
         val caps = StorageCaps()
         assertEquals(50, caps.capMb(CacheKind.Metadata))
-        assertEquals(50, caps.capMb(CacheKind.Art))
+        // No art limit until the user sets one: the app's image cache keeps the image loader's own size.
+        assertNull(caps.capMb(CacheKind.Art))
+        assertEquals(120, caps.withCap(CacheKind.Art, 120).capMb(CacheKind.Art))
         assertNull(caps.capMb(CacheKind.Index))
         assertNull(caps.capMb(CacheKind.Downloads))
     }

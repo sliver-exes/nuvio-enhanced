@@ -97,11 +97,14 @@ internal object RcloneHints {
     private val seasonFolder = Regex("(?i)\\b(?:season|s)[ ._-]?(\\d{1,2})\\b")
 
     /** The hint of [path] itself or of its nearest ancestor that has one. [hints] maps folder path to hint. */
-    fun effective(hints: Map<String, FolderHint>, path: String): FolderHint? {
+    fun effective(hints: Map<String, FolderHint>, path: String): FolderHint? = effectivePath(hints, path)?.let { hints[it] }
+
+    /** The folder that carries the hint [effective] finds: [path] itself or its nearest hinted ancestor. */
+    fun effectivePath(hints: Map<String, FolderHint>, path: String): String? {
         if (hints.isEmpty()) return null
         var folder = path
         while (true) {
-            hints[folder]?.let { return it }
+            if (folder in hints) return folder
             if (folder.isEmpty()) return null
             folder = folder.substringBeforeLast('/', "")
         }
@@ -232,38 +235,56 @@ internal object RcloneTitles {
 internal sealed interface RclonePlaylistRef {
     val remote: String
 
-    /** All episodes of a series, found in the index by title key. */
-    data class Series(override val remote: String, val key: String) : RclonePlaylistRef
+    /** The episode the page opens on, from the file that was tapped; null opens on the first entry. */
+    val focus: Pair<Int, Int>?
 
-    /** Every video inside [folder], in file-manager order ([seed] null) or shuffled with the seed. */
-    data class Folder(override val remote: String, val folder: String, val seed: Long?) : RclonePlaylistRef
+    /** All episodes of a series, found in the index by title key. */
+    data class Series(override val remote: String, val key: String, override val focus: Pair<Int, Int>? = null) : RclonePlaylistRef
+
+    /**
+     * Every video inside [folder], in file-manager order ([seed] null) or shuffled with the seed. [hinted]: the folder
+     * has a Series or Anime type hint, so the episodes are numbered the way the hint reads the names, as one series.
+     */
+    data class Folder(
+        override val remote: String,
+        val folder: String,
+        val seed: Long?,
+        val hinted: Boolean = false,
+        override val focus: Pair<Int, Int>? = null,
+    ) : RclonePlaylistRef
 }
 
 internal object RclonePlaylistRefs {
     const val SERIES_PREFIX = "~series/"
     const val FOLDER_PREFIX = "~folder/"
+    private val focusSuffix = Regex("@S(\\d{1,3})E(\\d{1,4})$")
 
-    fun seriesRef(remote: String, key: String) = RcloneItemRef(remote, SERIES_PREFIX + key)
+    private fun focusText(focus: Pair<Int, Int>?) = focus?.let { "@S${it.first}E${it.second}" }.orEmpty()
 
-    fun folderRef(remote: String, folder: String, seed: Long?) =
-        RcloneItemRef(remote, FOLDER_PREFIX + (if (seed == null) "o" else "s$seed") + "/" + folder)
+    fun seriesRef(remote: String, key: String, focus: Pair<Int, Int>? = null) =
+        RcloneItemRef(remote, SERIES_PREFIX + key + focusText(focus))
+
+    fun folderRef(remote: String, folder: String, seed: Long?, hinted: Boolean = false, focus: Pair<Int, Int>? = null) =
+        RcloneItemRef(remote, FOLDER_PREFIX + (if (hinted) "h" else if (seed == null) "o" else "s$seed") + "/" + folder + focusText(focus))
 
     fun parse(ref: RcloneItemRef): RclonePlaylistRef? {
-        val path = ref.path
+        val match = focusSuffix.find(ref.path)
+        val focus = match?.let { (it.groupValues[1].toIntOrNull() ?: return null) to (it.groupValues[2].toIntOrNull() ?: return null) }
+        val path = if (match != null) ref.path.substring(0, match.range.first) else ref.path
         if (path.startsWith(SERIES_PREFIX)) {
             val key = path.removePrefix(SERIES_PREFIX)
-            return if (key.isEmpty()) null else RclonePlaylistRef.Series(ref.remote, key)
+            return if (key.isEmpty()) null else RclonePlaylistRef.Series(ref.remote, key, focus)
         }
         if (path.startsWith(FOLDER_PREFIX)) {
             val rest = path.removePrefix(FOLDER_PREFIX)
             val mode = rest.substringBefore('/')
             val folder = rest.substringAfter('/', "")
             val seed = when {
-                mode == "o" -> null
+                mode == "o" || mode == "h" -> null
                 mode.startsWith("s") -> mode.drop(1).toLongOrNull() ?: return null
                 else -> return null
             }
-            return RclonePlaylistRef.Folder(ref.remote, folder, seed)
+            return RclonePlaylistRef.Folder(ref.remote, folder, seed, hinted = mode == "h", focus = focus)
         }
         return null
     }
@@ -337,4 +358,42 @@ internal object RcloneHintFeed {
         folders.filter { (remote, path) ->
             folders.none { (r, p) -> r == remote && p != path && (p.isEmpty() || path.startsWith("$p/")) }
         }
+}
+
+// ---------------------------------------------------------------- paged folder browsing
+
+internal class CloudPage(val folders: List<String>, val videos: List<IndexHit>)
+
+/**
+ * Walks one folder of the index a page at a time: all sub-folders first, then the videos, each read with
+ * LIMIT/OFFSET so a folder of any size never loads at once. The caller asks for the next page when the list scrolls
+ * to its end.
+ */
+internal class FolderPager(
+    private val pageSize: Int,
+    private val folders: suspend (offset: Int, limit: Int) -> List<String>,
+    private val videos: suspend (offset: Int, limit: Int) -> List<IndexHit>,
+) {
+    private var folderOffset = 0
+    private var videoOffset = 0
+    private var foldersDone = false
+    private var videosDone = false
+
+    val done: Boolean get() = foldersDone && videosDone
+
+    suspend fun next(): CloudPage {
+        if (!foldersDone) {
+            val page = folders(folderOffset, pageSize)
+            folderOffset += page.size
+            if (page.size < pageSize) foldersDone = true
+            if (page.isNotEmpty()) return CloudPage(page, emptyList())
+        }
+        if (!videosDone) {
+            val page = videos(videoOffset, pageSize)
+            videoOffset += page.size
+            if (page.size < pageSize) videosDone = true
+            if (page.isNotEmpty()) return CloudPage(emptyList(), page)
+        }
+        return CloudPage(emptyList(), emptyList())
+    }
 }

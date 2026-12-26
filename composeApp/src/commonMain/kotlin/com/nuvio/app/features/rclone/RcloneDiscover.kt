@@ -29,6 +29,9 @@ internal const val HINT_KEY_PREFIX = "cloudhint:"
 
 private const val HINT_FEED_LIMIT = 500
 
+/** Rows of a folder read from the index at a time. */
+private const val PAGE_SIZE = 200
+
 /** The Titles view reads this many of the newest files of each remote. */
 private const val TITLES_PER_REMOTE = 2000
 
@@ -76,13 +79,45 @@ internal fun cloudDisplayName(hit: IndexHit): String {
     return title + tail
 }
 
-internal fun IndexHit.toMetaPreview(): MetaPreview =
-    MetaPreview(id = RcloneItemRef(remote, path).encode(), type = "movie", name = cloudDisplayName(this))
+/**
+ * What tapping a file opens. A file that parses as SxxEyy, or sits under a Series or Anime type hint, opens as an
+ * episode of its series (the series page, on that season and episode), like an addon episode does; the rest open
+ * as a film. Pure given [prefs].
+ */
+internal fun IndexHit.toMetaPreview(prefs: RcloneBrowseState = RcloneBrowsePrefs.state.value): MetaPreview {
+    val hints = prefs.hintsOf(remote)
+    val folder = RclonePaths.parent(path)
+    val hintFolder = RcloneHints.effectivePath(hints, folder)
+    val hint = hintFolder?.let { hints[it] }
+    val adjusted = RcloneHints.adjust(this, hint)
+    val episode = adjusted.episode
+    if (episode != null) {
+        val focus = (adjusted.season ?: 1) to episode
+        val key = RcloneNameParser.normalizeTitle(title.orEmpty())
+        if (RcloneNameParser.parse(name).episode != null && key.isNotEmpty()) {
+            return MetaPreview(
+                id = RclonePlaylistRefs.seriesRef(remote, key, focus).encode(),
+                type = "series",
+                name = title.orEmpty(),
+            )
+        }
+        if (hintFolder != null && (hint == FolderHint.Series || hint == FolderHint.Anime)) {
+            return MetaPreview(
+                id = RclonePlaylistRefs.folderRef(remote, hintFolder, null, hinted = true, focus = focus).encode(),
+                type = "series",
+                name = adjusted.title ?: RclonePaths.name(hintFolder),
+            )
+        }
+    }
+    return MetaPreview(id = RcloneItemRef(remote, path).encode(), type = "movie", name = cloudDisplayName(this))
+}
 
 /** The folder under the path bar: names sorted like a file manager, folders first on screen. */
 internal class CloudFolderView(
     val folders: List<String>,
     val videos: List<IndexHit>,
+    /** More pages of this folder are waiting in the index; the list asks for them as it scrolls to its end. */
+    val hasMore: Boolean = false,
 )
 
 internal data class RcloneDiscoverState(
@@ -100,6 +135,7 @@ internal data class RcloneDiscoverState(
     val titles: TitlesView = TitlesView(emptyList(), emptyList()),
     val filter: IndexFilter = IndexFilter(),
     val prefs: RcloneBrowseState = RcloneBrowseState(),
+    val loadingMore: Boolean = false,
 ) {
     val searching: Boolean get() = query.isNotBlank()
 }
@@ -114,6 +150,8 @@ internal object RcloneDiscover {
     val state: StateFlow<RcloneDiscoverState> = _state.asStateFlow()
     private var loadJob: Job? = null
     private var searchJob: Job? = null
+    private var moreJob: Job? = null
+    private var pager: FolderPager? = null
 
     init {
         // The Titles choice, the excluded folders and the hints live in RcloneBrowsePrefs; a change redraws the view.
@@ -215,8 +253,10 @@ internal object RcloneDiscover {
 
     private fun load(path: String) {
         loadJob?.cancel()
+        moreJob?.cancel()
+        pager = null
         val current = _state.value
-        _state.update { it.copy(path = path, loading = true) }
+        _state.update { it.copy(path = path, loading = true, loadingMore = false) }
         loadJob = scope.launch {
             val view = try {
                 folderView(current.scope, current.activeRemotes, path)
@@ -318,15 +358,46 @@ internal object RcloneDiscover {
 
     private suspend fun folderView(scope: String?, active: List<String>, path: String): CloudFolderView {
         val target = resolve(scope, path) ?: return CloudFolderView(active.sortedWith(RcloneListing.naturalOrder), emptyList())
-        val children = RcloneIndexing.children(target.first, target.second)
-        val excluded = RcloneBrowsePrefs.excluded(target.first)
-        return CloudFolderView(
-            folders = children.folders
-                .filterNot { RcloneExclude.isExcluded(RclonePaths.join(target.second, it), excluded) }
-                .sortedWith(RcloneListing.naturalOrder),
-            videos = children.videos
-                .filterNot { RcloneExclude.isExcluded(it.path, excluded) }
-                .sortedWith(compareBy(RcloneListing.naturalOrder) { it.name }),
+        val (remote, folder) = target
+        val fresh = FolderPager(
+            pageSize = PAGE_SIZE,
+            folders = { offset, limit -> RcloneIndexing.childFolders(remote, folder, offset, limit) },
+            videos = { offset, limit -> RcloneIndexing.childVideos(remote, folder, offset, limit) },
         )
+        pager = fresh
+        return nextView(CloudFolderView(emptyList(), emptyList()), remote, folder, fresh)
+    }
+
+    /** [old] plus the next page that has anything visible (excluded rows do not count), and whether more is left. */
+    private suspend fun nextView(old: CloudFolderView, remote: String, folder: String, p: FolderPager): CloudFolderView {
+        val excluded = RcloneBrowsePrefs.excluded(remote)
+        var folders = old.folders
+        var videos = old.videos
+        do {
+            val page = p.next()
+            folders = folders + page.folders.filterNot { RcloneExclude.isExcluded(RclonePaths.join(folder, it), excluded) }
+            videos = videos + page.videos.filterNot { RcloneExclude.isExcluded(it.path, excluded) }
+        } while (!p.done && folders.size == old.folders.size && videos.size == old.videos.size)
+        return CloudFolderView(folders, videos, hasMore = !p.done)
+    }
+
+    /** The folder list scrolled to its end: reads the next page of the open folder. */
+    fun loadMore() {
+        val current = _state.value
+        val p = pager ?: return
+        val target = resolve(current.scope, current.path) ?: return
+        if (!current.view.hasMore || current.loadingMore || current.loading || current.titlesMode || current.searching) return
+        val path = current.path
+        _state.update { it.copy(loadingMore = true) }
+        moreJob = scope.launch {
+            val view = try {
+                nextView(current.view, target.first, target.second, p)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                current.view.let { CloudFolderView(it.folders, it.videos, hasMore = false) }
+            }
+            _state.update { if (it.path == path && pager === p) it.copy(view = view, loadingMore = false) else it }
+        }
     }
 }

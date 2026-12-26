@@ -385,6 +385,7 @@ fun SearchScreen(
                             onExclude = RcloneDiscover::setExcluded,
                             onHint = RcloneDiscover::setHint,
                             onPlaylist = { preview -> onPosterClick?.invoke(preview) },
+                            onMore = RcloneDiscover::loadMore,
                         ),
                     )
                 } else if (query.isBlank()) {

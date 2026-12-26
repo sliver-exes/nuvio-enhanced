@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +86,8 @@ internal class RcloneDiscoverActions(
     val onHint: (remote: String, path: String, hint: FolderHint?) -> Unit = { _, _, _ -> },
     /** A series group or a folder queue: its title page lists the files and plays them in order. */
     val onPlaylist: (MetaPreview) -> Unit = {},
+    /** The list reached its end and the folder has more pages in the index. */
+    val onMore: () -> Unit = {},
 )
 
 /** The content under Discover's filter row while Type is Cloud: a search result list, or the folder view. */
@@ -191,6 +194,15 @@ internal fun LazyListScope.rcloneDiscoverContent(
                     trailingDescription = stringResource(Res.string.action_play),
                     onClick = { actions.onVideo(hit.toMetaPreview()) },
                 )
+            }
+            if (view.hasMore) {
+                item(key = "cloud-more") {
+                    // Composed only once the list has scrolled to its end; the key restarts the effect after each page.
+                    LaunchedEffect(view.folders.size + view.videos.size) { actions.onMore() }
+                    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    }
+                }
             }
         }
     }

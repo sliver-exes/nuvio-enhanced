@@ -302,3 +302,114 @@ class RclonePlaylistTest {
         assertEquals(2, capped.size)
     }
 }
+
+class RcloneFolderPagerTest {
+    @Test
+    fun aHugeFolderIsReadPageByPageFoldersFirstThenVideos() = runTest {
+        val allFolders = (1..5).map { "d$it" }
+        val allVideos = (1..450).map { hit("Big/v" + it.toString().padStart(4, '0') + ".mkv") }
+        val folderCalls = ArrayList<Pair<Int, Int>>()
+        val videoCalls = ArrayList<Pair<Int, Int>>()
+        val pager = FolderPager(
+            pageSize = 200,
+            folders = { offset, limit -> folderCalls += offset to limit; allFolders.drop(offset).take(limit) },
+            videos = { offset, limit -> videoCalls += offset to limit; allVideos.drop(offset).take(limit) },
+        )
+        val first = pager.next()
+        assertEquals(allFolders, first.folders)
+        assertTrue(first.videos.isEmpty())
+        assertFalse(pager.done)
+        val seen = ArrayList<String>()
+        var pages = 0
+        while (!pager.done) {
+            seen += pager.next().videos.map { it.path }
+            pages++
+        }
+        assertEquals(allVideos.map { it.path }, seen)
+        assertEquals(3, pages)
+        // Never more than one page was asked for at a time, so memory stays one page wide.
+        assertTrue((folderCalls + videoCalls).all { it.second == 200 })
+        assertEquals(listOf(0, 200, 400), videoCalls.map { it.first })
+    }
+
+    @Test
+    fun anEmptyFolderIsDoneAtOnce() = runTest {
+        val pager = FolderPager(10, { _, _ -> emptyList() }, { _, _ -> emptyList() })
+        val page = pager.next()
+        assertTrue(page.folders.isEmpty() && page.videos.isEmpty())
+        assertTrue(pager.done)
+    }
+
+    @Test
+    fun aFullLastPageIsFollowedByOneEmptyReadThatEndsIt() = runTest {
+        val rows = (1..4).map { hit("F/v$it.mkv") }
+        val pager = FolderPager(2, { _, _ -> emptyList() }, { o, l -> rows.drop(o).take(l) })
+        assertEquals(2, pager.next().videos.size)
+        assertEquals(2, pager.next().videos.size)
+        assertFalse(pager.done)
+        assertTrue(pager.next().videos.isEmpty())
+        assertTrue(pager.done)
+    }
+}
+
+class RcloneEpisodeOpenTest {
+    private val none = RcloneBrowseState()
+
+    @Test
+    fun anSxxEyyFileOpensAsAnEpisodeOfItsSeries() {
+        val preview = hit("TV/Dark/Dark.S02E03.1080p.mkv").toMetaPreview(none)
+        assertEquals("series", preview.type)
+        val ref = RclonePlaylistRefs.parse(RcloneItemRef.parse(preview.id)!!) as RclonePlaylistRef.Series
+        assertEquals("dark", ref.key)
+        assertEquals(2 to 3, ref.focus)
+        assertEquals("Dark", preview.name)
+    }
+
+    @Test
+    fun aSeasonLessEpisodeOpensOnSeasonOne() {
+        val preview = hit("A/Show - 04 [1080p].mkv").toMetaPreview(none)
+        val ref = RclonePlaylistRefs.parse(RcloneItemRef.parse(preview.id)!!)!!
+        assertEquals(1 to 4, ref.focus)
+    }
+
+    @Test
+    fun aFilmOpensAsAMovie() {
+        val preview = hit("Films/Heat.1995.1080p.mkv").toMetaPreview(none)
+        assertEquals("movie", preview.type)
+        assertEquals(RcloneItemRef("gd", "Films/Heat.1995.1080p.mkv").encode(), preview.id)
+    }
+
+    @Test
+    fun aFileUnderASeriesHintOpensAsAnEpisodeOfItsFolder() {
+        val prefs = RcloneBrowseState().withHint("gd", "Shows/Dark", FolderHint.Series)
+        val preview = hit("Shows/Dark/Season 2/05 Alone.mkv").toMetaPreview(prefs)
+        assertEquals("series", preview.type)
+        val ref = RclonePlaylistRefs.parse(RcloneItemRef.parse(preview.id)!!) as RclonePlaylistRef.Folder
+        assertEquals("Shows/Dark", ref.folder)
+        assertTrue(ref.hinted)
+        assertEquals(2 to 5, ref.focus)
+    }
+
+    @Test
+    fun aMoviesHintKeepsAnEpisodeNamedFileAsAFilm() {
+        val prefs = RcloneBrowseState().withHint("gd", "Films", FolderHint.Movies)
+        assertEquals("movie", hit("Films/Doc.S01E02.mkv").toMetaPreview(prefs).type)
+    }
+
+    @Test
+    fun focusSurvivesTheIdAndPicksTheDefaultEpisode() {
+        val ref = RclonePlaylistRefs.seriesRef("gd", "dark", 2 to 1)
+        val back = RcloneItemRef.parse(ref.encode())!!
+        assertEquals(RclonePlaylistRef.Series("gd", "dark", 2 to 1), RclonePlaylistRefs.parse(back))
+        val entries = RclonePlaylists.seriesEntries("dark", listOf(hit("T/Dark.S01E01.mkv"), hit("T/Dark.S02E01.mkv")))
+        val meta = RclonePlaylist.meta(back, ResolvedPlaylist("Dark", null, entries))
+        assertEquals("${back.encode()}:2:1", meta.defaultVideoId)
+        val noFocus = RclonePlaylist.meta(RclonePlaylistRefs.seriesRef("gd", "dark"), ResolvedPlaylist("Dark", null, entries))
+        assertEquals("${RclonePlaylistRefs.seriesRef("gd", "dark").encode()}:1:1", noFocus.defaultVideoId)
+        val hinted = RclonePlaylistRefs.folderRef("gd", "Shows/Dark", null, hinted = true, focus = 1 to 2)
+        assertEquals(
+            RclonePlaylistRef.Folder("gd", "Shows/Dark", null, hinted = true, focus = 1 to 2),
+            RclonePlaylistRefs.parse(RcloneItemRef.parse(hinted.encode())!!),
+        )
+    }
+}

@@ -49,6 +49,13 @@ internal object RclonePlaylist {
             .filterNot { RcloneExclude.isExcluded(it.path, excluded) }
         if (hits.isEmpty()) return null
         val name = RclonePaths.name(list.folder).ifEmpty { list.remote }
+        if (list.hinted) {
+            // A folder marked Series or Anime: one show, numbered as the hint reads the names.
+            val hints = RcloneBrowsePrefs.state.value.hintsOf(list.remote)
+            val adjusted = hits.map { RcloneHints.adjust(it, RcloneHints.effective(hints, RclonePaths.parent(it.path))) }
+            val entries = RclonePlaylists.seriesEntries("", adjusted)
+            if (entries.isNotEmpty()) return ResolvedPlaylist(name, null, entries)
+        }
         return ResolvedPlaylist(name, null, RclonePlaylists.folderEntries(hits, list.seed))
     }
 
@@ -70,7 +77,8 @@ internal object RclonePlaylist {
             releaseInfo = playlist.year?.toString(),
             description = playlist.entries.firstOrNull()?.hit?.let { "${it.remote}:${RclonePaths.parent(it.path)}" },
             videos = videos,
-            defaultVideoId = videos.firstOrNull()?.id,
+            defaultVideoId = (RclonePlaylistRefs.parse(ref)?.focus?.let { (season, episode) -> "$id:$season:$episode" }
+                ?.takeIf { wanted -> videos.any { it.id == wanted } }) ?: videos.firstOrNull()?.id,
         )
     }
 

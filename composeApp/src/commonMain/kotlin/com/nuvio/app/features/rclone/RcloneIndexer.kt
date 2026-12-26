@@ -8,9 +8,7 @@ import kotlinx.coroutines.ensureActive
 
 /** The only remote calls the indexer makes. The real one goes through [RcloneBridge], so the allowlist applies. */
 internal interface RcloneIndexSource {
-    suspend fun supportsListR(remote: String): Boolean
-
-    /** One folder: one level ([recursive] false) or everything below it in one list call. */
+    /** One folder: one level ([recursive] false) or a slice of [RcloneIndexListing.SLICE_DEPTH] levels below it. */
     suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage
 }
 
@@ -27,9 +25,11 @@ internal class IndexRunResult(
 
 /**
  * Builds or rechecks the index of one remote. One list call at a time (the caller holds the single run lock), in
- * checkpointed steps: a killed or cancelled run continues with the folders that were still queued. Where the
- * backend lists recursively (ListR) each top-level folder is one call, otherwise the walk is breadth-first, one
- * folder per call. The rclone transactions-per-second limit applies to every call here, as everywhere else.
+ * checkpointed steps: a killed or cancelled run continues with the folders that were still queued. Below the root
+ * the tree is cut into slices of a few levels, one call each, so no answer ever holds more than a slice. A listing
+ * that comes back too wide ([RcloneIndexListing.WIDE_PAGE]) sends its folders down one level at a time instead,
+ * and they go back to slices as soon as a listing is narrow again. The rclone transactions-per-second limit
+ * applies to every call here, as everywhere else.
  */
 internal class RcloneIndexer(
     private val store: RcloneIndexStore,
@@ -41,9 +41,6 @@ internal class RcloneIndexer(
         val status = store.status(remote)
         val resume = status.state == IndexRunState.Running
         val run = if (resume) status.run else store.beginRun(remote, startedMs)
-        // Decided once per run and not stored: a resumed run reads it again (one fsinfo call), the queue keeps
-        // each folder's own mode.
-        val listR = runCatching { source.supportsListR(remote) }.getOrDefault(false)
         var added = 0
         var changed = 0
         var folderCount = 0
@@ -58,8 +55,10 @@ internal class RcloneIndexer(
                 if (!isMissingFolder(e)) throw e
                 IndexPage(emptyList(), emptyList())
             }
-            // The root is always listed one level deep: its files, then every top-level folder as one tree call.
-            val next = page.folders.map { it to (listR && !task.recursive) }
+            // The root is listed one level deep first. A narrow listing sends its folders on as slices, a wide one
+            // as one-level walks, which keeps every later answer small.
+            val sliceNext = page.rawCount <= RcloneIndexListing.WIDE_PAGE
+            val next = page.folders.map { it to sliceNext }
             val commit = store.commit(remote, run, task, page.entries, next)
             added += commit.added
             changed += commit.changed
@@ -77,14 +76,12 @@ internal class RcloneIndexer(
         e is RcloneRpcException && (e.status == 404 || e.message.orEmpty().contains("not found", ignoreCase = true))
 }
 
-/** [RcloneIndexSource] over the bridge: operations/fsinfo and operations/list, both on the read-only allowlist. */
+/** [RcloneIndexSource] over the bridge: operations/list, on the read-only allowlist. */
 internal class BridgeIndexSource(private val bridge: RcloneBridge) : RcloneIndexSource {
-    override suspend fun supportsListR(remote: String): Boolean =
-        RcloneIndexListing.supportsListR(bridge.rpc(RcloneRpcPolicy.FSINFO, RcloneIndexListing.fsInfoRequest(remote)))
-
     override suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage {
-        val request = if (recursive) RcloneIndexListing.treeRequest(remote, path) else RcloneIndexListing.levelRequest(remote, path)
+        val depth = if (recursive) RcloneIndexListing.SLICE_DEPTH else 1
+        val request = if (recursive) RcloneIndexListing.sliceRequest(remote, path, depth) else RcloneIndexListing.levelRequest(remote, path)
         val output = bridge.rpc(RcloneRpcPolicy.LIST, request)
-        return withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, path) }
+        return withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, path, depth) }
     }
 }

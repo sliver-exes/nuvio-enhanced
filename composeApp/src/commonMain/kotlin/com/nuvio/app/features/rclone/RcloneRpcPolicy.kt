@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 
 /**
  * Cloud files are read-only (spec: native/rclone, user decision 2026-12-26). The bridge sends nothing to rclone
@@ -32,6 +33,8 @@ internal object RcloneRpcPolicy {
         VERSION, LIST_REMOTES, LIST, STAT, FSINFO, SERVE_START, SERVE_STOP, SERVE_LIST, OPTIONS_GET,
     )
 
+    const val MAX_LIST_DEPTH = 8
+
     // Listing options that only change what is returned. showHash, showEncrypted, metadata and hashTypes stay out.
     private val listOptionKeys = setOf("recurse", "noModTime", "noMimeType", "dirsOnly", "filesOnly")
 
@@ -41,15 +44,17 @@ internal object RcloneRpcPolicy {
 
     fun validate(method: String, input: JsonObject) {
         if (method !in allowedMethods) reject(method, "not on the read-only allowlist")
-        input.keys.firstOrNull { it.startsWith("_") }
+        // The one underscore parameter allowed: operations/list takes `_config` with a MaxDepth (the index's slices).
+        input.keys.firstOrNull { it.startsWith("_") && !(it == "_config" && method == LIST) }
             ?.let { reject(method, "parameter $it is not allowed") }
         when (method) {
             VERSION, LIST_REMOTES, SERVE_LIST, OPTIONS_GET -> keys(method, input, required = emptySet())
             LIST, STAT -> {
-                keys(method, input, required = setOf("fs", "remote"), optional = setOf("opt"))
+                keys(method, input, required = setOf("fs", "remote"), optional = if (method == LIST) setOf("opt", "_config") else setOf("opt"))
                 checkFs(method, string(method, input, "fs"))
                 checkPath(method, string(method, input, "remote"))
                 input["opt"]?.let { checkListOptions(method, it) }
+                input["_config"]?.let { checkListConfig(method, it) }
             }
             FSINFO -> {
                 keys(method, input, required = setOf("fs"))
@@ -90,6 +95,14 @@ internal object RcloneRpcPolicy {
     private fun checkPath(method: String, path: String) {
         if ('\u0000' in path) reject(method, "invalid path")
         if (path.split('/', '\\').any { it == ".." }) reject(method, "path must stay inside the remote")
+    }
+
+    // `_config` may only carry MaxDepth, a small whole number: it bounds how deep one listing goes.
+    private fun checkListConfig(method: String, config: JsonElement) {
+        val block = config as? JsonObject ?: reject(method, "_config must be an object")
+        if (block.keys != setOf("MaxDepth")) reject(method, "_config may only set MaxDepth")
+        val depth = (block.getValue("MaxDepth") as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+        if (depth == null || depth !in 1..MAX_LIST_DEPTH) reject(method, "MaxDepth must be 1 to $MAX_LIST_DEPTH")
     }
 
     private fun checkListOptions(method: String, opt: JsonElement) {

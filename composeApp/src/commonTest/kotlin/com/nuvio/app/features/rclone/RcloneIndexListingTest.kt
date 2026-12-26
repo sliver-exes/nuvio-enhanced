@@ -7,6 +7,7 @@ import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -24,25 +25,34 @@ class RcloneIndexListingTest {
     }
 
     @Test
-    fun treeRequestIsRecursiveFilesOnly() {
-        val opt = obj(RcloneIndexListing.treeRequest("dropbox", "Movies")).getValue("opt").jsonObject
+    fun sliceRequestIsRecursiveWithAPerCallDepthLimit() {
+        val request = obj(RcloneIndexListing.sliceRequest("dropbox", "Movies", 2))
+        val opt = request.getValue("opt").jsonObject
         assertTrue(opt.getValue("recurse").jsonPrimitive.boolean)
-        assertTrue(opt.getValue("filesOnly").jsonPrimitive.boolean)
+        assertFalse("filesOnly" in opt)
+        assertEquals(setOf("MaxDepth"), request.getValue("_config").jsonObject.keys)
+        assertEquals(2, request.getValue("_config").jsonObject.getValue("MaxDepth").jsonPrimitive.int)
     }
 
     @Test
     fun bothRequestsPassTheReadOnlyPolicy() {
         RcloneRpcPolicy.validate(RcloneRpcPolicy.LIST, obj(RcloneIndexListing.levelRequest("my drive", "A/B")))
-        RcloneRpcPolicy.validate(RcloneRpcPolicy.LIST, obj(RcloneIndexListing.treeRequest("my drive", "")))
-        RcloneRpcPolicy.validate(RcloneRpcPolicy.FSINFO, obj(RcloneIndexListing.fsInfoRequest("my drive")))
+        RcloneRpcPolicy.validate(RcloneRpcPolicy.LIST, obj(RcloneIndexListing.sliceRequest("my drive", "", RcloneIndexListing.SLICE_DEPTH)))
     }
 
     @Test
-    fun listRFeatureFlag() {
-        assertTrue(RcloneIndexListing.supportsListR("""{"Name":"x","Features":{"ListR":true,"About":false}}"""))
-        assertFalse(RcloneIndexListing.supportsListR("""{"Name":"x","Features":{"ListR":false}}"""))
-        assertFalse(RcloneIndexListing.supportsListR("""{"Name":"x"}"""))
-        assertFalse(RcloneIndexListing.supportsListR("not json"))
+    fun aSliceKeepsOnlyTheFoldersAtItsCut() {
+        val output = """{"list":[
+            {"Path":"S1","Name":"S1","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"S1/Extras","Name":"Extras","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"S1/e1.mkv","Name":"e1.mkv","Size":5,"ModTime":"2024-01-01T00:00:00Z","IsDir":false},
+            {"Path":"top.mkv","Name":"top.mkv","Size":5,"ModTime":"2024-01-01T00:00:00Z","IsDir":false}
+        ]}"""
+        val page = RcloneIndexListing.parse(output, "Show", depth = 2)
+        // S1 is one level down: its content is already in the answer. S1/Extras is the cut: it is visited next.
+        assertEquals(listOf("Show/S1/Extras"), page.folders)
+        assertEquals(listOf("Show/S1/e1.mkv", "Show/top.mkv"), page.entries.map { it.path })
+        assertEquals(4, page.rawCount)
     }
 
     @Test

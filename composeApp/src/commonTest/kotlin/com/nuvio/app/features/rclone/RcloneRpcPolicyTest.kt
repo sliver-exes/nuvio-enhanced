@@ -79,8 +79,19 @@ class RcloneRpcPolicyTest {
     }
 
     @Test
+    fun listAcceptsADepthLimitAndNothingElseInConfig() {
+        accepts("operations/list", """{"fs":"dropbox:","remote":"A","opt":{"recurse":true},"_config":{"MaxDepth":2}}""")
+        accepts("operations/list", """{"fs":"dropbox:","remote":"A","_config":{"MaxDepth":8}}""")
+    }
+
+    @Test
     fun controlParametersAreRejected() {
         rejects("operations/list", """{"fs":"dropbox:","remote":"","_config":{"TPSLimit":0}}""")
+        rejects("operations/list", """{"fs":"dropbox:","remote":"","_config":{"MaxDepth":2,"TPSLimit":0}}""")
+        rejects("operations/list", """{"fs":"dropbox:","remote":"","_config":{"MaxDepth":0}}""")
+        rejects("operations/list", """{"fs":"dropbox:","remote":"","_config":{"MaxDepth":"2"}}""")
+        rejects("operations/list", """{"fs":"dropbox:","remote":"","_config":{"MaxDepth":99}}""")
+        rejects("operations/stat", """{"fs":"dropbox:","remote":"a","_config":{"MaxDepth":2}}""")
         rejects("operations/list", """{"fs":"dropbox:","remote":"","_async":true}""")
         rejects("operations/list", """{"fs":"dropbox:","remote":"","_filter":{}}""")
         rejects("core/version", """{"_group":"x"}""")

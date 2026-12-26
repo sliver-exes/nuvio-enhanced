@@ -4,8 +4,6 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -21,9 +19,6 @@ private data class IndexRawEntry(
     @SerialName("ModTime") val modTime: String = "",
     @SerialName("IsDir") val isDir: Boolean = false,
 )
-
-@Serializable
-private data class IndexRawFsInfo(@SerialName("Features") val features: Map<String, JsonElement> = emptyMap())
 
 /** The index's two kinds of operations/list call, and how their answers become [IndexEntry] rows. Pure; unit-tested. */
 internal object RcloneIndexListing {
@@ -41,32 +36,36 @@ internal object RcloneIndexListing {
         }
     }.toString()
 
-    /** Everything below [path], files only: rclone walks it with ListR where the backend has it. */
-    fun treeRequest(remote: String, path: String): String = buildJsonObject {
+    /**
+     * A slice: [path] and [depth] levels below it, files and folders. rclone's own depth limit does the cut: the
+     * per-call `_config` block takes `MaxDepth` (ListJSON reads it through ConfigMaxDepth, fs/operations/lsjson.go:249),
+     * so the answer stays bounded however big the tree is. The folders at the cut are the ones to visit next.
+     * Note rclone drops ListR for a bounded walk (fs/walk/walk.go:157, "maxLevel >= 0"), so a slice costs one
+     * backend list per folder, the same as the breadth-first walk, but in one bridge call.
+     */
+    fun sliceRequest(remote: String, path: String, depth: Int): String = buildJsonObject {
         put("fs", "$remote:")
         put("remote", path)
         putJsonObject("opt") {
             put("recurse", true)
-            put("filesOnly", true)
             put("noMimeType", true)
         }
+        putJsonObject("_config") { put("MaxDepth", depth) }
     }.toString()
 
-    fun fsInfoRequest(remote: String): String = buildJsonObject { put("fs", "$remote:") }.toString()
+    /** Levels one slice call reaches below its folder. */
+    const val SLICE_DEPTH = 2
 
-    /** operations/fsinfo: Features.ListR. Anything unreadable counts as "not supported", which is the safe walk. */
-    fun supportsListR(output: String): Boolean = try {
-        val value = json.decodeFromString<IndexRawFsInfo>(output).features["ListR"]
-        (value as? JsonPrimitive)?.content == "true"
-    } catch (e: Exception) {
-        false
-    }
+    /** A listing with more raw entries than this is too wide to slice below: its folders are walked one level at a time. */
+    const val WIDE_PAGE = 2000
 
     /**
      * [base] is the folder that was listed; rclone reports names relative to it. Files that are neither video nor
-     * subtitle are dropped here, so they never reach the database. [folders] are returned as full paths.
+     * subtitle are dropped here, so they never reach the database. [folders] are returned as full paths. For a slice
+     * of [depth] levels only the folders at the cut (exactly [depth] levels down) come back: the ones above it are
+     * already inside the answer.
      */
-    fun parse(output: String, base: String): IndexPage {
+    fun parse(output: String, base: String, depth: Int = 1): IndexPage {
         val raw = json.decodeFromString<IndexRawList>(output).list
         val entries = ArrayList<IndexEntry>()
         val folders = ArrayList<String>()
@@ -75,7 +74,7 @@ internal object RcloneIndexListing {
             if (relative.isEmpty()) continue
             val full = RclonePaths.join(base, relative)
             if (item.isDir) {
-                folders += full
+                if (relative.count { it == '/' } + 1 == depth) folders += full
                 continue
             }
             val name = item.name.ifEmpty { RclonePaths.name(relative) }
@@ -102,7 +101,7 @@ internal object RcloneIndexListing {
                     entries += IndexEntry(full, name, item.size, modified, INDEX_KIND_SUBTITLE)
             }
         }
-        return IndexPage(entries, folders.distinct())
+        return IndexPage(entries, folders.distinct(), raw.size)
     }
 
     /** "2024-03-09T21:14:05.123456789Z" or with a "+05:30" offset to epoch milliseconds; 0 when unreadable. */

@@ -32,12 +32,8 @@ internal object RcloneDownloads {
 
     /**
      * Called on every progress tick of a cloud download, so the engine's idle shutdown never cuts an active transfer.
-     *
-     * TODO(integration, rc-engine): RcloneLibrary.holdEngine(ms) is not on main yet (it arrives with rc-engine). When
-     *  the branches are merged, the whole body of this function becomes this one call:
-     *      RcloneLibrary.holdEngine(ENGINE_HOLD_MS)
      */
-    fun keepEngineAlive() = Unit
+    fun keepEngineAlive() = RcloneLibrary.holdEngine(ENGINE_HOLD_MS)
 
     fun isCloudDownload(item: DownloadItem): Boolean = item.providerAddonId == RCLONE_ADDON_ID
 

@@ -14,6 +14,8 @@ import com.nuvio.app.features.servers.ServerMediaKind
 import com.nuvio.app.features.servers.serverMessage
 import com.nuvio.app.features.servers.ServerRepository
 import com.nuvio.app.features.catalog.CATALOG_PAGE_SIZE
+import com.nuvio.app.features.rclone.FolderHint
+import com.nuvio.app.features.rclone.HINT_KEY_PREFIX
 import com.nuvio.app.features.rclone.RCLONE_DISCOVER_TYPE
 import com.nuvio.app.features.rclone.RcloneDiscover
 import com.nuvio.app.features.rclone.RcloneLibrary
@@ -280,7 +282,7 @@ object SearchRepository {
                 supportsPagination = true,
                 server = ref.target,
             )
-        } + cloudSources
+        } + cloudSources + RcloneDiscover.hintCatalogOptions(RcloneLibrary.activeRemotes.value)
         val current = _discoverUiState.value
         val hideUnreleasedContent = HomeCatalogSettingsRepository.snapshot().hideUnreleasedContent
         val requestKey = DiscoverRequestKey(
@@ -531,6 +533,39 @@ object SearchRepository {
                 emptyStateReason = null,
                 errorMessage = null,
             )
+            return
+        }
+        if (selectedCatalog.key.startsWith(HINT_KEY_PREFIX)) {
+            // Folders the user marked Movies, Series or Anime, read from the local index.
+            val hint = FolderHint.fromKey(selectedCatalog.key.removePrefix(HINT_KEY_PREFIX))
+            _discoverUiState.value = current.copy(
+                items = emptyList(),
+                isLoading = true,
+                nextSkip = null,
+                emptyStateReason = null,
+                errorMessage = null,
+            )
+            activeDiscoverJob = scope.launch {
+                val items = if (hint == null) {
+                    emptyList()
+                } else {
+                    try {
+                        RcloneDiscover.hintFeed(hint, RcloneLibrary.activeRemotes.value)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        emptyList()
+                    }
+                }
+                val latest = _discoverUiState.value
+                if (latest.selectedCatalogKey != selectedCatalog.key) return@launch
+                _discoverUiState.value = latest.copy(
+                    items = items,
+                    isLoading = false,
+                    nextSkip = null,
+                    emptyStateReason = if (items.isEmpty()) DiscoverEmptyStateReason.NoResults else null,
+                )
+            }
             return
         }
         val requestedSkip = if (reset) 0 else current.nextSkip ?: return

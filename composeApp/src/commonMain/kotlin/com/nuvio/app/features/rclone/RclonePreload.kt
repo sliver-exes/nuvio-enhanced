@@ -122,11 +122,23 @@ internal object RclonePreload {
         lastTriggered = videoId
         val (remote, path) = RclonePaths.parseVideoId(videoId) ?: return
         scope.launch {
-            if (!runCatching { DownloadNetworkGuard.isOnWifi() }.getOrDefault(false)) return@launch
-            if (!RclonePreloadPolicy.memoryAllows(runCatching { PlatformMemoryProbe.availableMb() }.getOrNull())) return@launch
+            if (!allowed()) return@launch
             val next = nextFile(remote, path) ?: return@launch
             val ok = warm(next.remote, next.path)
             RcloneLog.info("next-episode preload ${if (ok) "done" else "failed"} for ${next.name}")
         }
     }
+
+    /** Warms [path] in the background when the network and memory allow it; for a caller that already knows the next file. */
+    fun warmInBackground(remote: String, path: String) {
+        scope.launch {
+            if (!allowed()) return@launch
+            val ok = warm(remote, path)
+            RcloneLog.info("next-episode preload ${if (ok) "done" else "failed"} for ${RclonePaths.name(path)}")
+        }
+    }
+
+    private suspend fun allowed(): Boolean =
+        runCatching { DownloadNetworkGuard.isOnWifi() }.getOrDefault(false) &&
+            RclonePreloadPolicy.memoryAllows(runCatching { PlatformMemoryProbe.availableMb() }.getOrNull())
 }

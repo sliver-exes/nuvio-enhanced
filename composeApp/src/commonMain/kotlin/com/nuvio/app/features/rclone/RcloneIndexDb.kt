@@ -493,6 +493,28 @@ internal class RcloneIndexDb(
         IndexChildren(folders, videos)
     }
 
+    override fun childVideos(remote: String, folder: String, offset: Int, limit: Int): List<IndexHit> = synchronized(readLock) {
+        read().query(
+            "SELECT $HIT_COLUMNS FROM files f JOIN folders d ON d.id = f.folder_id " +
+                "WHERE d.remote = ? AND d.path = ? AND f.kind = 0 ORDER BY f.name LIMIT ? OFFSET ?",
+            { it.bindText(1, remote); it.bindText(2, folder); it.bindLong(3, limit.toLong()); it.bindLong(4, offset.toLong()) },
+            ::readHit,
+        )
+    }
+
+    override fun childFolders(remote: String, folder: String, offset: Int, limit: Int): List<String> = synchronized(readLock) {
+        val prefix = if (folder.isEmpty()) "" else "$folder/"
+        read().query(
+            "SELECT DISTINCT CASE WHEN instr(r, '/') > 0 THEN substr(r, 1, instr(r, '/') - 1) ELSE r END AS c FROM " +
+                "(SELECT substr(d.path, length(?) + 1) AS r FROM folders d WHERE d.remote = ? AND d.path >= ? AND d.path < ? " +
+                "AND EXISTS (SELECT 1 FROM files f WHERE f.folder_id = d.id AND f.kind = 0)) WHERE r <> '' ORDER BY c LIMIT ? OFFSET ?",
+            {
+                it.bindText(1, prefix); it.bindText(2, remote); it.bindText(3, prefix); it.bindText(4, prefix + "\uffff")
+                it.bindLong(5, limit.toLong()); it.bindLong(6, offset.toLong())
+            },
+        ) { it.getText(0) }
+    }
+
     override fun video(remote: String, path: String): IndexHit? = synchronized(readLock) {
         read().query(
             "SELECT $HIT_COLUMNS FROM files f JOIN folders d ON d.id = f.folder_id " +

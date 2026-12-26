@@ -40,6 +40,9 @@ internal class RcloneIndexer(
     private val source: RcloneIndexSource,
     private val now: () -> Long,
 ) {
+    /** Folders to leave out, per remote (the Exclude setting). Not listed, and their rows are not stamped, so a run drops them. */
+    var excluded: (String) -> Collection<String> = { emptyList() }
+
     suspend fun run(remote: String, full: Boolean = true, onProgress: (IndexProgress) -> Unit = {}): IndexRunResult {
         val startedMs = now()
         val status = store.status(remote)
@@ -50,6 +53,7 @@ internal class RcloneIndexer(
         var folderCount = 0
         var skipped = 0
         var warned = 0
+        val skip = excluded(remote)
         while (true) {
             currentCoroutineContext().ensureActive()
             val task = store.nextTask(remote, run) ?: break
@@ -59,8 +63,10 @@ internal class RcloneIndexer(
                 skipped++
                 continue
             }
-            var page = try {
-                source.list(remote, task.path, task.recursive)
+            var page = if (RcloneExclude.isExcluded(task.path, skip)) IndexPage(emptyList(), emptyList()) else try {
+                source.list(remote, task.path, task.recursive).let {
+                    IndexPage(RcloneExclude.filterEntries(it.entries, skip), RcloneExclude.filterFolders(it.folders, skip), it.rawCount, it.oversizeChars)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -71,7 +77,9 @@ internal class RcloneIndexer(
             if (page.oversize && task.recursive) {
                 // The slice is too big to read: its top folder alone, one level, may still fit.
                 page = try {
-                    source.list(remote, task.path, false)
+                    source.list(remote, task.path, false).let {
+                        IndexPage(RcloneExclude.filterEntries(it.entries, skip), RcloneExclude.filterFolders(it.folders, skip), it.rawCount, it.oversizeChars)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

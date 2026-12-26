@@ -99,6 +99,7 @@ internal object RcloneIndexing {
             return@withLock false
         }
         val indexer = RcloneIndexer(db, source) { LibraryClock.nowEpochMs() }
+        indexer.excluded = RcloneBrowsePrefs::excluded
         var allDone = true
         try {
             for (remote in remotes) {
@@ -132,9 +133,24 @@ internal object RcloneIndexing {
         allDone
     }
 
-    suspend fun search(query: String, remotes: Collection<String>, limit: Int = SEARCH_LIMIT): List<IndexHit> {
+    /**
+     * [filter] chips narrow the answer. The index returns its best [FILTER_FETCH] matches for the words and the chips
+     * keep the ones that fit, so a chip never costs a second query. Excluded folders never show up.
+     */
+    suspend fun search(
+        query: String,
+        remotes: Collection<String>,
+        limit: Int = SEARCH_LIMIT,
+        filter: IndexFilter = IndexFilter(),
+    ): List<IndexHit> {
         val db = openStore() ?: return emptyList()
-        return withContext(Dispatchers.Default) { db.search(query, remotes, limit) }
+        return withContext(Dispatchers.Default) {
+            val prefs = RcloneBrowsePrefs.state.value
+            val fetch = if (filter.isEmpty && prefs.exclude.isEmpty()) limit else maxOf(limit, FILTER_FETCH)
+            db.search(query, remotes, fetch)
+                .filter { filter.matches(it) && !RcloneExclude.isExcluded(it.path, prefs.excluded(it.remote)) }
+                .take(limit)
+        }
     }
 
     suspend fun recentVideos(remote: String, offset: Int, limit: Int): List<IndexHit> {
@@ -151,6 +167,16 @@ internal object RcloneIndexing {
     suspend fun children(remote: String, folder: String, limit: Int = 3000): IndexChildren {
         val db = openStore() ?: return IndexChildren(emptyList(), emptyList())
         return withContext(Dispatchers.Default) { db.children(remote, folder, limit) }
+    }
+
+    suspend fun childVideos(remote: String, folder: String, offset: Int, limit: Int): List<IndexHit> {
+        val db = openStore() ?: return emptyList()
+        return withContext(Dispatchers.Default) { db.childVideos(remote, folder, offset, limit) }
+    }
+
+    suspend fun childFolders(remote: String, folder: String, offset: Int, limit: Int): List<String> {
+        val db = openStore() ?: return emptyList()
+        return withContext(Dispatchers.Default) { db.childFolders(remote, folder, offset, limit) }
     }
 
     suspend fun video(remote: String, path: String): IndexHit? {
@@ -241,4 +267,5 @@ internal object RcloneIndexing {
     const val INDEX_FILE = "index.db"
     private val INDEX_FILES = listOf(INDEX_FILE, "$INDEX_FILE-wal", "$INDEX_FILE-shm")
     const val SEARCH_LIMIT = 200
+    const val FILTER_FETCH = 2000
 }

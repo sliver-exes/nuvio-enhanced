@@ -201,7 +201,7 @@ internal object RcloneStreamSource {
         null
     }
 
-    private suspend fun streamFor(hit: IndexHit, streamType: String): StreamItem? {
+    internal suspend fun streamFor(hit: IndexHit, streamType: String): StreamItem? {
         RcloneTracking.remember(hit)
         val folder = RclonePaths.parent(hit.path)
         val base = hit.name.substringBeforeLast('.')

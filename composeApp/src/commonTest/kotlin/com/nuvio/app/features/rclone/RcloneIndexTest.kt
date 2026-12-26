@@ -206,6 +206,26 @@ class RcloneIndexerTest {
     )
 
     @Test
+    fun anExcludedFolderIsNeverListedAndItsRowsAreDropped() = runTest {
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(tree)
+        val indexer = RcloneIndexer(store, source) { 5L }
+        indexer.excluded = { listOf("A") }
+        indexer.run("r")
+        assertEquals(listOf("L:", "S:B"), source.calls)
+        assertEquals(listOf("B/b1.mkv", "root.mkv"), store.paths("r"))
+    }
+
+    @Test
+    fun aFolderInsideASliceIsFilteredOutOfTheAnswer() = runTest {
+        val store = MemoryIndexStore()
+        val indexer = RcloneIndexer(store, FakeIndexSource(tree)) { 5L }
+        indexer.excluded = { remote -> if (remote == "r") listOf("A/S") else emptyList() }
+        indexer.run("r")
+        assertEquals(listOf("A/a1.mkv", "A/a2.mkv", "B/b1.mkv", "root.mkv"), store.paths("r"))
+    }
+
+    @Test
     fun slicesTheTreeBelowTheRootInBoundedCalls() = runTest {
         val store = MemoryIndexStore()
         val source = FakeIndexSource(tree)

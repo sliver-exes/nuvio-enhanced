@@ -100,6 +100,15 @@ internal interface RcloneIndexStore {
 
     fun search(query: String, remotes: Collection<String>, limit: Int): List<IndexHit>
 
+    /**
+     * Candidate video rows whose normalised title is one of [titleKeys] (an indexed equality lookup, never a scan),
+     * or whose matched id is [matchId]. The caller decides which candidates really fit.
+     */
+    fun candidates(titleKeys: Collection<String>, matchId: String?, remotes: Collection<String>, limit: Int): List<IndexHit> = emptyList()
+
+    /** Names of the indexed subtitle files in [folder] of [remote] that start with [namePrefix]. */
+    fun subtitleNames(remote: String, folder: String, namePrefix: String): List<String> = emptyList()
+
     /** Remotes that have an index (or a run under way). */
     fun remotes(): List<String>
 

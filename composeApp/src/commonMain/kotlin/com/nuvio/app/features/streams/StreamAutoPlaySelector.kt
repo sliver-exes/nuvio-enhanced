@@ -12,7 +12,7 @@ object StreamAutoPlaySelector {
         preferredGroupIds: Set<String> = emptySet(),
     ): List<AddonStreamGroup> {
         if (groups.isEmpty()) return groups
-        val (downloadedEntries, nonDownloadedGroups) = groups.partition { it.isLocalDownload }
+        val (downloadedEntries, nonDownloadedGroups) = groups.splitOwnSources()
         if (preferredGroupIds.isNotEmpty()) {
             val (preferred, rest) = nonDownloadedGroups.partition { it.addonId in preferredGroupIds }
             return downloadedEntries + preferred + orderAddonStreams(rest, installedOrder)

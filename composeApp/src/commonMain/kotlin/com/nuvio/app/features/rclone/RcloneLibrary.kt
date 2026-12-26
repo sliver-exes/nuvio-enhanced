@@ -62,6 +62,8 @@ internal data class RcloneUiState(
     val thumbnails: Boolean = true,
     /** Allow those frame grabs on mobile data (they read a little of each video). */
     val thumbsOnMobileData: Boolean = true,
+    /** Whether indexed rclone files are offered as streams on title pages. */
+    val showInStreams: Boolean = true,
 ) {
     val selectedRemotes: List<RcloneRemote> get() = remotes.filter { it.name in selected && it.supported }
 }
@@ -75,6 +77,7 @@ private data class RcloneStoredState(
     val autoLookup: Boolean = true,
     val thumbnails: Boolean = true,
     val thumbsOnMobileData: Boolean = true,
+    val showInStreams: Boolean = true,
 )
 
 /** Which remotes are selected after a config is (re)loaded: the saved choice if it still fits, else the default. */
@@ -134,6 +137,7 @@ internal object RcloneLibrary {
                         autoLookup = stored.autoLookup,
                         thumbnails = stored.thumbnails,
                         thumbsOnMobileData = stored.thumbsOnMobileData,
+                        showInStreams = stored.showInStreams,
                     )
                 }
                 val config = RcloneFiles.read(RCLONE_CONFIG_FILE)
@@ -225,6 +229,15 @@ internal object RcloneLibrary {
         _state.update { it.copy(autoLookup = autoLookup, thumbnails = thumbnails, thumbsOnMobileData = thumbsOnMobileData) }
         RcloneArt.settingsChanged()
     }
+
+    fun setShowInStreams(show: Boolean) {
+        stored = stored.copy(showInStreams = show)
+        persist()
+        _state.update { it.copy(showInStreams = show) }
+    }
+
+    /** The "Show rclone files on title pages" setting, readable before the Cloud tab ever loaded rclone. */
+    fun showInStreams(): Boolean = if (started) stored.showInStreams else readStored().showInStreams
 
     /** A chip: one remote, or null for "All selected". */
     fun selectRemote(remote: String?, forceView: Boolean = false) {
@@ -327,7 +340,7 @@ internal object RcloneLibrary {
     }
 
     /** What the player needs for [path] on [remote]: the local URL with its credentials and same-name subtitles. */
-    suspend fun playback(remote: String, path: String): RclonePlayback? {
+    suspend fun playback(remote: String, path: String, knownSubtitleNames: List<String>? = null): RclonePlayback? {
         if (!awaitReady()) return null
         val live = bridge ?: return null
         val server = try {
@@ -340,7 +353,8 @@ internal object RcloneLibrary {
         val headers = RclonePaths.basicAuthHeader(server.credentials.user, server.credentials.password)
         val parent = RclonePaths.parent(path)
         val name = RclonePaths.name(path)
-        val subtitleNames = sidecarNames(remote, parent)
+        // The stream list passes the names it already read from the local index: no listing request then.
+        val subtitleNames = knownSubtitleNames ?: sidecarNames(remote, parent)
         val subtitles = RcloneSubtitles.matching(name, subtitleNames).map { (file, language) ->
             StreamSubtitle(
                 url = RclonePaths.fileUrl(server.baseUrl, RclonePaths.join(parent, file)),

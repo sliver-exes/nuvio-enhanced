@@ -3468,6 +3468,7 @@
     <string name="rclone_art_setting_thumbs">Video thumbnails</string>
     <string name="rclone_art_setting_thumbs_hint">A frame from the video for files that are not a known title. It reads a little of each file.</string>
     <string name="rclone_art_setting_mobile">Thumbnails on mobile data</string>
+    <string name="rclone_show_in_streams">Show rclone files on title pages</string>
     <string name="rclone_disconnect">Disconnect rclone</string>
     <string name="rclone_folder_empty">No folders or videos here.</string>
     <string name="rclone_filter_hint">Filter this folder</string>

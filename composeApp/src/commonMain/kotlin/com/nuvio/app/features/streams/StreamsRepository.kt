@@ -15,6 +15,8 @@ import com.nuvio.app.features.downloads.displayTitle
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.rclone.RcloneStreamQuery
+import com.nuvio.app.features.rclone.RcloneStreamSource
 import com.nuvio.app.features.plugins.PluginsUiState
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.usenet.BuiltInUsenetOrder
@@ -175,6 +177,7 @@ object StreamsRepository {
         }
 
         val downloadedGroup = findDownloadedStreamGroup(type, videoId, parentMetaId, season, episode)
+        launchRcloneGroup(type, videoId, parentMetaId, season, episode, requestToken)
 
         val embeddedStreams = MetaDetailsRepository.findEmbeddedStreams(videoId)
         if (embeddedStreams.isNotEmpty()) {
@@ -776,6 +779,48 @@ object StreamsRepository {
 
     fun setOverlayVisible(visible: Boolean, message: String? = null) {
         _uiState.update { it.copy(showDirectAutoPlayOverlay = visible, overlayMessage = message) }
+    }
+
+    private var rcloneJob: Job? = null
+
+    /**
+     * Adds the user's indexed rclone files to the list once the local index answers, on top like the downloaded copy.
+     * Index reads only; it never delays the addons, and a late answer for an older request is dropped.
+     */
+    private fun launchRcloneGroup(
+        type: String,
+        videoId: String,
+        parentMetaId: String?,
+        season: Int?,
+        episode: Int?,
+        requestToken: String,
+    ) {
+        rcloneJob?.cancel()
+        rcloneJob = scope.launch {
+            val metaId = parentMetaId ?: if (season != null && episode != null) videoId.removeSuffix(":$season:$episode") else videoId
+            val meta = MetaDetailsRepository.peek(type, metaId) ?: return@launch
+            val year = meta.releaseInfo?.let { Regex("(19|20)\\d{2}").find(it)?.value?.toIntOrNull() }
+            val isEpisode = type != "movie" && episode != null
+            val query = RcloneStreamQuery(
+                title = meta.name,
+                year = if (isEpisode) null else year,
+                season = if (isEpisode) season else null,
+                episode = if (isEpisode) episode else null,
+                metaId = metaId,
+            )
+            val group = RcloneStreamSource.group(query, type) ?: return@launch
+            _uiState.update { current ->
+                if (current.requestToken != requestToken) return@update current
+                current.copy(
+                    groups = StreamAutoPlaySelector.orderAddonStreams(
+                        groups = current.groups.filterNot { it.isRcloneSource } + group,
+                        installedOrder = emptyList(),
+                    ),
+                    activeAddonIds = current.activeAddonIds + RCLONE_ADDON_ID,
+                    emptyStateReason = null,
+                )
+            }
+        }
     }
 
     private fun findDownloadedStreamGroup(

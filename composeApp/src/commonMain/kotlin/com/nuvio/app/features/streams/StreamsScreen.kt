@@ -1251,7 +1251,7 @@ internal fun splitPinnedSources(
     groups: List<AddonStreamGroup>,
     pinnedSourceIds: List<String>,
 ): PinnedFirstStreamGroups {
-    val (downloaded, nonDownloaded) = groups.partition { it.isLocalDownload }
+    val (downloaded, nonDownloaded) = groups.splitOwnSources()
     if (pinnedSourceIds.isEmpty()) return PinnedFirstStreamGroups(downloaded, nonDownloaded)
 
     val pinnedRank = HashMap<String, Int>(pinnedSourceIds.size)
@@ -1541,7 +1541,7 @@ private fun StreamActionsSheet(
                     }
                 },
             )
-            if (!stream.isLocalDownload) {
+            if (!stream.isLocalDownload && !stream.isRcloneSource) {
                 NuvioBottomSheetActionRow(
                     icon = Icons.Rounded.Download,
                     title = stringResource(Res.string.streams_download_file),

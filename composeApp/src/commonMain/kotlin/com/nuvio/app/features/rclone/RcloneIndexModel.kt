@@ -24,7 +24,18 @@ internal class IndexEntry(
 internal class CrawlTask(val id: Long, val path: String, val recursive: Boolean)
 
 /** What one listing returned: files to index, the folders to visit next, and how many raw entries came back. */
-internal class IndexPage(val entries: List<IndexEntry>, val folders: List<String>, val rawCount: Int = 0)
+internal class IndexPage(
+    val entries: List<IndexEntry>,
+    val folders: List<String>,
+    val rawCount: Int = 0,
+    /** Size of the answer in characters when it was over [RcloneIndexListing.MAX_JSON_CHARS] and was not parsed; else 0. */
+    val oversizeChars: Int = 0,
+) {
+    val oversize: Boolean get() = oversizeChars > 0
+}
+
+/** A folder the indexer skipped because its listing was too large to read safely. Shown in Remote health. */
+internal class IndexWarning(val remote: String, val path: String, val chars: Long, val atMs: Long)
 
 internal class IndexCommit(val added: Int, val changed: Int)
 
@@ -50,6 +61,8 @@ internal class IndexHit(
     val season: Int?,
     val episode: Int?,
     val badges: String,
+    /** The title this file was matched to by the on-the-fly lookup (see [RcloneMatchId]); null when unmatched or not read. */
+    val matchId: String? = null,
 )
 
 /** The direct contents of one indexed folder: sub-folders that hold videos (names only) and the videos right in it. */
@@ -82,6 +95,19 @@ internal object RcloneIndexPolicy {
     }
 }
 
+/** Which folders a recheck lists again: folders that changed in the last 30 days daily, older ones weekly. */
+internal object RcloneFolderPolicy {
+    const val DAY_MS = 24L * 60 * 60 * 1000
+    const val RECENT_WINDOW_MS = 30 * DAY_MS
+    const val OLD_INTERVAL_MS = 7 * DAY_MS
+
+    /** How long a folder may go unlisted, by when it last changed. */
+    fun intervalMs(changedMs: Long, nowMs: Long): Long =
+        if (nowMs - changedMs < RECENT_WINDOW_MS) DAY_MS else OLD_INTERVAL_MS
+
+    fun isDue(checkedMs: Long, changedMs: Long, nowMs: Long): Boolean = nowMs - checkedMs >= intervalMs(changedMs, nowMs)
+}
+
 /**
  * Where the index lives. All calls are blocking and are made off the main thread. A run is a checkpointed walk:
  * rows are stamped with the run number as they arrive, and [finish] deletes the rows of the remote that no run
@@ -109,6 +135,12 @@ internal interface RcloneIndexStore {
      */
     fun candidates(titleKeys: Collection<String>, matchId: String?, remotes: Collection<String>, limit: Int): List<IndexHit> = emptyList()
 
+    /**
+     * The videos the last index run that added any file brought in, newest file first, across [remotes]. Only runs
+     * that added something replace the list, so it stays until a later run adds more.
+     */
+    fun recentlyAdded(remotes: Collection<String>, limit: Int): List<IndexHit> = emptyList()
+
     /** One page of the video files of [remote], newest first (the catalogue of that remote). */
     fun recentVideos(remote: String, offset: Int, limit: Int): List<IndexHit> = emptyList()
 
@@ -117,6 +149,14 @@ internal interface RcloneIndexStore {
      * and the names of the sub-folders that have a video somewhere below. At most [limit] of each.
      */
     fun children(remote: String, folder: String, limit: Int): IndexChildren = IndexChildren(emptyList(), emptyList())
+
+    /** One page of the videos right in [folder], ordered by path: [limit] rows from [offset]. */
+    fun childVideos(remote: String, folder: String, offset: Int, limit: Int): List<IndexHit> =
+        children(remote, folder, offset + limit).videos.sortedBy { it.path }.drop(offset).take(limit)
+
+    /** One page of the names of the sub-folders of [folder] that hold a video, ordered by name. */
+    fun childFolders(remote: String, folder: String, offset: Int, limit: Int): List<String> =
+        children(remote, folder, offset + limit).folders.sorted().drop(offset).take(limit)
 
     /** The indexed video at [path] of [remote], or null. */
     fun video(remote: String, path: String): IndexHit? = null
@@ -128,6 +168,23 @@ internal interface RcloneIndexStore {
     fun remotes(): List<String>
 
     fun clear(remote: String)
+
+    /** Size of the index file in bytes (pages in use times page size); 0 when unknown. */
+    fun sizeBytes(): Long = 0L
+
+    /**
+     * True when [path] (and everything below it) must be listed in a recheck: some folder in that subtree is due
+     * under [RcloneFolderPolicy], or the subtree was never listed. Stores without folder state always say true.
+     */
+    fun subtreeDue(remote: String, path: String, nowMs: Long): Boolean = true
+
+    /** Keeps the rows below [path] alive for [run] without listing them, and closes [task]. */
+    fun skip(remote: String, run: Long, task: CrawlTask, path: String) = Unit
+
+    /** Remembers that the listing of [path] was too large to read (see [IndexWarning]). */
+    fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long) = Unit
+
+    fun warnings(remote: String): List<IndexWarning> = emptyList()
 
     /**
      * Records which title a file was matched to ([matchId], see [RcloneMatchId]): the file itself, and the other

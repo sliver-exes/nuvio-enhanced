@@ -7,5 +7,5 @@
     "DisableZip": true,
     "DisableDirList": true
   },
-  "vfsOpt": {"ReadOnly": true}
+  "vfsOpt": {"ReadOnly": true, "ChunkSize": 268435456, "ChunkSizeLimit": 1073741824}
 }

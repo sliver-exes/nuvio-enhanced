@@ -23,6 +23,8 @@ internal data class RcloneIndexState(
     val runningFiles: Long = 0,
     val queued: Set<String> = emptySet(),
     val error: String? = null,
+    /** Per remote: folders skipped for being too large to read, for Remote health. */
+    val warnings: Map<String, List<IndexWarning>> = emptyMap(),
 ) {
     val busy: Boolean get() = running != null || queued.isNotEmpty()
 }
@@ -54,8 +56,10 @@ internal object RcloneIndexing {
     /** Reads the index status of [remotes] into [state]. */
     suspend fun refresh(remotes: Collection<String>) {
         val db = openStore() ?: return
-        val status = withContext(Dispatchers.Default) { remotes.associateWith { db.status(it) } }
-        _state.update { it.copy(status = status) }
+        val (status, warnings) = withContext(Dispatchers.Default) {
+            remotes.associateWith { db.status(it) } to remotes.associateWith { db.warnings(it) }.filterValues { it.isNotEmpty() }
+        }
+        _state.update { it.copy(status = status, warnings = warnings) }
     }
 
     /** True when the remote has no index yet. */
@@ -66,12 +70,13 @@ internal object RcloneIndexing {
         val fresh = remotes.filter { it != _state.value.running && it !in _state.value.queued }
         if (fresh.isEmpty()) return
         _state.update { it.copy(queued = it.queued + fresh, error = null) }
-        scope.launch { runQueued(fresh, onlyIfDue = false) }
+        scope.launch { runQueued(fresh, onlyIfDue = false, full = true) }
     }
 
     /**
      * The 24-hour recheck: indexes the remotes whose index is due (or unfinished). Returns true when nothing is left
-     * to do, false when something failed or was cut short, so a background worker can ask to be retried.
+     * to do, false when something failed or was cut short, so a background worker can ask to be retried. It lists only
+     * what is due: folders that changed in the last 30 days daily, older ones weekly. "Index now" ([start]) lists all.
      */
     suspend fun recheckDue(remotes: Collection<String>): Boolean {
         val db = openStore() ?: return false
@@ -79,14 +84,14 @@ internal object RcloneIndexing {
         val due = withContext(Dispatchers.Default) { remotes.filter { RcloneIndexPolicy.isDue(db.status(it), now) } }
         if (due.isEmpty()) return true
         _state.update { it.copy(queued = it.queued + due) }
-        return runQueued(due, onlyIfDue = true)
+        return runQueued(due, onlyIfDue = true, full = false)
     }
 
     /**
      * [onlyIfDue] is for the automatic recheck: it was decided before the run lock was free, and another run may have
      * brought the remote up to date in the meantime.
      */
-    private suspend fun runQueued(remotes: List<String>, onlyIfDue: Boolean): Boolean = runLock.withLock {
+    private suspend fun runQueued(remotes: List<String>, onlyIfDue: Boolean, full: Boolean): Boolean = runLock.withLock {
         val db = openStore()
         val source = RcloneLibrary.indexSource()
         if (db == null || source == null) {
@@ -94,26 +99,33 @@ internal object RcloneIndexing {
             return@withLock false
         }
         val indexer = RcloneIndexer(db, source) { LibraryClock.nowEpochMs() }
+        indexer.excluded = RcloneBrowsePrefs::excluded
         var allDone = true
         try {
             for (remote in remotes) {
                 _state.update { it.copy(running = remote, runningFiles = it.status[remote]?.files ?: 0, queued = it.queued - remote) }
                 if (onlyIfDue && !RcloneIndexPolicy.isDue(withContext(Dispatchers.Default) { db.status(remote) }, LibraryClock.nowEpochMs())) continue
                 try {
-                    val result = indexer.run(remote) { progress ->
+                    val result = indexer.run(remote, full) { progress ->
                         _state.update { s -> if (s.running == remote) s.copy(runningFiles = progress.files) else s }
                     }
-                    log.i { "indexed $remote: +${result.added} ~${result.changed} -${result.removed} in ${result.folders} folders, ${result.durationMs} ms" }
+                    log.i {
+                        "indexed $remote (${if (full) "full" else "recheck"}): +${result.added} ~${result.changed} -${result.removed} " +
+                            "in ${result.folders} folders, ${result.skippedSubtrees} left alone, ${result.oversizeFolders} too large, ${result.durationMs} ms"
+                    }
                     RcloneIndexBackground.schedule(remote)
+                    RcloneHealth.recordOk(remote)
+                    RcloneRecent.onIndexRun()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     allDone = false
                     log.w { "index of $remote stopped: ${e.message?.take(200)}" }
+                    RcloneHealth.recordFailure(remote, e)
                     _state.update { it.copy(error = e.message?.take(200) ?: "unknown error") }
                 }
-                val status = withContext(Dispatchers.Default) { db.status(remote) }
-                _state.update { it.copy(status = it.status + (remote to status)) }
+                val (status, warned) = withContext(Dispatchers.Default) { db.status(remote) to db.warnings(remote) }
+                _state.update { it.copy(status = it.status + (remote to status), warnings = it.warnings - remote + (if (warned.isEmpty()) emptyMap() else mapOf(remote to warned))) }
             }
         } finally {
             _state.update { it.copy(running = null, queued = it.queued - remotes.toSet()) }
@@ -121,9 +133,24 @@ internal object RcloneIndexing {
         allDone
     }
 
-    suspend fun search(query: String, remotes: Collection<String>, limit: Int = SEARCH_LIMIT): List<IndexHit> {
+    /**
+     * [filter] chips narrow the answer. The index returns its best [FILTER_FETCH] matches for the words and the chips
+     * keep the ones that fit, so a chip never costs a second query. Excluded folders never show up.
+     */
+    suspend fun search(
+        query: String,
+        remotes: Collection<String>,
+        limit: Int = SEARCH_LIMIT,
+        filter: IndexFilter = IndexFilter(),
+    ): List<IndexHit> {
         val db = openStore() ?: return emptyList()
-        return withContext(Dispatchers.Default) { db.search(query, remotes, limit) }
+        return withContext(Dispatchers.Default) {
+            val prefs = RcloneBrowsePrefs.state.value
+            val fetch = if (filter.isEmpty && prefs.exclude.isEmpty()) limit else maxOf(limit, FILTER_FETCH)
+            db.search(query, remotes, fetch)
+                .filter { filter.matches(it) && !RcloneExclude.isExcluded(it.path, prefs.excluded(it.remote)) }
+                .take(limit)
+        }
     }
 
     suspend fun recentVideos(remote: String, offset: Int, limit: Int): List<IndexHit> {
@@ -131,9 +158,26 @@ internal object RcloneIndexing {
         return withContext(Dispatchers.Default) { db.recentVideos(remote, offset, limit) }
     }
 
+    /** The files the last productive index run added to [remotes], newest first. See [RcloneIndexStore.recentlyAdded]. */
+    suspend fun recentlyAdded(remotes: Collection<String>, limit: Int): List<IndexHit> {
+        if (remotes.isEmpty()) return emptyList()
+        val db = openStore() ?: return emptyList()
+        return withContext(Dispatchers.Default) { db.recentlyAdded(remotes, limit) }
+    }
+
     suspend fun children(remote: String, folder: String, limit: Int = 3000): IndexChildren {
         val db = openStore() ?: return IndexChildren(emptyList(), emptyList())
         return withContext(Dispatchers.Default) { db.children(remote, folder, limit) }
+    }
+
+    suspend fun childVideos(remote: String, folder: String, offset: Int, limit: Int): List<IndexHit> {
+        val db = openStore() ?: return emptyList()
+        return withContext(Dispatchers.Default) { db.childVideos(remote, folder, offset, limit) }
+    }
+
+    suspend fun childFolders(remote: String, folder: String, offset: Int, limit: Int): List<String> {
+        val db = openStore() ?: return emptyList()
+        return withContext(Dispatchers.Default) { db.childFolders(remote, folder, offset, limit) }
     }
 
     suspend fun video(remote: String, path: String): IndexHit? {
@@ -174,6 +218,30 @@ internal object RcloneIndexing {
         return withContext(Dispatchers.Default) { db.subtitleNames(remote, folder, namePrefix) }
     }
 
+    /** Size of the index file, for the Storage & cache screen. */
+    suspend fun sizeBytes(): Long {
+        val db = openStore() ?: return 0L
+        return withContext(Dispatchers.Default) { db.sizeBytes() }
+    }
+
+    /** Video files per indexed remote, for the Storage & cache screen. */
+    suspend fun remoteFileCounts(): Map<String, Long> {
+        val db = openStore() ?: return emptyMap()
+        return withContext(Dispatchers.Default) { db.remotes().associateWith { db.status(it).files } }
+    }
+
+    /** Drops the index of one remote (the Storage & cache screen). Not while that remote is being indexed. */
+    suspend fun clearRemote(remote: String): Boolean {
+        if (_state.value.running == remote) return false
+        val db = openStore() ?: return false
+        val status = withContext(Dispatchers.Default) {
+            db.clear(remote)
+            db.status(remote)
+        }
+        _state.update { it.copy(status = it.status + (remote to status), queued = it.queued - remote) }
+        return true
+    }
+
     /** Remotes that already have an index, for the background schedule. */
     suspend fun indexedRemotes(): List<String> {
         val db = openStore() ?: return emptyList()
@@ -200,4 +268,5 @@ internal object RcloneIndexing {
     const val INDEX_FILE = "index.db"
     private val INDEX_FILES = listOf(INDEX_FILE, "$INDEX_FILE-wal", "$INDEX_FILE-shm")
     const val SEARCH_LIMIT = 200
+    const val FILTER_FETCH = 2000
 }

@@ -111,3 +111,61 @@ internal object MpvStartupWatchdogPolicy {
         )
     }
 }
+
+/** Mid-playback stall limits for libmpv; the progress signals live in the playback loop. */
+internal object MpvStallWatchdogPolicy {
+    const val DEFAULT_LIMIT_MS = 30_000L
+    // A local engine (torrent, Usenet) can hold a read past a seek until its own 65 s timeout.
+    const val LOOPBACK_LIMIT_MS = 120_000L
+    // A growing download file is read with a 600 s network timeout; wait that long for the data.
+    const val GROWING_FILE_LIMIT_MS = 660_000L
+
+    fun limitMs(loopbackSource: Boolean, growingFileSource: Boolean): Long = when {
+        growingFileSource -> GROWING_FILE_LIMIT_MS
+        loopbackSource -> LOOPBACK_LIMIT_MS
+        else -> DEFAULT_LIMIT_MS
+    }
+
+    /** New data counts as progress only in real amounts: a few bytes of trickle on a dead connection must not hold the watchdog off. */
+    const val MIN_PROGRESS_BYTES = 256L * 1024L
+
+    /** Position or buffered position moved, or [MIN_PROGRESS_BYTES] of new data arrived since the last progress. */
+    fun isMakingProgress(
+        positionChanged: Boolean,
+        bufferChanged: Boolean,
+        newDataBytes: Long,
+    ): Boolean = positionChanged || bufferChanged || newDataBytes >= MIN_PROGRESS_BYTES
+
+    /** Adds up the cache speed readings of the playback loop into bytes of new data. */
+    class DataMeter {
+        private var bytes = 0.0
+
+        fun add(cacheSpeedBytesPerSecond: Long?, tickMs: Long) {
+            val speed = cacheSpeedBytesPerSecond ?: 0L
+            if (speed > 0L) bytes += speed * tickMs / 1_000.0
+        }
+
+        val newDataBytes: Long get() = bytes.toLong()
+
+        fun reset() {
+            bytes = 0.0
+        }
+    }
+}
+
+/** Lets an action through at most once per [intervalMs]; [reset] lets the next one through at once. */
+internal class MinIntervalGate(private val intervalMs: Long) {
+    private var lastMs = Long.MIN_VALUE
+
+    @Synchronized
+    fun tryPass(nowMs: Long): Boolean {
+        if (lastMs != Long.MIN_VALUE && nowMs - lastMs in 0 until intervalMs) return false
+        lastMs = nowMs
+        return true
+    }
+
+    @Synchronized
+    fun reset() {
+        lastMs = Long.MIN_VALUE
+    }
+}

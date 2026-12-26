@@ -9,6 +9,9 @@ import java.security.SecureRandom
 internal object RcloneJni {
     external fun nativeInitialize(configPath: ByteArray, tpsLimit: Double): ByteArray
     external fun nativeRpc(method: ByteArray, input: ByteArray): ByteArray
+
+    /** Missing from libraries built before the idle trim; calling it then throws UnsatisfiedLinkError. */
+    external fun nativeFreeMemory()
 }
 
 private object AndroidRcloneEngine : RcloneEngine {
@@ -22,6 +25,13 @@ private object AndroidRcloneEngine : RcloneEngine {
         val newline = reply.indexOf('\n')
         check(newline > 0) { "malformed reply from the rclone library" }
         return RcloneEngineResult(reply.substring(0, newline).toInt(), reply.substring(newline + 1))
+    }
+
+    override fun freeMemory(): Boolean = try {
+        RcloneJni.nativeFreeMemory()
+        true
+    } catch (e: UnsatisfiedLinkError) {
+        false
     }
 }
 

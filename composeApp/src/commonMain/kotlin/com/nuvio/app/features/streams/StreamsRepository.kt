@@ -16,6 +16,8 @@ import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.rclone.RcloneItemRef
+import com.nuvio.app.features.rclone.RclonePlaylist
+import com.nuvio.app.features.rclone.RclonePlaylistRefs
 import com.nuvio.app.features.rclone.RcloneStreamQuery
 import com.nuvio.app.features.rclone.RcloneStreamSource
 import com.nuvio.app.features.plugins.PluginsUiState
@@ -540,7 +542,8 @@ object StreamsRepository {
 
             // A file of the user's own beats the addons: auto-play gives the local index a short head start and, when it
             // has a match, plays it without waiting for any addon. A slow or empty index only costs the wait.
-            if (isDirectAutoPlayFlow) {
+            // No selected cloud remote: nothing to wait for, and the index is never opened.
+            if (isDirectAutoPlayFlow && com.nuvio.app.features.rclone.RcloneLibrary.activeRemotes.value.isNotEmpty()) {
                 val rcloneGroup = withTimeoutOrNull(RCLONE_AUTOPLAY_WAIT_MS) { rcloneResult.await() }
                 val localStream = rcloneGroup?.streams?.firstOrNull()
                 if (localStream != null && _uiState.value.requestToken == requestToken) {
@@ -841,8 +844,13 @@ object StreamsRepository {
                 val metaId = parentMetaId ?: if (season != null && episode != null) videoId.removeSuffix(":$season:$episode") else videoId
                 val file = RcloneItemRef.parse(metaId)
                 val group = if (file != null) {
-                    // A file opened from Discover: it is the one stream, no matching needed.
-                    RcloneStreamSource.groupForFile(file, type)
+                    if (RclonePlaylistRefs.isPlaylist(file) && season != null && episode != null) {
+                        // A series group or folder queue from Discover: the entry for this episode number.
+                        RclonePlaylist.streamGroup(file, season, episode, type)
+                    } else {
+                        // A file opened from Discover: it is the one stream, no matching needed.
+                        RcloneStreamSource.groupForFile(file, type)
+                    }
                 } else {
                     val meta = MetaDetailsRepository.peek(type, metaId) ?: return@launch
                     val year = meta.releaseInfo?.let { Regex("(19|20)\\d{2}").find(it)?.value?.toIntOrNull() }

@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Build
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
 import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.network.cachecontrol.CacheControlCacheStrategy
@@ -11,6 +12,7 @@ import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.CachePolicy
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
+import com.nuvio.app.features.storage.StorageCache
 import com.nuvio.app.core.logging.AppDiagnostics
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.logging.processMemorySummary
@@ -26,6 +28,7 @@ import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.servers.plex.PlexArtworkInterceptor
 import com.nuvio.app.features.servers.silo.SiloArtworkInterceptor
 import io.ktor.client.HttpClient
+import okio.Path.Companion.toOkioPath
 import io.ktor.client.engine.okhttp.OkHttp
 
 /**
@@ -67,6 +70,18 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         return ImageLoader.Builder(context)
             .crossfade(true)
             .diskCachePolicy(CachePolicy.ENABLED)
+            // Coil's own disk cache unless the user set a limit in Account > Storage & cache (same folder either way).
+            .apply {
+                val capMb = StorageCache.loadCaps().artMb
+                if (capMb != null) {
+                    diskCache {
+                        DiskCache.Builder()
+                            .directory(context.cacheDir.resolve("image_cache").toOkioPath())
+                            .maxSizeBytes(capMb * 1024L * 1024L)
+                            .build()
+                    }
+                }
+            }
             .memoryCachePolicy(CachePolicy.ENABLED)
             .components {
                 add(CustomPosterFallbackInterceptor())

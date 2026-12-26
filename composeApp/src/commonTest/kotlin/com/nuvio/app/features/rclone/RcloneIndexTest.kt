@@ -9,7 +9,7 @@ import kotlinx.coroutines.test.runTest
 
 private const val DAY = RcloneIndexPolicy.RECHECK_INTERVAL_MS
 
-private fun video(path: String, size: Long = 100, mod: Long = 1, version: Int = RcloneNameParser.VERSION) =
+internal fun video(path: String, size: Long = 100, mod: Long = 1, version: Int = RcloneNameParser.VERSION) =
     IndexEntry(path, RclonePaths.name(path), size, mod, INDEX_KIND_VIDEO, title = RclonePaths.name(path), parserVersion = version)
 
 private fun status(state: IndexRunState, last: Long = 0) = IndexStatus(state, 1, last, 0, 0)
@@ -62,7 +62,7 @@ class RcloneIndexDiffTest {
 }
 
 /** The store's contract in memory: stamped rows, a folder queue and the delete-what-was-not-seen finish. */
-private class MemoryIndexStore : RcloneIndexStore {
+internal open class MemoryIndexStore : RcloneIndexStore {
     class Row(var entry: IndexEntry, var seen: Long)
 
     class Run(var run: Long, var running: Boolean, var last: Long, var files: Long, var pending: Long)
@@ -154,11 +154,14 @@ private class MemoryIndexStore : RcloneIndexStore {
  * slice of [RcloneIndexListing.SLICE_DEPTH] levels, answered the way rclone does: everything down to that depth,
  * the folders at the cut returned for the next call. [wide] paths report an oversized raw entry count.
  */
-private class FakeIndexSource(
+internal class FakeIndexSource(
     private val tree: Map<String, List<String>>, // folder path -> child names; a name ending "/" is a folder
     private val failOn: String? = null,
     private val missing: Set<String> = emptySet(),
     private val wide: Set<String> = emptySet(),
+    /** Paths whose answer is over the size limit, for a recursive call only when [oversizeSlices], else always. */
+    private val oversize: Set<String> = emptySet(),
+    private val oversizeSlices: Boolean = false,
 ) : RcloneIndexSource {
     val calls = ArrayList<String>()
     var failOnce = failOn != null
@@ -170,6 +173,7 @@ private class FakeIndexSource(
             failOnce = false
             throw RcloneRpcException("operations/list", 500, "timeout")
         }
+        if (path in oversize && (recursive || !oversizeSlices)) return IndexPage(emptyList(), emptyList(), 0, 99_000_000)
         if (path in missing) throw RcloneRpcException("operations/list", 500, "directory not found")
         val entries = ArrayList<IndexEntry>()
         val folders = ArrayList<String>()
@@ -200,6 +204,26 @@ class RcloneIndexerTest {
         "A/S" to listOf("deep.mkv"),
         "B" to listOf("b1.mkv"),
     )
+
+    @Test
+    fun anExcludedFolderIsNeverListedAndItsRowsAreDropped() = runTest {
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(tree)
+        val indexer = RcloneIndexer(store, source) { 5L }
+        indexer.excluded = { listOf("A") }
+        indexer.run("r")
+        assertEquals(listOf("L:", "S:B"), source.calls)
+        assertEquals(listOf("B/b1.mkv", "root.mkv"), store.paths("r"))
+    }
+
+    @Test
+    fun aFolderInsideASliceIsFilteredOutOfTheAnswer() = runTest {
+        val store = MemoryIndexStore()
+        val indexer = RcloneIndexer(store, FakeIndexSource(tree)) { 5L }
+        indexer.excluded = { remote -> if (remote == "r") listOf("A/S") else emptyList() }
+        indexer.run("r")
+        assertEquals(listOf("A/a1.mkv", "A/a2.mkv", "B/b1.mkv", "root.mkv"), store.paths("r"))
+    }
 
     @Test
     fun slicesTheTreeBelowTheRootInBoundedCalls() = runTest {

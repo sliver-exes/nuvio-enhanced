@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.rclone.RcloneSubtitleChoice
 import com.nuvio.app.features.downloads.DownloadsSettingsRepository
 import com.nuvio.app.features.downloads.SeekCacheMode
 import com.nuvio.app.features.downloads.SeekCacheSetting
@@ -1166,6 +1167,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
             useCustomSubtitles = true
             preferredSubtitleSelectionApplied = true
             persistAddonSubtitlePreference(addon)
+            RcloneSubtitleChoice.rememberPick(activeProviderAddonId, activeStreamTitle, addon.language, addon.display)
             attachSelectedAddonSubtitleWithAutoSync(addon.url) // AutoSync hook
             if (hasBurnedInServerSubtitle) clearServerSubtitleTrack()
         },

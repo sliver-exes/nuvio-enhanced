@@ -9,6 +9,9 @@ import kotlinx.atomicfu.locks.synchronized
 import kotlinx.atomicfu.locks.SynchronizedObject
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.p2p.IosTorrentDownloadEngine
+import com.nuvio.app.features.p2p.downloadDiskNeedBytes
+import com.nuvio.app.features.p2p.downloadStorageFullMessage
+import com.nuvio.app.features.p2p.hasRoomFor
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.P2pStreamRequest
 import kotlin.concurrent.Volatile
@@ -28,6 +31,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -221,7 +225,9 @@ fun pauseDownloadsForAppBackground() {
     if (handlesRunningInApp().isEmpty()) return
     if (backgroundDownloadsEnabled()) {
         handOffInAppDownloadsNow()
-        return
+        // A no-Range transfer cannot move to the background session; it gets the grace period and is
+        // then paused with its partial file, instead of dying with the suspended process.
+        if (handlesRunningInApp().isEmpty()) return
     }
     if (downloadsBackgroundTaskId != UIBackgroundTaskInvalid) return
     val application = UIApplication.sharedApplication
@@ -282,6 +288,8 @@ private fun moveInAppDownloadsOffForSuspension() {
     if (handles.isEmpty()) return
     if (backgroundDownloadsEnabled()) {
         handles.filter { it.canHandOffToBackgroundSession }.forEach { it.handOffToBackgroundSession() }
+        val stayedInApp = handlesRunningInApp().map { it.downloadId }
+        if (stayedInApp.isNotEmpty()) DownloadsRepository.pauseDownloads(stayedInApp)
     } else {
         DownloadsRepository.pauseActiveDownloads()
     }
@@ -327,6 +335,12 @@ internal actual object DownloadsPlatformDownloader {
         onQueued: () -> Unit,
     ): DownloadsTaskHandle {
         ensureAppLifecycleObservers()
+        storageShortfallMessage(request.item.torrent != null, request.item.totalBytes, request.item.downloadedBytes)?.let { message ->
+            onFailure(message)
+            return object : DownloadsTaskHandle {
+                override fun cancel() = Unit
+            }
+        }
         prepareDownloadSubtitles(request.item.id, request)
         request.item.resumeFromFileName?.let {
             adoptPartialFile(it, request.destinationFileName)
@@ -354,19 +368,22 @@ internal actual object DownloadsPlatformDownloader {
         handle = HybridDownloadsTaskHandle(request.item.id, request, callbacks)
         registerHybridHandle(handle)
         // A background task may have outlived the last launch; adopt it instead of restarting in-app.
-        IosBackgroundDownloadCoordinator.awaitLiveTaskScan()
-        val continueInBackgroundSession = IosBackgroundDownloadCoordinator.isTracking(request.item.id) ||
-            IosBackgroundDownloadCoordinator.hasLiveTask(request.item.id) ||
-            hasResumeData(request.destinationFileName)
-        if (continueInBackgroundSession) {
-            IosBackgroundDownloadCoordinator.startOrResume(
-                downloadId = request.item.id,
-                request = request,
-                rangeStart = null,
-                callbacks = callbacks,
-            )
-        } else {
-            handle.startInApp()
+        // The scan can take a moment on a cold start, so it is awaited off the main thread.
+        IosBackgroundDownloadCoordinator.runAfterLiveTaskScan {
+            if (handle.isCancelled) return@runAfterLiveTaskScan
+            val continueInBackgroundSession = IosBackgroundDownloadCoordinator.isTracking(request.item.id) ||
+                IosBackgroundDownloadCoordinator.hasLiveTask(request.item.id) ||
+                hasResumeData(request.destinationFileName)
+            if (continueInBackgroundSession) {
+                IosBackgroundDownloadCoordinator.startOrResume(
+                    downloadId = request.item.id,
+                    request = request,
+                    rangeStart = null,
+                    callbacks = callbacks,
+                )
+            } else {
+                handle.startInApp()
+            }
         }
         return handle
     }
@@ -505,6 +522,18 @@ internal actual object DownloadsPlatformDownloader {
         }
 }
 
+/**
+ * A plain message when the rest of a download of known size cannot fit on the download volume,
+ * null when it fits or the size or free space is unknown. Same rule as Android's up-front check.
+ */
+private fun storageShortfallMessage(torrent: Boolean, totalBytes: Long?, downloadedBytes: Long): String? {
+    val total = totalBytes?.takeIf { it > 0L } ?: return null
+    val stats = DownloadsStoragePlatform.getDeviceStorageStats()
+    if (stats.totalBytes <= 0L) return null
+    val need = downloadDiskNeedBytes(total - downloadedBytes, torrent = torrent)
+    return if (hasRoomFor(stats.freeBytes, need)) null else downloadStorageFullMessage(need, stats.freeBytes)
+}
+
 private fun startTorrentDownload(
     request: DownloadPlatformRequest,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
@@ -641,6 +670,10 @@ private class HybridDownloadsTaskHandle(
 ) : DownloadsTaskHandle {
     private var inApp: LegacyDownloadsTaskHandle? = null
 
+    /** Set by [cancel]; a start that was waiting for the live task scan checks it before it begins. */
+    var isCancelled = false
+        private set
+
     val isRunningInApp: Boolean
         get() = inApp != null
 
@@ -677,6 +710,7 @@ private class HybridDownloadsTaskHandle(
     }
 
     override fun cancel() {
+        isCancelled = true
         unregisterHybridHandle(this)
         cancelDownloadSubtitles(downloadId)
         inApp?.cancel()
@@ -736,6 +770,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
     private val liveScanLock = SynchronizedObject()
     private var liveScanFinished = false
     private val liveScanSignal = dispatch_semaphore_create(0)
+    private val scanScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private class PendingPause(val fileName: String) {
         var discard: Boolean = false
@@ -791,13 +826,29 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         if (!timedOut) dispatch_semaphore_signal(liveScanSignal) // let any other waiter through too
     }
 
+    /** Runs [block] on the main thread once the live task scan is done, without blocking the caller. */
+    fun runAfterLiveTaskScan(block: () -> Unit) {
+        ensureSessionCreated()
+        if (synchronized(liveScanLock) { liveScanFinished }) {
+            block()
+            return
+        }
+        scanScope.launch {
+            awaitLiveTaskScan()
+            dispatch_async(dispatch_get_main_queue()) { block() }
+        }
+    }
+
     fun hasLiveTask(downloadId: String): Boolean = liveTasks.containsKey(downloadId)
 
     /** Cancels surviving tasks whose download is no longer queued, so deleted items stop downloading. */
     fun cancelStaleLiveTasks(liveIds: Set<String>) {
-        awaitLiveTaskScan()
-        liveTasks.keys.filter { it !in liveIds }.forEach { id ->
-            liveTasks.remove(id)?.cancel()
+        ensureSessionCreated()
+        scanScope.launch {
+            awaitLiveTaskScan()
+            liveTasks.keys.filter { it !in liveIds }.forEach { id ->
+                liveTasks.remove(id)?.cancel()
+            }
         }
     }
 
@@ -853,6 +904,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         }
 
         if (rangeStart == null && adoptFinishedOrphan(downloadId, request, callbacks)) return
+        if (rangeStart == null) adoptKeptTail(request, downloadId)
 
         if (rangeStart == null) {
             val resumed = takeResumeData(request.destinationFileName)
@@ -1122,7 +1174,16 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
      */
     private fun keepFinishedOrphan(downloadId: String, downloadTask: NSURLSessionDownloadTask, tempPath: String) {
         val statusCode = (downloadTask.response as? NSHTTPURLResponse)?.statusCode?.toInt()
-        val complete = statusCode == 200 && resumeOffset(downloadTask) == 0L
+        val offset = resumeOffset(downloadTask)
+        if (statusCode == 206 && offset > 0L && tempPath.isNotEmpty()) {
+            // A ranged tail finished while no transfer was tracked. Keep it next to its offset so the next
+            // start can append it to the .part prefix instead of downloading the whole tail again.
+            removeKeptTails(downloadId)
+            val tail = "${downloadsDirectoryPath()}/$downloadId$TAIL_MARKER$offset"
+            if (!moveOrCopy(tempPath, tail)) removePathIfExists(tempPath)
+            return
+        }
+        val complete = statusCode == 200 && offset == 0L
         val target = orphanPath(downloadId)
         if (!complete || tempPath.isEmpty() || !removePathIfExists(target) || !moveOrCopy(tempPath, target)) {
             removePathIfExists(tempPath)
@@ -1136,6 +1197,45 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             ?.filterIsInstance<String>() ?: return
         names.filter { it.endsWith(".orphan") && it.removeSuffix(".orphan") !in liveIds }
             .forEach { removePathIfExists("$directory/$it") }
+        names.filter { it.contains(TAIL_MARKER) && it.substringBeforeLast(TAIL_MARKER) !in liveIds }
+            .forEach { removePathIfExists("$directory/$it") }
+    }
+
+    private fun keptTailNames(downloadId: String): List<String> {
+        val names = NSFileManager.defaultManager.contentsOfDirectoryAtPath(downloadsDirectoryPath(), error = null)
+            ?.filterIsInstance<String>() ?: return emptyList()
+        return names.filter { it.startsWith("$downloadId$TAIL_MARKER") && it.removePrefix("$downloadId$TAIL_MARKER").toLongOrNull() != null }
+    }
+
+    private fun removeKeptTails(downloadId: String) {
+        val directory = downloadsDirectoryPath()
+        keptTailNames(downloadId).forEach { removePathIfExists("$directory/$it") }
+    }
+
+    /**
+     * Appends a ranged tail kept by [keepFinishedOrphan] to the .part prefix when the prefix is exactly as
+     * long as the offset the tail was requested from. The normal start then asks for the rest, which the
+     * server answers with 416 when nothing is left and the finish handler completes the file.
+     */
+    private fun adoptKeptTail(request: DownloadPlatformRequest, downloadId: String) {
+        val names = keptTailNames(downloadId)
+        if (names.isEmpty()) return
+        val directory = downloadsDirectoryPath()
+        val base = resolveDownloadsBaseDirectory()
+        val started = base.scopedUrl?.startAccessingSecurityScopedResource() ?: false
+        try {
+            val partPath = "${base.path}/${request.destinationFileName}.part"
+            names.forEach { name ->
+                val tailPath = "$directory/$name"
+                val offset = name.removePrefix("$downloadId$TAIL_MARKER").toLong()
+                if (fileSizeOrNull(partPath) == offset && !fileLooksLikeWebPage(tailPath)) {
+                    appendFile(fromPath = tailPath, toPath = partPath, append = true)
+                }
+                removePathIfExists(tailPath)
+            }
+        } finally {
+            if (started) base.scopedUrl?.stopAccessingSecurityScopedResource()
+        }
     }
 
     /** Finishes [request] from a file [keepFinishedOrphan] saved earlier. Returns false when there is none. */
@@ -1294,6 +1394,8 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
 }
 
 @OptIn(ExperimentalForeignApi::class)
+private const val TAIL_MARKER = ".tail-"
+
 private fun appendFile(fromPath: String, toPath: String, append: Boolean): Boolean {
     if (!append) {
         return moveOrCopy(fromPath, toPath)
@@ -1636,15 +1738,34 @@ private fun startLegacyDownload(
                 }
             }
             var attemptedRangeRequest = resumeFromBytes > 0L
-            var result = performLegacyDownloadRequest(
-                request = request,
-                rangeStart = if (attemptedRangeRequest) resumeFromBytes else null,
-                resumeFromBytes = resumeFromBytes,
-                tempPath = tempPath,
-                handle = handle,
-                onProgress = onProgress,
-                requestTimeoutSeconds = requestTimeoutSeconds,
-            )
+            var retries = 0
+            var result: IosDownloadResult
+            while (true) {
+                try {
+                    result = performLegacyDownloadRequest(
+                        request = request,
+                        rangeStart = if (attemptedRangeRequest) resumeFromBytes else null,
+                        resumeFromBytes = resumeFromBytes,
+                        tempPath = tempPath,
+                        handle = handle,
+                        onProgress = onProgress,
+                        requestTimeoutSeconds = requestTimeoutSeconds,
+                    )
+                    break
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    // Like Android: a dropped connection that had made progress is picked up again from the
+                    // .part length instead of failing the item. No progress, or too many tries, still fails.
+                    val grownTo = fileSizeOrNull(tempPath)?.coerceAtLeast(0L) ?: 0L
+                    if (!shouldRetryIosDownload(retries, resumeFromBytes, grownTo)) throw error
+                    retries++
+                    InAppLogger.warn("Downloads/iOS", "in-app transfer interrupted (${error.message}), retry $retries from $grownTo")
+                    delay(iosRetryDelayMillis(retries))
+                    resumeFromBytes = grownTo
+                    attemptedRangeRequest = true
+                }
+            }
 
             val alreadyComplete = attemptedRangeRequest && classifyRangeResponse(
                 requestedOffset = resumeFromBytes,
@@ -1768,6 +1889,8 @@ internal class IosDownloadDelegate(
     private val knownTotalBytes: Long? = null,
     /** True when the Range request carried If-Range, so a 200 means the file changed, not just "no ranges". */
     private val sentIfRange: Boolean = false,
+    /** A message when the rest of a file of this total size cannot fit on disk, null when it fits. */
+    private val spaceShortfall: (totalBytes: Long?, startBytes: Long) -> String? = { _, _ -> null },
 ) : NSObject(), NSURLSessionDataDelegateProtocol {
     private val completion = CompletableDeferred<IosDownloadResult>()
     private var result: IosDownloadResult? = null
@@ -1854,6 +1977,14 @@ internal class IosDownloadDelegate(
                 contentRangeHeader = nextResult.contentRange,
                 contentLength = nextResult.contentLength,
             )
+
+            val shortfall = spaceShortfall(totalBytesForResponse, startingBytesForResponse)
+            if (shortfall != null) {
+                // Refuse before a byte is written; the partial file stays so a resume keeps its progress.
+                fileError = IllegalStateException(shortfall)
+                completionHandler(0L)
+                return
+            }
 
             writeLock.lock()
             try {
@@ -2062,6 +2193,9 @@ private suspend fun performLegacyDownloadRequest(
         onProgress = onProgress,
         knownTotalBytes = request.item.totalBytes?.takeIf { it > 0L },
         sentIfRange = validator != null,
+        spaceShortfall = { total, startBytes ->
+            storageShortfallMessage(request.item.torrent != null, total, startBytes)
+        },
     )
     val configuration = NSURLSessionConfiguration.defaultSessionConfiguration().apply {
         timeoutIntervalForRequest = requestTimeoutSeconds

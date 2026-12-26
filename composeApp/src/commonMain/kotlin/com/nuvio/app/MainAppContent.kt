@@ -108,6 +108,7 @@ import com.nuvio.app.features.cloud.CloudLibraryPlaybackResult
 import com.nuvio.app.features.cloud.CloudLibraryPlaybackTargetLookupResult
 import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.cloud.cloudLibraryDisplayArtworkUrl
+import com.nuvio.app.features.rclone.RcloneExternal
 import com.nuvio.app.features.rclone.RcloneLibrary
 import com.nuvio.app.features.rclone.RclonePaths
 import com.nuvio.app.features.cloud.playbackVideoId
@@ -237,6 +238,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
@@ -432,7 +434,17 @@ internal fun MainAppContent(
         ServerRepository.uiState
     }.collectMappedAsState { it.revision }
 
-    LaunchedEffect(serversRevision) {
+    // The "New in your Cloud" row bumps its revision when its content changes. The value at start changes nothing (it equals
+    // the initial one, and the first Home refresh below already reads it); later bumps are debounced, so a start or an index run never refreshes Home twice.
+    var rcloneRecentRevision by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        com.nuvio.app.features.rclone.RcloneRecent.start()
+        com.nuvio.app.features.rclone.RcloneRecent.revision
+            .debounce(1_500L)
+            .collect { rcloneRecentRevision = it }
+    }
+
+    LaunchedEffect(serversRevision, rcloneRecentRevision) {
         AddonRepository.uiState
             .map { state -> buildAddonCatalogRefreshSignature(state.addons) }
             .distinctUntilChanged()
@@ -859,7 +871,7 @@ internal fun MainAppContent(
             }
             return when (
                 val intentResult = ExternalPlayerPlatform.buildIntent(
-                    request = enrichedRequest,
+                    request = RcloneExternal.prepare(enrichedRequest),
                     playerId = playerSettingsUiState.externalPlayerId,
                 )
             ) {
@@ -1014,7 +1026,9 @@ internal fun MainAppContent(
             resumeProgressFraction: Float? = null,
             startFromBeginning: Boolean = false,
         ): Boolean {
-            val playback = RcloneLibrary.playback(remote, path) ?: return false
+            // Trakt and Save use the title this file was matched to, if its lookup ever found one.
+            com.nuvio.app.features.rclone.RcloneTracking.remember(remote, path)
+            val playback = RcloneLibrary.playback(remote, path, externalPlayer = playerSettingsUiState.externalPlayerEnabled) ?: return false
             val folder = RclonePaths.parent(path)
             val playerLaunch = PlayerLaunch(
                 profileId = activePlaybackProfileId,

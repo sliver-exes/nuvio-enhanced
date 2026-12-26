@@ -1,5 +1,8 @@
 package com.nuvio.app.features.rclone
 
+import com.nuvio.app.core.memory.PlaybackActivity
+import com.nuvio.app.core.memory.PlaybackDiagnostics
+import com.nuvio.app.core.storage.AppFileCache
 import com.nuvio.app.features.library.LibraryClock
 import com.nuvio.app.features.livetv.LiveTvSecretStorage
 import com.nuvio.app.features.streams.StreamSubtitle
@@ -8,7 +11,9 @@ import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlin.time.TimeSource
 
 /** Where a remote's local read-only server listens and how to authenticate to it. Never logged. */
 internal class RcloneFileAccess(val baseUrl: String, val headers: Map<String, String>) {
@@ -111,6 +117,8 @@ internal object RcloneLibrary {
     // An imported encrypted config waits here, off disk, until its password is right.
     private var pendingConfig: String? = null
     private val servers = HashMap<String, RcloneServer>()
+    private val idle = RcloneIdleTracker(now = { LibraryClock.nowEpochMs() })
+    private var idleJob: Job? = null
 
     private fun listLockFor(remote: String): Mutex = synchronized(listLocksGuard) { listLocks.getOrPut(remote) { Mutex() } }
 
@@ -137,6 +145,7 @@ internal object RcloneLibrary {
                 }
                 RcloneDiskCache.dropOldArt()
                 RcloneDiskCache.setCapMb(stored.cacheCapMb)
+                com.nuvio.app.features.storage.StorageCache.applyCaps()
                 refreshCacheSize()
                 val config = RcloneFiles.read(RCLONE_CONFIG_FILE)
                 if (config == null) {
@@ -185,6 +194,7 @@ internal object RcloneLibrary {
         scope.launch {
             connectLock.withLock {
                 RcloneIndexing.wipe()
+                RcloneHealth.forget()
                 RcloneDiskCache.clear()
                 pendingConfig = null
                 val live = bridge
@@ -283,14 +293,22 @@ internal object RcloneLibrary {
     }
 
     /** What the player needs for [path] on [remote]: the local URL with its credentials and same-name subtitles. */
-    suspend fun playback(remote: String, path: String, knownSubtitleNames: List<String>? = null): RclonePlayback? {
+    suspend fun playback(
+        remote: String,
+        path: String,
+        knownSubtitleNames: List<String>? = null,
+        externalPlayer: Boolean = false,
+    ): RclonePlayback? {
+        val began = TimeSource.Monotonic.markNow()
         if (!awaitReady()) return null
+        idle.holdFor(if (externalPlayer) RcloneIdleTracker.EXTERNAL_PLAYER_HOLD_MS else RcloneIdleTracker.PLAYBACK_HOLD_MS)
         val live = bridge ?: return null
         val server = try {
             serverFor(live, remote)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            RcloneHealth.recordFailure(remote, e)
             return null
         }
         val headers = RclonePaths.basicAuthHeader(server.credentials.user, server.credentials.password)
@@ -298,14 +316,16 @@ internal object RcloneLibrary {
         val name = RclonePaths.name(path)
         // The stream list passes the names it already read from the local index: no listing request then.
         val subtitleNames = knownSubtitleNames ?: sidecarNames(remote, parent)
-        val subtitles = RcloneSubtitles.matching(name, subtitleNames).map { (file, language) ->
+        // The sidecar to start with comes first: the remembered pick of the series, then the preferred language.
+        val subtitles = RcloneSubtitleChoice.arrange(name, RcloneSubtitles.matching(name, subtitleNames)).map { tag ->
             StreamSubtitle(
-                url = RclonePaths.fileUrl(server.baseUrl, RclonePaths.join(parent, file)),
-                language = language,
-                name = file,
+                url = RclonePaths.fileUrl(server.baseUrl, RclonePaths.join(parent, tag.file)),
+                language = tag.language,
+                name = tag.file,
                 headers = headers,
             )
         }
+        RcloneLog.info("playback ready in ${began.elapsedNow().inWholeMilliseconds} ms (engine, server and subtitle names)")
         return RclonePlayback(
             title = name,
             url = RclonePaths.fileUrl(server.baseUrl, path),
@@ -335,6 +355,7 @@ internal object RcloneLibrary {
 
     /** Starts rclone if the Cloud tab has not yet (Continue Watching can open a file first) and waits for it. */
     private suspend fun awaitReady(): Boolean {
+        idle.touch()
         ensureLoaded()
         val settled = withTimeoutOrNull(READY_TIMEOUT_MS) {
             state.first { it.phase != RclonePhase.Loading && it.phase != RclonePhase.Starting }
@@ -354,6 +375,7 @@ internal object RcloneLibrary {
      */
     private suspend fun serverFor(live: RcloneBridge, remote: String): RcloneServer {
         val lock = synchronized(listLocksGuard) { serverLocks.getOrPut(remote) { Mutex() } }
+        idle.touch()
         return withTimeoutOrNull(SERVER_TIMEOUT_MS) {
             lock.withLock {
                 val known = serverLock.withLock { servers[remote] }
@@ -362,9 +384,47 @@ internal object RcloneLibrary {
                     if (running != null && known.id in running) return@withLock known
                     serverLock.withLock { servers.remove(remote) }
                 }
-                live.startServerWithin("$remote:", SERVER_TIMEOUT_MS).also { started -> serverLock.withLock { servers[remote] = started } }
+                val began = TimeSource.Monotonic.markNow()
+                live.startServerWithin("$remote:", SERVER_TIMEOUT_MS).also { started ->
+                    serverLock.withLock { servers[remote] = started }
+                    RcloneLog.info("serve started in ${began.elapsedNow().inWholeMilliseconds} ms (cold start; a running server is reused)")
+                }
             }
         } ?: throw RcloneTimeoutException(RcloneRpcPolicy.SERVE_START, SERVER_TIMEOUT_MS)
+    }
+
+    /**
+     * Keeps the local servers up for [ms] more (they stop after 5 idle minutes). For a long read that the app cannot
+     * see from here, such as a cloud download: call it again before it runs out.
+     */
+    fun holdEngine(ms: Long) = idle.holdFor(ms)
+
+    private fun startIdleWatch() {
+        if (idleJob?.isActive == true) return
+        idleJob = scope.launch {
+            while (true) {
+                delay(IDLE_POLL_MS)
+                if (idle.shouldTrim(busy = PlaybackActivity.isActive)) trimEngine()
+            }
+        }
+    }
+
+    /** Stops the servers and hands memory back; the engine itself stays loaded and starts servers again on demand. */
+    private suspend fun trimEngine() {
+        val live = bridge ?: return
+        val before = PlaybackDiagnostics.extraSample?.let { runCatching { it() }.getOrNull() }
+        val ids = serverLock.withLock { servers.values.map { it.id }.also { servers.clear() } }
+        ids.forEach { runCatching { live.stopServer(it) } }
+        val how = try {
+            live.trimMemory()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            "failed"
+        }
+        idle.markTrimmed()
+        val after = PlaybackDiagnostics.extraSample?.let { runCatching { it() }.getOrNull() }
+        RcloneLog.info("idle 5 min: stopped ${ids.size} server(s), memory trim=$how; before [${before ?: "n/a"}] after [${after ?: "n/a"}]")
     }
 
     /** The indexer's door to rclone, once rclone is up; null when it cannot start (for example a locked config). */
@@ -449,13 +509,14 @@ internal object RcloneLibrary {
             } else {
                 if (imported && !RcloneFiles.write(RCLONE_CONFIG_FILE, config)) error("could not save the config")
                 val directory = RcloneFiles.directory() ?: error("no storage")
-                val created = RcloneBridge.createOrNull(stored.tpsLimit)
+                val created = RcloneBridge.createOrNull(stored.tpsLimit, onActivity = idle::touch)
                 if (created == null) {
                     _state.update { it.copy(phase = RclonePhase.Unavailable) }
                     return
                 }
                 created.initialize("$directory/$RCLONE_CONFIG_FILE", unlockedWith)
                 bridge = created
+                startIdleWatch()
             }
         } catch (e: CancellationException) {
             throw e
@@ -521,4 +582,5 @@ internal object RcloneLibrary {
     const val LIST_TIMEOUT_MS = 45_000L
 
     private const val SERVER_TIMEOUT_MS = 40_000L
+    private const val IDLE_POLL_MS = 30_000L
 }

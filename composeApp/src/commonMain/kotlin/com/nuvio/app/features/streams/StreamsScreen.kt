@@ -1546,7 +1546,7 @@ private fun StreamActionsSheet(
                     }
                 },
             )
-            if (!stream.isLocalDownload && !stream.isRcloneSource) {
+            if (!stream.isLocalDownload) {
                 NuvioBottomSheetActionRow(
                     icon = Icons.Rounded.Download,
                     title = stringResource(Res.string.streams_download_file),

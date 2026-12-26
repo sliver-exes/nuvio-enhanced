@@ -1,5 +1,8 @@
 package com.nuvio.app.features.livetv
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
+
 /** Where provider passwords are kept: the Keystore on Android, the Keychain on iPhone. */
 internal interface LiveTvSecretStore {
     fun read(key: String): String?
@@ -28,21 +31,30 @@ internal class LiveTvPasswordLoad(
  * if that fails it stays where it was, so a login is never lost.
  */
 internal object LiveTvCredentialVault {
+    // Keys whose secure read failed at load. The caller then holds an empty password that is not the user's choice,
+    // so an empty save must not delete the stored one.
+    private val unreadableKeys = mutableSetOf<String>()
+    private val unreadableLock = SynchronizedObject()
+
     fun load(store: LiveTvSecretStore, key: String, plain: String): LiveTvPasswordLoad {
         // A password left in the plain preferences is the newest one: it is only written there by an
         // old version or after a failed secure write, which may have left an older secured value.
         if (plain.isNotEmpty()) return LiveTvPasswordLoad(plain, if (writeVerified(store, key, plain)) "" else plain)
-        val secured = runCatching { store.read(key) }.getOrNull()
-        return LiveTvPasswordLoad(secured.orEmpty(), "")
+        val read = runCatching { store.read(key) }
+        synchronized(unreadableLock) { if (read.isFailure) unreadableKeys.add(key) else unreadableKeys.remove(key) }
+        return LiveTvPasswordLoad(read.getOrNull().orEmpty(), "")
     }
 
     /** Returns the text to keep in the plain preferences: empty when the secure store has it. */
     fun save(store: LiveTvSecretStore, key: String, password: String): String {
         if (password.isEmpty()) {
+            if (synchronized(unreadableLock) { key in unreadableKeys }) return ""
             runCatching { store.write(key, null) }
             return ""
         }
-        return if (writeVerified(store, key, password)) "" else password
+        val saved = writeVerified(store, key, password)
+        if (saved) synchronized(unreadableLock) { unreadableKeys.remove(key) }
+        return if (saved) "" else password
     }
 
     private fun writeVerified(store: LiveTvSecretStore, key: String, value: String): Boolean =

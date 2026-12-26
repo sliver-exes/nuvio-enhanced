@@ -1,5 +1,7 @@
 package com.nuvio.app.features.publicmetadb
 
+import com.nuvio.app.core.storage.StorageRead
+import com.nuvio.app.core.storage.readStorage
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
@@ -25,6 +27,8 @@ class PublicMetaDbAuthStore(
 ) {
     private val lock = SynchronizedObject()
     private var currentScope = PublicMetaDbAuthScope(initialProfileId, 0)
+    // True when the stored credential could not be read. It is read again before use instead of being shown as signed out for good.
+    private var unreadable = false
     private var stored = load(initialProfileId)
     private var busy = false
     private var lastError: PublicMetaDbAuthError? = null
@@ -40,10 +44,16 @@ class PublicMetaDbAuthStore(
         if (!isCurrent(scope)) throw CancellationException("PublicMetaDB account changed")
     }
 
-    fun apiKey(): String? = synchronized(lock) { stored.apiKey?.takeIf(String::isNotBlank) }
+    fun apiKey(): String? = synchronized(lock) {
+        retryUnreadable()
+        stored.apiKey?.takeIf(String::isNotBlank)
+    }
 
     fun selectProfile(profileId: Int) = synchronized(lock) {
-        if (currentScope.profileId == profileId) return@synchronized
+        if (currentScope.profileId == profileId) {
+            retryUnreadable()
+            return@synchronized
+        }
         stored = load(profileId)
         currentScope = PublicMetaDbAuthScope(profileId, currentScope.generation + 1)
         busy = false
@@ -77,6 +87,7 @@ class PublicMetaDbAuthStore(
         error: PublicMetaDbAuthError? = null,
         expectedApiKey: String? = null,
     ): Boolean = synchronized(lock) {
+        retryUnreadable()
         if (expectedApiKey != null && stored.apiKey != expectedApiKey) return@synchronized false
         mutate(scope, advanceGeneration = true, error = error) { PublicMetaDbStoredAuth() }
     }
@@ -120,10 +131,20 @@ class PublicMetaDbAuthStore(
         true
     }
 
-    // A transient read failure leaves the stored credential untouched and shows as signed out.
-    private fun load(profileId: Int): PublicMetaDbStoredAuth = runCatching { persistence.read(profileId) }.getOrNull()?.let { value ->
-        runCatching { publicMetaDbJson.decodeFromString(PublicMetaDbStoredAuth.serializer(), value) }.getOrNull()
-    } ?: PublicMetaDbStoredAuth()
+    // A failed read leaves the stored credential untouched; it shows as signed out only until the next successful read.
+    private fun load(profileId: Int): PublicMetaDbStoredAuth {
+        val read = readStorage { persistence.read(profileId) }
+        unreadable = read is StorageRead.Failed
+        val value = (read as? StorageRead.Loaded<String>)?.value ?: return PublicMetaDbStoredAuth()
+        return runCatching { publicMetaDbJson.decodeFromString(PublicMetaDbStoredAuth.serializer(), value) }
+            .getOrNull() ?: PublicMetaDbStoredAuth()
+    }
+
+    private fun retryUnreadable() {
+        if (!unreadable) return
+        stored = load(currentScope.profileId)
+        if (!unreadable) publish()
+    }
 
     private fun publish() {
         mutableState.value = stateFor()

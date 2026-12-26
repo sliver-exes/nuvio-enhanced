@@ -117,9 +117,15 @@ internal object RcloneArtOnline {
     /** Candidates for an automatic lookup: AniList first for anime-looking names, then TMDB. */
     suspend fun candidates(query: ArtQuery): List<ArtCandidate> {
         if (query.anime) {
-            val anime = runCatching { searchAniList(query.title) }.getOrDefault(emptyList())
+            val animeResult = runCatching { searchAniList(query.title) }
+            val anime = animeResult.getOrDefault(emptyList())
             if (RcloneMatcher.best(query, anime) != null) return anime
-            return anime + searchTmdb(query.title)
+            val all = anime + searchTmdb(query.title)
+            // A failed AniList call (a rate limit, say) is not "no match": let the caller see it, so a miss is not
+            // remembered for a week.
+            val failure = animeResult.exceptionOrNull()
+            if (failure != null && RcloneMatcher.best(query, all) == null) throw failure
+            return all
         }
         return searchTmdb(query.title)
     }

@@ -84,9 +84,12 @@ internal object RcloneSubtitles {
         }
     }
 
-    /** "en", "pt-BR", "eng.forced" -> "en", "pt-BR", "eng". Anything that is not language-like is "und". */
+    /**
+     * "en", "pt-BR", "eng.forced", "forced.en" -> "en", "pt-BR", "eng", "en". Flag words (forced, sdh) are skipped.
+     * Anything that is not language-like is "und".
+     */
     fun languageFrom(suffix: String): String {
-        val first = suffix.substringBefore('.')
+        val first = suffix.split('.').firstOrNull { it.lowercase() !in RcloneSmartSubtitles.flagWords } ?: return "und"
         val valid = first.length in 2..8 && first.all { it.isLetter() || it == '-' || it == '_' }
         return if (valid) first else "und"
     }

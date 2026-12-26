@@ -30,6 +30,13 @@ actual object DownloadsStoragePlatform {
         }.getOrElse { DeviceStorageStats(0L, 0L) }
     }
 
+    /** Free bytes on the volume of a chosen download folder, or null when it cannot be measured. */
+    internal fun freeBytesAt(location: String): Long? {
+        val context = appContext ?: return null
+        val volume = customLocationVolume(context, location) ?: return null
+        return runCatching { StatFs(volume.path).availableBytes.coerceAtLeast(0L) }.getOrNull()
+    }
+
     private fun customLocationVolume(context: Context, location: String): File? = runCatching {
         val treeUri = Uri.parse(location)
         if (treeUri.authority != EXTERNAL_STORAGE_AUTHORITY) return@runCatching null

@@ -22,6 +22,7 @@ import com.nuvio.app.features.streams.StreamAutoPlaySelector
 import com.nuvio.app.features.streams.preferringAddon
 import com.nuvio.app.features.streams.StreamAutoPlaySource
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.rclone.RclonePreload
 import com.nuvio.app.features.usenet.UsenetPlayback
 import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 import kotlinx.coroutines.CompletableDeferred
@@ -41,6 +42,8 @@ internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
         !initialSeekApplied || isScrubbingTimeline || errorMessage != null ||
         isShortPlaceholderDuration(playbackSnapshot.durationMs)
     ) return false
+    // A cloud file: open the next one on the local server while this one ends (no-op for anything else).
+    RclonePreload.onPlaybackProgress(activeVideoId, playbackSnapshot.positionMs, playbackSnapshot.durationMs, knownOutroStartMs())
     // Preload: trigger source fetch before the button appears
     if (playerSettingsUiState.preloadNextEpisodeSources && !DownloadsSettingsRepository.smartDownloads.value.autoDownloadNext &&
         !nextEpisodePreloadTriggered && nextEpisodeInfo != null && !isNetworkOffline()
@@ -439,6 +442,8 @@ internal fun PlayerScreenRuntime.preloadNextEpisodeSources() {
     val nextEp = nextEpisodeInfo ?: return
     if (nextEp.hasAired != true) return
     val type = contentType ?: return
+    // Already on the device: it plays from the file, so a source search would only cost requests.
+    if (DownloadsRepository.findPlayableDownload(parentMetaId, nextEp.season, nextEp.episode, nextEp.videoId) != null) return
     // Offline: preloading streams is a network search; retry once connectivity returns.
     if (isNetworkOffline()) return
 

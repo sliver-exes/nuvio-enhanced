@@ -257,7 +257,10 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     transfer = transfer,
                     sink = AndroidDownloadExport.sink(partialDocument),
                     client = client,
-                    onHeaders = onHeaders,
+                    onHeaders = { total, validator ->
+                        requireRoomInFolder(transfer, total)
+                        onHeaders(total, validator)
+                    },
                     onProgress = reportProgress,
                 )
                 currentCoroutineContext().ensureActive()
@@ -355,6 +358,16 @@ internal class AndroidDownloadScheduler(val context: Context) {
             remainingBytes = totalBytes - transfer.item.downloadedBytes,
             torrent = transfer.item.torrent != null,
         )
+        if (!hasRoomFor(free, need)) throw DownloadStorageFullException(needBytes = need, freeBytes = free)
+    }
+
+    /** The same up-front check for a download written straight into the chosen folder's volume. */
+    private fun requireRoomInFolder(transfer: AndroidDownloadTransfer, totalBytes: Long?) {
+        if (totalBytes == null) return
+        val location = transfer.exportTreeUri ?: return
+        val free = DownloadsStoragePlatform.freeBytesAt(location) ?: return
+        // A torrent's engine cache stays in app storage; only the file itself lands in the folder.
+        val need = downloadDiskNeedBytes(remainingBytes = totalBytes - transfer.item.downloadedBytes, torrent = false)
         if (!hasRoomFor(free, need)) throw DownloadStorageFullException(needBytes = need, freeBytes = free)
     }
 

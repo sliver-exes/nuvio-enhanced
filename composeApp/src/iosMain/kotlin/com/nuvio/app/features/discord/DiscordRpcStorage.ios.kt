@@ -35,10 +35,12 @@ internal actual object DiscordRpcStorage {
         }
     }
 
-    actual fun loadToken(): String? = runCatching { readToken() }.getOrNull()
+    /** Returns null only when no token is stored. A Keychain failure throws, so it is not read as "logged out". */
+    actual fun loadToken(): String? = readToken()
 
+    /** Throws when the Keychain write fails; the previously stored token is left untouched. */
     actual fun saveToken(token: String?) {
-        runCatching { writeToken(token?.takeIf { it.isNotBlank() }) }
+        writeToken(token?.takeIf { it.isNotBlank() })
     }
 
     private fun readToken(): String? = keychainQuery { query ->

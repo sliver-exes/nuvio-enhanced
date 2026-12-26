@@ -108,14 +108,14 @@ private val addonHttpClient = HttpClient(Darwin) {
     }
 }
 
-actual suspend fun httpGetText(url: String): String =
+actual suspend fun platformHttpGetText(url: String): String =
     addonHttpClient
         .prepareGet(url) {
             accept(ContentType.Application.Json)
         }
         .execute { response -> readAddonPayload(response) }
 
-actual suspend fun httpPostJson(url: String, body: String): String =
+actual suspend fun platformHttpPostJson(url: String, body: String): String =
     addonHttpClient
         .preparePost(url) {
             accept(ContentType.Application.Json)
@@ -124,7 +124,7 @@ actual suspend fun httpPostJson(url: String, body: String): String =
         }
         .execute { response -> readAddonPayload(response) }
 
-actual suspend fun httpGetTextWithHeaders(
+actual suspend fun platformHttpGetTextWithHeaders(
     url: String,
     headers: Map<String, String>,
 ): String =
@@ -137,7 +137,7 @@ actual suspend fun httpGetTextWithHeaders(
         }
         .execute { response -> readAddonPayload(response) }
 
-actual suspend fun httpPostJsonWithHeaders(
+actual suspend fun platformHttpPostJsonWithHeaders(
     url: String,
     body: String,
     headers: Map<String, String>,
@@ -156,7 +156,11 @@ actual suspend fun httpPostJsonWithHeaders(
 // Same 16 MB cap as Android: stop reading instead of buffering an endless body.
 private suspend fun readAddonPayload(response: HttpResponse): String {
     if (!response.status.isSuccess()) {
-        error(runBlocking { getString(Res.string.network_request_failed_http, response.status.value) })
+        throw AddonHttpStatusException(
+            response.status.value,
+            runBlocking { getString(Res.string.network_request_failed_http, response.status.value) },
+            retryAfter = response.headers[HttpHeaders.RetryAfter],
+        )
     }
     val payload = readBoundedResponseBody(response.bodyAsChannel(), response.contentLength())
     if (payload.isBlank()) {
@@ -179,7 +183,7 @@ private val addonNoRedirectHttpClient = HttpClient(Darwin) {
     }
 }
 
-actual suspend fun httpRequestRaw(
+actual suspend fun platformHttpRequestRaw(
     method: String,
     url: String,
     headers: Map<String, String>,

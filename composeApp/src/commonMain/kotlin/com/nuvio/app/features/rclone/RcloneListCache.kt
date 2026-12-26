@@ -21,6 +21,8 @@ private data class CachedFolder(
     val folders: List<String>,
     val videos: List<CachedVideo>,
     val subtitles: List<String>,
+    val images: List<String> = emptyList(),
+    val nfos: List<String> = emptyList(),
 )
 
 /** A listing read from disk, with how old it is. */
@@ -50,7 +52,7 @@ internal class RcloneListCache(
         val age = now() - cached.savedAt
         if (age < 0 || age >= ttlMs) return null
         return CachedListing(
-            RcloneFolder(cached.folders, cached.videos.map { RcloneVideo(it.n, it.s) }, cached.subtitles),
+            RcloneFolder(cached.folders, cached.videos.map { RcloneVideo(it.n, it.s) }, cached.subtitles, cached.images, cached.nfos),
             age,
         )
     }
@@ -63,6 +65,8 @@ internal class RcloneListCache(
             folders = folder.folders,
             videos = folder.videos.map { CachedVideo(it.name, it.size) },
             subtitles = folder.subtitles,
+            images = folder.images,
+            nfos = folder.nfos,
         )
         store.write(fileFor(remote, path), json.encodeToString(CachedFolder.serializer(), payload))
     }

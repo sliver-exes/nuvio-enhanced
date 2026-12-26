@@ -105,6 +105,13 @@ internal interface RcloneIndexStore {
 
     fun clear(remote: String)
 
+    /**
+     * Records which title a file was matched to ([matchId], see [RcloneMatchId]): the file itself, and the other
+     * rows of the remote with the same parsed title and year. Rows that already carry an id keep it unless [replace].
+     * Default does nothing so stores that do not keep ids need no change.
+     */
+    fun setMatch(remote: String, path: String, normTitle: String, year: Int?, matchId: String, replace: Boolean) = Unit
+
     fun close()
 }
 

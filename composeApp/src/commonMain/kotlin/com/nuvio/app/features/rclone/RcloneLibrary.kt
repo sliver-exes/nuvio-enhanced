@@ -23,6 +23,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 
+/** Where a remote's local read-only server listens and how to authenticate to it. Never logged. */
+internal class RcloneFileAccess(val baseUrl: String, val headers: Map<String, String>) {
+    override fun toString() = "RcloneFileAccess(<hidden>)"
+}
+
 internal enum class RclonePhase { Loading, NotConnected, NeedsPassword, Starting, Ready, Unavailable, Failed }
 
 internal enum class RcloneProblem { WrongPassword, UnusablePassword, BadConfig, UnsupportedEncryption, NoRemotes, StartFailed }
@@ -51,6 +56,12 @@ internal data class RcloneUiState(
     /** The limit rclone started with; a changed [tpsLimit] applies from the next start. */
     val runningTpsLimit: Double? = null,
     val rememberPassword: Boolean = false,
+    /** Look up posters online for title-like names on screen. On by default; sidecar art is used either way. */
+    val autoLookup: Boolean = true,
+    /** Grab a frame for files that are not a known title. */
+    val thumbnails: Boolean = true,
+    /** Allow those frame grabs on mobile data (they read a little of each video). */
+    val thumbsOnMobileData: Boolean = true,
 ) {
     val selectedRemotes: List<RcloneRemote> get() = remotes.filter { it.name in selected && it.supported }
 }
@@ -61,6 +72,9 @@ private data class RcloneStoredState(
     val tpsLimit: Double = RcloneBridge.DEFAULT_TPS_LIMIT,
     val remember: Boolean = false,
     val generation: String = "0",
+    val autoLookup: Boolean = true,
+    val thumbnails: Boolean = true,
+    val thumbsOnMobileData: Boolean = true,
 )
 
 /** Which remotes are selected after a config is (re)loaded: the saved choice if it still fits, else the default. */
@@ -113,7 +127,15 @@ internal object RcloneLibrary {
             connectLock.withLock {
                 stored = readStored()
                 cache = newCache()
-                _state.update { it.copy(tpsLimit = stored.tpsLimit, rememberPassword = stored.remember) }
+                _state.update {
+                    it.copy(
+                        tpsLimit = stored.tpsLimit,
+                        rememberPassword = stored.remember,
+                        autoLookup = stored.autoLookup,
+                        thumbnails = stored.thumbnails,
+                        thumbsOnMobileData = stored.thumbsOnMobileData,
+                    )
+                }
                 val config = RcloneFiles.read(RCLONE_CONFIG_FILE)
                 if (config == null) {
                     _state.update { it.copy(phase = RclonePhase.NotConnected) }
@@ -163,6 +185,7 @@ internal object RcloneLibrary {
             connectLock.withLock {
                 cancelJobs()
                 RcloneIndexing.wipe()
+                RcloneArt.wipe()
                 pendingConfig = null
                 val live = bridge
                 val ids = serverLock.withLock { servers.values.map { it.id }.also { servers.clear() } }
@@ -196,6 +219,13 @@ internal object RcloneLibrary {
         _state.update { it.copy(tpsLimit = limit) }
     }
 
+    fun setArtSettings(autoLookup: Boolean, thumbnails: Boolean, thumbsOnMobileData: Boolean) {
+        stored = stored.copy(autoLookup = autoLookup, thumbnails = thumbnails, thumbsOnMobileData = thumbsOnMobileData)
+        persist()
+        _state.update { it.copy(autoLookup = autoLookup, thumbnails = thumbnails, thumbsOnMobileData = thumbsOnMobileData) }
+        RcloneArt.settingsChanged()
+    }
+
     /** A chip: one remote, or null for "All selected". */
     fun selectRemote(remote: String?, forceView: Boolean = false) {
         val current = _state.value
@@ -225,6 +255,7 @@ internal object RcloneLibrary {
 
     /** Pull to refresh: skips the cache for what is on screen. */
     fun refresh() {
+        scope.launch { RcloneArt.forgetListings() }
         val current = _state.value
         val remote = current.active
         if (remote == null) loadAll(force = true) else openPath(remote, current.browsers[remote]?.path.orEmpty(), force = true)
@@ -326,6 +357,24 @@ internal object RcloneLibrary {
             videoId = RclonePaths.videoId(remote, path),
         )
     }
+
+    /** The local read-only server of [remote] with its credentials, for sidecar files and thumbnails. Null when rclone is not up. */
+    suspend fun fileAccess(remote: String): RcloneFileAccess? {
+        if (!awaitReady()) return null
+        val live = bridge ?: return null
+        val server = try {
+            serverFor(live, remote)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
+        return RcloneFileAccess(server.baseUrl, RclonePaths.basicAuthHeader(server.credentials.user, server.credentials.password))
+    }
+
+    /** One folder through the listing cache (the same 15-minute copy the browser uses); null on failure. */
+    suspend fun listFolder(remote: String, path: String): RcloneFolder? =
+        (fetch(remote, path, force = false) as? RcloneListState.Ready)?.folder
 
     /** Starts rclone if the Cloud tab has not yet (Continue Watching can open a file first) and waits for it. */
     private suspend fun awaitReady(): Boolean {

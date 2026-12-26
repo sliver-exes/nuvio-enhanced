@@ -126,6 +126,20 @@ internal object RcloneIndexing {
         return withContext(Dispatchers.Default) { db.search(query, remotes, limit) }
     }
 
+    /** Stores the id of the title a file was matched to, if the remote has an index. See [RcloneIndexStore.setMatch]. */
+    suspend fun setMatch(remote: String, path: String, normTitle: String, year: Int?, matchId: String, replace: Boolean) {
+        val db = openStore() ?: return
+        withContext(Dispatchers.Default) {
+            try {
+                db.setMatch(remote, path, normTitle, year, matchId, replace)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.w { "could not store a match id: ${e.message?.take(120)}" }
+            }
+        }
+    }
+
     /** Remotes that already have an index, for the background schedule. */
     suspend fun indexedRemotes(): List<String> {
         val db = openStore() ?: return emptyList()

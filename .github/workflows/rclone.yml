@@ -193,19 +193,11 @@ jobs:
             echo "== ${a}"
             ls -l "${a}"
             xcrun lipo -info "${a}"
-            nm_status=0
-            xcrun nm -gU "${a}" > "${a}.syms" 2> "${a}.err" || nm_status=$?
-            echo "nm exit status ${nm_status}, $(wc -l < "${a}.syms") symbols"
-            sed -n 1,5p "${a}.err"
+            xcrun nm -gU "${a}" > "${a}.syms"
             grep -E 'NuvioRclone' "${a}.syms"
             for symbol in NuvioRcloneInitialize NuvioRcloneRPC NuvioRcloneFree; do
               grep -Eq " T _${symbol}\$" "${a}.syms"
             done
-            # Informational: vtool reports the platform of objects that carry a build version.
-            vtool_status=0
-            xcrun vtool -show-build "${a}" > "${a}.build" 2>&1 || vtool_status=$?
-            echo "vtool exit status ${vtool_status}"
-            sed -n 1,12p "${a}.build"
           done
 
       - uses: actions/upload-artifact@v7
@@ -225,6 +217,7 @@ jobs:
     env:
       RCLONE_VERSION: ${{ needs.resolve.outputs.version }}
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@v8
         with:

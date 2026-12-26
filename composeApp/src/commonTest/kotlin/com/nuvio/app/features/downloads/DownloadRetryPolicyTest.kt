@@ -57,6 +57,37 @@ class DownloadNetworkRetryTest {
     }
 
     @Test
+    fun onlineStallEndsTheWaitAfterTheLimitButOfflineNeverDoes() {
+        val budget = DropRetryBudget(stallLimitMs = 600_000L)
+        assertTrue(budget.keepWaiting(0L, online = true))
+        assertTrue(budget.keepWaiting(599_999L, online = true))
+        assertFalse(budget.keepWaiting(600_000L, online = true))
+        // Offline for hours: still waiting, and the clock starts again when the network is back.
+        assertTrue(budget.keepWaiting(10_000_000L, online = false))
+        assertTrue(budget.keepWaiting(10_000_001L, online = true))
+        assertTrue(budget.keepWaiting(10_500_000L, online = true))
+        assertFalse(budget.keepWaiting(10_600_001L, online = true))
+    }
+
+    @Test
+    fun offlineCodesAreNotADeadHost() {
+        assertTrue(isOfflineErrorCode(-1009L))
+        assertTrue(isOfflineErrorCode(-1020L))
+        assertFalse(isOfflineErrorCode(-1001L))
+        assertFalse(isOfflineErrorCode(-1003L))
+        assertFalse(isOfflineErrorCode(-1004L))
+    }
+
+    @Test
+    fun progressRestartsTheStallClock() {
+        val budget = DropRetryBudget(stallLimitMs = 600_000L)
+        assertTrue(budget.keepWaiting(0L, online = true))
+        budget.reset()
+        assertTrue(budget.keepWaiting(700_000L, online = true))
+        assertTrue(budget.keepWaiting(1_200_000L, online = true))
+    }
+
+    @Test
     fun loopbackUrlsAreNeverBoundToANetwork() {
         assertTrue(isLoopbackDownloadUrl("http://127.0.0.1:8080/a.mkv"))
         assertTrue(isLoopbackDownloadUrl("http://localhost:9/a"))

@@ -726,6 +726,7 @@ private class LockedMap<K : Any, V : Any> {
     operator fun get(key: K): V? = synchronized(lock) { map[key] }
     operator fun set(key: K, value: V) { synchronized(lock) { map[key] = value } }
     fun remove(key: K): V? = synchronized(lock) { map.remove(key) }
+    fun getOrPut(key: K, create: () -> V): V = synchronized(lock) { map.getOrPut(key, create) }
     fun containsKey(key: K): Boolean = synchronized(lock) { map.containsKey(key) }
     val values: List<V> get() = synchronized(lock) { map.values.toList() }
     val keys: List<K> get() = synchronized(lock) { map.keys.toList() }
@@ -765,6 +766,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
 
     /** Consecutive lost-connection restarts per download; cleared once bytes move again. */
     private val networkDrops = LockedMap<String, Int>()
+    private val dropBudgets = LockedMap<String, DropRetryBudget>()
     private val retryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val pendingPauses = LockedMap<String, PendingPause>()
@@ -964,6 +966,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         val active = activeDownloads.remove(downloadId)
         active?.deliberatelyCancelled = true
         networkDrops.remove(downloadId)
+        dropBudgets.remove(downloadId)
         DownloadNetworkWait.set(downloadId, false)
         val task = tasksByDownloadId.remove(downloadId) ?: return
         val fileName = active?.request?.destinationFileName
@@ -1052,6 +1055,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         totalBytesExpectedToWrite: Long,
     ) {
         val (downloadId, active) = activeFor(downloadTask) ?: return
+        if (didWriteData > 0L) dropBudgets.remove(downloadId)
         if (didWriteData > 0L && networkDrops.remove(downloadId) != null) {
             DownloadNetworkWait.set(active.request.item.id, false)
         }
@@ -1334,7 +1338,12 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             writeResumeData(active.request.destinationFileName, data, active.allowsCellular)
         }
         if (!isCancelled && didCompleteWithError.domain == NSURLErrorDomain &&
-            isRetryableNetworkErrorCode(didCompleteWithError.code)) {
+            isRetryableNetworkErrorCode(didCompleteWithError.code) &&
+            // Offline codes wait without a limit; online with no byte for 10 minutes the item fails and frees its slot.
+            dropBudgets.getOrPut(downloadId) { DropRetryBudget() }.keepWaiting(
+                (NSDate().timeIntervalSince1970 * 1000.0).toLong(),
+                online = !isOfflineErrorCode(didCompleteWithError.code),
+            )) {
             // A lost connection is waited out, never given up on: the same transfer starts again after a short
             // delay, from the resume data written above or else from the .part length.
             val attempt = (networkDrops[downloadId] ?: 0) + 1
@@ -1351,6 +1360,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             return
         }
         networkDrops.remove(downloadId)
+        dropBudgets.remove(downloadId)
         DownloadNetworkWait.set(active.request.item.id, false)
         finishWithFailure(downloadId, didCompleteWithError.localizedDescription)
     }
@@ -1769,6 +1779,7 @@ private fun startLegacyDownload(
             var attemptedRangeRequest = resumeFromBytes > 0L
             var retries = 0
             var drops = 0
+            val dropBudget = DropRetryBudget()
             var result: IosDownloadResult
             while (true) {
                 try {
@@ -1781,6 +1792,7 @@ private fun startLegacyDownload(
                         onProgress = { bytes, total ->
                             if (drops > 0 && bytes > resumeFromBytes) {
                                 drops = 0
+                                dropBudget.reset()
                                 DownloadNetworkWait.set(request.item.id, false)
                             }
                             onProgress(bytes, total)
@@ -1794,7 +1806,10 @@ private fun startLegacyDownload(
                     // Like Android: a dropped connection that had made progress is picked up again from the
                     // .part length instead of failing the item. No progress, or too many tries, still fails.
                     val grownTo = fileSizeOrNull(tempPath)?.coerceAtLeast(0L) ?: 0L
-                    if ((error as? IosTransferException)?.isNetworkDrop == true) {
+                    if ((error as? IosTransferException)?.isNetworkDrop == true &&
+                        // No offline signal on this path: a 10-minute stall frees the slot (see DropRetryBudget).
+                        dropBudget.keepWaiting((NSDate().timeIntervalSince1970 * 1000.0).toLong(), online = true)
+                    ) {
                         // A lost connection is waited out, never given up on: ask again from the .part length.
                         if (grownTo > resumeFromBytes) drops = 0
                         drops++

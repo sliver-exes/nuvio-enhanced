@@ -21,6 +21,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.nuvio.app.core.logging.loggingExceptionHandler
 import com.nuvio.app.features.p2p.downloadDiskNeedBytes
+import com.nuvio.app.features.player.PlaybackNetworkState
 import com.nuvio.app.features.rclone.RcloneDownloads
 import com.nuvio.app.features.p2p.hasRoomFor
 import java.io.File
@@ -34,6 +35,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -404,11 +406,13 @@ internal class AndroidDownloadScheduler(val context: Context) {
         var drops = 0
         var bytesAtDrop = -1L
         var lastBytes = 0L
+        val dropBudget = DropRetryBudget()
         val waitId = transfer.item.id
         val progress: (Long, Long?) -> Unit = { bytes, total ->
             lastBytes = bytes
             if (bytes > bytesAtDrop && drops > 0) {
                 drops = 0
+                dropBudget.reset()
                 DownloadNetworkWait.set(waitId, false)
             }
             onProgress(bytes, total)
@@ -442,6 +446,9 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 run(source)
             }
         }
+        // The connectivity callback tells offline from a dead host; it runs only while this download does.
+        PlaybackNetworkState.acquire(context)
+        try {
         while (true) {
             try {
                 attempt()
@@ -451,13 +458,17 @@ internal class AndroidDownloadScheduler(val context: Context) {
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (!isNetworkDrop(error) || !isActive(transfer)) throw error
+                // Online with no byte for 10 minutes (dead host, refused, no seeds): not waited out, so the slot frees.
+                if (!dropBudget.keepWaiting(SystemClock.elapsedRealtime(), PlaybackNetworkState.isOnline())) throw error
                 onDrop()
                 bytesAtDrop = lastBytes
                 drops++
                 DownloadNetworkWait.set(waitId, true)
                 Log.w(TAG, "Connection dropped for ${transfer.item.fileName} at $lastBytes bytes, try $drops", error)
+                // Offline: wait for the network callback instead of polling, and leave the rclone engine alone.
+                if (!PlaybackNetworkState.isOnline()) PlaybackNetworkState.online.first { it }
                 delay(downloadNetworkRetryDelayMillis(drops))
-                if (RcloneDownloads.isCloudDownload(source)) {
+                if (RcloneDownloads.isCloudDownload(source) && PlaybackNetworkState.isOnline()) {
                     // The read-only server may have been stopped or moved while nothing flowed; ask for its address again.
                     RcloneDownloads.keepEngineAlive()
                     val renewed = try {
@@ -475,6 +486,9 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     }
                 }
             }
+        }
+        } finally {
+            PlaybackNetworkState.release()
         }
     }
 

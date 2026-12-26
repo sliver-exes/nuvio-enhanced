@@ -3474,11 +3474,32 @@
     <string name="rclone_discover_root">Cloud</string>
     <string name="rclone_discover_up">Up one folder</string>
     <string name="rclone_details_unavailable">This file is no longer in the index.</string>
-    <string name="rclone_summary">%1$d folders · %2$d videos</string>
+    <plurals name="rclone_folder_count">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <plurals name="rclone_video_count">
+        <item quantity="one">%1$d video</item>
+        <item quantity="other">%1$d videos</item>
+    </plurals>
+    <plurals name="rclone_movie_count">
+        <item quantity="one">%1$d movie</item>
+        <item quantity="other">%1$d movies</item>
+    </plurals>
+    <plurals name="rclone_season_count">
+        <item quantity="one">%1$d season</item>
+        <item quantity="other">%1$d seasons</item>
+    </plurals>
+    <plurals name="rclone_episode_count">
+        <item quantity="one">%1$d episode</item>
+        <item quantity="other">%1$d episodes</item>
+    </plurals>
+    <string name="rclone_view_grid">Grid view</string>
+    <string name="rclone_view_list">List view</string>
     <string name="rclone_view_folders">Folders</string>
     <string name="rclone_view_titles">Titles</string>
-    <string name="rclone_titles_summary">%1$d series · %2$d movies</string>
-    <string name="rclone_series_summary">%1$d seasons · %2$d episodes</string>
+    <string name="rclone_titles_summary">%1$d series · %2$s</string>
+    <string name="rclone_series_summary">%1$s · %2$s</string>
     <string name="rclone_excluded_count">Excluded (%1$d)</string>
     <string name="rclone_excluded_title">Excluded folders</string>
     <string name="rclone_restore">Restore</string>

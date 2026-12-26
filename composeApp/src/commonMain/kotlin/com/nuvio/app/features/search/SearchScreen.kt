@@ -72,6 +72,7 @@ import com.nuvio.app.features.rclone.RcloneDiscoverActions
 import com.nuvio.app.features.rclone.RcloneIndexing
 import com.nuvio.app.features.rclone.RcloneLibrary
 import com.nuvio.app.features.rclone.rcloneDiscoverContent
+import com.nuvio.app.features.rclone.rcloneGridColumns
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.buildAddonCatalogRefreshSignature
 import com.nuvio.app.features.home.components.HomeCatalogRowSection
@@ -375,6 +376,7 @@ fun SearchScreen(
                     rcloneDiscoverContent(
                         state = cloudState,
                         index = cloudIndex,
+                        gridColumns = rcloneGridColumns(maxWidth.value),
                         actions = RcloneDiscoverActions(
                             onGoTo = RcloneDiscover::goTo,
                             onEnter = RcloneDiscover::enter,
@@ -382,6 +384,7 @@ fun SearchScreen(
                             onIndexNow = { remotes -> RcloneIndexing.start(remotes) },
                             onVideo = { preview -> onPosterClick?.invoke(preview) },
                             onTitles = RcloneDiscover::setTitlesMode,
+                            onGridView = RcloneDiscover::setGridView,
                             onChip = RcloneDiscover::toggleChip,
                             onExclude = RcloneDiscover::setExcluded,
                             onHint = RcloneDiscover::setHint,

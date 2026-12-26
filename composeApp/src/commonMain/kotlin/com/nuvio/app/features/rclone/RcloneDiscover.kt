@@ -284,6 +284,8 @@ internal object RcloneDiscover {
 
     fun setTitlesMode(on: Boolean) = RcloneBrowsePrefs.setTitlesView(on)
 
+    fun setGridView(on: Boolean) = RcloneBrowsePrefs.setGridView(on)
+
     fun toggleChip(chip: FilterChip) {
         _state.update { it.copy(filter = it.filter.toggle(chip)) }
         val text = _state.value.query

@@ -1090,6 +1090,16 @@ private fun ExoPlayerSurface(
         Log.d(TAG, "$reason: preserving audio track index=${selection.index} id=${selection.id}")
     }
 
+    // One place that carries the audio and subtitle choice into the player that replaces this one.
+    fun carrySelectionsAcrossRebuild(reason: String) {
+        preserveAudioSelectionForReload(reason)
+        val selectedSubtitle = exoPlayer.currentTracks.selectedTextTrackOrdinal()
+        if (selectedSubtitle >= 0) {
+            pendingSubtitleTrackIndex.clear()
+            pendingSubtitleTrackIndex.add(selectedSubtitle)
+        }
+    }
+
     LaunchedEffect(exoPlayer, animeEnhancementStatus, discSnapshotVersion) {
         dispatchExoPlayerSnapshot()
     }
@@ -1135,12 +1145,7 @@ private fun ExoPlayerSurface(
         }
         delay(ANIME_EFFECTS_REBUILD_DEBOUNCE_MS)
         InAppLogger.info("ExoPlayer/Android", "anime effects changed, rebuilding player upscale=$upscale lineSharpen=$sharpen")
-        preserveAudioSelectionForReload("animeEffectsRebuild")
-        val selectedSubtitle = exoPlayer.currentTracks.selectedTextTrackOrdinal()
-        if (selectedSubtitle >= 0) {
-            pendingSubtitleTrackIndex.clear()
-            pendingSubtitleTrackIndex.add(selectedSubtitle)
-        }
+        carrySelectionsAcrossRebuild("animeEffectsRebuild")
         if (useLibass && (upscale || sharpen) && !videoEffectsNeeded &&
             exoPlayer.currentTracks.hasSelectedAssWithoutDolbyVision()
         ) {
@@ -1173,7 +1178,7 @@ private fun ExoPlayerSurface(
                     "Decoder failure ${error.errorCodeName}; retrying with preferred app decoders. " +
                         "cause=${error.cause?.let(InAppLogger::throwableSummary) ?: InAppLogger.throwableSummary(error)}",
                 )
-                preserveAudioSelectionForReload("decoder fallback")
+                carrySelectionsAcrossRebuild("decoder fallback")
                 fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 decoderPriorityOverride = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 latestOnError.value(null)
@@ -1267,7 +1272,7 @@ private fun ExoPlayerSurface(
                         "ExoPlayer/Audio",
                         "platform Dolby decoder $failingDecoder failed (${error.errorCodeName}); reopening with ffmpeg at ${positionMs}ms",
                     )
-                    preserveAudioSelectionForReload("dolbyDecoderFallback")
+                    carrySelectionsAcrossRebuild("dolbyDecoderFallback")
                     fallbackStartPositionMs = positionMs
                     animeRebuildGeneration += 1
                     latestOnError.value(null)
@@ -1517,24 +1522,7 @@ private fun ExoPlayerSurface(
                     }
                     if (hasSelectedAss && !hasDvVideo) {
                         Log.d(TAG, "onTracksChanged: ASS track selected, triggering video effect rebuild")
-                        // Save current subtitle selection to restore after rebuild.
-                        // Find the selected text track index in the current tracks.
-                        var selectedSubIdx = -1
-                        var textIdx = 0
-                        for (group in tracks.groups) {
-                            if (group.type != C.TRACK_TYPE_TEXT) continue
-                            for (i in 0 until group.length) {
-                                if (group.isTrackSelected(i)) {
-                                    selectedSubIdx = textIdx
-                                }
-                                textIdx++
-                            }
-                        }
-                        if (selectedSubIdx >= 0) {
-                            pendingSubtitleTrackIndex.clear()
-                            pendingSubtitleTrackIndex.add(selectedSubIdx)
-                        }
-                        preserveAudioSelectionForReload("assVideoEffects")
+                        carrySelectionsAcrossRebuild("assVideoEffects")
                         fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                         videoEffectsNeeded = true
                     }
@@ -1754,7 +1742,7 @@ private fun ExoPlayerSurface(
                     "ExoPlayer/Android",
                     "Retrying with preferred app decoders" + if (canMapDv7) " and DV7 mapped to HEVC" else "",
                 )
-                preserveAudioSelectionForReload(if (canMapDv7) "decoder fallback dv7" else "decoder fallback")
+                carrySelectionsAcrossRebuild(if (canMapDv7) "decoder fallback dv7" else "decoder fallback")
                 fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 decoderPriorityOverride = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 if (canMapDv7) mapDv7Override = true
@@ -2252,12 +2240,7 @@ private fun ExoPlayerSurface(
                         "Player/HDR",
                         "exo hdr=${if (enabled) "on" else "off"}: rebuilding the player at ${exoPlayer.currentPosition}ms to reconfigure the decoder",
                     )
-                    preserveAudioSelectionForReload("hdrToggle")
-                    val selectedSubtitle = exoPlayer.currentTracks.selectedTextTrackOrdinal()
-                    if (selectedSubtitle >= 0) {
-                        pendingSubtitleTrackIndex.clear()
-                        pendingSubtitleTrackIndex.add(selectedSubtitle)
-                    }
+                    carrySelectionsAcrossRebuild("hdrToggle")
                     fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     animeRebuildGeneration += 1
                 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
@@ -17,6 +18,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -77,8 +80,15 @@ import nuvio.composeapp.generated.resources.rclone_discover_not_indexed
 import nuvio.composeapp.generated.resources.rclone_discover_root
 import nuvio.composeapp.generated.resources.rclone_index_now
 import nuvio.composeapp.generated.resources.rclone_downloaded_copy
-import nuvio.composeapp.generated.resources.rclone_summary
+import nuvio.composeapp.generated.resources.rclone_episode_count
+import nuvio.composeapp.generated.resources.rclone_folder_count
+import nuvio.composeapp.generated.resources.rclone_movie_count
+import nuvio.composeapp.generated.resources.rclone_season_count
+import nuvio.composeapp.generated.resources.rclone_video_count
+import nuvio.composeapp.generated.resources.rclone_view_grid
+import nuvio.composeapp.generated.resources.rclone_view_list
 import nuvio.composeapp.generated.resources.rclone_unavailable_offline
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 internal class RcloneDiscoverActions(
@@ -91,6 +101,8 @@ internal class RcloneDiscoverActions(
     /** The download icon of a video row: the file and its subtitles go to Downloaded. */
     val onDownload: (IndexHit) -> Unit = RcloneDownloads::enqueueWithToast,
     val onTitles: (Boolean) -> Unit = {},
+    /** The List/Grid toggle next to the Folders and Titles chips: true is the grid. */
+    val onGridView: (Boolean) -> Unit = {},
     val onChip: (FilterChip) -> Unit = {},
     val onExclude: (remote: String, path: String, on: Boolean) -> Unit = { _, _, _ -> },
     val onHint: (remote: String, path: String, hint: FolderHint?) -> Unit = { _, _, _ -> },
@@ -107,6 +119,8 @@ internal fun LazyListScope.rcloneDiscoverContent(
     state: RcloneDiscoverState,
     index: RcloneIndexState,
     actions: RcloneDiscoverActions,
+    /** Tiles per row of the folder grid, from the width of the screen ([rcloneGridColumns]). */
+    gridColumns: Int = 2,
 ) {
     if (state.activeRemotes.isEmpty()) {
         item(key = "cloud-none") {
@@ -172,30 +186,67 @@ internal fun LazyListScope.rcloneDiscoverContent(
         else -> {
             item(key = "cloud-summary") {
                 Text(
-                    text = stringResource(Res.string.rclone_summary, view.folders.size, view.videos.size),
+                    text = listOfNotNull(
+                        pluralStringResource(Res.plurals.rclone_folder_count, view.folders.size, view.folders.size).takeIf { view.folders.isNotEmpty() },
+                        pluralStringResource(Res.plurals.rclone_video_count, view.videos.size, view.videos.size).takeIf { view.videos.isNotEmpty() },
+                    ).joinToString(" · "),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            // Folders first, then the videos, both in the order of a file manager.
-            items(count = view.folders.size, key = { "cd:" + state.path + "/" + view.folders[it] }) { position ->
-                val name = view.folders[position]
-                val menuPath = here?.let { RclonePaths.join(it.second, name) }
-                val hint = here?.let { state.prefs.hintsOf(it.first)[menuPath] }
-                CloudRow(
-                    icon = Icons.Rounded.Folder,
-                    title = name,
-                    subtitle = hint?.let { hintLabel(it) },
-                    trailing = Icons.Rounded.ChevronRight,
-                    trailingDescription = null,
-                    onClick = { actions.onEnter(name) },
-                    extra = {
-                        if (here != null && menuPath != null) {
-                            FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions)
+            // Folders first, then the videos; the index hands them over in natural A to Z order.
+            if (state.prefs.gridView) {
+                val columns = gridColumns.coerceAtLeast(1)
+                items(
+                    count = (view.folders.size + columns - 1) / columns,
+                    key = { "cg:" + state.path + "/" + view.folders[it * columns] },
+                ) { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (column in 0 until columns) {
+                            val name = view.folders.getOrNull(row * columns + column)
+                            if (name == null) {
+                                Box(modifier = Modifier.weight(1f))
+                            } else {
+                                val menuPath = here?.let { RclonePaths.join(it.second, name) }
+                                val hint = here?.let { state.prefs.hintsOf(it.first)[menuPath] }
+                                FolderTile(
+                                    name = name,
+                                    hint = hint?.let { hintLabel(it) },
+                                    onClick = { actions.onEnter(name) },
+                                    modifier = Modifier.weight(1f),
+                                    menu = {
+                                        if (here != null && menuPath != null) {
+                                            FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions)
+                                        }
+                                    },
+                                )
+                            }
                         }
-                    },
-                )
+                    }
+                }
+            } else {
+                items(count = view.folders.size, key = { "cd:" + state.path + "/" + view.folders[it] }) { position ->
+                    val name = view.folders[position]
+                    val menuPath = here?.let { RclonePaths.join(it.second, name) }
+                    val hint = here?.let { state.prefs.hintsOf(it.first)[menuPath] }
+                    CloudRow(
+                        icon = Icons.Rounded.Folder,
+                        title = name,
+                        subtitle = hint?.let { hintLabel(it) },
+                        trailing = Icons.Rounded.ChevronRight,
+                        trailingDescription = null,
+                        onClick = { actions.onEnter(name) },
+                        extra = {
+                            if (here != null && menuPath != null) {
+                                FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions)
+                            }
+                        },
+                    )
+                }
             }
             items(count = view.videos.size, key = { "cv:" + view.videos[it].path }) { position ->
                 val hit = view.videos[position]
@@ -407,6 +458,59 @@ private fun CloudRow(
     }
 }
 
+/** Tiles per row of the folder grid: two on a phone, more as the width allows (a tile wants about 156 dp). */
+internal fun rcloneGridColumns(widthDp: Float): Int = ((widthDp - 24f) / 156f).toInt().coerceIn(2, 8)
+
+/** A folder as a tile: icon and menu on top, the name under them on at most two lines. */
+@Composable
+private fun FolderTile(
+    name: String,
+    hint: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    menu: @Composable () -> Unit,
+) {
+    Surface(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 92.dp).padding(start = 12.dp, top = 8.dp, end = 4.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Folder,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Box(modifier = Modifier.weight(1f))
+                menu()
+            }
+            Column(modifier = Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (hint != null) {
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun hintLabel(hint: FolderHint): String = stringResource(
     when (hint) {
@@ -446,6 +550,18 @@ private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, acti
     ) {
         ChipPill(stringResource(Res.string.rclone_view_folders), selected = !state.titlesMode) { actions.onTitles(false) }
         ChipPill(stringResource(Res.string.rclone_view_titles), selected = state.titlesMode) { actions.onTitles(true) }
+        if (!state.titlesMode) {
+            val grid = state.prefs.gridView
+            IconButton(onClick = { actions.onGridView(!grid) }, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    // The icon shows what a tap switches to.
+                    imageVector = if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                    contentDescription = stringResource(if (grid) Res.string.rclone_view_list else Res.string.rclone_view_grid),
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (excluded.isNotEmpty()) {
             ChipPill(stringResource(Res.string.rclone_excluded_count, excluded.size), selected = false) { showExcluded = true }
         }
@@ -564,7 +680,11 @@ private fun LazyListScope.titleRows(titles: TitlesView, actions: RcloneDiscoverA
     }
     item(key = "titles-summary") {
         Text(
-            text = stringResource(Res.string.rclone_titles_summary, titles.series.size, titles.movies.size),
+            text = stringResource(
+                Res.string.rclone_titles_summary,
+                titles.series.size,
+                pluralStringResource(Res.plurals.rclone_movie_count, titles.movies.size, titles.movies.size),
+            ),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -575,7 +695,11 @@ private fun LazyListScope.titleRows(titles: TitlesView, actions: RcloneDiscoverA
         CloudRow(
             icon = Icons.Rounded.Tv,
             title = group.title + (group.year?.let { " ($it)" } ?: ""),
-            subtitle = stringResource(Res.string.rclone_series_summary, group.seasons.size, group.episodeCount),
+            subtitle = stringResource(
+                Res.string.rclone_series_summary,
+                pluralStringResource(Res.plurals.rclone_season_count, group.seasons.size, group.seasons.size),
+                pluralStringResource(Res.plurals.rclone_episode_count, group.episodeCount, group.episodeCount),
+            ),
             trailing = Icons.Rounded.ChevronRight,
             trailingDescription = null,
             onClick = {

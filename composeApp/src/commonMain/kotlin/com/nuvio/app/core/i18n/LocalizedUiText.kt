@@ -45,6 +45,8 @@ import nuvio.composeapp.generated.resources.media_movies
 import nuvio.composeapp.generated.resources.media_series
 import nuvio.composeapp.generated.resources.media_tv
 import nuvio.composeapp.generated.resources.p2p_error_unknown
+import nuvio.composeapp.generated.resources.p2p_storage_cache_reduced
+import nuvio.composeapp.generated.resources.p2p_storage_low
 import nuvio.composeapp.generated.resources.settings_stream_badge_enter_url
 import nuvio.composeapp.generated.resources.settings_stream_badge_import_failed
 import nuvio.composeapp.generated.resources.settings_stream_badge_import_limit
@@ -198,6 +200,16 @@ fun localizedBadgeImportLimit(limit: Int): String =
 
 fun localizedP2pUnknownTorrentError(): String =
     resourceString("Unknown torrent error") { getString(Res.string.p2p_error_unknown) }
+
+fun localizedP2pStorageLow(): String =
+    resourceString("Not enough free storage to stream this torrent. Free up some space and try again.") {
+        getString(Res.string.p2p_storage_low)
+    }
+
+fun localizedP2pCacheReduced(gigabytes: Int): String =
+    resourceString("Low on storage: the torrent cache is limited to $gigabytes GB for now.") {
+        getString(Res.string.p2p_storage_cache_reduced, gigabytes)
+    }
 
 fun localizedByteUnit(unit: String): String =
     when (unit) {

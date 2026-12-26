@@ -41,6 +41,13 @@ internal class DownloadHttpException(val statusCode: Int) : IOException("Downloa
 /** The source answered with a web page or API reply instead of media; retrying the same link won't help. */
 internal class DownloadNotMediaException : IOException(DOWNLOAD_NOT_MEDIA_MESSAGE)
 
+/** The rest of the file does not fit in the free storage; retrying cannot help until space is freed. */
+internal class DownloadStorageFullException(needBytes: Long, freeBytes: Long) : IOException(
+    "Not enough free storage: this download needs about ${storageGb(needBytes)} GB and ${storageGb(freeBytes)} GB is free. Free up space and resume.",
+)
+
+private fun storageGb(bytes: Long): String = "%.1f".format(java.util.Locale.US, bytes / (1024.0 * 1024.0 * 1024.0))
+
 /** Fails when the start of what was written is a web page, so it is never completed as the video. */
 internal fun verifyNotWebPage(sink: DownloadSink) {
     val length = sink.length()

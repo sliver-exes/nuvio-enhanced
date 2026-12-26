@@ -5,6 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -58,6 +59,7 @@ import nuvio.composeapp.generated.resources.rclone_chip_older
 import nuvio.composeapp.generated.resources.rclone_discover_empty
 import nuvio.composeapp.generated.resources.rclone_live_failed
 import nuvio.composeapp.generated.resources.rclone_live_hint
+import nuvio.composeapp.generated.resources.rclone_live_saved_hint
 import nuvio.composeapp.generated.resources.rclone_live_timeout
 import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.rclone_excluded_count
@@ -203,13 +205,13 @@ internal fun LazyListScope.rcloneDiscoverContent(
         }
 
         else -> {
-            view.liveFrom?.let { remote ->
+            (view.liveFrom ?: view.savedFrom)?.let { remote ->
                 item(key = "cloud-live-hint") {
-                    Text(
-                        text = stringResource(Res.string.rclone_live_hint, remote),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    LiveHint(
+                        remote = remote,
+                        saved = view.savedFrom != null,
+                        canIndex = index.running != remote && remote !in index.queued,
+                        onIndexNow = { actions.onIndexNow(listOf(remote)) },
                     )
                 }
             }
@@ -354,6 +356,27 @@ internal fun hitSubtitle(hit: IndexHit): String? =
     listOfNotNull(hit.badges.trim().ifEmpty { null }, formatRcloneSize(hit.size).ifEmpty { null })
         .joinToString(" · ")
         .ifEmpty { null }
+
+/** "Live from <remote> · not indexed yet" (or the saved-rows variant), with a compact Index now while no run is under way. */
+@Composable
+private fun LiveHint(remote: String, saved: Boolean, canIndex: Boolean, onIndexNow: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(if (saved) Res.string.rclone_live_saved_hint else Res.string.rclone_live_hint, remote),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (canIndex) {
+            TextButton(onClick = onIndexNow, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                Text(text = stringResource(Res.string.rclone_index_now), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
 
 @Composable
 private fun PathBar(state: RcloneDiscoverState, actions: RcloneDiscoverActions) {

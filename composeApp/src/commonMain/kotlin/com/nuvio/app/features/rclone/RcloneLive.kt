@@ -12,11 +12,14 @@ import kotlinx.atomicfu.locks.synchronized
 
 internal object RcloneLiveLogic {
     /**
-     * The folder comes from a live listing when the remote's index has no finished run ([runState] is not Idle) and the
-     * index holds no row for the folder ([indexHasRows] false). A finished index is authoritative, even for an empty
-     * folder, and a folder with rows is shown from them even while a run is still updating the remote.
+     * The folder is listed live whenever the remote's index has no finished run ([runState] is not Idle: never indexed,
+     * running, partial or failed), even when it holds some rows for the folder: they may be incomplete. A finished index
+     * is authoritative, even for an empty folder.
      */
-    fun useLive(runState: IndexRunState, indexHasRows: Boolean): Boolean = runState != IndexRunState.Idle && !indexHasRows
+    fun useLive(runState: IndexRunState): Boolean = runState != IndexRunState.Idle
+
+    /** The live call failed: the folder's index rows are shown (marked as saved) instead of the error when there are any. */
+    fun fallBackToIndex(indexHasRows: Boolean): Boolean = indexHasRows
 
     /** The same order as the index pages ([RcloneSortKey] first, the name as tie-break). */
     val byName: Comparator<String> = compareBy<String> { RcloneSortKey.of(it) }.thenBy { it }

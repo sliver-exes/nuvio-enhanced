@@ -10,25 +10,20 @@ class RcloneLiveTest {
     // ---- the decision
 
     @Test
-    fun neverIndexedRemoteIsLive() {
-        assertTrue(RcloneLiveLogic.useLive(IndexRunState.None, indexHasRows = false))
-    }
-
-    @Test
-    fun runningIndexWithoutRowsForTheFolderIsLive() {
-        assertTrue(RcloneLiveLogic.useLive(IndexRunState.Running, indexHasRows = false))
-    }
-
-    @Test
-    fun folderWithRowsComesFromTheIndexEvenWhileARunIsGoing() {
-        assertFalse(RcloneLiveLogic.useLive(IndexRunState.Running, indexHasRows = true))
-        assertFalse(RcloneLiveLogic.useLive(IndexRunState.None, indexHasRows = true))
+    fun remoteWithoutAFinishedRunIsAlwaysLive() {
+        assertTrue(RcloneLiveLogic.useLive(IndexRunState.None))
+        assertTrue(RcloneLiveLogic.useLive(IndexRunState.Running))
     }
 
     @Test
     fun finishedIndexIsAuthoritative() {
-        assertFalse(RcloneLiveLogic.useLive(IndexRunState.Idle, indexHasRows = false))
-        assertFalse(RcloneLiveLogic.useLive(IndexRunState.Idle, indexHasRows = true))
+        assertFalse(RcloneLiveLogic.useLive(IndexRunState.Idle))
+    }
+
+    @Test
+    fun failedLiveCallFallsBackToIndexRowsOnlyWhenThereAreSome() {
+        assertTrue(RcloneLiveLogic.fallBackToIndex(indexHasRows = true))
+        assertFalse(RcloneLiveLogic.fallBackToIndex(indexHasRows = false))
     }
 
     // ---- live sorting

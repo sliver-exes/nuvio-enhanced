@@ -120,6 +120,8 @@ internal class CloudFolderView(
     val hasMore: Boolean = false,
     /** The remote this folder was listed live from because the index does not hold it yet; null: read from the index. */
     val liveFrom: String? = null,
+    /** The remote's live listing failed and these are the index's (possibly incomplete) rows for the folder; null otherwise. */
+    val savedFrom: String? = null,
 )
 
 internal data class RcloneDiscoverState(
@@ -399,14 +401,24 @@ internal object RcloneDiscover {
         val (remote, folder) = target
         // A switched-off remote is never asked, whatever the path says.
         if (remote !in active) return CloudFolderView(emptyList(), emptyList())
-        // Rows in the index win. Only a remote without a finished run is looked at: the folder is shown live when the
-        // index holds nothing for it yet. A finished index is authoritative and costs no extra query.
+        // A finished index is authoritative. Without one (never indexed, running, partial, failed) the folder is listed
+        // live, because the rows the index has may be incomplete; if that fails, the rows it has are shown instead.
         val runState = RcloneIndexing.state.value.status[remote]?.state ?: IndexRunState.None
-        if (runState != IndexRunState.Idle) {
-            val hasRows = RcloneIndexing.childFolders(remote, folder, 0, 1).isNotEmpty() ||
-                RcloneIndexing.childVideos(remote, folder, 0, 1).isNotEmpty()
-            if (RcloneLiveLogic.useLive(runState, hasRows)) return liveView(remote, folder, force)
+        if (RcloneLiveLogic.useLive(runState)) {
+            try {
+                return liveView(remote, folder, force)
+            } catch (e: LiveFailed) {
+                val hasRows = RcloneIndexing.childFolders(remote, folder, 0, 1).isNotEmpty() ||
+                    RcloneIndexing.childVideos(remote, folder, 0, 1).isNotEmpty()
+                if (!RcloneLiveLogic.fallBackToIndex(hasRows)) throw e
+                val saved = indexView(remote, folder)
+                return CloudFolderView(saved.folders, saved.videos, saved.hasMore, savedFrom = remote)
+            }
         }
+        return indexView(remote, folder)
+    }
+
+    private suspend fun indexView(remote: String, folder: String): CloudFolderView {
         val fresh = FolderPager(
             pageSize = PAGE_SIZE,
             folders = { offset, limit -> RcloneIndexing.childFolders(remote, folder, offset, limit) },
@@ -437,7 +449,7 @@ internal object RcloneDiscover {
             folders = folders + page.folders.filterNot { RcloneExclude.isExcluded(RclonePaths.join(folder, it), excluded) }
             videos = videos + page.videos.filterNot { RcloneExclude.isExcluded(it.path, excluded) }
         } while (!p.done && folders.size == old.folders.size && videos.size == old.videos.size)
-        return CloudFolderView(folders, videos, hasMore = !p.done)
+        return CloudFolderView(folders, videos, hasMore = !p.done, liveFrom = old.liveFrom, savedFrom = old.savedFrom)
     }
 
     /** The folder list scrolled to its end: reads the next page of the open folder. */

@@ -3469,6 +3469,7 @@
     <string name="rclone_discover_no_remotes">Switch a remote on in Account settings to see it here.</string>
     <string name="rclone_discover_empty">No videos here.</string>
     <string name="rclone_live_hint">Live from %1$s · not indexed yet</string>
+    <string name="rclone_live_saved_hint">Could not reach %1$s · showing the saved index</string>
     <string name="rclone_live_timeout">The remote did not answer in time.</string>
     <string name="rclone_live_failed">Could not list this folder.</string>
     <string name="rclone_unavailable_offline">Unavailable offline</string>

@@ -9,6 +9,9 @@ import kotlinx.serialization.Transient
 
 const val DOWNLOADED_ADDON_ID = "downloaded"
 
+/** The built-in source that lists indexed rclone files of the title. */
+const val RCLONE_ADDON_ID = "rclone"
+
 @Serializable
 data class StreamSubtitle(
     val url: String,
@@ -352,6 +355,18 @@ val StreamItem.isLocalDownload: Boolean
 
 val AddonStreamGroup.isLocalDownload: Boolean
     get() = addonId == DOWNLOADED_ADDON_ID
+
+val StreamItem.isRcloneSource: Boolean
+    get() = addonId == RCLONE_ADDON_ID
+
+val AddonStreamGroup.isRcloneSource: Boolean
+    get() = addonId == RCLONE_ADDON_ID
+
+/** Sources that sit above every addon: the downloaded copy first, then the user's own rclone files. */
+internal fun List<AddonStreamGroup>.splitOwnSources(): Pair<List<AddonStreamGroup>, List<AddonStreamGroup>> {
+    val (own, others) = partition { it.isLocalDownload || it.isRcloneSource }
+    return own.sortedBy { if (it.isLocalDownload) 0 else 1 } to others
+}
 
 enum class StreamsEmptyStateReason {
     NoAddonsInstalled,

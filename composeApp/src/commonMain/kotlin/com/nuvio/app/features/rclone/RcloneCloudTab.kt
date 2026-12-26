@@ -115,6 +115,7 @@ import nuvio.composeapp.generated.resources.rclone_search_folder
 import nuvio.composeapp.generated.resources.rclone_search_hint
 import nuvio.composeapp.generated.resources.rclone_search_type
 import nuvio.composeapp.generated.resources.rclone_settings
+import nuvio.composeapp.generated.resources.rclone_show_in_streams
 import nuvio.composeapp.generated.resources.rclone_starting
 import nuvio.composeapp.generated.resources.rclone_summary
 import nuvio.composeapp.generated.resources.rclone_tpslimit
@@ -809,6 +810,7 @@ private fun RemotesDialog(state: RcloneUiState, onDismiss: () -> Unit) {
 @Composable
 private fun SettingsDialog(state: RcloneUiState, onDismiss: () -> Unit) {
     var text by rememberSaveable { mutableStateOf(formatLimit(state.tpsLimit)) }
+    var showInStreams by rememberSaveable { mutableStateOf(state.showInStreams) }
     val parsed = text.trim().toDoubleOrNull()
     val valid = parsed != null && parsed in RcloneLibrary.MIN_TPS_LIMIT..RcloneLibrary.MAX_TPS_LIMIT
     DialogSurface(onDismissRequest = onDismiss, title = stringResource(Res.string.rclone_settings)) {
@@ -826,6 +828,16 @@ private fun SettingsDialog(state: RcloneUiState, onDismiss: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { showInStreams = !showInStreams },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = showInStreams, onCheckedChange = { showInStreams = it })
+            Text(
+                text = stringResource(Res.string.rclone_show_in_streams),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         DialogButton(
             text = stringResource(Res.string.rclone_disconnect),
             onClick = {
@@ -841,6 +853,7 @@ private fun SettingsDialog(state: RcloneUiState, onDismiss: () -> Unit) {
                 text = stringResource(Res.string.action_done),
                 onClick = {
                     parsed?.let { RcloneLibrary.setTpsLimit(it) }
+                    RcloneLibrary.setShowInStreams(showInStreams)
                     onDismiss()
                 },
                 enabled = valid,

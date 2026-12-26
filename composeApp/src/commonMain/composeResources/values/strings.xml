@@ -3452,6 +3452,7 @@
     <string name="rclone_settings">rclone settings</string>
     <string name="rclone_tpslimit">Requests per second</string>
     <string name="rclone_tpslimit_hint">Caps every list and stream request, to stay under rate limits. Applies after the app restarts.</string>
+    <string name="rclone_show_in_streams">Show rclone files on title pages</string>
     <string name="rclone_disconnect">Disconnect rclone</string>
     <string name="rclone_folder_empty">No folders or videos here.</string>
     <string name="rclone_filter_hint">Filter this folder</string>

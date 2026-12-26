@@ -126,6 +126,25 @@ internal object RcloneIndexing {
         return withContext(Dispatchers.Default) { db.search(query, remotes, limit) }
     }
 
+    /** Candidate files for a title page: (found by matched id, found by title). Indexed lookups only. */
+    suspend fun candidatesFor(
+        titleKeys: Collection<String>,
+        matchId: String?,
+        remotes: Collection<String>,
+        limit: Int,
+    ): Pair<List<IndexHit>, List<IndexHit>> {
+        val db = openStore() ?: return emptyList<IndexHit>() to emptyList()
+        return withContext(Dispatchers.Default) {
+            val byId = if (matchId != null) db.candidates(emptyList(), matchId, remotes, limit) else emptyList()
+            byId to db.candidates(titleKeys, null, remotes, limit)
+        }
+    }
+
+    suspend fun subtitleNames(remote: String, folder: String, namePrefix: String): List<String> {
+        val db = openStore() ?: return emptyList()
+        return withContext(Dispatchers.Default) { db.subtitleNames(remote, folder, namePrefix) }
+    }
+
     /** Remotes that already have an index, for the background schedule. */
     suspend fun indexedRemotes(): List<String> {
         val db = openStore() ?: return emptyList()

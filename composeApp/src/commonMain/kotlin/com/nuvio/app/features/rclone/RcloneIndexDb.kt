@@ -284,6 +284,67 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
         }
     }
 
+    // The files table has a match_id column from the start; an index built by an older build may not.
+    private fun hasMatchColumn(db: SQLiteConnection): Boolean =
+        matchColumn ?: db.query("PRAGMA table_info(files)") { it.getText(1) }.any { it == "match_id" }.also { matchColumn = it }
+
+    private var matchColumn: Boolean? = null
+
+    private val hitColumns = "f.remote, f.path, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges"
+
+    private fun readHit(it: SQLiteStatement) = IndexHit(
+        remote = it.getText(0),
+        path = it.getText(1),
+        name = it.getText(2),
+        size = it.getLong(3),
+        title = optionalText(it, 4),
+        year = optionalLong(it, 5)?.toInt(),
+        season = optionalLong(it, 6)?.toInt(),
+        episode = optionalLong(it, 7)?.toInt(),
+        badges = it.getText(8),
+    )
+
+    override fun candidates(titleKeys: Collection<String>, matchId: String?, remotes: Collection<String>, limit: Int): List<IndexHit> {
+        if (remotes.isEmpty() || (titleKeys.isEmpty() && matchId == null)) return emptyList()
+        return synchronized(readLock) {
+            val db = read()
+            val remoteMarks = remotes.joinToString(",") { "?" }
+            val out = LinkedHashMap<String, IndexHit>()
+            if (titleKeys.isNotEmpty()) {
+                val keyMarks = titleKeys.joinToString(",") { "?" }
+                // kind = 0 is in the WHERE so the partial title index applies.
+                val sql = "SELECT $hitColumns FROM files f WHERE f.kind = 0 AND f.norm_title IN ($keyMarks) " +
+                    "AND f.remote IN ($remoteMarks) LIMIT ?"
+                db.query(sql, { st ->
+                    var i = 1
+                    titleKeys.forEach { st.bindText(i++, it) }
+                    remotes.forEach { st.bindText(i++, it) }
+                    st.bindLong(i, limit.toLong())
+                }, ::readHit).forEach { out["${it.remote}\u0000${it.path}"] = it }
+            }
+            if (matchId != null && hasMatchColumn(db)) {
+                val sql = "SELECT $hitColumns FROM files f WHERE f.match_id = ? AND f.kind = 0 AND f.remote IN ($remoteMarks) LIMIT ?"
+                db.query(sql, { st ->
+                    st.bindText(1, matchId)
+                    remotes.forEachIndexed { i, r -> st.bindText(2 + i, r) }
+                    st.bindLong(2 + remotes.size, limit.toLong())
+                }, ::readHit).forEach { out["${it.remote}\u0000${it.path}"] = it }
+            }
+            out.values.toList()
+        }
+    }
+
+    override fun subtitleNames(remote: String, folder: String, namePrefix: String): List<String> {
+        val prefix = if (folder.isEmpty()) namePrefix else "$folder/$namePrefix"
+        return synchronized(readLock) {
+            // A range on the (remote, path) key: only the rows that start with the video's base name are touched.
+            read().query(
+                "SELECT path FROM files WHERE remote = ? AND path >= ? AND path < ? AND kind = 1",
+                { it.bindText(1, remote); it.bindText(2, prefix); it.bindText(3, prefix + "\uffff") },
+            ) { it.getText(0).substringAfterLast('/') }
+        }
+    }
+
     override fun remotes(): List<String> = synchronized(writeLock) {
         write().query("SELECT remote FROM runs ORDER BY remote") { it.getText(0) }
     }
@@ -337,6 +398,7 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
             "CREATE UNIQUE INDEX IF NOT EXISTS files_key ON files(remote, path)",
             "CREATE INDEX IF NOT EXISTS files_seen ON files(remote, seen)",
             "CREATE INDEX IF NOT EXISTS files_title ON files(norm_title, year) WHERE kind = 0",
+            "CREATE INDEX IF NOT EXISTS files_match ON files(match_id) WHERE match_id IS NOT NULL",
             "CREATE TABLE IF NOT EXISTS runs (" +
                 "remote TEXT PRIMARY KEY, run INTEGER NOT NULL, state INTEGER NOT NULL, started INTEGER NOT NULL, " +
                 "last_complete INTEGER NOT NULL DEFAULT 0, files INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0)",

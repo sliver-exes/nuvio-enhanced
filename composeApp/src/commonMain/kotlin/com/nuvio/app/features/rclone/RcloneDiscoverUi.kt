@@ -19,7 +19,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -555,7 +555,7 @@ private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, acti
             IconButton(onClick = { actions.onGridView(!grid) }, modifier = Modifier.size(32.dp)) {
                 Icon(
                     // The icon shows what a tap switches to.
-                    imageVector = if (grid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                    imageVector = if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
                     contentDescription = stringResource(if (grid) Res.string.rclone_view_list else Res.string.rclone_view_grid),
                     modifier = Modifier.size(20.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,

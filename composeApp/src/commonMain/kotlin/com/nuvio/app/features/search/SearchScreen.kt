@@ -275,6 +275,7 @@ fun SearchScreen(
         modifier = modifier.fillMaxSize(),
     ) {
         val discoverColumns = rememberPosterGridColumnCount(maxWidth)
+        val cloudGridColumns = rcloneGridColumns(maxWidth.value)
         val homeSectionPadding = remember(maxWidth) {
             homeSectionHorizontalPaddingForWidth(maxWidth.value)
         }
@@ -376,7 +377,7 @@ fun SearchScreen(
                     rcloneDiscoverContent(
                         state = cloudState,
                         index = cloudIndex,
-                        gridColumns = rcloneGridColumns(maxWidth.value),
+                        gridColumns = cloudGridColumns,
                         actions = RcloneDiscoverActions(
                             onGoTo = RcloneDiscover::goTo,
                             onEnter = RcloneDiscover::enter,

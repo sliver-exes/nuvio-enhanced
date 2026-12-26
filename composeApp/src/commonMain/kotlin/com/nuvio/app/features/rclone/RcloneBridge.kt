@@ -1,0 +1,118 @@
+package com.nuvio.app.features.rclone
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+/**
+ * The one door to rclone: `rpc(method, json)` for the allowlisted rc calls ([RcloneRpcPolicy]), plus the
+ * start-up that points rclone at an app-private config and turns on the 12 transactions per second limit.
+ */
+internal class RcloneBridge(
+    private val engine: RcloneEngine,
+    private val tpsLimit: Double = DEFAULT_TPS_LIMIT,
+    private val randomBytes: (Int) -> ByteArray = ::secureRandomBytes,
+) {
+    private val initLock = Mutex()
+    private var ready = false
+
+    /**
+     * [configPath] is the rclone.conf in app-private storage. The limit is handed to the library before it starts,
+     * because that is the only time rclone builds its limiter (see native/rclone/nuviorclone/core.go), and is then
+     * read back with options/get. A mismatch is an error, not a warning.
+     */
+    suspend fun initialize(configPath: String) {
+        initLock.withLock {
+            if (ready) return
+            withContext(Dispatchers.IO) {
+                engine.initialize(configPath, tpsLimit)?.let { error("rclone did not start: $it") }
+                val options = Json.parseToJsonElement(call(RcloneRpcPolicy.OPTIONS_GET, JsonObject(emptyMap()))).jsonObject
+                val active = options["main"]?.jsonObject?.get("TPSLimit")?.jsonPrimitive?.doubleOrNull
+                check(active == tpsLimit) { "rclone tpslimit is $active, expected $tpsLimit" }
+            }
+            ready = true
+        }
+    }
+
+    /** Runs an allowlisted rc call and returns rclone's JSON output. */
+    suspend fun rpc(method: String, json: String = "{}"): String = withContext(Dispatchers.IO) {
+        rpcBlocking(method, json)
+    }
+
+    /** Starts a read-only server for [fs] ("remote:path") on 127.0.0.1 with fresh random credentials. */
+    suspend fun startServer(fs: String): RcloneServer = withContext(Dispatchers.IO) { startServerBlocking(fs) }
+
+    suspend fun stopServer(id: String) {
+        rpc(RcloneRpcPolicy.SERVE_STOP, buildJsonObject { put("id", id) }.toString())
+    }
+
+    internal fun rpcBlocking(method: String, json: String): String {
+        check(ready) { "rclone is not initialized" }
+        val input = parse(method, json)
+        RcloneRpcPolicy.validate(method, input)
+        if (method == RcloneRpcPolicy.SERVE_START) {
+            val server = startServerBlocking(input.getValue("fs").jsonPrimitive.content)
+            return buildJsonObject {
+                put("id", server.id)
+                put("addr", server.baseUrl.removePrefix("http://").removeSuffix("/"))
+                put("user", server.credentials.user)
+                put("pass", server.credentials.password)
+            }.toString()
+        }
+        return call(method, input)
+    }
+
+    private fun startServerBlocking(fs: String): RcloneServer {
+        check(ready) { "rclone is not initialized" }
+        val request = buildJsonObject { put("fs", fs) }
+        RcloneRpcPolicy.validate(RcloneRpcPolicy.SERVE_START, request)
+        val credentials = RcloneServeCredentials.random(randomBytes)
+        val reply = Json.parseToJsonElement(
+            call(RcloneRpcPolicy.SERVE_START, RcloneServe.startParams(fs, credentials)),
+        ).jsonObject
+        val id = reply["id"]?.jsonPrimitive?.content ?: error("rclone did not report a server id")
+        val address = reply["addr"]?.jsonPrimitive?.content ?: error("rclone did not report a server address")
+        return try {
+            RcloneServer(id, RcloneServe.baseUrl(address), credentials)
+        } catch (e: IllegalArgumentException) {
+            call(RcloneRpcPolicy.SERVE_STOP, buildJsonObject { put("id", id) })
+            throw e
+        }
+    }
+
+    private fun parse(method: String, json: String): JsonObject = try {
+        Json.parseToJsonElement(json) as? JsonObject ?: throw RcloneRejectedException(method, "input must be a JSON object")
+    } catch (e: SerializationException) {
+        throw RcloneRejectedException(method, "input is not valid JSON")
+    }
+
+    private fun call(method: String, input: JsonObject): String {
+        val result = engine.call(method, input.toString())
+        if (result.status != 200) throw RcloneRpcException(method, result.status, errorText(result.output))
+        return result.output
+    }
+
+    private fun errorText(output: String): String = try {
+        (Json.parseToJsonElement(output).jsonObject["error"] as? JsonPrimitive)?.content?.take(300) ?: "no error text"
+    } catch (e: IllegalArgumentException) {
+        "unreadable error"
+    }
+
+    companion object {
+        /** Dropbox and similar remotes rate-limit hard; every list, stat and streamed request shares this budget. */
+        const val DEFAULT_TPS_LIMIT = 12.0
+
+        /** Null when this build has no rclone library (for example an ABI that is not packaged). */
+        fun createOrNull(): RcloneBridge? = createRcloneEngine()?.let { RcloneBridge(it) }
+    }
+}

@@ -1,0 +1,91 @@
+package com.nuvio.app.features.rclone
+
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+
+/**
+ * Cloud files are read-only (spec: native/rclone, user decision 2026-12-26). The bridge sends nothing to rclone
+ * that this policy has not accepted, so there is no delete, move, copy, upload or config-edit call to reach.
+ */
+internal object RcloneRpcPolicy {
+    const val VERSION = "core/version"
+    const val LIST_REMOTES = "config/listremotes"
+    const val LIST = "operations/list"
+    const val STAT = "operations/stat"
+    const val SERVE_START = "serve/start"
+    const val SERVE_STOP = "serve/stop"
+    const val SERVE_LIST = "serve/list"
+
+    // Read-only; the bridge's own start-up check uses it to confirm the transactions-per-second limit.
+    const val OPTIONS_GET = "options/get"
+
+    val allowedMethods: Set<String> = setOf(
+        VERSION, LIST_REMOTES, LIST, STAT, SERVE_START, SERVE_STOP, SERVE_LIST, OPTIONS_GET,
+    )
+
+    // Listing options that only change what is returned. showHash, showEncrypted, metadata and hashTypes stay out.
+    private val listOptionKeys = setOf("recurse", "noModTime", "noMimeType", "dirsOnly", "filesOnly")
+
+    // "remote:path" with a remote from rclone.conf. No ":backend:" syntax and no "name,option=value:" overrides.
+    private val remoteName = Regex("[A-Za-z0-9_.+@][A-Za-z0-9_.+@ -]*")
+    private val serverId = Regex("http-[0-9a-f]{8}")
+
+    fun validate(method: String, input: JsonObject) {
+        if (method !in allowedMethods) reject(method, "not on the read-only allowlist")
+        input.keys.firstOrNull { it.startsWith("_") }
+            ?.let { reject(method, "parameter $it is not allowed") }
+        when (method) {
+            VERSION, LIST_REMOTES, SERVE_LIST, OPTIONS_GET -> keys(method, input, required = emptySet())
+            LIST, STAT -> {
+                keys(method, input, required = setOf("fs", "remote"), optional = setOf("opt"))
+                checkFs(method, string(method, input, "fs"))
+                checkPath(method, string(method, input, "remote"))
+                input["opt"]?.let { checkListOptions(method, it) }
+            }
+            SERVE_START -> {
+                // Everything else (type, address, credentials, read-only) is chosen by the bridge.
+                keys(method, input, required = setOf("fs"))
+                checkFs(method, string(method, input, "fs"))
+            }
+            SERVE_STOP -> {
+                keys(method, input, required = setOf("id"))
+                if (!serverId.matches(string(method, input, "id"))) reject(method, "invalid server id")
+            }
+        }
+    }
+
+    private fun reject(method: String, reason: String): Nothing = throw RcloneRejectedException(method, reason)
+
+    private fun keys(method: String, input: JsonObject, required: Set<String>, optional: Set<String> = emptySet()) {
+        required.firstOrNull { it !in input }?.let { reject(method, "missing parameter $it") }
+        input.keys.firstOrNull { it !in required && it !in optional }
+            ?.let { reject(method, "parameter $it is not allowed") }
+    }
+
+    private fun string(method: String, input: JsonObject, key: String): String {
+        val value = input[key] as? JsonPrimitive
+        if (value == null || !value.isString) reject(method, "parameter $key must be a string")
+        return value.content
+    }
+
+    private fun checkFs(method: String, fs: String) {
+        val colon = fs.indexOf(':')
+        if (colon <= 0 || !remoteName.matches(fs.substring(0, colon))) reject(method, "fs must be remote:path")
+        checkPath(method, fs.substring(colon + 1))
+    }
+
+    private fun checkPath(method: String, path: String) {
+        if ('\u0000' in path) reject(method, "invalid path")
+        if (path.split('/', '\\').any { it == ".." }) reject(method, "path must stay inside the remote")
+    }
+
+    private fun checkListOptions(method: String, opt: JsonElement) {
+        val options = opt as? JsonObject ?: reject(method, "opt must be an object")
+        options.forEach { (key, value) ->
+            if (key !in listOptionKeys) reject(method, "list option $key is not allowed")
+            if ((value as? JsonPrimitive)?.booleanOrNull == null) reject(method, "list option $key must be true or false")
+        }
+    }
+}

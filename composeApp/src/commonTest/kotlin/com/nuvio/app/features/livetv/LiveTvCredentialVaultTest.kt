@@ -66,6 +66,26 @@ class LiveTvCredentialVaultTest {
         assertEquals("", LiveTvCredentialVault.save(store, "k", ""))
         assertNull(store.values["k"])
     }
+
+    @Test
+    fun emptySaveKeepsSecuredPasswordWhenTheLoadFailed() {
+        val store = FakeStore()
+        store.values["unreadable"] = "secret"
+        store.broken = true
+        assertEquals("", LiveTvCredentialVault.load(store, "unreadable", "").password)
+        store.broken = false
+        assertEquals("", LiveTvCredentialVault.save(store, "unreadable", ""))
+        assertEquals("secret", store.values["unreadable"])
+    }
+
+    @Test
+    fun emptySaveClearsAfterASuccessfulLoad() {
+        val store = FakeStore()
+        store.values["readable"] = "secret"
+        assertEquals("secret", LiveTvCredentialVault.load(store, "readable", "").password)
+        assertEquals("", LiveTvCredentialVault.save(store, "readable", ""))
+        assertNull(store.values["readable"])
+    }
 }
 
 class LiveTvCacheCredentialTest {
@@ -96,25 +116,5 @@ class LiveTvLocalPlaylistReferenceTest {
     fun playlistTextAndUnsafeNamesAreNotReferences() {
         assertNull(parseLocalPlaylistReference("#EXTM3U\n#EXTINF:-1,Ch\nhttp://x/1"))
         assertNull(parseLocalPlaylistReference("nuvio-file:../escape.m3u/x"))
-    }
-
-    @Test
-    fun emptySaveKeepsSecuredPasswordWhenTheLoadFailed() {
-        val store = FakeStore()
-        store.values["unreadable"] = "secret"
-        store.broken = true
-        assertEquals("", LiveTvCredentialVault.load(store, "unreadable", "").password)
-        store.broken = false
-        assertEquals("", LiveTvCredentialVault.save(store, "unreadable", ""))
-        assertEquals("secret", store.values["unreadable"])
-    }
-
-    @Test
-    fun emptySaveClearsAfterASuccessfulLoad() {
-        val store = FakeStore()
-        store.values["readable"] = "secret"
-        assertEquals("secret", LiveTvCredentialVault.load(store, "readable", "").password)
-        assertEquals("", LiveTvCredentialVault.save(store, "readable", ""))
-        assertNull(store.values["readable"])
     }
 }

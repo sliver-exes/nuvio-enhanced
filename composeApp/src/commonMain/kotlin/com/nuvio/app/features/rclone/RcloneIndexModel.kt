@@ -24,7 +24,18 @@ internal class IndexEntry(
 internal class CrawlTask(val id: Long, val path: String, val recursive: Boolean)
 
 /** What one listing returned: files to index, the folders to visit next, and how many raw entries came back. */
-internal class IndexPage(val entries: List<IndexEntry>, val folders: List<String>, val rawCount: Int = 0)
+internal class IndexPage(
+    val entries: List<IndexEntry>,
+    val folders: List<String>,
+    val rawCount: Int = 0,
+    /** Size of the answer in characters when it was over [RcloneIndexListing.MAX_JSON_CHARS] and was not parsed; else 0. */
+    val oversizeChars: Int = 0,
+) {
+    val oversize: Boolean get() = oversizeChars > 0
+}
+
+/** A folder the indexer skipped because its listing was too large to read safely. Shown in Remote health. */
+internal class IndexWarning(val remote: String, val path: String, val chars: Long, val atMs: Long)
 
 internal class IndexCommit(val added: Int, val changed: Int)
 
@@ -82,6 +93,19 @@ internal object RcloneIndexPolicy {
     }
 }
 
+/** Which folders a recheck lists again: folders that changed in the last 30 days daily, older ones weekly. */
+internal object RcloneFolderPolicy {
+    const val DAY_MS = 24L * 60 * 60 * 1000
+    const val RECENT_WINDOW_MS = 30 * DAY_MS
+    const val OLD_INTERVAL_MS = 7 * DAY_MS
+
+    /** How long a folder may go unlisted, by when it last changed. */
+    fun intervalMs(changedMs: Long, nowMs: Long): Long =
+        if (nowMs - changedMs < RECENT_WINDOW_MS) DAY_MS else OLD_INTERVAL_MS
+
+    fun isDue(checkedMs: Long, changedMs: Long, nowMs: Long): Boolean = nowMs - checkedMs >= intervalMs(changedMs, nowMs)
+}
+
 /**
  * Where the index lives. All calls are blocking and are made off the main thread. A run is a checkpointed walk:
  * rows are stamped with the run number as they arrive, and [finish] deletes the rows of the remote that no run
@@ -128,6 +152,20 @@ internal interface RcloneIndexStore {
     fun remotes(): List<String>
 
     fun clear(remote: String)
+
+    /**
+     * True when [path] (and everything below it) must be listed in a recheck: some folder in that subtree is due
+     * under [RcloneFolderPolicy], or the subtree was never listed. Stores without folder state always say true.
+     */
+    fun subtreeDue(remote: String, path: String, nowMs: Long): Boolean = true
+
+    /** Keeps the rows below [path] alive for [run] without listing them, and closes [task]. */
+    fun skip(remote: String, run: Long, task: CrawlTask, path: String) = Unit
+
+    /** Remembers that the listing of [path] was too large to read (see [IndexWarning]). */
+    fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long) = Unit
+
+    fun warnings(remote: String): List<IndexWarning> = emptyList()
 
     /**
      * Records which title a file was matched to ([matchId], see [RcloneMatchId]): the file itself, and the other

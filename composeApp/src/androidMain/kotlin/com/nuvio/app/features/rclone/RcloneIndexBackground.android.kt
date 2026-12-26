@@ -27,20 +27,24 @@ internal actual object RcloneIndexBackground {
 
     actual fun schedule(remote: String) {
         val appContext = context ?: return
-        // The first background run is a day away: the index was just built or rechecked. KEEP leaves a job that
-        // already exists alone, so the 24-hour rhythm is not pushed back every time a run finishes.
+        val settings = RcloneIndexSettingsStore.current()
+        // The first background run is a day away: the index was just built or rechecked. UPDATE keeps a job that
+        // already exists on its timing and only swaps its constraints, so the 24-hour rhythm is not pushed back every
+        // time a run finishes, and a changed setting applies to the jobs already booked.
         val request = PeriodicWorkRequestBuilder<RcloneIndexWorker>(24, TimeUnit.HOURS)
             .setInitialDelay(24, TimeUnit.HOURS)
             .setConstraints(
                 Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    // Any connection by default; UNMETERED is Wi-Fi (and other flat-rate links) only.
+                    .setRequiredNetworkType(if (settings.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                    .setRequiresCharging(settings.onlyWhileCharging)
                     .setRequiresBatteryNotLow(true)
                     .build(),
             )
             .setInputData(workDataOf(KEY_REMOTE to remote))
             .addTag(TAG)
             .build()
-        WorkManager.getInstance(appContext).enqueueUniquePeriodicWork("$TAG:$remote", ExistingPeriodicWorkPolicy.KEEP, request)
+        WorkManager.getInstance(appContext).enqueueUniquePeriodicWork("$TAG:$remote", ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
     actual fun cancelAll() {

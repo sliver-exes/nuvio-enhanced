@@ -6,6 +6,8 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import com.nuvio.app.features.downloads.DownloadNetworkGuard
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import platform.BackgroundTasks.BGProcessingTask
@@ -16,6 +18,7 @@ import platform.Foundation.dateWithTimeIntervalSinceNow
 
 private const val RCLONE_INDEX_TASK_ID = "com.nuvio.app.rclone-index"
 private const val RECHECK_DELAY_SECONDS = 24.0 * 60 * 60
+private const val NETWORK_PROBE_MS = 1500L
 
 /** Called once from the app delegate before launch finishes: iOS only accepts a task handler registered then. */
 fun registerRcloneIndexTask() = RcloneIndexBackground.register()
@@ -42,7 +45,7 @@ internal actual object RcloneIndexBackground {
     actual fun schedule(remote: String) {
         val request = BGProcessingTaskRequest(identifier = RCLONE_INDEX_TASK_ID)
         request.requiresNetworkConnectivity = true
-        request.requiresExternalPower = false
+        request.requiresExternalPower = RcloneIndexSettingsStore.current().onlyWhileCharging
         request.earliestBeginDate = NSDate.dateWithTimeIntervalSinceNow(RECHECK_DELAY_SECONDS)
         BGTaskScheduler.sharedScheduler.submitTaskRequest(request, null)
     }
@@ -55,11 +58,22 @@ internal actual object RcloneIndexBackground {
         // The next day is booked first, so a run that is cut short still has a successor.
         val next = BGProcessingTaskRequest(identifier = RCLONE_INDEX_TASK_ID)
         next.requiresNetworkConnectivity = true
+        next.requiresExternalPower = RcloneIndexSettingsStore.current().onlyWhileCharging
         next.earliestBeginDate = NSDate.dateWithTimeIntervalSinceNow(RECHECK_DELAY_SECONDS)
         BGTaskScheduler.sharedScheduler.submitTaskRequest(next, null)
 
         val completion = Completion(task)
         val job = scope.launch {
+            // Wi-Fi only: iOS has no "unmetered" requirement, so the run is skipped while the connection is
+            // expensive (cellular, personal hotspot). The monitor behind isOnWifi reports a moment after it starts.
+            if (RcloneIndexSettingsStore.current().wifiOnly) {
+                DownloadNetworkGuard.isOnWifi()
+                delay(NETWORK_PROBE_MS)
+                if (!DownloadNetworkGuard.isOnWifi()) {
+                    completion.finish(true)
+                    return@launch
+                }
+            }
             val remotes = RcloneLibrary.selectedRemotesForIndex()
             val finished = withTimeoutOrNull(RCLONE_INDEX_BACKGROUND_BUDGET_MS * 3) { RcloneIndexing.recheckDue(remotes) }
             completion.finish(finished == true)

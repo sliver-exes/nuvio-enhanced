@@ -21,6 +21,10 @@ internal class IndexRunResult(
     val removed: Int,
     val folders: Int,
     val durationMs: Long,
+    /** Subtrees a recheck left alone because nothing in them was due. */
+    val skippedSubtrees: Int = 0,
+    /** Folders skipped for being too large to read. */
+    val oversizeFolders: Int = 0,
 )
 
 /**
@@ -36,7 +40,7 @@ internal class RcloneIndexer(
     private val source: RcloneIndexSource,
     private val now: () -> Long,
 ) {
-    suspend fun run(remote: String, onProgress: (IndexProgress) -> Unit = {}): IndexRunResult {
+    suspend fun run(remote: String, full: Boolean = true, onProgress: (IndexProgress) -> Unit = {}): IndexRunResult {
         val startedMs = now()
         val status = store.status(remote)
         val resume = status.state == IndexRunState.Running
@@ -44,10 +48,18 @@ internal class RcloneIndexer(
         var added = 0
         var changed = 0
         var folderCount = 0
+        var skipped = 0
+        var warned = 0
         while (true) {
             currentCoroutineContext().ensureActive()
             val task = store.nextTask(remote, run) ?: break
-            val page = try {
+            // A recheck leaves a subtree alone when no folder in it is due; "Index now" (full) lists everything.
+            if (!full && !store.subtreeDue(remote, task.path, startedMs)) {
+                store.skip(remote, run, task, task.path)
+                skipped++
+                continue
+            }
+            var page = try {
                 source.list(remote, task.path, task.recursive)
             } catch (e: CancellationException) {
                 throw e
@@ -55,11 +67,30 @@ internal class RcloneIndexer(
                 if (!isMissingFolder(e)) throw e
                 IndexPage(emptyList(), emptyList())
             }
+            var task2 = task
+            if (page.oversize && task.recursive) {
+                // The slice is too big to read: its top folder alone, one level, may still fit.
+                page = try {
+                    source.list(remote, task.path, false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!isMissingFolder(e)) throw e
+                    IndexPage(emptyList(), emptyList())
+                }
+                task2 = CrawlTask(task.id, task.path, false)
+            }
+            if (page.oversize) {
+                store.recordWarning(remote, task2.path, page.oversizeChars.toLong(), now())
+                store.skip(remote, run, task2, task2.path)
+                warned++
+                continue
+            }
             // The root is listed one level deep first. A narrow listing sends its folders on as slices, a wide one
             // as one-level walks, which keeps every later answer small.
             val sliceNext = page.rawCount <= RcloneIndexListing.WIDE_PAGE
             val next = page.folders.map { it to sliceNext }
-            val commit = store.commit(remote, run, task, page.entries, next)
+            val commit = store.commit(remote, run, task2, page.entries, next)
             added += commit.added
             changed += commit.changed
             folderCount++
@@ -69,7 +100,7 @@ internal class RcloneIndexer(
         val removed = store.finish(remote, run, now())
         val done = store.status(remote)
         onProgress(IndexProgress(remote, done.files, 0))
-        return IndexRunResult(true, added, changed, removed, folderCount, now() - startedMs)
+        return IndexRunResult(true, added, changed, removed, folderCount, now() - startedMs, skipped, warned)
     }
 
     private fun isMissingFolder(e: Exception): Boolean =
@@ -82,6 +113,7 @@ internal class BridgeIndexSource(private val bridge: RcloneBridge) : RcloneIndex
         val depth = if (recursive) RcloneIndexListing.SLICE_DEPTH else 1
         val request = if (recursive) RcloneIndexListing.sliceRequest(remote, path, depth) else RcloneIndexListing.levelRequest(remote, path)
         val output = bridge.rpcWithin(RcloneRpcPolicy.LIST, request, RcloneIndexListing.CALL_TIMEOUT_MS)
+        if (output.length > RcloneIndexListing.MAX_JSON_CHARS) return IndexPage(emptyList(), emptyList(), 0, output.length)
         return withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, path, depth) }
     }
 }

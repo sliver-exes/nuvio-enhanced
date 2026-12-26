@@ -193,10 +193,14 @@ jobs:
             echo "== ${a}"
             ls -l "${a}"
             xcrun lipo -info "${a}"
-            xcrun nm -gU "${a}" > "${a}.syms"
-            grep -q ' T _NuvioRcloneRPC$' "${a}.syms"
-            grep -q ' T _NuvioRcloneInitialize$' "${a}.syms"
-            grep -q ' T _NuvioRcloneFree$' "${a}.syms"
+            nm_status=0
+            xcrun nm -gU "${a}" > "${a}.syms" 2> "${a}.err" || nm_status=$?
+            echo "nm exit status ${nm_status}, $(wc -l < "${a}.syms") symbols"
+            sed -n 1,5p "${a}.err"
+            grep -E 'NuvioRclone' "${a}.syms"
+            for symbol in NuvioRcloneInitialize NuvioRcloneRPC NuvioRcloneFree; do
+              grep -Eq " T _${symbol}\$" "${a}.syms"
+            done
             xcrun vtool -show-build "${a}" 2>&1 | grep -E 'platform|minos' | sort | uniq -c
           done
 

@@ -1807,8 +1807,11 @@ private fun startLegacyDownload(
                     // .part length instead of failing the item. No progress, or too many tries, still fails.
                     val grownTo = fileSizeOrNull(tempPath)?.coerceAtLeast(0L) ?: 0L
                     if ((error as? IosTransferException)?.isNetworkDrop == true &&
-                        // No offline signal on this path: a 10-minute stall frees the slot (see DropRetryBudget).
-                        dropBudget.keepWaiting((NSDate().timeIntervalSince1970 * 1000.0).toLong(), online = true)
+                        // Offline waits without a limit; a 10-minute online stall frees the slot (see DropRetryBudget).
+                        dropBudget.keepWaiting(
+                            (NSDate().timeIntervalSince1970 * 1000.0).toLong(),
+                            online = (error as? IosTransferException)?.isOffline != true,
+                        )
                     ) {
                         // A lost connection is waited out, never given up on: ask again from the .part length.
                         if (grownTo > resumeFromBytes) drops = 0
@@ -1944,7 +1947,7 @@ internal data class IosDownloadResult(
 
 @OptIn(ExperimentalForeignApi::class)
 /** A finished-with-error transfer; [isNetworkDrop] marks a lost or missing connection that a later try can cure. */
-internal class IosTransferException(message: String, val isNetworkDrop: Boolean) : IllegalStateException(message)
+internal class IosTransferException(message: String, val isNetworkDrop: Boolean, val isOffline: Boolean = false) : IllegalStateException(message)
 
 internal class IosDownloadDelegate(
     private val attemptedRangeRequest: Boolean,
@@ -2159,6 +2162,7 @@ internal class IosDownloadDelegate(
                 didCompleteWithError.localizedDescription,
                 isNetworkDrop = didCompleteWithError.domain == NSURLErrorDomain &&
                     isRetryableNetworkErrorCode(didCompleteWithError.code),
+                isOffline = didCompleteWithError.domain == NSURLErrorDomain && isOfflineErrorCode(didCompleteWithError.code),
             ))
             return
         }

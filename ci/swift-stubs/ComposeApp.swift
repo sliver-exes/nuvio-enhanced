@@ -25,6 +25,7 @@ public enum DownloadsPlatformDownloader_iosKt {
     public static func pauseDownloadsForAppBackground() {}
     public static func resumeDownloadsForAppForeground() {}
 }
+public enum RcloneIndexBackground_iosKt { public static func registerRcloneIndexTask() {} }
 public enum AppUrlBridgeKt { public static func handleAppUrl(url: String) {} }
 public enum LocalizedUiTextKt { public static func localizedPlayerPictureInPicture() -> String { "" } }
 open class Hinge {

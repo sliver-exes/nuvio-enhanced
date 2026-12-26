@@ -170,7 +170,7 @@ actual object P2pStreamingEngine {
     @Volatile
     private var engine: NuvioEngine? = null
     private var engineConfigurationKey: EngineConfigurationKey? = null
-    private val knownTorrentIds = mutableSetOf<String>()
+    private val knownTorrentIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var diagnosticRequestSequence = 0L
 
     fun initialize(context: Context) {
@@ -267,7 +267,10 @@ actual object P2pStreamingEngine {
             val torrentId = if (reusedTorrent) {
                 canonicalHash
             } else {
-                resolvedEngine.addMagnetRacingCache(request.infoHash, magnetUri).also { knownTorrentIds += it }
+                resolvedEngine.addMagnetRacingCache(request.infoHash, magnetUri).also {
+                    // A shutdown during the add has already cleared the set; its engine is gone with the torrent.
+                    if (engine === resolvedEngine) knownTorrentIds += it
+                }
             }
             ensureCurrentGeneration(generation)
             Log.i(
@@ -542,6 +545,7 @@ actual object P2pStreamingEngine {
         ).also { created ->
             engine = created
             engineConfigurationKey = configurationKey
+            knownTorrentIds.clear()
             observeEngineEvents(created)
             Log.i(
                 TAG,

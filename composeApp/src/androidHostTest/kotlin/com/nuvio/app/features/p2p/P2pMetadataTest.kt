@@ -8,6 +8,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import okio.Buffer
 
 class P2pMetadataTest {
     private val info = "d6:lengthi5e4:name1:xe"
@@ -101,5 +102,17 @@ class P2pMetadataTest {
             assertTrue(template.startsWith("http"), template)
             assertEquals(1, template.split("%s").size - 1, template)
         }
+    }
+
+    @Test
+    fun cappedReadKeepsABodyAtTheLimitAndRefusesOneByteMore() {
+        val atLimit = ByteArray(1000) { 1 }
+        assertEquals(1000, readCapped(Buffer().write(atLimit), 1000)?.size)
+        assertEquals(null, readCapped(Buffer().write(ByteArray(1001)), 1000))
+    }
+
+    @Test
+    fun theMirrorLimitMatchesTheEngine() {
+        assertEquals(4L * 1024 * 1024, MAX_TORRENT_BYTES)
     }
 }

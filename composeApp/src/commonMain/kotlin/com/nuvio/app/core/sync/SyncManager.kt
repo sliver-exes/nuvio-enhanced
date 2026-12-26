@@ -345,8 +345,18 @@ object SyncManager {
         accountScope
     }
 
-    fun requestForegroundPull(profileId: Int, force: Boolean = false) =
-        foregroundPullCatchUp.run { requestForegroundPullNow(profileId, force) }
+    private val parkedForegroundPulls = ParkedForegroundPulls()
+
+    fun requestForegroundPull(profileId: Int, force: Boolean = false) {
+        // The catch-up keeps only its latest action while a player is open, so the arguments are
+        // parked here and all of them run together once playback ends.
+        parkedForegroundPulls.park(profileId, force)
+        foregroundPullCatchUp.run {
+            parkedForegroundPulls.drain().forEach { (parkedProfile, parkedForce) ->
+                requestForegroundPullNow(parkedProfile, parkedForce)
+            }
+        }
+    }
 
     private fun requestForegroundPullNow(profileId: Int, force: Boolean) {
         val authState = AuthRepository.state.value
@@ -578,4 +588,20 @@ object SyncManager {
         periodicNuvioSyncProfileId = null
     }
 
+}
+
+/** Foreground pull requests held back during playback: a force is never downgraded, no profile is dropped. */
+internal class ParkedForegroundPulls {
+    private val lock = SynchronizedObject()
+    private val pending = LinkedHashMap<Int, Boolean>()
+
+    fun park(profileId: Int, force: Boolean) {
+        synchronized(lock) {
+            pending[profileId] = force || pending[profileId] == true
+        }
+    }
+
+    fun drain(): List<Pair<Int, Boolean>> = synchronized(lock) {
+        pending.map { it.key to it.value }.also { pending.clear() }
+    }
 }

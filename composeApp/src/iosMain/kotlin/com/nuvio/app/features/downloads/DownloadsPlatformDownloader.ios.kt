@@ -9,6 +9,9 @@ import kotlinx.atomicfu.locks.synchronized
 import kotlinx.atomicfu.locks.SynchronizedObject
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.p2p.IosTorrentDownloadEngine
+import com.nuvio.app.features.p2p.downloadDiskNeedBytes
+import com.nuvio.app.features.p2p.downloadStorageFullMessage
+import com.nuvio.app.features.p2p.hasRoomFor
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.P2pStreamRequest
 import kotlin.concurrent.Volatile
@@ -327,6 +330,12 @@ internal actual object DownloadsPlatformDownloader {
         onQueued: () -> Unit,
     ): DownloadsTaskHandle {
         ensureAppLifecycleObservers()
+        storageShortfallMessage(request.item.torrent != null, request.item.totalBytes, request.item.downloadedBytes)?.let { message ->
+            onFailure(message)
+            return object : DownloadsTaskHandle {
+                override fun cancel() = Unit
+            }
+        }
         prepareDownloadSubtitles(request.item.id, request)
         request.item.resumeFromFileName?.let {
             adoptPartialFile(it, request.destinationFileName)
@@ -503,6 +512,18 @@ internal actual object DownloadsPlatformDownloader {
             )
             true
         }
+}
+
+/**
+ * A plain message when the rest of a download of known size cannot fit on the download volume,
+ * null when it fits or the size or free space is unknown. Same rule as Android's up-front check.
+ */
+private fun storageShortfallMessage(torrent: Boolean, totalBytes: Long?, downloadedBytes: Long): String? {
+    val total = totalBytes?.takeIf { it > 0L } ?: return null
+    val stats = DownloadsStoragePlatform.getDeviceStorageStats()
+    if (stats.totalBytes <= 0L) return null
+    val need = downloadDiskNeedBytes(total - downloadedBytes, torrent = torrent)
+    return if (hasRoomFor(stats.freeBytes, need)) null else downloadStorageFullMessage(need, stats.freeBytes)
 }
 
 private fun startTorrentDownload(
@@ -1768,6 +1789,8 @@ internal class IosDownloadDelegate(
     private val knownTotalBytes: Long? = null,
     /** True when the Range request carried If-Range, so a 200 means the file changed, not just "no ranges". */
     private val sentIfRange: Boolean = false,
+    /** A message when the rest of a file of this total size cannot fit on disk, null when it fits. */
+    private val spaceShortfall: (totalBytes: Long?, startBytes: Long) -> String? = { _, _ -> null },
 ) : NSObject(), NSURLSessionDataDelegateProtocol {
     private val completion = CompletableDeferred<IosDownloadResult>()
     private var result: IosDownloadResult? = null
@@ -1854,6 +1877,14 @@ internal class IosDownloadDelegate(
                 contentRangeHeader = nextResult.contentRange,
                 contentLength = nextResult.contentLength,
             )
+
+            val shortfall = spaceShortfall(totalBytesForResponse, startingBytesForResponse)
+            if (shortfall != null) {
+                // Refuse before a byte is written; the partial file stays so a resume keeps its progress.
+                fileError = IllegalStateException(shortfall)
+                completionHandler(0L)
+                return
+            }
 
             writeLock.lock()
             try {
@@ -2062,6 +2093,9 @@ private suspend fun performLegacyDownloadRequest(
         onProgress = onProgress,
         knownTotalBytes = request.item.totalBytes?.takeIf { it > 0L },
         sentIfRange = validator != null,
+        spaceShortfall = { total, startBytes ->
+            storageShortfallMessage(request.item.torrent != null, total, startBytes)
+        },
     )
     val configuration = NSURLSessionConfiguration.defaultSessionConfiguration().apply {
         timeoutIntervalForRequest = requestTimeoutSeconds

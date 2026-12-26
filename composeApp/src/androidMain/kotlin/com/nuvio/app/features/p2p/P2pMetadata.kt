@@ -25,13 +25,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Dns
 import okhttp3.Request
+import okio.BufferedSource
 
 private const val TAG = "P2pMetadata"
 
 internal const val METADATA_TIMEOUT_MS = 40_000L
 internal const val METADATA_ATTEMPTS = 2
 private const val CACHE_FETCH_TIMEOUT_MS = 10_000L
-private const val MAX_TORRENT_BYTES = 8L * 1024 * 1024
+// The engine refuses a .torrent above this, so a larger mirror body is no use to it.
+internal const val MAX_TORRENT_BYTES = 4L * 1024 * 1024
 
 /** Magnet for [request]: the stream's own trackers first, then the public list. */
 internal fun magnetForRequest(request: P2pStreamRequest): String = buildP2pMagnetUri(
@@ -189,7 +191,8 @@ internal suspend fun fetchCachedTorrent(infoHash: String): ByteArray? {
                         if (!response.isSuccessful) return@use null
                         val body = response.body ?: return@use null
                         if (body.contentLength() > MAX_TORRENT_BYTES) return@use null
-                        body.bytes().takeIf { it.size <= MAX_TORRENT_BYTES && torrentMatchesInfoHash(it, infoHash) }
+                        // A chunked body has no length up front: never buffer more than the cap.
+                        readCapped(body.source(), MAX_TORRENT_BYTES)?.takeIf { torrentMatchesInfoHash(it, infoHash) }
                     }
                 }.getOrNull()
             }
@@ -206,6 +209,12 @@ internal suspend fun fetchCachedTorrent(infoHash: String): ByteArray? {
         lookups.forEach { it.cancel() }
         found
     }
+}
+
+/** All of [source], or null when it holds more than [maxBytes]; reads at most one byte past the cap. */
+internal fun readCapped(source: BufferedSource, maxBytes: Long): ByteArray? {
+    source.request(maxBytes + 1)
+    return if (source.buffer.size > maxBytes) null else source.readByteArray()
 }
 
 /** True when the SHA-1 of the bencoded `info` dictionary in [torrent] equals [infoHash]. */

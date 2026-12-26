@@ -68,3 +68,12 @@ func Java_com_nuvio_app_features_rclone_RcloneJni_nativeRpc(env *C.JNIEnv, thiz 
 	output, status := rpc(readBytes(env, method), readBytes(env, input))
 	return newBytes(env, strconv.Itoa(status)+"\n"+output)
 }
+
+// Java: RcloneJni.nativeFreeMemory()
+// Runs debug.FreeOSMemory. A library built before this existed has no such symbol; the app then falls back to
+// the core/gc rc call.
+//
+//export Java_com_nuvio_app_features_rclone_RcloneJni_nativeFreeMemory
+func Java_com_nuvio_app_features_rclone_RcloneJni_nativeFreeMemory(env *C.JNIEnv, thiz C.jobject) {
+	freeMemory()
+}

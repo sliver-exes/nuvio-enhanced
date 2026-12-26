@@ -24,6 +24,8 @@ internal class RcloneBridge(
     private val engine: RcloneEngine,
     private val tpsLimit: Double = DEFAULT_TPS_LIMIT,
     private val randomBytes: (Int) -> ByteArray = ::secureRandomBytes,
+    /** Called for every rc call: the idle timer of [RcloneIdleTracker] lives on it. */
+    private val onActivity: () -> Unit = {},
 ) {
     private val initLock = Mutex()
     private var ready = false
@@ -68,6 +70,20 @@ internal class RcloneBridge(
     suspend fun remoteNames(): List<String> {
         val reply = Json.parseToJsonElement(rpc(RcloneRpcPolicy.LIST_REMOTES)).jsonObject
         return reply["remotes"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+    }
+
+    /**
+     * Returns freed memory to the system after the servers were stopped. Uses the library's FreeOSMemory export,
+     * or an rc garbage collection when the library predates it. Reports which one ran.
+     */
+    suspend fun trimMemory(): String = withContext(Dispatchers.IO) {
+        check(ready) { "rclone is not initialized" }
+        if (runCatching { engine.freeMemory() }.getOrDefault(false)) {
+            "free-os-memory"
+        } else {
+            call(RcloneRpcPolicy.CORE_GC, JsonObject(emptyMap()))
+            "gc"
+        }
     }
 
     /** Starts a read-only server for [fs] ("remote:path") on 127.0.0.1 with fresh random credentials. */
@@ -118,13 +134,14 @@ internal class RcloneBridge(
     }
 
     private fun call(method: String, input: JsonObject): String {
+        onActivity()
         val result = engine.call(method, input.toString())
         if (result.status != 200) throw RcloneRpcException(method, result.status, errorText(result.output))
         return result.output
     }
 
     private fun errorText(output: String): String = try {
-        (Json.parseToJsonElement(output).jsonObject["error"] as? JsonPrimitive)?.content?.take(300) ?: "no error text"
+        (Json.parseToJsonElement(output).jsonObject["error"] as? JsonPrimitive)?.content?.let { RcloneRedact.redact(it) }?.take(300) ?: "no error text"
     } catch (e: IllegalArgumentException) {
         "unreadable error"
     }
@@ -134,7 +151,7 @@ internal class RcloneBridge(
         const val DEFAULT_TPS_LIMIT = 12.0
 
         /** Null when this build has no rclone library (for example an ABI that is not packaged). */
-        fun createOrNull(tpsLimit: Double = DEFAULT_TPS_LIMIT): RcloneBridge? =
-            createRcloneEngine()?.let { RcloneBridge(it, tpsLimit) }
+        fun createOrNull(tpsLimit: Double = DEFAULT_TPS_LIMIT, onActivity: () -> Unit = {}): RcloneBridge? =
+            createRcloneEngine()?.let { RcloneBridge(it, tpsLimit, onActivity = onActivity) }
     }
 }

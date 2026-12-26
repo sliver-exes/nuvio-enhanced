@@ -29,6 +29,9 @@ internal object RcloneRpcPolicy {
     // nothing that goes through RcloneBridge.rpc can reach it.
     const val CONFIG_UNLOCK = "config/unlock"
 
+    // Internal only, like CONFIG_UNLOCK: a garbage collection, used when the library has no FreeOSMemory export.
+    const val CORE_GC = "core/gc"
+
     val allowedMethods: Set<String> = setOf(
         VERSION, LIST_REMOTES, LIST, STAT, FSINFO, SERVE_START, SERVE_STOP, SERVE_LIST, OPTIONS_GET,
     )

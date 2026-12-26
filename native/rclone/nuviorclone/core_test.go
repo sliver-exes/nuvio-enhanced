@@ -55,6 +55,11 @@ func TestLibrary(t *testing.T) {
 		t.Fatalf("TPSLimit = %v, want 12", main["TPSLimit"])
 	}
 
+	if got, _ := main["TPSLimitBurst"].(float64); got != 1 {
+		t.Fatalf("TPSLimitBurst = %v, want 1", main["TPSLimitBurst"])
+	}
+	freeMemory()
+
 	remotes := call(t, "config/listremotes", "{}")
 	if list, _ := remotes["remotes"].([]any); len(list) != 1 || list[0] != "loc" {
 		t.Fatalf("remotes = %v", remotes["remotes"])
@@ -64,6 +69,14 @@ func TestLibrary(t *testing.T) {
 	items, _ := listing["list"].([]any)
 	if len(items) != 1 || items[0].(map[string]any)["Name"] != "movie.mkv" {
 		t.Fatalf("listing = %v", listing)
+	}
+
+	// A change rclone makes to a remote (this is the path a refreshed OAuth token takes: oauthutil.PutToken
+	// -> config.SetValueAndSave -> configfile.Storage.Save) lands in the config file we pointed it at.
+	call(t, "config/update", `{"name":"loc","parameters":{"nounc":"true"}}`)
+	saved, err := os.ReadFile(conf)
+	if err != nil || !strings.Contains(string(saved), "nounc = true") {
+		t.Fatalf("config change was not written to %s: %q %v", conf, saved, err)
 	}
 
 	goldenPath := os.Getenv("NUVIORCLONE_GOLDEN")

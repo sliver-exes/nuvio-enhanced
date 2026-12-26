@@ -1014,7 +1014,7 @@ internal fun MainAppContent(
             resumeProgressFraction: Float? = null,
             startFromBeginning: Boolean = false,
         ): Boolean {
-            val playback = RcloneLibrary.playback(remote, path) ?: return false
+            val playback = RcloneLibrary.playback(remote, path, externalPlayer = playerSettingsUiState.externalPlayerEnabled) ?: return false
             val folder = RclonePaths.parent(path)
             val playerLaunch = PlayerLaunch(
                 profileId = activePlaybackProfileId,

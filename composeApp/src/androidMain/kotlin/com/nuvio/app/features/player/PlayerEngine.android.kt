@@ -740,7 +740,10 @@ private fun ExoPlayerSurface(
             setParameters(parameters)
         }
 
-        val loadControl = playerSettings.buildPlaybackLoadControl(localFileSource = isLocalFileSource)
+        val loadControl = playerSettings.buildPlaybackLoadControl(
+            localFileSource = isLocalFileSource,
+            loopbackSource = isLoopbackPlaybackSource(sourceUrl),
+        )
             .let { control -> if (liveStream) LiveStartLoadControl(control) else control }
             .let { control -> MemoryPressureLoadControl(control) }
 

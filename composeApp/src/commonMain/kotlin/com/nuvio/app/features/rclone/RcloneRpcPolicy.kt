@@ -18,6 +18,9 @@ internal object RcloneRpcPolicy {
     const val SERVE_STOP = "serve/stop"
     const val SERVE_LIST = "serve/list"
 
+    // Read-only: names the features of a backend. The index asks it whether the backend lists recursively (ListR).
+    const val FSINFO = "operations/fsinfo"
+
     // Read-only; the bridge's own start-up check uses it to confirm the transactions-per-second limit.
     const val OPTIONS_GET = "options/get"
 
@@ -26,7 +29,7 @@ internal object RcloneRpcPolicy {
     const val CONFIG_UNLOCK = "config/unlock"
 
     val allowedMethods: Set<String> = setOf(
-        VERSION, LIST_REMOTES, LIST, STAT, SERVE_START, SERVE_STOP, SERVE_LIST, OPTIONS_GET,
+        VERSION, LIST_REMOTES, LIST, STAT, FSINFO, SERVE_START, SERVE_STOP, SERVE_LIST, OPTIONS_GET,
     )
 
     // Listing options that only change what is returned. showHash, showEncrypted, metadata and hashTypes stay out.
@@ -47,6 +50,10 @@ internal object RcloneRpcPolicy {
                 checkFs(method, string(method, input, "fs"))
                 checkPath(method, string(method, input, "remote"))
                 input["opt"]?.let { checkListOptions(method, it) }
+            }
+            FSINFO -> {
+                keys(method, input, required = setOf("fs"))
+                checkFs(method, string(method, input, "fs"))
             }
             SERVE_START -> {
                 // Everything else (type, address, credentials, read-only) is chosen by the bridge.

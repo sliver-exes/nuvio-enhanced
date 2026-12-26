@@ -32,7 +32,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +48,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.features.library.LibraryClock
+import kotlinx.coroutines.delay
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.core.ui.DialogButtons
@@ -70,6 +75,16 @@ import nuvio.composeapp.generated.resources.rclone_connect_message
 import nuvio.composeapp.generated.resources.rclone_connect_title
 import nuvio.composeapp.generated.resources.rclone_disconnect
 import nuvio.composeapp.generated.resources.rclone_filter_hint
+import nuvio.composeapp.generated.resources.rclone_index_age_days
+import nuvio.composeapp.generated.resources.rclone_index_age_hours
+import nuvio.composeapp.generated.resources.rclone_index_age_minutes
+import nuvio.composeapp.generated.resources.rclone_index_age_now
+import nuvio.composeapp.generated.resources.rclone_index_failed
+import nuvio.composeapp.generated.resources.rclone_index_none
+import nuvio.composeapp.generated.resources.rclone_index_now
+import nuvio.composeapp.generated.resources.rclone_index_partial
+import nuvio.composeapp.generated.resources.rclone_index_running
+import nuvio.composeapp.generated.resources.rclone_index_updated
 import nuvio.composeapp.generated.resources.rclone_folder_empty
 import nuvio.composeapp.generated.resources.rclone_import_action
 import nuvio.composeapp.generated.resources.rclone_import_paste_hint
@@ -94,6 +109,11 @@ import nuvio.composeapp.generated.resources.rclone_problem_unusable_password
 import nuvio.composeapp.generated.resources.rclone_problem_wrong_password
 import nuvio.composeapp.generated.resources.rclone_refresh
 import nuvio.composeapp.generated.resources.rclone_remote_unsupported
+import nuvio.composeapp.generated.resources.rclone_search_empty
+import nuvio.composeapp.generated.resources.rclone_search_everywhere
+import nuvio.composeapp.generated.resources.rclone_search_folder
+import nuvio.composeapp.generated.resources.rclone_search_hint
+import nuvio.composeapp.generated.resources.rclone_search_type
 import nuvio.composeapp.generated.resources.rclone_settings
 import nuvio.composeapp.generated.resources.rclone_starting
 import nuvio.composeapp.generated.resources.rclone_summary
@@ -145,6 +165,7 @@ internal fun LazyListScope.rcloneCloudContent(
     visible: RcloneVisible?,
     filter: String,
     filterVisible: Boolean,
+    search: RcloneSearchUi,
     actions: RcloneTabActions,
 ) {
     when (state.phase) {
@@ -191,7 +212,7 @@ internal fun LazyListScope.rcloneCloudContent(
             )
         }
 
-        RclonePhase.Ready -> readyContent(state, visible, filter, filterVisible, actions)
+        RclonePhase.Ready -> readyContent(state, visible, filter, filterVisible, search, actions)
     }
 }
 
@@ -201,6 +222,7 @@ private fun LazyListScope.readyContent(
     visible: RcloneVisible?,
     filter: String,
     filterVisible: Boolean,
+    search: RcloneSearchUi,
     actions: RcloneTabActions,
 ) {
     val remotes = state.selectedRemotes
@@ -218,7 +240,12 @@ private fun LazyListScope.readyContent(
                 Breadcrumb(active, path, actions)
             }
             if (filterVisible) {
-                FilterField(filter, actions.onFilterChange)
+                FilterField(
+                    query = filter,
+                    hint = stringResource(if (search.everywhere) Res.string.rclone_search_hint else Res.string.rclone_filter_hint),
+                    onChange = actions.onFilterChange,
+                )
+                SearchScope(search)
             }
         }
     }
@@ -232,6 +259,10 @@ private fun LazyListScope.readyContent(
                 onActionClick = { actions.onDialog(RcloneDialog.Remotes) },
             )
         }
+        return
+    }
+    if (filterVisible && search.everywhere) {
+        searchContent(filter, search, actions)
         return
     }
     val active = state.active
@@ -478,14 +509,14 @@ private fun Crumb(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun FilterField(query: String, onChange: (String) -> Unit) {
+private fun FilterField(query: String, hint: String, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = query,
         onValueChange = onChange,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         singleLine = true,
         shape = RoundedCornerShape(12.dp),
-        placeholder = { Text(stringResource(Res.string.rclone_filter_hint)) },
+        placeholder = { Text(hint) },
         leadingIcon = { Icon(imageVector = Icons.Rounded.Search, contentDescription = null) },
         trailingIcon = {
             if (query.isNotEmpty()) {
@@ -821,3 +852,178 @@ private fun SettingsDialog(state: RcloneUiState, onDismiss: () -> Unit) {
 
 private fun formatLimit(value: Double): String =
     if (value == value.toLong().toDouble()) value.toLong().toString() else value.toString()
+
+
+// ---- search across the selected remotes (local index) ------------------------------------------------------------
+
+/** Everything the search part of the tab needs: the scope switch, the index state and the current hits. */
+internal class RcloneSearchUi(
+    val everywhere: Boolean,
+    val hits: List<IndexHit>,
+    val index: RcloneIndexState,
+    val scopeRemotes: List<String>,
+    val onEverywhere: (Boolean) -> Unit,
+    val onIndexNow: () -> Unit,
+)
+
+/**
+ * Queries the local index (never rclone) for [query] over the browsed remote, or over every selected remote in the
+ * "All" view. The first time a remote is searched without an index, its build starts by itself.
+ */
+@Composable
+internal fun rememberRcloneSearch(
+    state: RcloneUiState,
+    query: String,
+    everywhere: Boolean,
+    enabled: Boolean,
+    onEverywhere: (Boolean) -> Unit,
+): RcloneSearchUi {
+    val index by RcloneIndexing.state.collectAsStateWithLifecycle()
+    val scopeRemotes = remember(state.active, state.selected, state.remotes) {
+        state.active?.let { listOf(it) } ?: state.selectedRemotes.map { it.name }
+    }
+    val active = enabled && everywhere
+    LaunchedEffect(active, scopeRemotes) {
+        if (active) {
+            RcloneIndexing.refresh(scopeRemotes)
+            RcloneIndexing.start(scopeRemotes.filter { RcloneIndexing.isUnindexed(it) })
+        }
+    }
+    var hits by remember { mutableStateOf(emptyList<IndexHit>()) }
+    // Again whenever a remote finishes and every couple of thousand files while one builds.
+    LaunchedEffect(active, query, scopeRemotes, index.running, index.status, index.runningFiles / 2000) {
+        if (!active || query.isBlank()) {
+            hits = emptyList()
+        } else {
+            delay(200)
+            hits = RcloneIndexing.search(query, scopeRemotes)
+        }
+    }
+    return RcloneSearchUi(
+        everywhere = active,
+        hits = hits,
+        index = index,
+        scopeRemotes = scopeRemotes,
+        onEverywhere = onEverywhere,
+        onIndexNow = { RcloneIndexing.start(scopeRemotes) },
+    )
+}
+
+@Composable
+private fun SearchScope(search: RcloneSearchUi) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LibraryChip(
+            label = stringResource(Res.string.rclone_search_folder),
+            selected = !search.everywhere,
+            onClick = { search.onEverywhere(false) },
+        )
+        LibraryChip(
+            label = stringResource(Res.string.rclone_search_everywhere),
+            selected = search.everywhere,
+            onClick = { search.onEverywhere(true) },
+        )
+    }
+    if (search.everywhere) IndexStatusLine(search)
+}
+
+@Composable
+private fun IndexStatusLine(search: RcloneSearchUi) {
+    val index = search.index
+    val statuses = search.scopeRemotes.mapNotNull { index.status[it] }
+    val files = statuses.sumOf { it.files }
+    val finished = statuses.filter { it.lastCompleteMs > 0 }
+    val oldest = if (finished.size == statuses.size) finished.minOfOrNull { it.lastCompleteMs } else null
+    val text = when {
+        index.running != null -> stringResource(Res.string.rclone_index_running, index.running, formatCount(index.runningFiles))
+        index.error != null -> stringResource(Res.string.rclone_index_failed, index.error)
+        statuses.none { it.state != IndexRunState.None } -> stringResource(Res.string.rclone_index_none)
+        oldest == null -> stringResource(Res.string.rclone_index_partial, formatCount(files))
+        else -> stringResource(Res.string.rclone_index_updated, ageText(oldest), formatCount(files))
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (index.busy) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+        Text(
+            text = text,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (index.error != null && !index.busy) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        TextButton(onClick = search.onIndexNow, enabled = !index.busy) {
+            Text(stringResource(Res.string.rclone_index_now))
+        }
+    }
+}
+
+@Composable
+private fun ageText(sinceMs: Long): String {
+    val age = remember(sinceMs) { RcloneIndexAge.of(LibraryClock.nowEpochMs() - sinceMs) }
+    return when (age) {
+        RcloneIndexAge.Now -> stringResource(Res.string.rclone_index_age_now)
+        is RcloneIndexAge.Minutes -> stringResource(Res.string.rclone_index_age_minutes, age.value)
+        is RcloneIndexAge.Hours -> stringResource(Res.string.rclone_index_age_hours, age.value)
+        is RcloneIndexAge.Days -> stringResource(Res.string.rclone_index_age_days, age.value)
+    }
+}
+
+private fun LazyListScope.searchContent(query: String, search: RcloneSearchUi, actions: RcloneTabActions) {
+    when {
+        query.isBlank() -> item(key = "rclone-search-type") {
+            Text(
+                text = stringResource(Res.string.rclone_search_type),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        search.hits.isEmpty() -> item(key = "rclone-search-empty") {
+            if (search.index.busy) {
+                LoadingLine(null)
+            } else {
+                Text(
+                    text = stringResource(Res.string.rclone_search_empty),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        else -> items(count = search.hits.size, key = { "s:" + search.hits[it].remote + ":" + search.hits[it].path }) { position ->
+            val hit = search.hits[position]
+            val folder = RclonePaths.parent(hit.path)
+            EntryRow(
+                icon = Icons.Rounded.Movie,
+                title = hit.name,
+                subtitle = listOfNotNull(
+                    hit.remote + if (folder.isEmpty()) "" else ":$folder",
+                    formatRcloneSize(hit.size).ifEmpty { null },
+                ).joinToString(" · "),
+                trailing = Icons.Rounded.PlayArrow,
+                trailingDescription = stringResource(Res.string.action_play),
+                onClick = { actions.onPlay(hit.remote, hit.path) },
+            )
+        }
+    }
+}
+
+/** 120345 -> "120,345". */
+internal fun formatCount(value: Long): String {
+    val digits = value.toString()
+    val out = StringBuilder()
+    digits.forEachIndexed { i, c ->
+        if (i > 0 && (digits.length - i) % 3 == 0 && c != '-') out.append(',')
+        out.append(c)
+    }
+    return out.toString()
+}

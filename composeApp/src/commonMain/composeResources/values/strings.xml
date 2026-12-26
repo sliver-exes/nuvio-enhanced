@@ -667,6 +667,9 @@
     <string name="settings_licenses_attributions_rclone_title">rclone 1.76.0</string>
     <string name="settings_licenses_attributions_rclone_body">Used for the cloud browser. Created by Nick Craig-Wood and the rclone contributors. Nuvio builds it as an in-process library with the common backends only (Dropbox, Google Drive, OneDrive, pCloud, MEGA, S3, B2, WebDAV, SFTP, FTP, HTTP, crypt, union, alias, combine, local) and a thin wrapper that exposes read-only listing and a local read-only server. rclone itself is not modified.</string>
     <string name="settings_licenses_attributions_rclone_license">Licensed under the MIT License. Copyright (C) 2012 by Nick Craig-Wood.</string>
+    <string name="settings_licenses_attributions_sqlite_title">AndroidX SQLite 2.7.1 (bundled)</string>
+    <string name="settings_licenses_attributions_sqlite_body">Used for the local file index of the rclone cloud browser. The AndroidX bundled driver ships SQLite, which is in the public domain.</string>
+    <string name="settings_licenses_attributions_sqlite_license">AndroidX SQLite is licensed under the Apache License, Version 2.0.</string>
     <string name="settings_licenses_attributions_mpvkit_title">MPVKit</string>
     <string name="settings_licenses_attributions_mpvkit_body">Used for playback on iOS builds.</string>
     <string name="settings_licenses_attributions_mpvkit_license">MPVKit source alone is licensed under LGPL v3.0. MPVKit bundles, including libmpv and FFmpeg libraries, are also licensed under LGPL v3.0.</string>
@@ -3457,4 +3460,19 @@
     <string name="rclone_play_failed">Couldn't play this file.</string>
     <string name="rclone_refresh">Refresh folder</string>
     <string name="rclone_open_remote">Open %1$s</string>
+    <string name="rclone_search_hint">Search all files in the index</string>
+    <string name="rclone_search_folder">This folder</string>
+    <string name="rclone_search_everywhere">Everywhere</string>
+    <string name="rclone_search_type">Type to search the files indexed from your selected remotes.</string>
+    <string name="rclone_search_empty">No matching files.</string>
+    <string name="rclone_index_now">Index now</string>
+    <string name="rclone_index_running">Indexing %1$s · %2$s files</string>
+    <string name="rclone_index_none">Not indexed yet</string>
+    <string name="rclone_index_partial">Index incomplete · %1$s files</string>
+    <string name="rclone_index_updated">Index updated %1$s · %2$s files</string>
+    <string name="rclone_index_failed">Indexing stopped: %1$s</string>
+    <string name="rclone_index_age_now">just now</string>
+    <string name="rclone_index_age_minutes">%1$d min ago</string>
+    <string name="rclone_index_age_hours">%1$d h ago</string>
+    <string name="rclone_index_age_days">%1$d d ago</string>
 </resources>

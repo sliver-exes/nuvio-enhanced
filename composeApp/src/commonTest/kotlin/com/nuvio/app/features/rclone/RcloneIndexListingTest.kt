@@ -1,0 +1,97 @@
+package com.nuvio.app.features.rclone
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+class RcloneIndexListingTest {
+    private fun obj(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
+
+    @Test
+    fun levelRequestListsOneLevelWithModTimes() {
+        val request = obj(RcloneIndexListing.levelRequest("dropbox", "Movies"))
+        assertEquals("dropbox:", request.getValue("fs").jsonPrimitive.content)
+        assertEquals("Movies", request.getValue("remote").jsonPrimitive.content)
+        val opt = request.getValue("opt").jsonObject
+        assertFalse(opt.getValue("recurse").jsonPrimitive.boolean)
+        assertFalse("noModTime" in opt)
+    }
+
+    @Test
+    fun treeRequestIsRecursiveFilesOnly() {
+        val opt = obj(RcloneIndexListing.treeRequest("dropbox", "Movies")).getValue("opt").jsonObject
+        assertTrue(opt.getValue("recurse").jsonPrimitive.boolean)
+        assertTrue(opt.getValue("filesOnly").jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun bothRequestsPassTheReadOnlyPolicy() {
+        RcloneRpcPolicy.validate(RcloneRpcPolicy.LIST, obj(RcloneIndexListing.levelRequest("my drive", "A/B")))
+        RcloneRpcPolicy.validate(RcloneRpcPolicy.LIST, obj(RcloneIndexListing.treeRequest("my drive", "")))
+        RcloneRpcPolicy.validate(RcloneRpcPolicy.FSINFO, obj(RcloneIndexListing.fsInfoRequest("my drive")))
+    }
+
+    @Test
+    fun listRFeatureFlag() {
+        assertTrue(RcloneIndexListing.supportsListR("""{"Name":"x","Features":{"ListR":true,"About":false}}"""))
+        assertFalse(RcloneIndexListing.supportsListR("""{"Name":"x","Features":{"ListR":false}}"""))
+        assertFalse(RcloneIndexListing.supportsListR("""{"Name":"x"}"""))
+        assertFalse(RcloneIndexListing.supportsListR("not json"))
+    }
+
+    @Test
+    fun treeListingKeepsVideosAndSubtitlesWithFullPaths() {
+        val output = """{"list":[
+            {"Path":"2019/Film.2019.1080p.mkv","Name":"Film.2019.1080p.mkv","Size":4000000000,"ModTime":"2024-03-09T21:14:05.123456789Z","IsDir":false},
+            {"Path":"2019/Film.2019.1080p.en.srt","Name":"Film.2019.1080p.en.srt","Size":50000,"ModTime":"2024-03-09T21:14:05Z","IsDir":false},
+            {"Path":"2019/poster.jpg","Name":"poster.jpg","Size":10,"ModTime":"2024-03-09T21:14:05Z","IsDir":false},
+            {"Path":"readme.txt","Name":"readme.txt","Size":1,"ModTime":"2024-03-09T21:14:05Z","IsDir":false}
+        ]}"""
+        val page = RcloneIndexListing.parse(output, "Movies")
+        assertEquals(emptyList(), page.folders)
+        assertEquals(listOf("Movies/2019/Film.2019.1080p.mkv", "Movies/2019/Film.2019.1080p.en.srt"), page.entries.map { it.path })
+        val video = page.entries[0]
+        assertEquals(INDEX_KIND_VIDEO, video.kind)
+        assertEquals("Film", video.title)
+        assertEquals(2019, video.year)
+        assertEquals("1080p", video.badges)
+        assertEquals(4_000_000_000L, video.size)
+        assertEquals(INDEX_KIND_SUBTITLE, page.entries[1].kind)
+    }
+
+    @Test
+    fun levelListingReturnsFoldersAsFullPaths() {
+        val output = """{"list":[
+            {"Path":"Show A","Name":"Show A","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"Show A","Name":"Show A","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"a.mkv","Name":"a.mkv","Size":5,"ModTime":"2024-01-01T00:00:00Z","IsDir":false}
+        ]}"""
+        val root = RcloneIndexListing.parse(output, "")
+        assertEquals(listOf("Show A"), root.folders)
+        assertEquals(listOf("a.mkv"), root.entries.map { it.path })
+        val nested = RcloneIndexListing.parse(output, "TV")
+        assertEquals(listOf("TV/Show A"), nested.folders)
+        assertEquals(listOf("TV/a.mkv"), nested.entries.map { it.path })
+    }
+
+    @Test
+    fun modificationTimes() {
+        assertEquals(0L, RcloneIndexListing.parseModTime("1970-01-01T00:00:00Z"))
+        assertEquals(1_000L, RcloneIndexListing.parseModTime("1970-01-01T00:00:01Z"))
+        assertEquals(1_709_928_845_123L, RcloneIndexListing.parseModTime("2024-03-08T20:14:05.123456789Z"))
+        // 05:30 ahead of UTC is 05:30 earlier.
+        assertEquals(
+            RcloneIndexListing.parseModTime("2024-03-08T20:14:05Z") - 19_800_000L,
+            RcloneIndexListing.parseModTime("2024-03-08T20:14:05+05:30"),
+        )
+        assertEquals(951_782_400_000L, RcloneIndexListing.parseModTime("2000-02-29T00:00:00Z"))
+        assertEquals(0L, RcloneIndexListing.parseModTime(""))
+        assertEquals(0L, RcloneIndexListing.parseModTime("yesterday at noon"))
+    }
+}

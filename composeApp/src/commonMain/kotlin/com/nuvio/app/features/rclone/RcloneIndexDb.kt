@@ -1,0 +1,359 @@
+package com.nuvio.app.features.rclone
+
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteStatement
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
+
+/**
+ * The index in SQLite (androidx.sqlite, bundled driver: the same engine on Android and iPhone, with FTS5, and not
+ * the system library whose build options differ per OS version). One writer connection and one reader connection
+ * in WAL mode, so a search never waits for a batch to commit. Every batch is one transaction.
+ *
+ * If this SQLite build has no FTS5, search falls back to LIKE; the rest is unaffected.
+ */
+internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
+    private val writeLock = SynchronizedObject()
+    private val readLock = SynchronizedObject()
+    private var writer: SQLiteConnection? = null
+    private var reader: SQLiteConnection? = null
+    private var fts = false
+
+    private fun write(): SQLiteConnection = writer ?: openWriter().also { writer = it }
+
+    private fun read(): SQLiteConnection = reader ?: openReader().also { reader = it }
+
+    private fun openWriter(): SQLiteConnection {
+        val db = BundledSQLiteDriver().open(path)
+        try {
+            db.execSQL("PRAGMA busy_timeout = 5000")
+            db.execSQL("PRAGMA journal_mode = WAL")
+            db.execSQL("PRAGMA synchronous = NORMAL")
+            for (sql in SCHEMA) db.execSQL(sql)
+            fts = try {
+                db.execSQL(FTS_TABLE)
+                for (sql in FTS_TRIGGERS) db.execSQL(sql)
+                true
+            } catch (e: Exception) {
+                false
+            }
+        } catch (e: Exception) {
+            db.close()
+            throw e
+        }
+        return db
+    }
+
+    private fun openReader(): SQLiteConnection {
+        write() // the schema exists before anyone reads
+        val db = BundledSQLiteDriver().open(path)
+        db.execSQL("PRAGMA busy_timeout = 5000")
+        return db
+    }
+
+    private inline fun <T> transaction(db: SQLiteConnection, block: () -> T): T {
+        db.execSQL("BEGIN IMMEDIATE")
+        try {
+            val result = block()
+            db.execSQL("COMMIT")
+            return result
+        } catch (e: Throwable) {
+            try {
+                db.execSQL("ROLLBACK")
+            } catch (ignored: Exception) {
+            }
+            throw e
+        }
+    }
+
+    private inline fun <T> SQLiteConnection.query(sql: String, bind: (SQLiteStatement) -> Unit = {}, row: (SQLiteStatement) -> T): List<T> {
+        val statement = prepare(sql)
+        try {
+            bind(statement)
+            val out = ArrayList<T>()
+            while (statement.step()) out += row(statement)
+            return out
+        } finally {
+            statement.close()
+        }
+    }
+
+    private fun SQLiteConnection.execute(sql: String, bind: (SQLiteStatement) -> Unit = {}) {
+        val statement = prepare(sql)
+        try {
+            bind(statement)
+            statement.step()
+        } finally {
+            statement.close()
+        }
+    }
+
+    override fun status(remote: String): IndexStatus = synchronized(writeLock) {
+        val rows = write().query(
+            "SELECT run, state, last_complete, files, pending FROM runs WHERE remote = ?",
+            { it.bindText(1, remote) },
+        ) { IndexStatus(if (it.getLong(1) == RUNNING) IndexRunState.Running else IndexRunState.Idle, it.getLong(0), it.getLong(2), it.getLong(3), it.getLong(4)) }
+        rows.firstOrNull() ?: IndexStatus(IndexRunState.None, 0, 0, 0, 0)
+    }
+
+    override fun beginRun(remote: String, nowMs: Long): Long = synchronized(writeLock) {
+        val db = write()
+        transaction(db) {
+            val previous = db.query("SELECT run, last_complete, files FROM runs WHERE remote = ?", { it.bindText(1, remote) }) {
+                Triple(it.getLong(0), it.getLong(1), it.getLong(2))
+            }.firstOrNull()
+            val run = (previous?.first ?: 0L) + 1
+            db.execute("DELETE FROM tasks WHERE remote = ?") { it.bindText(1, remote) }
+            db.execute(
+                "INSERT OR REPLACE INTO runs(remote, run, state, started, last_complete, files, pending) VALUES (?, ?, $RUNNING, ?, ?, ?, 1)",
+            ) {
+                it.bindText(1, remote)
+                it.bindLong(2, run)
+                it.bindLong(3, nowMs)
+                it.bindLong(4, previous?.second ?: 0L)
+                it.bindLong(5, previous?.third ?: 0L)
+            }
+            db.execute("INSERT INTO tasks(remote, run, path, recursive) VALUES (?, ?, '', 0)") {
+                it.bindText(1, remote)
+                it.bindLong(2, run)
+            }
+            run
+        }
+    }
+
+    override fun nextTask(remote: String, run: Long): CrawlTask? = synchronized(writeLock) {
+        write().query(
+            "SELECT id, path, recursive FROM tasks WHERE remote = ? AND run = ? AND done = 0 ORDER BY id LIMIT 1",
+            { it.bindText(1, remote); it.bindLong(2, run) },
+        ) { CrawlTask(it.getLong(0), it.getText(1), it.getLong(2) != 0L) }.firstOrNull()
+    }
+
+    override fun commit(
+        remote: String,
+        run: Long,
+        task: CrawlTask,
+        entries: List<IndexEntry>,
+        folders: List<Pair<String, Boolean>>,
+    ): IndexCommit = synchronized(writeLock) {
+        val db = write()
+        transaction(db) {
+            var added = 0
+            var changed = 0
+            var addedVideos = 0
+            val find = db.prepare("SELECT size, mod_time, kind, pv FROM files WHERE remote = ? AND path = ?")
+            val touch = db.prepare("UPDATE files SET seen = ? WHERE remote = ? AND path = ?")
+            val upsert = db.prepare(UPSERT)
+            try {
+                for (entry in entries) {
+                    find.reset()
+                    find.bindText(1, remote)
+                    find.bindText(2, entry.path)
+                    val existing = if (find.step()) {
+                        IndexEntry(entry.path, entry.name, find.getLong(0), find.getLong(1), find.getLong(2).toInt(), parserVersion = find.getLong(3).toInt())
+                    } else {
+                        null
+                    }
+                    find.reset()
+                    val change = RcloneIndexDiff.classify(existing, entry)
+                    if (change == IndexChange.Unchanged) {
+                        touch.reset()
+                        touch.bindLong(1, run)
+                        touch.bindText(2, remote)
+                        touch.bindText(3, entry.path)
+                        touch.step()
+                    } else {
+                        if (change == IndexChange.Added) {
+                            added++
+                            if (entry.kind == INDEX_KIND_VIDEO) addedVideos++
+                        } else {
+                            changed++
+                        }
+                        upsert.reset()
+                        upsert.bindText(1, remote)
+                        upsert.bindText(2, entry.path)
+                        upsert.bindText(3, entry.name)
+                        upsert.bindLong(4, entry.size)
+                        upsert.bindLong(5, entry.modTimeMs)
+                        upsert.bindLong(6, entry.kind.toLong())
+                        bindOptionalText(upsert, 7, entry.title)
+                        bindOptionalLong(upsert, 8, entry.year?.toLong())
+                        bindOptionalLong(upsert, 9, entry.season?.toLong())
+                        bindOptionalLong(upsert, 10, entry.episode?.toLong())
+                        upsert.bindText(11, entry.badges)
+                        bindOptionalText(upsert, 12, entry.group)
+                        bindOptionalText(upsert, 13, entry.title?.let(RcloneNameParser::normalizeTitle))
+                        upsert.bindLong(14, entry.parserVersion.toLong())
+                        upsert.bindLong(15, run)
+                        upsert.step()
+                    }
+                }
+            } finally {
+                find.close()
+                touch.close()
+                upsert.close()
+            }
+            if (folders.isNotEmpty()) {
+                val queue = db.prepare("INSERT INTO tasks(remote, run, path, recursive) VALUES (?, ?, ?, ?)")
+                try {
+                    for ((folder, recursive) in folders) {
+                        queue.reset()
+                        queue.bindText(1, remote)
+                        queue.bindLong(2, run)
+                        queue.bindText(3, folder)
+                        queue.bindLong(4, if (recursive) 1 else 0)
+                        queue.step()
+                    }
+                } finally {
+                    queue.close()
+                }
+            }
+            db.execute("UPDATE tasks SET done = 1 WHERE id = ?") { it.bindLong(1, task.id) }
+            db.execute("UPDATE runs SET files = files + ?, pending = pending + ? - 1 WHERE remote = ? AND run = ?") {
+                it.bindLong(1, addedVideos.toLong())
+                it.bindLong(2, folders.size.toLong())
+                it.bindText(3, remote)
+                it.bindLong(4, run)
+            }
+            IndexCommit(added, changed)
+        }
+    }
+
+    override fun finish(remote: String, run: Long, nowMs: Long): Int = synchronized(writeLock) {
+        val db = write()
+        transaction(db) {
+            val before = db.query("SELECT COUNT(*) FROM files WHERE remote = ? AND seen < ?", { it.bindText(1, remote); it.bindLong(2, run) }) {
+                it.getLong(0)
+            }.first()
+            db.execute("DELETE FROM files WHERE remote = ? AND seen < ?") { it.bindText(1, remote); it.bindLong(2, run) }
+            db.execute("DELETE FROM tasks WHERE remote = ?") { it.bindText(1, remote) }
+            db.execute(
+                "UPDATE runs SET state = $IDLE, last_complete = ?, pending = 0, " +
+                    "files = (SELECT COUNT(*) FROM files WHERE remote = ? AND kind = 0) WHERE remote = ? AND run = ?",
+            ) {
+                it.bindLong(1, nowMs)
+                it.bindText(2, remote)
+                it.bindText(3, remote)
+                it.bindLong(4, run)
+            }
+            before.toInt()
+        }
+    }
+
+    override fun search(query: String, remotes: Collection<String>, limit: Int): List<IndexHit> {
+        val words = RcloneNameParser.normalizeTitle(query).split(' ').filter { it.isNotEmpty() }
+        if (words.isEmpty() || remotes.isEmpty()) return emptyList()
+        return synchronized(readLock) {
+            val db = read()
+            val marks = remotes.joinToString(",") { "?" }
+            val sql: String
+            val bind: (SQLiteStatement) -> Unit
+            if (fts) {
+                sql = "SELECT f.remote, f.path, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges " +
+                    "FROM files_fts JOIN files f ON f.id = files_fts.rowid " +
+                    "WHERE files_fts MATCH ? AND f.kind = 0 AND f.remote IN ($marks) ORDER BY rank LIMIT ?"
+                bind = { st ->
+                    st.bindText(1, words.joinToString(" ") { "\"$it\"*" })
+                    remotes.forEachIndexed { i, r -> st.bindText(2 + i, r) }
+                    st.bindLong(2 + remotes.size, limit.toLong())
+                }
+            } else {
+                val likes = words.joinToString(" AND ") { "lower(f.name || ' ' || f.path) LIKE ? ESCAPE '\\'" }
+                sql = "SELECT f.remote, f.path, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges " +
+                    "FROM files f WHERE f.kind = 0 AND f.remote IN ($marks) AND $likes ORDER BY f.name LIMIT ?"
+                bind = { st ->
+                    remotes.forEachIndexed { i, r -> st.bindText(1 + i, r) }
+                    words.forEachIndexed { i, w -> st.bindText(1 + remotes.size + i, "%" + w + "%") }
+                    st.bindLong(1 + remotes.size + words.size, limit.toLong())
+                }
+            }
+            db.query(sql, bind) {
+                IndexHit(
+                    remote = it.getText(0),
+                    path = it.getText(1),
+                    name = it.getText(2),
+                    size = it.getLong(3),
+                    title = optionalText(it, 4),
+                    year = optionalLong(it, 5)?.toInt(),
+                    season = optionalLong(it, 6)?.toInt(),
+                    episode = optionalLong(it, 7)?.toInt(),
+                    badges = it.getText(8),
+                )
+            }
+        }
+    }
+
+    override fun remotes(): List<String> = synchronized(writeLock) {
+        write().query("SELECT remote FROM runs ORDER BY remote") { it.getText(0) }
+    }
+
+    override fun clear(remote: String): Unit = synchronized(writeLock) {
+        val db = write()
+        transaction(db) {
+            db.execute("DELETE FROM files WHERE remote = ?") { it.bindText(1, remote) }
+            db.execute("DELETE FROM tasks WHERE remote = ?") { it.bindText(1, remote) }
+            db.execute("DELETE FROM runs WHERE remote = ?") { it.bindText(1, remote) }
+        }
+    }
+
+    override fun close() {
+        synchronized(readLock) {
+            reader?.close()
+            reader = null
+        }
+        synchronized(writeLock) {
+            writer?.close()
+            writer = null
+        }
+    }
+
+    private fun bindOptionalText(st: SQLiteStatement, index: Int, value: String?) =
+        if (value == null) st.bindNull(index) else st.bindText(index, value)
+
+    private fun bindOptionalLong(st: SQLiteStatement, index: Int, value: Long?) =
+        if (value == null) st.bindNull(index) else st.bindLong(index, value)
+
+    private fun optionalText(st: SQLiteStatement, index: Int): String? = if (st.isNull(index)) null else st.getText(index)
+
+    private fun optionalLong(st: SQLiteStatement, index: Int): Long? = if (st.isNull(index)) null else st.getLong(index)
+
+    companion object {
+        private const val RUNNING = 1L
+        private const val IDLE = 0L
+
+        const val UPSERT = "INSERT INTO files(remote, path, name, size, mod_time, kind, title, year, season, episode, badges, grp, norm_title, pv, seen) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+            "ON CONFLICT(remote, path) DO UPDATE SET size = excluded.size, mod_time = excluded.mod_time, kind = excluded.kind, " +
+            "title = excluded.title, year = excluded.year, season = excluded.season, episode = excluded.episode, " +
+            "badges = excluded.badges, grp = excluded.grp, norm_title = excluded.norm_title, pv = excluded.pv, seen = excluded.seen"
+
+        val SCHEMA = listOf(
+            "CREATE TABLE IF NOT EXISTS files (" +
+                "id INTEGER PRIMARY KEY, remote TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, " +
+                "size INTEGER NOT NULL, mod_time INTEGER NOT NULL, kind INTEGER NOT NULL, " +
+                "title TEXT, year INTEGER, season INTEGER, episode INTEGER, badges TEXT NOT NULL DEFAULT '', grp TEXT, " +
+                "norm_title TEXT, match_id TEXT, pv INTEGER NOT NULL, seen INTEGER NOT NULL)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS files_key ON files(remote, path)",
+            "CREATE INDEX IF NOT EXISTS files_seen ON files(remote, seen)",
+            "CREATE INDEX IF NOT EXISTS files_title ON files(norm_title, year) WHERE kind = 0",
+            "CREATE TABLE IF NOT EXISTS runs (" +
+                "remote TEXT PRIMARY KEY, run INTEGER NOT NULL, state INTEGER NOT NULL, started INTEGER NOT NULL, " +
+                "last_complete INTEGER NOT NULL DEFAULT 0, files INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0)",
+            "CREATE TABLE IF NOT EXISTS tasks (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, remote TEXT NOT NULL, run INTEGER NOT NULL, " +
+                "path TEXT NOT NULL, recursive INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
+            "CREATE INDEX IF NOT EXISTS tasks_open ON tasks(remote, run, done, id)",
+        )
+
+        const val FTS_TABLE = "CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(" +
+            "name, path, content='files', content_rowid='id', tokenize='unicode61 remove_diacritics 2')"
+
+        val FTS_TRIGGERS = listOf(
+            "CREATE TRIGGER IF NOT EXISTS files_ai AFTER INSERT ON files BEGIN " +
+                "INSERT INTO files_fts(rowid, name, path) VALUES (new.id, new.name, new.path); END",
+            "CREATE TRIGGER IF NOT EXISTS files_ad AFTER DELETE ON files BEGIN " +
+                "INSERT INTO files_fts(files_fts, rowid, name, path) VALUES ('delete', old.id, old.name, old.path); END",
+        )
+    }
+}

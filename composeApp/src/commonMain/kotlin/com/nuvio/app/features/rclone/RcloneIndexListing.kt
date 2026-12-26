@@ -56,6 +56,12 @@ internal object RcloneIndexListing {
     /** Levels one slice call reaches below its folder. */
     const val SLICE_DEPTH = 2
 
+    /**
+     * An answer longer than this is not parsed. Measured by RcloneIndexMeasureTest, see PART-rc-index.md: the
+     * number is set from the parse memory per 10k entries, so one listing cannot take the app down.
+     */
+    const val MAX_JSON_CHARS = 16_000_000
+
     /** A listing with more raw entries than this is too wide to slice below: its folders are walked one level at a time. */
     const val WIDE_PAGE = 2000
 

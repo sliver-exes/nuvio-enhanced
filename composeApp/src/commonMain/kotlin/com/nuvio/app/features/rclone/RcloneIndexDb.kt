@@ -4,6 +4,7 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
+import com.nuvio.app.features.library.LibraryClock
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 
@@ -14,7 +15,10 @@ import kotlinx.atomicfu.locks.synchronized
  *
  * If this SQLite build has no FTS5, search falls back to LIKE; the rest is unaffected.
  */
-internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
+internal class RcloneIndexDb(
+    private val path: String,
+    private val now: () -> Long = { LibraryClock.nowEpochMs() },
+) : RcloneIndexStore {
     private val writeLock = SynchronizedObject()
     private val readLock = SynchronizedObject()
     private var writer: SQLiteConnection? = null
@@ -31,19 +35,41 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
             db.execSQL("PRAGMA busy_timeout = 5000")
             db.execSQL("PRAGMA journal_mode = WAL")
             db.execSQL("PRAGMA synchronous = NORMAL")
+            val migrated = migrateIfNeeded(db)
             for (sql in SCHEMA) db.execSQL(sql)
             fts = try {
                 db.execSQL(FTS_TABLE)
                 for (sql in FTS_TRIGGERS) db.execSQL(sql)
+                if (migrated) db.execSQL("INSERT INTO files_fts(files_fts) VALUES ('rebuild')")
                 true
             } catch (e: Exception) {
                 false
+            }
+            if (migrated) {
+                // Gives the pages the old rows used back to the file; a failure only leaves the file larger.
+                try {
+                    db.execSQL("VACUUM")
+                } catch (e: Exception) {
+                }
             }
         } catch (e: Exception) {
             db.close()
             throw e
         }
         return db
+    }
+
+    /**
+     * Moves a version-1 database (every file row carried its full path) to the folders layout in one transaction:
+     * file ids are kept, so the matched ids in file_ids stay valid. Returns true when it migrated.
+     */
+    private fun migrateIfNeeded(db: SQLiteConnection): Boolean {
+        val old = db.query("PRAGMA table_info(files)") { it.getText(1) }.contains("path")
+        if (!old) return false
+        transaction(db) {
+            for (sql in MIGRATION) db.execSQL(sql)
+        }
+        return true
     }
 
     private fun openReader(): SQLiteConnection {
@@ -142,14 +168,50 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
             var added = 0
             var changed = 0
             var addedVideos = 0
-            val find = db.prepare("SELECT size, mod_time, kind, pv FROM files WHERE remote = ? AND path = ?")
-            val touch = db.prepare("UPDATE files SET seen = ? WHERE remote = ? AND path = ?")
+            val nowMs = now()
+            val ids = HashMap<String, Long>()
+            val newest = HashMap<String, Long>()
+            val dirty = HashSet<String>()
+            val fresh = HashSet<String>()
+            val findFolder = db.prepare("SELECT id FROM folders WHERE remote = ? AND path = ?")
+            val addFolder = db.prepare("INSERT INTO folders(remote, path, changed, checked, seen) VALUES (?, ?, 0, ?, ?)")
+            val markFolder = db.prepare("UPDATE folders SET checked = ?, seen = ? WHERE id = ?")
+            val find = db.prepare("SELECT size, mod_time, kind, pv FROM files WHERE folder_id = ? AND name = ?")
+            val touch = db.prepare("UPDATE files SET seen = ? WHERE folder_id = ? AND name = ?")
             val upsert = db.prepare(UPSERT)
+            fun folderId(folder: String): Long = ids.getOrPut(folder) {
+                findFolder.reset()
+                findFolder.bindText(1, remote)
+                findFolder.bindText(2, folder)
+                val known = if (findFolder.step()) findFolder.getLong(0) else null
+                findFolder.reset()
+                if (known != null) {
+                    markFolder.reset()
+                    markFolder.bindLong(1, nowMs)
+                    markFolder.bindLong(2, run)
+                    markFolder.bindLong(3, known)
+                    markFolder.step()
+                    known
+                } else {
+                    addFolder.reset()
+                    addFolder.bindText(1, remote)
+                    addFolder.bindText(2, folder)
+                    addFolder.bindLong(3, nowMs)
+                    addFolder.bindLong(4, run)
+                    addFolder.step()
+                    fresh += folder
+                    db.query("SELECT last_insert_rowid()") { it.getLong(0) }.first()
+                }
+            }
             try {
+                // The listed folder gets its row even when it holds no videos, so a recheck knows it was looked at.
+                folderId(task.path)
                 for (entry in entries) {
+                    val folder = RclonePaths.parent(entry.path)
+                    val fid = folderId(folder)
                     find.reset()
-                    find.bindText(1, remote)
-                    find.bindText(2, entry.path)
+                    find.bindLong(1, fid)
+                    find.bindText(2, entry.name)
                     val existing = if (find.step()) {
                         IndexEntry(entry.path, entry.name, find.getLong(0), find.getLong(1), find.getLong(2).toInt(), parserVersion = find.getLong(3).toInt())
                     } else {
@@ -157,13 +219,15 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
                     }
                     find.reset()
                     val change = RcloneIndexDiff.classify(existing, entry)
+                    newest[folder] = maxOf(newest[folder] ?: 0L, entry.modTimeMs)
                     if (change == IndexChange.Unchanged) {
                         touch.reset()
                         touch.bindLong(1, run)
-                        touch.bindText(2, remote)
-                        touch.bindText(3, entry.path)
+                        touch.bindLong(2, fid)
+                        touch.bindText(3, entry.name)
                         touch.step()
                     } else {
+                        dirty += folder
                         if (change == IndexChange.Added) {
                             added++
                             if (entry.kind == INDEX_KIND_VIDEO) addedVideos++
@@ -171,29 +235,42 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
                             changed++
                         }
                         upsert.reset()
-                        upsert.bindText(1, remote)
-                        upsert.bindText(2, entry.path)
-                        upsert.bindText(3, entry.name)
-                        upsert.bindLong(4, entry.size)
-                        upsert.bindLong(5, entry.modTimeMs)
-                        upsert.bindLong(6, entry.kind.toLong())
-                        bindOptionalText(upsert, 7, entry.title)
-                        bindOptionalLong(upsert, 8, entry.year?.toLong())
-                        bindOptionalLong(upsert, 9, entry.season?.toLong())
-                        bindOptionalLong(upsert, 10, entry.episode?.toLong())
-                        upsert.bindText(11, entry.badges)
-                        bindOptionalText(upsert, 12, entry.group)
-                        bindOptionalText(upsert, 13, entry.title?.let(RcloneNameParser::normalizeTitle))
-                        upsert.bindLong(14, entry.parserVersion.toLong())
-                        upsert.bindLong(15, run)
+                        upsert.bindLong(1, fid)
+                        upsert.bindText(2, entry.name)
+                        upsert.bindLong(3, entry.size)
+                        upsert.bindLong(4, entry.modTimeMs)
+                        upsert.bindLong(5, entry.kind.toLong())
+                        bindOptionalText(upsert, 6, entry.title)
+                        bindOptionalLong(upsert, 7, entry.year?.toLong())
+                        bindOptionalLong(upsert, 8, entry.season?.toLong())
+                        bindOptionalLong(upsert, 9, entry.episode?.toLong())
+                        upsert.bindText(10, entry.badges)
+                        bindOptionalText(upsert, 11, entry.group)
+                        bindOptionalText(upsert, 12, entry.title?.let(RcloneNameParser::normalizeTitle))
+                        upsert.bindLong(13, entry.parserVersion.toLong())
+                        upsert.bindLong(14, run)
                         upsert.step()
                     }
                 }
             } finally {
+                findFolder.close()
+                addFolder.close()
+                markFolder.close()
                 find.close()
                 touch.close()
                 upsert.close()
             }
+            // A folder seen for the first time is as old as its newest file; one that gained or changed a file
+            // changed just now. That decides how often a recheck lists it (see RcloneFolderPolicy).
+            for ((folder, id) in ids) {
+                val changedAt = when {
+                    folder in fresh -> newest[folder] ?: 0L
+                    folder in dirty -> nowMs
+                    else -> continue
+                }
+                db.execute("UPDATE folders SET changed = ? WHERE id = ?") { it.bindLong(1, changedAt); it.bindLong(2, id) }
+            }
+            db.execute("DELETE FROM warnings WHERE remote = ? AND path = ?") { it.bindText(1, remote); it.bindText(2, task.path) }
             if (folders.isNotEmpty()) {
                 val queue = db.prepare("INSERT INTO tasks(remote, run, path, recursive) VALUES (?, ?, ?, ?)")
                 try {
@@ -223,18 +300,22 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
     override fun finish(remote: String, run: Long, nowMs: Long): Int = synchronized(writeLock) {
         val db = write()
         transaction(db) {
-            val before = db.query("SELECT COUNT(*) FROM files WHERE remote = ? AND seen < ?", { it.bindText(1, remote); it.bindLong(2, run) }) {
+            val stale = "folder_id IN (SELECT id FROM folders WHERE remote = ?) AND seen < ?"
+            val before = db.query("SELECT COUNT(*) FROM files WHERE $stale", { it.bindText(1, remote); it.bindLong(2, run) }) {
                 it.getLong(0)
             }.first()
-            db.execute("DELETE FROM file_ids WHERE file_id IN (SELECT id FROM files WHERE remote = ? AND seen < ?)") {
+            db.execute("DELETE FROM file_ids WHERE file_id IN (SELECT id FROM files WHERE $stale)") {
                 it.bindText(1, remote)
                 it.bindLong(2, run)
             }
-            db.execute("DELETE FROM files WHERE remote = ? AND seen < ?") { it.bindText(1, remote); it.bindLong(2, run) }
+            // Files first: the search triggers read the folder path of the row they remove.
+            db.execute("DELETE FROM files WHERE $stale") { it.bindText(1, remote); it.bindLong(2, run) }
+            db.execute("DELETE FROM folders WHERE remote = ? AND seen < ?") { it.bindText(1, remote); it.bindLong(2, run) }
             db.execute("DELETE FROM tasks WHERE remote = ?") { it.bindText(1, remote) }
             db.execute(
                 "UPDATE runs SET state = $IDLE, last_complete = ?, pending = 0, " +
-                    "files = (SELECT COUNT(*) FROM files WHERE remote = ? AND kind = 0) WHERE remote = ? AND run = ?",
+                    "files = (SELECT COUNT(*) FROM files f JOIN folders d ON d.id = f.folder_id WHERE d.remote = ? AND f.kind = 0) " +
+                    "WHERE remote = ? AND run = ?",
             ) {
                 it.bindLong(1, nowMs)
                 it.bindText(2, remote)
@@ -254,18 +335,18 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
             val sql: String
             val bind: (SQLiteStatement) -> Unit
             if (fts) {
-                sql = "SELECT f.remote, f.path, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges " +
-                    "FROM files_fts JOIN files f ON f.id = files_fts.rowid " +
-                    "WHERE files_fts MATCH ? AND f.kind = 0 AND f.remote IN ($marks) ORDER BY rank LIMIT ?"
+                sql = "SELECT $HIT_COLUMNS " +
+                    "FROM files_fts JOIN files f ON f.id = files_fts.rowid JOIN folders d ON d.id = f.folder_id " +
+                    "WHERE files_fts MATCH ? AND f.kind = 0 AND d.remote IN ($marks) ORDER BY rank LIMIT ?"
                 bind = { st ->
                     st.bindText(1, words.joinToString(" ") { "\"$it\"*" })
                     remotes.forEachIndexed { i, r -> st.bindText(2 + i, r) }
                     st.bindLong(2 + remotes.size, limit.toLong())
                 }
             } else {
-                val likes = words.joinToString(" AND ") { "lower(f.name || ' ' || f.path) LIKE ? ESCAPE '\\'" }
-                sql = "SELECT f.remote, f.path, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges " +
-                    "FROM files f WHERE f.kind = 0 AND f.remote IN ($marks) AND $likes ORDER BY f.name LIMIT ?"
+                val likes = words.joinToString(" AND ") { "lower(f.name || ' ' || d.path) LIKE ? ESCAPE '\\'" }
+                sql = "SELECT $HIT_COLUMNS " +
+                    "FROM files f JOIN folders d ON d.id = f.folder_id WHERE f.kind = 0 AND d.remote IN ($marks) AND $likes ORDER BY f.name LIMIT ?"
                 bind = { st ->
                     remotes.forEachIndexed { i, r -> st.bindText(1 + i, r) }
                     words.forEachIndexed { i, w -> st.bindText(1 + remotes.size + i, "%" + w + "%") }
@@ -288,8 +369,6 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
         }
     }
 
-    private val hitColumns = "f.remote, f.path, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges"
-
     private fun readHit(it: SQLiteStatement) = IndexHit(
         remote = it.getText(0),
         path = it.getText(1),
@@ -311,8 +390,8 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
             if (titleKeys.isNotEmpty()) {
                 val keyMarks = titleKeys.joinToString(",") { "?" }
                 // kind = 0 is in the WHERE so the partial title index applies.
-                val sql = "SELECT $hitColumns FROM files f WHERE f.kind = 0 AND f.norm_title IN ($keyMarks) " +
-                    "AND f.remote IN ($remoteMarks) LIMIT ?"
+                val sql = "SELECT $HIT_COLUMNS FROM files f JOIN folders d ON d.id = f.folder_id " +
+                    "WHERE f.kind = 0 AND f.norm_title IN ($keyMarks) AND d.remote IN ($remoteMarks) LIMIT ?"
                 db.query(sql, { st ->
                     var i = 1
                     titleKeys.forEach { st.bindText(i++, it) }
@@ -321,8 +400,8 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
                 }, ::readHit).forEach { out["${it.remote}\u0000${it.path}"] = it }
             }
             if (matchId != null) {
-                val sql = "SELECT $hitColumns FROM file_ids i JOIN files f ON f.id = i.file_id " +
-                    "WHERE i.id = ? AND f.kind = 0 AND f.remote IN ($remoteMarks) LIMIT ?"
+                val sql = "SELECT $HIT_COLUMNS FROM file_ids i JOIN files f ON f.id = i.file_id JOIN folders d ON d.id = f.folder_id " +
+                    "WHERE i.id = ? AND f.kind = 0 AND d.remote IN ($remoteMarks) LIMIT ?"
                 db.query(sql, { st ->
                     st.bindText(1, matchId)
                     remotes.forEachIndexed { i, r -> st.bindText(2 + i, r) }
@@ -333,16 +412,15 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
         }
     }
 
-    override fun subtitleNames(remote: String, folder: String, namePrefix: String): List<String> {
-        val prefix = if (folder.isEmpty()) namePrefix else "$folder/$namePrefix"
-        return synchronized(readLock) {
-            // A range on the (remote, path) key: only the rows that start with the video's base name are touched.
+    override fun subtitleNames(remote: String, folder: String, namePrefix: String): List<String> =
+        synchronized(readLock) {
+            // A range on the (folder_id, name) key: only the rows that start with the video's base name are touched.
             read().query(
-                "SELECT path FROM files WHERE remote = ? AND path >= ? AND path < ? AND kind = 1",
-                { it.bindText(1, remote); it.bindText(2, prefix); it.bindText(3, prefix + "\uffff") },
-            ) { it.getText(0).substringAfterLast('/') }
+                "SELECT f.name FROM files f JOIN folders d ON d.id = f.folder_id " +
+                    "WHERE d.remote = ? AND d.path = ? AND f.name >= ? AND f.name < ? AND f.kind = 1",
+                { it.bindText(1, remote); it.bindText(2, folder); it.bindText(3, namePrefix); it.bindText(4, namePrefix + "\uffff") },
+            ) { it.getText(0) }
         }
-    }
 
     override fun remotes(): List<String> = synchronized(writeLock) {
         write().query("SELECT remote FROM runs ORDER BY remote") { it.getText(0) }
@@ -351,8 +429,11 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
     override fun clear(remote: String): Unit = synchronized(writeLock) {
         val db = write()
         transaction(db) {
-            db.execute("DELETE FROM file_ids WHERE file_id IN (SELECT id FROM files WHERE remote = ?)") { it.bindText(1, remote) }
-            db.execute("DELETE FROM files WHERE remote = ?") { it.bindText(1, remote) }
+            val mine = "folder_id IN (SELECT id FROM folders WHERE remote = ?)"
+            db.execute("DELETE FROM file_ids WHERE file_id IN (SELECT id FROM files WHERE $mine)") { it.bindText(1, remote) }
+            db.execute("DELETE FROM files WHERE $mine") { it.bindText(1, remote) }
+            db.execute("DELETE FROM folders WHERE remote = ?") { it.bindText(1, remote) }
+            db.execute("DELETE FROM warnings WHERE remote = ?") { it.bindText(1, remote) }
             db.execute("DELETE FROM tasks WHERE remote = ?") { it.bindText(1, remote) }
             db.execute("DELETE FROM runs WHERE remote = ?") { it.bindText(1, remote) }
         }
@@ -365,13 +446,17 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
             transaction(db) {
                 // The rows that take the id, read before any update so the "keeps its own id" guard sees the old state.
                 val affected = LinkedHashSet<Long>()
-                db.query("SELECT id FROM files WHERE remote = ? AND path = ?", { it.bindText(1, remote); it.bindText(2, path) }) {
+                db.query(
+                    "SELECT f.id FROM files f JOIN folders d ON d.id = f.folder_id WHERE d.remote = ? AND d.path = ? AND f.name = ?",
+                    { it.bindText(1, remote); it.bindText(2, RclonePaths.parent(path)); it.bindText(3, RclonePaths.name(path)) },
+                ) {
                     it.getLong(0)
                 }.forEach { affected += it }
-                val guard = if (replace) "" else " AND match_id IS NULL"
+                val guard = if (replace) "" else " AND f.match_id IS NULL"
                 if (normTitle.isNotEmpty()) {
                     db.query(
-                        "SELECT id FROM files WHERE remote = ? AND kind = 0 AND norm_title = ? AND year IS ?$guard",
+                        "SELECT f.id FROM files f JOIN folders d ON d.id = f.folder_id " +
+                            "WHERE d.remote = ? AND f.kind = 0 AND f.norm_title = ? AND f.year IS ?$guard",
                         { it.bindText(1, remote); it.bindText(2, normTitle); bindOptionalLong(it, 3, year?.toLong()) },
                     ) { it.getLong(0) }.forEach { affected += it }
                 }
@@ -384,6 +469,77 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
                 }
             }
         }
+
+    override fun subtreeDue(remote: String, path: String, nowMs: Long): Boolean = synchronized(writeLock) {
+        val (where, binds) = subtree(path)
+        val due = "(? - checked >= CASE WHEN ? - changed < ${RcloneFolderPolicy.RECENT_WINDOW_MS} " +
+            "THEN ${RcloneFolderPolicy.DAY_MS} ELSE ${RcloneFolderPolicy.OLD_INTERVAL_MS} END)"
+        val row = write().query(
+            "SELECT COUNT(*), COALESCE(SUM($due), 0) FROM folders WHERE remote = ? AND $where",
+            {
+                it.bindLong(1, nowMs)
+                it.bindLong(2, nowMs)
+                it.bindText(3, remote)
+                binds.forEachIndexed { i, v -> it.bindText(4 + i, v) }
+            },
+        ) { it.getLong(0) to it.getLong(1) }.first()
+        row.first == 0L || row.second > 0L
+    }
+
+    override fun skip(remote: String, run: Long, task: CrawlTask, path: String): Unit = synchronized(writeLock) {
+        val db = write()
+        val (where, binds) = subtree(path)
+        transaction(db) {
+            db.execute("UPDATE files SET seen = ? WHERE folder_id IN (SELECT id FROM folders WHERE remote = ? AND $where)") {
+                it.bindLong(1, run)
+                it.bindText(2, remote)
+                binds.forEachIndexed { i, v -> it.bindText(3 + i, v) }
+            }
+            db.execute("UPDATE folders SET seen = ? WHERE remote = ? AND $where") {
+                it.bindLong(1, run)
+                it.bindText(2, remote)
+                binds.forEachIndexed { i, v -> it.bindText(3 + i, v) }
+            }
+            db.execute("UPDATE tasks SET done = 1 WHERE id = ?") { it.bindLong(1, task.id) }
+            db.execute("UPDATE runs SET pending = pending - 1 WHERE remote = ? AND run = ?") {
+                it.bindText(1, remote)
+                it.bindLong(2, run)
+            }
+        }
+    }
+
+    override fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long): Unit = synchronized(writeLock) {
+        val db = write()
+        transaction(db) {
+            db.execute("INSERT OR REPLACE INTO warnings(remote, path, chars, at) VALUES (?, ?, ?, ?)") {
+                it.bindText(1, remote)
+                it.bindText(2, path)
+                it.bindLong(3, chars)
+                it.bindLong(4, nowMs)
+            }
+            // A row for the folder, checked now and never "recent", so a recheck tries it again only once a week.
+            val run = db.query("SELECT run FROM runs WHERE remote = ?", { it.bindText(1, remote) }) { it.getLong(0) }.firstOrNull() ?: 0L
+            db.execute(
+                "INSERT INTO folders(remote, path, changed, checked, seen) VALUES (?, ?, 0, ?, ?) " +
+                    "ON CONFLICT(remote, path) DO UPDATE SET checked = excluded.checked, seen = excluded.seen",
+            ) {
+                it.bindText(1, remote)
+                it.bindText(2, path)
+                it.bindLong(3, nowMs)
+                it.bindLong(4, run)
+            }
+        }
+    }
+
+    override fun warnings(remote: String): List<IndexWarning> = synchronized(readLock) {
+        read().query("SELECT path, chars, at FROM warnings WHERE remote = ? ORDER BY path", { it.bindText(1, remote) }) {
+            IndexWarning(remote, it.getText(0), it.getLong(1), it.getLong(2))
+        }
+    }
+
+    /** SQL for "the folder [path] and everything below it", with its bound values. */
+    private fun subtree(path: String): Pair<String, List<String>> =
+        if (path.isEmpty()) "1 = 1" to emptyList() else "(path = ? OR (path >= ? AND path < ?))" to listOf(path, "$path/", "$path\u0030")
 
     override fun close() {
         synchronized(readLock) {
@@ -410,20 +566,59 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
         private const val RUNNING = 1L
         private const val IDLE = 0L
 
-        const val UPSERT = "INSERT INTO files(remote, path, name, size, mod_time, kind, title, year, season, episode, badges, grp, norm_title, pv, seen) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-            "ON CONFLICT(remote, path) DO UPDATE SET size = excluded.size, mod_time = excluded.mod_time, kind = excluded.kind, " +
+        /** A file's full path, from its folder's path and its own name. */
+        const val PATH_EXPR = "(CASE WHEN d.path = '' THEN f.name ELSE d.path || '/' || f.name END)"
+        const val HIT_COLUMNS = "d.remote, $PATH_EXPR, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges"
+
+        const val UPSERT = "INSERT INTO files(folder_id, name, size, mod_time, kind, title, year, season, episode, badges, grp, norm_title, pv, seen) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+            "ON CONFLICT(folder_id, name) DO UPDATE SET size = excluded.size, mod_time = excluded.mod_time, kind = excluded.kind, " +
             "title = excluded.title, year = excluded.year, season = excluded.season, episode = excluded.episode, " +
             "badges = excluded.badges, grp = excluded.grp, norm_title = excluded.norm_title, pv = excluded.pv, seen = excluded.seen"
 
+        /** The parent folder of a version-1 row, from its full path ('' for a file at the root). */
+        private const val OLD_PARENT = "substr(rtrim(path, replace(path, '/', '')), 1, length(rtrim(path, replace(path, '/', ''))) - 1)"
+
+        /** Version 1 to 2. File ids are copied as they are. FTS and its triggers are rebuilt by the caller. */
+        val MIGRATION = listOf(
+            "DROP TRIGGER IF EXISTS files_ai",
+            "DROP TRIGGER IF EXISTS files_ad",
+            "DROP TABLE IF EXISTS files_fts",
+            "DROP INDEX IF EXISTS files_key",
+            "DROP INDEX IF EXISTS files_seen",
+            "DROP INDEX IF EXISTS files_title",
+            "ALTER TABLE files RENAME TO files_old",
+            "CREATE TABLE folders (" +
+                "id INTEGER PRIMARY KEY, remote TEXT NOT NULL, path TEXT NOT NULL, " +
+                "changed INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0)",
+            FILES_TABLE,
+            "INSERT INTO folders(remote, path, changed, checked, seen) " +
+                "SELECT remote, $OLD_PARENT, MAX(mod_time), COALESCE((SELECT last_complete FROM runs r WHERE r.remote = files_old.remote), 0), MAX(seen) " +
+                "FROM files_old GROUP BY remote, $OLD_PARENT",
+            "CREATE UNIQUE INDEX folders_key ON folders(remote, path)",
+            "INSERT INTO files(id, folder_id, name, size, mod_time, kind, title, year, season, episode, badges, grp, norm_title, match_id, pv, seen) " +
+                "SELECT o.id, d.id, o.name, o.size, o.mod_time, o.kind, o.title, o.year, o.season, o.episode, o.badges, o.grp, o.norm_title, o.match_id, o.pv, o.seen " +
+                "FROM files_old o JOIN folders d ON d.remote = o.remote AND d.path = " +
+                "substr(rtrim(o.path, replace(o.path, '/', '')), 1, length(rtrim(o.path, replace(o.path, '/', ''))) - 1)",
+            "DROP TABLE files_old",
+            "PRAGMA user_version = 2",
+        )
+
+        private const val FILES_TABLE = "CREATE TABLE IF NOT EXISTS files (" +
+            "id INTEGER PRIMARY KEY, folder_id INTEGER NOT NULL, name TEXT NOT NULL, " +
+            "size INTEGER NOT NULL, mod_time INTEGER NOT NULL, kind INTEGER NOT NULL, " +
+            "title TEXT, year INTEGER, season INTEGER, episode INTEGER, badges TEXT NOT NULL DEFAULT '', grp TEXT, " +
+            "norm_title TEXT, match_id TEXT, pv INTEGER NOT NULL, seen INTEGER NOT NULL)"
+
         val SCHEMA = listOf(
-            "CREATE TABLE IF NOT EXISTS files (" +
-                "id INTEGER PRIMARY KEY, remote TEXT NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, " +
-                "size INTEGER NOT NULL, mod_time INTEGER NOT NULL, kind INTEGER NOT NULL, " +
-                "title TEXT, year INTEGER, season INTEGER, episode INTEGER, badges TEXT NOT NULL DEFAULT '', grp TEXT, " +
-                "norm_title TEXT, match_id TEXT, pv INTEGER NOT NULL, seen INTEGER NOT NULL)",
-            "CREATE UNIQUE INDEX IF NOT EXISTS files_key ON files(remote, path)",
-            "CREATE INDEX IF NOT EXISTS files_seen ON files(remote, seen)",
+            // One row per folder path, so a path is stored once however many files sit in it.
+            "CREATE TABLE IF NOT EXISTS folders (" +
+                "id INTEGER PRIMARY KEY, remote TEXT NOT NULL, path TEXT NOT NULL, " +
+                "changed INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0, seen INTEGER NOT NULL DEFAULT 0)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS folders_key ON folders(remote, path)",
+            FILES_TABLE,
+            "CREATE UNIQUE INDEX IF NOT EXISTS files_key ON files(folder_id, name)",
+            "CREATE INDEX IF NOT EXISTS files_seen ON files(folder_id, seen)",
             "CREATE INDEX IF NOT EXISTS files_title ON files(norm_title, year) WHERE kind = 0",
             // One row per id a matched file answers to, in the form the title page uses ("tt...", "tmdb:603").
             "CREATE TABLE IF NOT EXISTS file_ids (file_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY (id, file_id)) WITHOUT ROWID",
@@ -435,16 +630,21 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, remote TEXT NOT NULL, run INTEGER NOT NULL, " +
                 "path TEXT NOT NULL, recursive INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0)",
             "CREATE INDEX IF NOT EXISTS tasks_open ON tasks(remote, run, done, id)",
+            // Folders whose listing was too large to read; shown in Remote health.
+            "CREATE TABLE IF NOT EXISTS warnings (remote TEXT NOT NULL, path TEXT NOT NULL, chars INTEGER NOT NULL, at INTEGER NOT NULL, " +
+                "PRIMARY KEY (remote, path)) WITHOUT ROWID",
+            "CREATE VIEW IF NOT EXISTS files_v AS SELECT f.id AS id, f.name AS name, d.path AS path FROM files f JOIN folders d ON d.id = f.folder_id",
+            "PRAGMA user_version = 2",
         )
 
         const val FTS_TABLE = "CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(" +
-            "name, path, content='files', content_rowid='id', tokenize='unicode61 remove_diacritics 2')"
+            "name, path, content='files_v', content_rowid='id', tokenize='unicode61 remove_diacritics 2')"
 
         val FTS_TRIGGERS = listOf(
             "CREATE TRIGGER IF NOT EXISTS files_ai AFTER INSERT ON files BEGIN " +
-                "INSERT INTO files_fts(rowid, name, path) VALUES (new.id, new.name, new.path); END",
+                "INSERT INTO files_fts(rowid, name, path) VALUES (new.id, new.name, (SELECT path FROM folders WHERE id = new.folder_id)); END",
             "CREATE TRIGGER IF NOT EXISTS files_ad AFTER DELETE ON files BEGIN " +
-                "INSERT INTO files_fts(files_fts, rowid, name, path) VALUES ('delete', old.id, old.name, old.path); END",
+                "INSERT INTO files_fts(files_fts, rowid, name, path) VALUES ('delete', old.id, old.name, (SELECT path FROM folders WHERE id = old.folder_id)); END",
         )
     }
 }

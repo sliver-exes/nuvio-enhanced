@@ -3,6 +3,11 @@
 package com.nuvio.app.features.p2p
 
 import cnames.structs.nuvio_engine
+import com.nuvio.app.core.i18n.localizedP2pCacheReduced
+import com.nuvio.app.core.i18n.localizedP2pStorageLow
+import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.features.downloads.DownloadsStoragePlatform
+import com.nuvio.app.features.downloads.iosDirectoryBytes
 import com.nuvio.app.features.p2p.native.NUVIO_ENGINE_EVENT_DISK_CACHE_RECLAIMED
 import com.nuvio.app.features.p2p.native.NUVIO_ENGINE_EVENT_STREAM_PREPARED
 import com.nuvio.app.features.p2p.native.NUVIO_ENGINE_EVENT_STREAM_STOPPED
@@ -76,6 +81,7 @@ private const val StatsPollIntervalMs = 250L
 private const val StartupStatsPollIntervalMs = 1_000L
 private const val CacheStatsPollIntervalMs = 1_000L
 private const val MemoryCacheCapacityBytes = 64L * 1024L * 1024L
+private const val BytesPerMegabyte = 1024L * 1024L
 
 actual object P2pStreamingEngine {
     private data class EngineConfigurationKey(
@@ -319,6 +325,28 @@ actual object P2pStreamingEngine {
         )
     }
 
+    /**
+     * The cache size the free storage can carry: the budget is a ceiling the engine fills while it
+     * streams, so a nearly full phone would run out of space for everything else. Shrinks the cache
+     * and says so, or refuses when even the smallest does not fit (same rule as Android).
+     */
+    private fun fitCacheToStorage(requested: P2pCacheSize, cacheDirectory: String): P2pCacheSize {
+        val stats = DownloadsStoragePlatform.internalVolumeStats()
+        if (stats.totalBytes <= 0L) return requested
+        val alreadyCached = runCatching { iosDirectoryBytes("$cacheDirectory/payload") }.getOrDefault(0L)
+        val fitted = affordableCacheSize(requested, stats.freeBytes + alreadyCached)
+        if (fitted == null) {
+            log("refusing to stream: free=${stats.freeBytes / BytesPerMegabyte}MB cached=${alreadyCached / BytesPerMegabyte}MB")
+            throw P2pStreamingException(localizedP2pStorageLow())
+        }
+        if (fitted != requested) {
+            log("cache reduced from ${requested.name} to ${fitted.name}: free=${stats.freeBytes / BytesPerMegabyte}MB")
+            val message = localizedP2pCacheReduced((fitted.bytes / (1024L * BytesPerMegabyte)).toInt())
+            scope.launch(Dispatchers.Main) { NuvioToastController.show(message, durationMillis = 4000L) }
+        }
+        return fitted
+    }
+
     private suspend fun ensureEngine(): CPointer<nuvio_engine> {
         P2pSettingsRepository.ensureLoaded()
         val settings = P2pSettingsRepository.uiState.value
@@ -335,13 +363,14 @@ actual object P2pStreamingEngine {
         createDirectory(stateDirectory)
         createDirectory(cacheDirectory)
         migrateNestedPayloadDirectory(cacheDirectory)
+        val diskCacheSize = fitCacheToStorage(configuration.cacheSize, cacheDirectory)
         val created = memScoped {
             val config = alloc<nuvio_engine_config>()
             nuvio_engine_config_init_sized(config.ptr, sizeOf<nuvio_engine_config>().toUInt())
             config.data_directory = stateDirectory.cstr.getPointer(this)
             config.cache_directory = cacheDirectory.cstr.getPointer(this)
             config.memory_cache_capacity_bytes = MemoryCacheCapacityBytes.toULong()
-            config.disk_cache_capacity_bytes = configuration.cacheSize.bytes.toULong()
+            config.disk_cache_capacity_bytes = diskCacheSize.bytes.toULong()
             config.storage_mode = if (configuration.cacheSize == P2pCacheSize.MEMORY_ONLY) {
                 NUVIO_ENGINE_STORAGE_MEMORY
             } else {

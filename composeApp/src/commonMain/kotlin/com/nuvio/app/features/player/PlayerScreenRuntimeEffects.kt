@@ -828,6 +828,12 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         if (!playerSettingsUiState.skipIntroEnabled) return@LaunchedEffect
         if ((contentType ?: parentMetaType).equals("movie", ignoreCase = true)) {
             if (apiSkipIntervals.isNotEmpty()) return@LaunchedEffect
+            // Same as the episode lookup: offline, use the intervals saved with the download.
+            if (isNetworkOffline()) {
+                apiSkipIntervals = savedDownloadSkipIntervals(vid)
+                recomputeMergedSkipIntervals()
+                return@LaunchedEffect
+            }
             val api = SkipIntroRepository.getMovieSkipIntervals(parentMetaId, vid)
             DownloadsRepository.rememberSkipIntervals(vid, api)
             apiSkipIntervals = api.ifEmpty { savedDownloadSkipIntervals(vid) }

@@ -183,11 +183,14 @@ object DownloadsRepository {
         val items = _uiState.value.items
         val startedAt = DownloadsClock.nowEpochMs()
         val found = withContext(Dispatchers.Default) {
-            val item = selectPlayableDownload(items, parentMetaId, seasonNumber, episodeNumber, videoId) { it.playableOrReplaced() }
-                ?: return@withContext null
-            val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName)
-                ?: return@withContext null
-            PlayableLocalDownload(item, uri)
+            // The file check is part of the choice, so a missing file moves on to the next item of the slot.
+            var uri: String? = null
+            val item = selectPlayableDownload(items, parentMetaId, seasonNumber, episodeNumber, videoId) { candidate ->
+                val playable = candidate.playableOrReplaced() ?: return@selectPlayableDownload null
+                uri = DownloadsPlatformDownloader.resolveLocalFileUri(playable.localFileUri, playable.fileName)
+                playable.takeIf { uri != null }
+            } ?: return@withContext null
+            PlayableLocalDownload(item, checkNotNull(uri))
         }
         val tookMs = DownloadsClock.nowEpochMs() - startedAt
         if (found != null) {

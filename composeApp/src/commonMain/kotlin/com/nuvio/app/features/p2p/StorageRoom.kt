@@ -25,3 +25,13 @@ internal fun downloadDiskNeedBytes(remainingBytes: Long, torrent: Boolean): Long
     val remaining = remainingBytes.coerceAtLeast(0L)
     return if (torrent) remaining + minOf(remaining, P2pCacheSize.GB_2.bytes) else remaining
 }
+
+/** Plain-language failure for a download that cannot fit; the same wording on every platform. */
+internal fun downloadStorageFullMessage(needBytes: Long, freeBytes: Long): String =
+    "Not enough free storage: this download needs about ${gigabytesText(needBytes)} GB and ${gigabytesText(freeBytes)} GB is free. Free up space and resume."
+
+private fun gigabytesText(bytes: Long): String {
+    val gigabyte = 1024L * 1024L * 1024L
+    val tenths = (bytes.coerceAtLeast(0L) * 10L + gigabyte / 2L) / gigabyte
+    return "${tenths / 10L}.${tenths % 10L}"
+}

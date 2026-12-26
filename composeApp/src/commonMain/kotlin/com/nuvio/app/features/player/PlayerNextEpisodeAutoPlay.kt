@@ -442,6 +442,8 @@ internal fun PlayerScreenRuntime.preloadNextEpisodeSources() {
     val nextEp = nextEpisodeInfo ?: return
     if (nextEp.hasAired != true) return
     val type = contentType ?: return
+    // Already on the device: it plays from the file, so a source search would only cost requests.
+    if (DownloadsRepository.findPlayableDownload(parentMetaId, nextEp.season, nextEp.episode, nextEp.videoId) != null) return
     // Offline: preloading streams is a network search; retry once connectivity returns.
     if (isNetworkOffline()) return
 

@@ -2,6 +2,7 @@ package com.nuvio.app.features.downloads
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileSize
 import platform.Foundation.NSFileSystemFreeSize
 import platform.Foundation.NSFileSystemSize
 import platform.Foundation.NSHomeDirectory
@@ -30,4 +31,17 @@ actual object DownloadsStoragePlatform {
             freeBytes = free.coerceAtLeast(0L),
         )
     }
+}
+
+/** Bytes of the regular files under [path], for what the torrent engine already holds on disk. */
+internal fun iosDirectoryBytes(path: String): Long {
+    val manager = NSFileManager.defaultManager
+    val names = manager.subpathsOfDirectoryAtPath(path, null) ?: return 0L
+    var total = 0L
+    for (entry in names) {
+        val name = entry as? String ?: continue
+        val attributes = manager.attributesOfItemAtPath("$path/$name", null) ?: continue
+        total += (attributes[NSFileSize] as? NSNumber)?.longLongValue ?: 0L
+    }
+    return total
 }

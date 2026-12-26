@@ -48,6 +48,13 @@ class LocalPlaybackTest {
     }
 
     @Test
+    fun anItemWhoseFileIsGoneFallsThroughToTheNextOfTheSlot() {
+        val items = listOf(item("gone", "tt1"), item("here", "tt1"))
+        val fileExists: (DownloadItem) -> DownloadItem? = { if (it.id == "here") it else null }
+        assertEquals("here", selectPlayableDownload(items, "tt1", null, null, "tt1", fileExists)?.id)
+    }
+
+    @Test
     fun finishedCopyWinsOverAnUnfinishedOneOfTheSameTitle() {
         val items = listOf(
             item("running", "tt1", status = DownloadStatus.Downloading),

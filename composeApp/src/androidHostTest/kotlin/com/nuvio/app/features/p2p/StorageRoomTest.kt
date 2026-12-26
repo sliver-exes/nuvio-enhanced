@@ -74,4 +74,10 @@ class StorageRoomTest {
         assertTrue("15.0 GB" in message, message)
         assertTrue("0.5 GB is free" in message, message)
     }
+
+    @Test
+    fun theSharedMessageMatchesTheAndroidWording() {
+        val shared = downloadStorageFullMessage(15 * gb, gb / 2)
+        assertEquals(DownloadStorageFullException(15 * gb, gb / 2).message, shared)
+    }
 }

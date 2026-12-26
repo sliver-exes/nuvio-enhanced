@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.media_cloud
 import nuvio.composeapp.generated.resources.rclone_discover_all_active
 import org.jetbrains.compose.resources.getString
 
@@ -22,6 +23,14 @@ import org.jetbrains.compose.resources.getString
 internal const val RCLONE_DISCOVER_TYPE = "cloud"
 
 private const val ALL_KEY = "cloud:all"
+
+/** Key prefix of the catalogues a folder type hint adds under Movies, Series and Anime. */
+internal const val HINT_KEY_PREFIX = "cloudhint:"
+
+private const val HINT_FEED_LIMIT = 500
+
+/** The Titles view reads this many of the newest files of each remote. */
+private const val TITLES_PER_REMOTE = 2000
 
 /** A cloud file as a catalogue id: "rclone:<remote>:<escaped path>". Details and streams recognise it by the prefix. */
 internal data class RcloneItemRef(val remote: String, val path: String) {
@@ -86,6 +95,11 @@ internal data class RcloneDiscoverState(
     val loading: Boolean = false,
     val query: String = "",
     val hits: List<IndexHit> = emptyList(),
+    /** Titles view (movies and series grouped from the index) instead of the folder view. */
+    val titlesMode: Boolean = false,
+    val titles: TitlesView = TitlesView(emptyList(), emptyList()),
+    val filter: IndexFilter = IndexFilter(),
+    val prefs: RcloneBrowseState = RcloneBrowseState(),
 ) {
     val searching: Boolean get() = query.isNotBlank()
 }
@@ -101,6 +115,20 @@ internal object RcloneDiscover {
     private var loadJob: Job? = null
     private var searchJob: Job? = null
 
+    init {
+        // The Titles choice, the excluded folders and the hints live in RcloneBrowsePrefs; a change redraws the view.
+        scope.launch {
+            RcloneBrowsePrefs.state.collect { prefs ->
+                val before = _state.value.prefs
+                _state.update { it.copy(prefs = prefs, titlesMode = prefs.titlesView) }
+                if (before != prefs) {
+                    load(_state.value.path)
+                    if (_state.value.query.isNotBlank()) search(_state.value.query)
+                }
+            }
+        }
+    }
+
     /** The catalogue entries of the Type: "All active" and one per active remote. */
     fun catalogOptions(active: List<String>): List<DiscoverCatalogOption> {
         if (active.isEmpty()) return emptyList()
@@ -114,6 +142,53 @@ internal object RcloneDiscover {
                 catalogId = key.removePrefix("cloud:"),
                 catalogName = label,
             )
+        }
+    }
+
+    /**
+     * Folder type hints (Movies, Series, Anime) also list their folders under that Discover Type, as one more
+     * catalogue named "Cloud". Types with no hinted folder get none. Other has no type.
+     */
+    fun hintCatalogOptions(active: List<String>): List<DiscoverCatalogOption> {
+        val hints = RcloneBrowsePrefs.state.value.hints.filterKeys { it in active }
+        val label = runBlocking { getString(Res.string.media_cloud) }
+        return FolderHint.values().mapNotNull { hint ->
+            val type = hint.discoverType ?: return@mapNotNull null
+            if (RcloneHintFeed.foldersFor(hints, hint).isEmpty()) return@mapNotNull null
+            DiscoverCatalogOption(
+                key = HINT_KEY_PREFIX + hint.key,
+                addonName = "rclone",
+                manifestUrl = "",
+                type = type,
+                catalogId = "cloudhint",
+                catalogName = label,
+            )
+        }
+    }
+
+    /** The items of a hint catalogue: the files under the folders marked [hint], from the index only. */
+    suspend fun hintFeed(hint: FolderHint, active: List<String>): List<MetaPreview> {
+        val prefs = RcloneBrowsePrefs.state.value
+        val hints = prefs.hints.filterKeys { it in active }
+        val folders = RcloneHintFeed.topLevel(RcloneHintFeed.foldersFor(hints, hint))
+        val rows = ArrayList<IndexHit>()
+        for ((remote, folder) in folders) {
+            val excluded = prefs.excluded(remote)
+            rows += RclonePlaylists.collect(folder, HINT_FEED_LIMIT) { RcloneIndexing.children(remote, it) }
+                .filterNot { RcloneExclude.isExcluded(it.path, excluded) }
+                .map { RcloneHints.adjust(it, RcloneHints.effective(prefs.hintsOf(remote), RclonePaths.parent(it.path))) }
+        }
+        return if (hint == FolderHint.Movies) {
+            rows.map { it.toMetaPreview() }
+        } else {
+            val view = RcloneTitles.group(rows)
+            view.series.map { group ->
+                if (RcloneTitles.opensAsSeries(group)) {
+                    MetaPreview(id = RclonePlaylistRefs.seriesRef(group.remote, group.key).encode(), type = "series", name = group.title)
+                } else {
+                    group.episodes.first().hit.toMetaPreview()
+                }
+            } + view.movies.map { it.toMetaPreview() }
         }
     }
 
@@ -150,8 +225,48 @@ internal object RcloneDiscover {
             } catch (e: Exception) {
                 CloudFolderView(emptyList(), emptyList())
             }
-            _state.update { if (it.path == path) it.copy(view = view, loading = false) else it }
+            val titles = if (_state.value.titlesMode && !_state.value.searching) {
+                try {
+                    titlesFor(current.scope, current.activeRemotes, null)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    TitlesView(emptyList(), emptyList())
+                }
+            } else {
+                null
+            }
+            _state.update { if (it.path == path) it.copy(view = view, titles = titles ?: it.titles, loading = false) else it }
         }
+    }
+
+    fun setTitlesMode(on: Boolean) = RcloneBrowsePrefs.setTitlesView(on)
+
+    fun toggleChip(chip: FilterChip) {
+        _state.update { it.copy(filter = it.filter.toggle(chip)) }
+        val text = _state.value.query
+        if (text.isNotBlank()) search(text)
+    }
+
+    /** Excluding drops the rows from the browse and search results at once; the next index run deletes them. */
+    fun setExcluded(remote: String, path: String, on: Boolean) {
+        RcloneBrowsePrefs.setExcluded(remote, path, on)
+        if (on) RcloneIndexing.start(listOf(remote))
+    }
+
+    fun setHint(remote: String, path: String, hint: FolderHint?) = RcloneBrowsePrefs.setHint(remote, path, hint)
+
+    /** The Titles view: movies and series from the newest files of the scope (or from [hits] while searching). */
+    private suspend fun titlesFor(scope: String?, active: List<String>, hits: List<IndexHit>?): TitlesView {
+        val prefs = _state.value.prefs
+        val remotes = scope?.let { listOf(it) } ?: active
+        val rows = hits ?: remotes.flatMap { RcloneIndexing.recentVideos(it, 0, TITLES_PER_REMOTE) }
+        val visible = rows.mapNotNull { hit ->
+            if (RcloneExclude.isExcluded(hit.path, prefs.excluded(hit.remote))) return@mapNotNull null
+            val hint = RcloneHints.effective(prefs.hintsOf(hit.remote), RclonePaths.parent(hit.path))
+            if (hint == FolderHint.Other) null else RcloneHints.adjust(hit, hint)
+        }
+        return RcloneTitles.group(visible)
     }
 
     /** Empty query clears the results; the Discover search box feeds this while Type is Cloud. */
@@ -159,18 +274,33 @@ internal object RcloneDiscover {
         searchJob?.cancel()
         val text = query.trim()
         _state.update { it.copy(query = text, hits = if (text.isEmpty()) emptyList() else it.hits) }
-        if (text.isEmpty()) return
+        if (text.isEmpty()) {
+            // Back from the results: the Titles view shows the whole library again.
+            if (_state.value.titlesMode) load(_state.value.path)
+            return
+        }
         searchJob = scope.launch {
             val current = _state.value
             val remotes = current.scope?.let { listOf(it) } ?: current.activeRemotes
             val hits = try {
-                RcloneIndexing.search(text, remotes, limit = CATALOG_PAGE_SIZE * 4)
+                RcloneIndexing.search(text, remotes, limit = CATALOG_PAGE_SIZE * 4, filter = current.filter)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 emptyList()
             }
-            _state.update { if (it.query == text) it.copy(hits = hits) else it }
+            val titles = if (current.titlesMode) {
+                try {
+                    titlesFor(current.scope, current.activeRemotes, hits)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+            _state.update { if (it.query == text) it.copy(hits = hits, titles = titles ?: it.titles) else it }
         }
     }
 
@@ -189,9 +319,14 @@ internal object RcloneDiscover {
     private suspend fun folderView(scope: String?, active: List<String>, path: String): CloudFolderView {
         val target = resolve(scope, path) ?: return CloudFolderView(active.sortedWith(RcloneListing.naturalOrder), emptyList())
         val children = RcloneIndexing.children(target.first, target.second)
+        val excluded = RcloneBrowsePrefs.excluded(target.first)
         return CloudFolderView(
-            folders = children.folders.sortedWith(RcloneListing.naturalOrder),
-            videos = children.videos.sortedWith(compareBy(RcloneListing.naturalOrder) { it.name }),
+            folders = children.folders
+                .filterNot { RcloneExclude.isExcluded(RclonePaths.join(target.second, it), excluded) }
+                .sortedWith(RcloneListing.naturalOrder),
+            videos = children.videos
+                .filterNot { RcloneExclude.isExcluded(it.path, excluded) }
+                .sortedWith(compareBy(RcloneListing.naturalOrder) { it.name }),
         )
     }
 }

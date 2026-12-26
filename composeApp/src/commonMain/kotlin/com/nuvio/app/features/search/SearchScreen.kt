@@ -380,6 +380,11 @@ fun SearchScreen(
                             onUp = RcloneDiscover::up,
                             onIndexNow = { remotes -> RcloneIndexing.start(remotes) },
                             onVideo = { preview -> onPosterClick?.invoke(preview) },
+                            onTitles = RcloneDiscover::setTitlesMode,
+                            onChip = RcloneDiscover::toggleChip,
+                            onExclude = RcloneDiscover::setExcluded,
+                            onHint = RcloneDiscover::setHint,
+                            onPlaylist = { preview -> onPosterClick?.invoke(preview) },
                         ),
                     )
                 } else if (query.isBlank()) {

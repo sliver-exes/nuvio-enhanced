@@ -36,6 +36,9 @@ internal class RcloneIndexer(
     private val source: RcloneIndexSource,
     private val now: () -> Long,
 ) {
+    /** Folders to leave out, per remote (the Exclude setting). Not listed, and their rows are not stamped, so a run drops them. */
+    var excluded: (String) -> Collection<String> = { emptyList() }
+
     suspend fun run(remote: String, onProgress: (IndexProgress) -> Unit = {}): IndexRunResult {
         val startedMs = now()
         val status = store.status(remote)
@@ -44,11 +47,14 @@ internal class RcloneIndexer(
         var added = 0
         var changed = 0
         var folderCount = 0
+        val skip = excluded(remote)
         while (true) {
             currentCoroutineContext().ensureActive()
             val task = store.nextTask(remote, run) ?: break
-            val page = try {
-                source.list(remote, task.path, task.recursive)
+            val page = if (RcloneExclude.isExcluded(task.path, skip)) IndexPage(emptyList(), emptyList()) else try {
+                source.list(remote, task.path, task.recursive).let {
+                    IndexPage(RcloneExclude.filterEntries(it.entries, skip), RcloneExclude.filterFolders(it.folders, skip), it.rawCount)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

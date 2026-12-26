@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "3.8.0",
+          "buildVersion": "214",
+          "date": "2026-12-26T12:45:40Z",
+          "localizedDescription": "## New\n\n### Cloud\n- A new Cloud tab with rclone built in. Import your rclone config (encrypted configs work too), choose which remotes to use, and browse them like folders.\n- Play videos straight from the cloud. Subtitles with the same name as the video load automatically, and playback resumes where you left off.\n- Search across all your chosen remotes. A background index keeps results fresh and refreshes every 24 hours.\n- Movies, series and anime get posters. Other videos get thumbnails.\n- Cloud files show up as streams on title pages, and auto-play prefers them when a match exists.\n- Cloud access is read-only, and a request-rate setting (default 12) keeps your provider from throttling you.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v3.8.0/nuvio-3.8.0-enhanced-release.ipa",
+          "size": 98155541,
+          "sha256": "d618efe64a606f3f362928b3855f4446ec4baf8ddfe4994cf5cf3465fc25b0d7",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.7.2",
           "buildVersion": "212",
           "date": "2026-12-26T02:22:47Z",

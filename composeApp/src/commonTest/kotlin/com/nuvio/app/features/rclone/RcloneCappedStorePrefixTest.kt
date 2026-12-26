@@ -13,7 +13,7 @@ private class CappedMemoryStore : RcloneTextStore {
     }
 }
 
-class RcloneCappedStoreTest {
+class RcloneCappedStorePrefixTest {
     private val base = CappedMemoryStore()
     private var clock = 1L
     private val store = RcloneCappedStore(base, { clock++ }, capBytes = 1_000_000)

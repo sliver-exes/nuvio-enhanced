@@ -1,0 +1,250 @@
+name: rclone library
+
+# Builds rclone as the in-process library behind Library > Cloud: libnuviorclone.so for Android
+# (arm64-v8a, armeabi-v7a) and libnuviorclone.a for iOS (device and simulator, arm64), then publishes them
+# on the prerelease rclone-<version> of this repo. The app build downloads them from there and checks the
+# SHA-256 pinned in native/rclone/manifest.json; no binary is committed.
+# Tag rclone/v1.76.0 (re-run of the same version: rclone/v1.76.0-r2). The release is always a prerelease
+# and never "latest", and it carries no APK, so the in-app updater never offers it.
+
+on:
+  push:
+    tags: ['rclone/v*']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  resolve:
+    name: Resolve the rclone version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        run: |
+          [[ "${GITHUB_REF_NAME}" =~ ^rclone/(v[0-9]+\.[0-9]+\.[0-9]+)(-r[0-9]+)?$ ]] || { echo "Bad tag ${GITHUB_REF_NAME}" >&2; exit 1; }
+          echo "version=${BASH_REMATCH[1]}" >> "${GITHUB_OUTPUT}"
+
+  smoke:
+    name: Library smoke test (linux)
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RCLONE_VERSION: ${{ needs.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Clone rclone
+        run: git clone --depth 1 --branch "${RCLONE_VERSION}" https://github.com/rclone/rclone.git "${RUNNER_TEMP}/rclone"
+
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: ${{ runner.temp }}/rclone/go.mod
+          cache: false
+
+      - name: Add the Nuvio library package
+        run: |
+          mkdir "${RUNNER_TEMP}/rclone/cmd/nuviorclone"
+          cp native/rclone/nuviorclone/*.go "${RUNNER_TEMP}/rclone/cmd/nuviorclone/"
+
+      # initialize, options/get (tpslimit), listremotes, operations/list, and serve/start with the request the app builds:
+      # authentication, a Range read, and a refusal of every write.
+      - name: Test
+        working-directory: ${{ runner.temp }}/rclone
+        env:
+          NUVIORCLONE_GOLDEN: ${{ github.workspace }}/native/rclone/testdata/serve-start.json
+        run: go test -count=1 -v ./cmd/nuviorclone/
+
+      - name: Keep the rclone licence
+        run: cp "${RUNNER_TEMP}/rclone/COPYING" LICENSE-rclone.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rclone-license
+          path: LICENSE-rclone.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  android:
+    name: Android ${{ matrix.abi }}
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            goarch: arm64
+            triple: aarch64-linux-android
+          - abi: armeabi-v7a
+            goarch: arm
+            triple: armv7a-linux-androideabi
+    env:
+      RCLONE_VERSION: ${{ needs.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Clone rclone
+        run: git clone --depth 1 --branch "${RCLONE_VERSION}" https://github.com/rclone/rclone.git "${RUNNER_TEMP}/rclone"
+
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: ${{ runner.temp }}/rclone/go.mod
+          cache: false
+
+      - name: Add the Nuvio library package
+        run: |
+          mkdir "${RUNNER_TEMP}/rclone/cmd/nuviorclone"
+          cp native/rclone/nuviorclone/*.go "${RUNNER_TEMP}/rclone/cmd/nuviorclone/"
+          rm "${RUNNER_TEMP}/rclone/cmd/nuviorclone/core_test.go"
+
+      - name: Build libnuviorclone.so
+        working-directory: ${{ runner.temp }}/rclone
+        env:
+          ABI: ${{ matrix.abi }}
+          TRIPLE: ${{ matrix.triple }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:?ANDROID_NDK_LATEST_HOME is not set}"
+          bin="${NDK}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "NDK $(basename "${NDK}"), $(go version)"
+          export CGO_ENABLED=1 GOOS=android CC="${bin}/${TRIPLE}26-clang"
+          if [[ "${GOARCH}" == arm ]]; then export GOARM=7; fi
+          go build -buildmode=c-shared -tags 'android noselfupdate' -trimpath -buildvcs=false \
+            -ldflags "-s -w -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION} -extldflags=-Wl,-z,max-page-size=16384" \
+            -o "${GITHUB_WORKSPACE}/libnuviorclone-${ABI}.so" ./cmd/nuviorclone
+          cd "${GITHUB_WORKSPACE}"
+          file "libnuviorclone-${ABI}.so"
+          "${bin}/llvm-nm" -D "libnuviorclone-${ABI}.so" | tee exports.txt
+          grep -q ' T Java_com_nuvio_app_features_rclone_RcloneJni_nativeInitialize$' exports.txt
+          grep -q ' T Java_com_nuvio_app_features_rclone_RcloneJni_nativeRpc$' exports.txt
+          # 16 KB page size: every LOAD segment is aligned to 0x4000
+          "${bin}/llvm-readelf" -lW "libnuviorclone-${ABI}.so" | awk '$1 == "LOAD" { print $NF }' | sort -u | tee align.txt
+          grep -qx 0x4000 align.txt
+          ls -l "libnuviorclone-${ABI}.so"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-${{ matrix.abi }}
+          path: libnuviorclone-${{ matrix.abi }}.so
+          if-no-files-found: error
+          retention-days: 3
+
+  ios:
+    name: iOS arm64 (device, simulator)
+    needs: resolve
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      RCLONE_VERSION: ${{ needs.resolve.outputs.version }}
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      IOS_MIN: '16.1'
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Clone rclone
+        run: git clone --depth 1 --branch "${RCLONE_VERSION}" https://github.com/rclone/rclone.git "${RUNNER_TEMP}/rclone"
+
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: ${{ runner.temp }}/rclone/go.mod
+          cache: false
+
+      - name: Add the Nuvio library package
+        run: |
+          mkdir "${RUNNER_TEMP}/rclone/cmd/nuviorclone"
+          cp native/rclone/nuviorclone/*.go "${RUNNER_TEMP}/rclone/cmd/nuviorclone/"
+          rm "${RUNNER_TEMP}/rclone/cmd/nuviorclone/core_test.go"
+
+      - name: Build libnuviorclone.a (device)
+        working-directory: ${{ runner.temp }}/rclone
+        run: |
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          echo "$(go version), SDK ${sdk}"
+          export CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$(xcrun --sdk iphoneos --find clang)"
+          export CGO_CFLAGS="-isysroot ${sdk} -target arm64-apple-ios${IOS_MIN}"
+          export CGO_LDFLAGS="${CGO_CFLAGS}"
+          go build -buildmode=c-archive -tags noselfupdate -trimpath -buildvcs=false \
+            -ldflags "-s -w -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION}" \
+            -o "${GITHUB_WORKSPACE}/libnuviorclone-ios-arm64.a" ./cmd/nuviorclone
+
+      - name: Build libnuviorclone.a (simulator)
+        working-directory: ${{ runner.temp }}/rclone
+        run: |
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          export CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$(xcrun --sdk iphonesimulator --find clang)"
+          export CGO_CFLAGS="-isysroot ${sdk} -target arm64-apple-ios${IOS_MIN}-simulator"
+          export CGO_LDFLAGS="${CGO_CFLAGS}"
+          go build -buildmode=c-archive -tags noselfupdate -trimpath -buildvcs=false \
+            -ldflags "-s -w -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION}" \
+            -o "${GITHUB_WORKSPACE}/libnuviorclone-ios-arm64-simulator.a" ./cmd/nuviorclone
+
+      - name: Verify the archives
+        run: |
+          for a in libnuviorclone-ios-arm64.a libnuviorclone-ios-arm64-simulator.a; do
+            echo "== ${a}"
+            ls -l "${a}"
+            xcrun lipo -info "${a}"
+            xcrun nm -gU "${a}" > "${a}.syms"
+            grep -q ' T _NuvioRcloneRPC$' "${a}.syms"
+            grep -q ' T _NuvioRcloneInitialize$' "${a}.syms"
+            grep -q ' T _NuvioRcloneFree$' "${a}.syms"
+            xcrun vtool -show-build "${a}" 2>&1 | grep -E 'platform|minos' | sort | uniq -c
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios
+          path: libnuviorclone-ios-*.a
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish the prerelease
+    needs: [resolve, smoke, android, ios]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RCLONE_VERSION: ${{ needs.resolve.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: assets
+        run: |
+          ls -l
+          sha256sum libnuviorclone-* LICENSE-rclone.txt | tee SHA256SUMS.txt
+
+      - name: Publish
+        run: |
+          release="rclone-${RCLONE_VERSION}"
+          cat > notes.md <<NOTES
+          rclone ${RCLONE_VERSION} as an in-process library for Nuvio's cloud browser, built from tag ${GITHUB_REF_NAME} at ${GITHUB_SHA}.
+          Source: https://github.com/rclone/rclone/releases/tag/${RCLONE_VERSION} (MIT, see LICENSE-rclone.txt), plus the wrapper in native/rclone.
+          Android: libnuviorclone-<abi>.so (GOOS=android, cgo, c-shared, JNI exports). iOS: libnuviorclone-ios-arm64.a and the simulator build (c-archive).
+          Not an app release.
+          NOTES
+          # Only "release not found" means the release is absent; any other gh error fails with its raw message.
+          if view_error="$(gh release view "${release}" 2>&1 >/dev/null)"; then
+            gh release upload "${release}" assets/* --clobber
+          elif [[ "${view_error}" == *"release not found"* ]]; then
+            gh release create "${release}" assets/* --title "${release}" --notes-file notes.md \
+              --prerelease --latest=false --target "${GITHUB_SHA}"
+          else
+            echo "gh release view failed: ${view_error}" >&2
+            exit 1
+          fi

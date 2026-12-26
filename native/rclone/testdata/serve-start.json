@@ -1,0 +1,11 @@
+{
+  "type": "http",
+  "fs": "__FS__",
+  "opt": {
+    "HTTP": {"ListenAddr": ["127.0.0.1:0"]},
+    "Auth": {"BasicUser": "__USER__", "BasicPass": "__PASS__"},
+    "DisableZip": true,
+    "DisableDirList": true
+  },
+  "vfsOpt": {"ReadOnly": true}
+}

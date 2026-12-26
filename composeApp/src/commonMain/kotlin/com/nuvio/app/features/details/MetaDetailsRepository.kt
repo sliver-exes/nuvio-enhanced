@@ -432,6 +432,13 @@ object MetaDetailsRepository {
     private const val MIN_BACKGROUND_BACKOFF_MS = 30_000L
     private const val MAX_BACKGROUND_BACKOFF_MS = 15L * 60_000L
 
+    /** Loads a cloud file's page again after its title was corrected ("Not this?"). */
+    fun refreshRclone(id: String) {
+        val ref = RcloneItemRef.parse(id) ?: return
+        cachedMetaByRequestKey.clear()
+        loadRcloneMeta(activeRequestKey ?: "movie:$id", ref)
+    }
+
     /** A cloud file: the page shows at once from the index, then the on-the-fly lookup fills in the title. */
     private fun loadRcloneMeta(requestKey: String, ref: RcloneItemRef) {
         if (_uiState.value.isLoading && activeRequestKey == requestKey) return

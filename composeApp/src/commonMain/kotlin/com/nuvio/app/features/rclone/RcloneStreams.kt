@@ -202,6 +202,7 @@ internal object RcloneStreamSource {
     }
 
     private suspend fun streamFor(hit: IndexHit, streamType: String): StreamItem? {
+        RcloneTracking.remember(hit)
         val folder = RclonePaths.parent(hit.path)
         val base = hit.name.substringBeforeLast('.')
         val subtitleNames = RcloneIndexing.subtitleNames(hit.remote, folder, base)

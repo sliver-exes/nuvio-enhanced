@@ -433,7 +433,10 @@ internal fun MainAppContent(
         ServerRepository.uiState
     }.collectMappedAsState { it.revision }
 
-    LaunchedEffect(serversRevision) {
+    val rcloneRecentRevision by com.nuvio.app.features.rclone.RcloneRecent.revision.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { com.nuvio.app.features.rclone.RcloneRecent.start() }
+
+    LaunchedEffect(serversRevision, rcloneRecentRevision) {
         AddonRepository.uiState
             .map { state -> buildAddonCatalogRefreshSignature(state.addons) }
             .distinctUntilChanged()
@@ -1015,6 +1018,8 @@ internal fun MainAppContent(
             resumeProgressFraction: Float? = null,
             startFromBeginning: Boolean = false,
         ): Boolean {
+            // Trakt and Save use the title this file was matched to, if its lookup ever found one.
+            com.nuvio.app.features.rclone.RcloneTracking.remember(remote, path)
             val playback = RcloneLibrary.playback(remote, path, externalPlayer = playerSettingsUiState.externalPlayerEnabled) ?: return false
             val folder = RclonePaths.parent(path)
             val playerLaunch = PlayerLaunch(

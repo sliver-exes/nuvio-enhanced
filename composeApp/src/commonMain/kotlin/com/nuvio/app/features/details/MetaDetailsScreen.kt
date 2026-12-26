@@ -505,14 +505,16 @@ fun MetaDetailsScreen(
                 val meta = displayedMeta
                 val metaPreview = remember(meta) { meta.toMetaPreview() }
                 val todayIsoDate = CurrentDateProvider.todayIsoDate()
+                // A cloud file whose lookup found a title is saved as that title; any other page saves itself.
+                val saveMeta = remember(meta) { com.nuvio.app.features.rclone.RcloneTracking.saveTarget(meta) }
                 val isSaved = remember(
                     libraryUiState.items,
                     libraryUiState.sections,
                     libraryUiState.sourceMode,
-                    meta.id,
-                    meta.type,
+                    saveMeta.id,
+                    saveMeta.type,
                 ) {
-                    LibraryRepository.isSaved(meta.id, meta.type)
+                    LibraryRepository.isSaved(saveMeta.id, saveMeta.type)
                 }
                 val isWatched = remember(watchedUiState.watchedKeys, fullyWatchedSeriesKeys, metaPreview) {
                     WatchingState.isPosterWatched(
@@ -521,9 +523,9 @@ fun MetaDetailsScreen(
                         fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
                     )
                 }
-                val openLibraryListPicker = remember(meta) {
+                val openLibraryListPicker = remember(saveMeta) {
                     {
-                        val libraryItem = meta.toLibraryItem(savedAtEpochMs = 0L)
+                        val libraryItem = saveMeta.toLibraryItem(savedAtEpochMs = 0L)
                         pickerTabs = LibraryRepository.libraryListTabs(libraryItem)
                         pickerMembership = pickerTabs.associate { it.key to false }
                         pickerPending = true
@@ -545,9 +547,9 @@ fun MetaDetailsScreen(
                         Unit
                     }
                 }
-                val toggleSaved = remember(meta, trackingListsUpdateFailedMessage) {
+                val toggleSaved = remember(saveMeta, trackingListsUpdateFailedMessage) {
                     {
-                        val item = meta.toLibraryItem(savedAtEpochMs = 0L)
+                        val item = saveMeta.toLibraryItem(savedAtEpochMs = 0L)
                         detailsScope.launch {
                             val toggleMembership: suspend (Set<TrackingProviderId>) ->
                                 TrackingMembershipApplyResult = { confirmedProviders ->
@@ -1503,6 +1505,15 @@ fun MetaDetailsScreen(
                                                     },
                                                 )
                                             }
+                                        }
+                                    }
+
+                                    if (com.nuvio.app.features.rclone.RcloneItemRef.isRcloneId(meta.id)) {
+                                        item(key = "detail-rclone-not-this") {
+                                            com.nuvio.app.features.rclone.RcloneNotThis(
+                                                meta = meta,
+                                                modifier = Modifier.padding(horizontal = contentHorizontalPadding),
+                                            )
                                         }
                                     }
 

@@ -12,13 +12,16 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,6 +39,7 @@ import com.nuvio.app.features.home.components.HomeEmptyStateCard
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_back
 import nuvio.composeapp.generated.resources.action_play
+import nuvio.composeapp.generated.resources.rclone_download_action
 import nuvio.composeapp.generated.resources.rclone_discover_empty
 import nuvio.composeapp.generated.resources.rclone_discover_no_remotes
 import nuvio.composeapp.generated.resources.rclone_discover_no_results
@@ -54,6 +58,8 @@ internal class RcloneDiscoverActions(
     val onIndexNow: (remotes: List<String>) -> Unit,
     /** A video was tapped: its title page opens, and that is where its metadata is looked up. */
     val onVideo: (MetaPreview) -> Unit,
+    /** The download icon of a video row: the file and its subtitles go to Downloaded. */
+    val onDownload: (IndexHit) -> Unit = RcloneDownloads::enqueueWithToast,
 )
 
 /** The content under Discover's filter row while Type is Cloud: a search result list, or the folder view. */
@@ -146,6 +152,8 @@ internal fun LazyListScope.rcloneDiscoverContent(
                     trailing = Icons.Rounded.PlayArrow,
                     trailingDescription = stringResource(Res.string.action_play),
                     onClick = { actions.onVideo(hit.toMetaPreview()) },
+                    watch = rememberCloudWatchLookup().of(hit),
+                    onDownload = { actions.onDownload(hit) },
                 )
             }
         }
@@ -178,6 +186,8 @@ private fun LazyListScope.searchRows(state: RcloneDiscoverState, actions: Rclone
             trailing = Icons.Rounded.PlayArrow,
             trailingDescription = stringResource(Res.string.action_play),
             onClick = { actions.onVideo(hit.toMetaPreview()) },
+            watch = rememberCloudWatchLookup().of(hit),
+            onDownload = { actions.onDownload(hit) },
         )
     }
 }
@@ -254,6 +264,8 @@ private fun CloudRow(
     trailingDescription: String?,
     onClick: () -> Unit,
     dimmed: Boolean = false,
+    watch: CloudWatch = CloudWatch.None,
+    onDownload: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = Modifier
@@ -290,6 +302,30 @@ private fun CloudRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (watch.inProgress) {
+                    LinearProgressIndicator(
+                        progress = { watch.fraction },
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    )
+                }
+            }
+            if (watch.watched) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (onDownload != null) {
+                IconButton(onClick = onDownload, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = stringResource(Res.string.rclone_download_action),
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

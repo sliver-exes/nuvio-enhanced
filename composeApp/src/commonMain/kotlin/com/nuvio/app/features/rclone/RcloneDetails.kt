@@ -30,6 +30,8 @@ internal object RcloneDetails {
     suspend fun enrich(base: MetaDetails, ref: RcloneItemRef): MetaDetails {
         val name = RclonePaths.name(ref.path)
         val match = RcloneArt.lookup(ref.remote, ref.path, name) ?: return base
+        // The lookup wrote the matched id to the index; Save and Trakt read the title from there.
+        RcloneTracking.remember(ref.remote, ref.path)
         val full = match.imdb?.let { imdb ->
             try {
                 MetaDetailsRepository.fetch(

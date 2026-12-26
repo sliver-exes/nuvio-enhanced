@@ -203,6 +203,8 @@ internal class RcloneIndexDb(
                     db.query("SELECT last_insert_rowid()") { it.getLong(0) }.first()
                 }
             }
+            val newVideos = ArrayList<Pair<Long, String>>()
+            val noteAdded = db.prepare("INSERT OR REPLACE INTO added(remote, file_id, run) SELECT ?, id, ? FROM files WHERE folder_id = ? AND name = ?")
             try {
                 // The listed folder gets its row even when it holds no videos, so a recheck knows it was looked at.
                 folderId(task.path)
@@ -230,7 +232,10 @@ internal class RcloneIndexDb(
                         dirty += folder
                         if (change == IndexChange.Added) {
                             added++
-                            if (entry.kind == INDEX_KIND_VIDEO) addedVideos++
+                            if (entry.kind == INDEX_KIND_VIDEO) {
+                                addedVideos++
+                                newVideos += fid to entry.name
+                            }
                         } else {
                             changed++
                         }
@@ -252,6 +257,15 @@ internal class RcloneIndexDb(
                         upsert.step()
                     }
                 }
+                // The new videos are in files now; the "added" list keeps them by file id.
+                for ((fid, name) in newVideos) {
+                    noteAdded.reset()
+                    noteAdded.bindText(1, remote)
+                    noteAdded.bindLong(2, run)
+                    noteAdded.bindLong(3, fid)
+                    noteAdded.bindText(4, name)
+                    noteAdded.step()
+                }
             } finally {
                 findFolder.close()
                 addFolder.close()
@@ -259,6 +273,7 @@ internal class RcloneIndexDb(
                 find.close()
                 touch.close()
                 upsert.close()
+                noteAdded.close()
             }
             // A folder seen for the first time is as old as its newest file; one that gained or changed a file
             // changed just now. That decides how often a recheck lists it (see RcloneFolderPolicy).
@@ -312,6 +327,7 @@ internal class RcloneIndexDb(
             db.execute("DELETE FROM files WHERE $stale") { it.bindText(1, remote); it.bindLong(2, run) }
             db.execute("DELETE FROM folders WHERE remote = ? AND seen < ?") { it.bindText(1, remote); it.bindLong(2, run) }
             db.execute("DELETE FROM tasks WHERE remote = ?") { it.bindText(1, remote) }
+            trimAdded(db, remote, run)
             db.execute(
                 "UPDATE runs SET state = $IDLE, last_complete = ?, pending = 0, " +
                     "files = (SELECT COUNT(*) FROM files f JOIN folders d ON d.id = f.folder_id WHERE d.remote = ? AND f.kind = 0) " +
@@ -323,6 +339,40 @@ internal class RcloneIndexDb(
                 it.bindLong(4, run)
             }
             before.toInt()
+        }
+    }
+
+    /**
+     * Keeps the newest [ADDED_KEEP] files of this run, and drops the older runs' rows when this run added any
+     * (a run that found nothing new leaves the previous list as it was). Rows of files that vanished go too.
+     */
+    private fun trimAdded(db: SQLiteConnection, remote: String, run: Long) {
+        db.execute("DELETE FROM added WHERE remote = ? AND NOT EXISTS (SELECT 1 FROM files f WHERE f.id = added.file_id)") {
+            it.bindText(1, remote)
+        }
+        db.execute(
+            "DELETE FROM added WHERE remote = ? AND run = ? AND rowid NOT IN (" +
+                "SELECT a.rowid FROM added a JOIN files f ON f.id = a.file_id " +
+                "WHERE a.remote = ? AND a.run = ? ORDER BY f.mod_time DESC, f.id DESC LIMIT $ADDED_KEEP)",
+        ) { it.bindText(1, remote); it.bindLong(2, run); it.bindText(3, remote); it.bindLong(4, run) }
+        db.execute(
+            "DELETE FROM added WHERE remote = ? AND run < ? AND EXISTS (SELECT 1 FROM added b WHERE b.remote = ? AND b.run = ?)",
+        ) { it.bindText(1, remote); it.bindLong(2, run); it.bindText(3, remote); it.bindLong(4, run) }
+    }
+
+    override fun recentlyAdded(remotes: Collection<String>, limit: Int): List<IndexHit> {
+        if (remotes.isEmpty()) return emptyList()
+        return synchronized(readLock) {
+            val marks = remotes.joinToString(",") { "?" }
+            read().query(
+                "SELECT $HIT_COLUMNS FROM added a JOIN files f ON f.id = a.file_id JOIN folders d ON d.id = f.folder_id " +
+                    "WHERE a.remote IN ($marks) AND f.kind = 0 ORDER BY f.mod_time DESC, f.id DESC LIMIT ?",
+                { st ->
+                    remotes.forEachIndexed { i, r -> st.bindText(1 + i, r) }
+                    st.bindLong(1 + remotes.size, limit.toLong())
+                },
+                ::readHit,
+            )
         }
     }
 
@@ -379,6 +429,7 @@ internal class RcloneIndexDb(
         season = optionalLong(it, 6)?.toInt(),
         episode = optionalLong(it, 7)?.toInt(),
         badges = it.getText(8),
+        matchId = optionalText(it, 9),
     )
 
     override fun candidates(titleKeys: Collection<String>, matchId: String?, remotes: Collection<String>, limit: Int): List<IndexHit> {
@@ -480,6 +531,7 @@ internal class RcloneIndexDb(
             db.execute("DELETE FROM files WHERE $mine") { it.bindText(1, remote) }
             db.execute("DELETE FROM folders WHERE remote = ?") { it.bindText(1, remote) }
             db.execute("DELETE FROM warnings WHERE remote = ?") { it.bindText(1, remote) }
+            db.execute("DELETE FROM added WHERE remote = ?") { it.bindText(1, remote) }
             db.execute("DELETE FROM tasks WHERE remote = ?") { it.bindText(1, remote) }
             db.execute("DELETE FROM runs WHERE remote = ?") { it.bindText(1, remote) }
         }
@@ -611,10 +663,11 @@ internal class RcloneIndexDb(
     companion object {
         private const val RUNNING = 1L
         private const val IDLE = 0L
+        private const val ADDED_KEEP = 200
 
         /** A file's full path, from its folder's path and its own name. */
         const val PATH_EXPR = "(CASE WHEN d.path = '' THEN f.name ELSE d.path || '/' || f.name END)"
-        const val HIT_COLUMNS = "d.remote, $PATH_EXPR, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges"
+        const val HIT_COLUMNS = "d.remote, $PATH_EXPR, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges, f.match_id"
 
         const val UPSERT = "INSERT INTO files(folder_id, name, size, mod_time, kind, title, year, season, episode, badges, grp, norm_title, pv, seen) " +
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
@@ -671,6 +724,8 @@ internal class RcloneIndexDb(
             // One row per id a matched file answers to, in the form the title page uses ("tt...", "tmdb:603").
             "CREATE TABLE IF NOT EXISTS file_ids (file_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY (id, file_id)) WITHOUT ROWID",
             "CREATE INDEX IF NOT EXISTS file_ids_file ON file_ids(file_id)",
+            // The videos each remote's last productive run added: the "New in your Cloud" row reads this.
+            "CREATE TABLE IF NOT EXISTS added (remote TEXT NOT NULL, file_id INTEGER NOT NULL, run INTEGER NOT NULL, PRIMARY KEY (remote, file_id))",
             "CREATE TABLE IF NOT EXISTS runs (" +
                 "remote TEXT PRIMARY KEY, run INTEGER NOT NULL, state INTEGER NOT NULL, started INTEGER NOT NULL, " +
                 "last_complete INTEGER NOT NULL DEFAULT 0, files INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0)",

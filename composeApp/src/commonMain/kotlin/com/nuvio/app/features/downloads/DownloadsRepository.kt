@@ -7,6 +7,7 @@ import com.nuvio.app.features.player.SubtitleRequestExtras
 import com.nuvio.app.features.player.addonSubtitleRequests
 import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
+import com.nuvio.app.features.rclone.RcloneDownloads
 import com.nuvio.app.features.profiles.MAX_PROFILES
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.StreamItem
@@ -826,13 +827,54 @@ object DownloadsRepository {
         if (changed) DownloadsStorage.savePayload(owner, DownloadsCodec.encodePayload(items))
     }
 
+    /**
+     * A cloud (rclone) file is read from the local read-only server, whose port and password change when it restarts,
+     * so its address is renewed right before every start (first start, resume, retry) and then the transfer begins.
+     */
     private fun startDownload(item: DownloadItem) {
+        if (!RcloneDownloads.isCloudDownload(item)) {
+            beginDownload(item)
+            return
+        }
+        val owner = loadedProfileId
+        scope.launch {
+            val source = RcloneDownloads.freshSource(item)
+            if (source == null) {
+                mutateOwned(owner, item.id) { current ->
+                    if (current.status != DownloadStatus.Downloading) {
+                        current
+                    } else {
+                        current.copy(
+                            status = DownloadStatus.Failed,
+                            errorMessage = runBlocking { getString(Res.string.rclone_download_unavailable) },
+                            updatedAtEpochMs = DownloadsClock.nowEpochMs(),
+                        )
+                    }
+                }
+                advanceDownloadQueue()
+                return@launch
+            }
+            var renewed: DownloadItem? = null
+            mutateOwned(owner, item.id) { current ->
+                if (current.status != DownloadStatus.Downloading) {
+                    current
+                } else {
+                    current.copy(sourceUrl = source.url, sourceHeaders = source.headers, sourceSubtitles = source.subtitles)
+                        .also { renewed = it }
+                }
+            }
+            renewed?.let(::beginDownload)
+        }
+    }
+
+    private fun beginDownload(item: DownloadItem) {
         val request = DownloadPlatformRequest(item)
         val owner = loadedProfileId
 
         val handle = DownloadsPlatformDownloader.start(
             request = request,
             onProgress = { downloadedBytes, totalBytes ->
+                if (RcloneDownloads.isCloudDownload(item)) RcloneDownloads.keepEngineAlive()
                 scope.launch {
                     // Another profile is on screen; the transfer's own store keeps its progress.
                     if (owner != loadedProfileId) return@launch

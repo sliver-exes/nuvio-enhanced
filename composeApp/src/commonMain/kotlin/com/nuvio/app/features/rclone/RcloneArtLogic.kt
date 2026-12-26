@@ -274,6 +274,11 @@ internal object RcloneMatchId {
         return if (imdb.isNullOrBlank()) main else "$main|imdb:$imdb"
     }
 
+    /** Marks an id as picked by the user ("Not this?"): trusted without a confidence check. */
+    fun confirm(id: String): String = if (isConfirmed(id)) id else "$id|confirmed:1"
+
+    fun isConfirmed(id: String): Boolean = parse(id)["confirmed"] == "1"
+
     /**
      * The ids a matched file answers to, spelled the way a title page names its title (the catalogue id the stream
      * request carries): IMDb "tt0133093", TMDB "tmdb:603" (no media type, as in TmdbCollectionSourceResolver's

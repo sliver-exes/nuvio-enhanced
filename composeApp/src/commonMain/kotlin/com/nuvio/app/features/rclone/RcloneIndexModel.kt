@@ -20,11 +20,11 @@ internal class IndexEntry(
     val parserVersion: Int = RcloneNameParser.VERSION,
 )
 
-/** One folder still to be listed. [recursive] folders are listed in one call (ListR); the others one level. */
+/** One folder still to be listed. [recursive] folders are listed as a slice of several levels; the others one level. */
 internal class CrawlTask(val id: Long, val path: String, val recursive: Boolean)
 
-/** What one folder listing returned: files to index and, for a one-level listing, the sub-folders to visit next. */
-internal class IndexPage(val entries: List<IndexEntry>, val folders: List<String>)
+/** What one listing returned: files to index, the folders to visit next, and how many raw entries came back. */
+internal class IndexPage(val entries: List<IndexEntry>, val folders: List<String>, val rawCount: Int = 0)
 
 internal class IndexCommit(val added: Int, val changed: Int)
 

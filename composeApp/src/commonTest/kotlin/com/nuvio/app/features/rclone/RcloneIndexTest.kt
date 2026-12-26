@@ -149,24 +149,23 @@ private class MemoryIndexStore : RcloneIndexStore {
     override fun close() = Unit
 }
 
-/** A remote as a tree of folder -> entries, counting calls and optionally failing on a path. */
+/**
+ * A remote as a tree of folder -> entries, counting calls and optionally failing on a path. A [recursive] call is a
+ * slice of [RcloneIndexListing.SLICE_DEPTH] levels, answered the way rclone does: everything down to that depth,
+ * the folders at the cut returned for the next call. [wide] paths report an oversized raw entry count.
+ */
 private class FakeIndexSource(
     private val tree: Map<String, List<String>>, // folder path -> child names; a name ending "/" is a folder
-    private val listR: Boolean,
     private val failOn: String? = null,
     private val missing: Set<String> = emptySet(),
+    private val wide: Set<String> = emptySet(),
 ) : RcloneIndexSource {
     val calls = ArrayList<String>()
-    var fsInfoCalls = 0
     var failOnce = failOn != null
-
-    override suspend fun supportsListR(remote: String): Boolean {
-        fsInfoCalls++
-        return listR
-    }
+    var biggestPage = 0
 
     override suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage {
-        calls += (if (recursive) "R:" else "L:") + path
+        calls += (if (recursive) "S:" else "L:") + path
         if (failOnce && path == failOn) {
             failOnce = false
             throw RcloneRpcException("operations/list", 500, "timeout")
@@ -174,18 +173,23 @@ private class FakeIndexSource(
         if (path in missing) throw RcloneRpcException("operations/list", 500, "directory not found")
         val entries = ArrayList<IndexEntry>()
         val folders = ArrayList<String>()
-        fun walk(folder: String, deep: Boolean) {
+        var raw = 0
+        val depth = if (recursive) RcloneIndexListing.SLICE_DEPTH else 1
+        fun walk(folder: String, level: Int) {
             for (child in tree[folder].orEmpty()) {
+                raw++
                 if (child.endsWith("/")) {
                     val sub = RclonePaths.join(folder, child.removeSuffix("/"))
-                    if (deep) walk(sub, true) else folders += sub
+                    if (level == depth) folders += sub else walk(sub, level + 1)
                 } else {
                     entries += video(RclonePaths.join(folder, child))
                 }
             }
         }
-        walk(path, recursive)
-        return IndexPage(entries, folders)
+        walk(path, 1)
+        if (path in wide) raw = RcloneIndexListing.WIDE_PAGE + 1
+        biggestPage = maxOf(biggestPage, raw)
+        return IndexPage(entries, folders, raw)
     }
 }
 
@@ -198,45 +202,95 @@ class RcloneIndexerTest {
     )
 
     @Test
-    fun walksBreadthFirstOneFolderPerCallWithoutListR() = runTest {
+    fun slicesTheTreeBelowTheRootInBoundedCalls() = runTest {
         val store = MemoryIndexStore()
-        val source = FakeIndexSource(tree, listR = false)
+        val source = FakeIndexSource(tree)
         val result = RcloneIndexer(store, source) { 5L }.run("r")
-        assertEquals(listOf("L:", "L:A", "L:B", "L:A/S"), source.calls)
+        // Root one level, then A and B as two-level slices; A/S is inside A's slice, so it is not listed again.
+        assertEquals(listOf("L:", "S:A", "S:B"), source.calls)
         assertEquals(listOf("A/S/deep.mkv", "A/a1.mkv", "A/a2.mkv", "B/b1.mkv", "root.mkv"), store.paths("r"))
         assertEquals(5, result.added)
-        assertEquals(4, result.folders)
+        assertEquals(3, result.folders)
         assertEquals(IndexRunState.Idle, store.status("r").state)
         assertEquals(5, store.status("r").files)
     }
 
     @Test
-    fun listsEachTopLevelFolderInOneCallWithListR() = runTest {
+    fun foldersAtTheCutOfASliceBecomeTheNextSlices() = runTest {
+        val deepTree = mapOf(
+            "" to listOf("A/"),
+            "A" to listOf("B/"),
+            "A/B" to listOf("C/", "b.mkv"),
+            "A/B/C" to listOf("D/", "c.mkv"),
+            "A/B/C/D" to listOf("d.mkv"),
+        )
         val store = MemoryIndexStore()
-        val source = FakeIndexSource(tree, listR = true)
+        val source = FakeIndexSource(deepTree)
         RcloneIndexer(store, source) { 5L }.run("r")
-        assertEquals(listOf("L:", "R:A", "R:B"), source.calls)
+        // A's slice reaches A and A/B; A/B/C is the cut. Its slice reaches C and D.
+        assertEquals(listOf("L:", "S:A", "S:A/B/C"), source.calls)
+        assertEquals(listOf("A/B/C/D/d.mkv", "A/B/C/c.mkv", "A/B/b.mkv"), store.paths("r"))
+    }
+
+    @Test
+    fun aWideListingSendsItsFoldersDownOneLevelAtATime() = runTest {
+        val nested = mapOf(
+            "" to listOf("A/", "B/"),
+            "A" to listOf("a.mkv", "S/"),
+            "A/S" to listOf("T/"),
+            "A/S/T" to listOf("t.mkv"),
+            "B" to listOf("b.mkv"),
+        )
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(nested, wide = setOf("A"))
+        RcloneIndexer(store, source) { 5L }.run("r")
+        // A's slice came back too wide, so the folder at its cut is walked as a one-level folder; B stays a slice.
+        assertEquals(listOf("L:", "S:A", "S:B", "L:A/S/T"), source.calls)
+        assertEquals(3, store.paths("r").size)
+    }
+
+    @Test
+    fun aWideRootWalksEveryTopLevelFolderOneLevelAtATime() = runTest {
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(tree, wide = setOf(""))
+        RcloneIndexer(store, source) { 5L }.run("r")
+        // Back to slices as soon as a listing is narrow again: A has three entries, so A/S is a slice.
+        assertEquals(listOf("L:", "L:A", "L:B", "S:A/S"), source.calls)
         assertEquals(5, store.paths("r").size)
+    }
+
+    @Test
+    fun noSliceCarriesMoreThanItsBoundOfRawEntries() = runTest {
+        // 40 top-level folders of 30 files: each slice is 30 entries however many folders there are.
+        val big = HashMap<String, List<String>>()
+        big[""] = (0 until 40).map { "F$it/" }
+        for (i in 0 until 40) big["F$i"] = (0 until 30).map { "f$it.mkv" }
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(big)
+        RcloneIndexer(store, source) { 5L }.run("r")
+        assertEquals(1200, store.paths("r").size)
+        assertEquals(41, source.calls.size)
+        assertTrue(source.biggestPage <= 40)
     }
 
     @Test
     fun aFailedRunResumesFromItsCheckpointWithoutRelisting() = runTest {
         val store = MemoryIndexStore()
-        val first = FakeIndexSource(tree, listR = false, failOn = "B")
+        val first = FakeIndexSource(tree, failOn = "B")
         assertFailsWith<RcloneRpcException> { RcloneIndexer(store, first) { 5L }.run("r") }
-        // Root and A were committed; B is still queued, the run is open.
-        assertEquals(listOf("L:", "L:A", "L:B"), first.calls)
+        // Root and A's slice were committed; B is still queued, the run is open.
+        assertEquals(listOf("L:", "S:A", "S:B"), first.calls)
         assertEquals(IndexRunState.Running, store.status("r").state)
-        assertEquals(listOf("A/a1.mkv", "A/a2.mkv", "root.mkv"), store.paths("r"))
+        assertEquals(listOf("A/S/deep.mkv", "A/a1.mkv", "A/a2.mkv", "root.mkv"), store.paths("r"))
 
-        val second = FakeIndexSource(tree, listR = false)
+        val second = FakeIndexSource(tree)
         val result = RcloneIndexer(store, second) { 9L }.run("r")
-        // Only what was still queued: B, then A/S which A's listing had queued. Root and A are not listed again.
-        assertEquals(listOf("L:B", "L:A/S"), second.calls)
+        // Only what was still queued: B. Root and A are not listed again.
+        assertEquals(listOf("S:B"), second.calls)
         assertEquals(1, store.status("r").run)
         assertEquals(IndexRunState.Idle, store.status("r").state)
         assertEquals(9L, store.status("r").lastCompleteMs)
-        assertEquals(2, result.added)
+        assertEquals(1, result.added)
         assertEquals(5, store.paths("r").size)
     }
 
@@ -244,10 +298,9 @@ class RcloneIndexerTest {
     fun cancellationLeavesTheRunResumable() = runTest {
         val store = MemoryIndexStore()
         val source = object : RcloneIndexSource {
-            override suspend fun supportsListR(remote: String) = false
             override suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage {
                 if (path == "A") throw kotlinx.coroutines.CancellationException("stop")
-                return FakeIndexSource(tree, false).list(remote, path, recursive)
+                return FakeIndexSource(tree).list(remote, path, recursive)
             }
         }
         assertFailsWith<kotlinx.coroutines.CancellationException> { RcloneIndexer(store, source) { 1L }.run("r") }
@@ -258,7 +311,7 @@ class RcloneIndexerTest {
     @Test
     fun recheckAppliesTheDiff() = runTest {
         val store = MemoryIndexStore()
-        RcloneIndexer(store, FakeIndexSource(tree, listR = false)) { 1L }.run("r")
+        RcloneIndexer(store, FakeIndexSource(tree)) { 1L }.run("r")
         assertEquals(1, store.status("r").run)
 
         val changed = mapOf(
@@ -266,7 +319,7 @@ class RcloneIndexerTest {
             "A" to listOf("a1.mkv", "new.mkv"),
             "C" to listOf("c1.mkv"),
         )
-        val source = FakeIndexSource(changed, listR = false)
+        val source = FakeIndexSource(changed)
         val result = RcloneIndexer(store, source) { 2L }.run("r")
         assertEquals(2, store.status("r").run)
         // New: new.mkv, c1.mkv. Gone: a2.mkv, A/S/deep.mkv, B/b1.mkv. Unchanged rows are only re-stamped.
@@ -280,22 +333,9 @@ class RcloneIndexerTest {
     @Test
     fun aFolderThatVanishedMidRunCountsAsEmpty() = runTest {
         val store = MemoryIndexStore()
-        val source = FakeIndexSource(tree, listR = false, missing = setOf("B"))
+        val source = FakeIndexSource(tree, missing = setOf("B"))
         RcloneIndexer(store, source) { 1L }.run("r")
         assertEquals(listOf("A/S/deep.mkv", "A/a1.mkv", "A/a2.mkv", "root.mkv"), store.paths("r"))
         assertEquals(IndexRunState.Idle, store.status("r").state)
-    }
-
-    @Test
-    fun listRProbeFailureFallsBackToTheBreadthFirstWalk() = runTest {
-        val store = MemoryIndexStore()
-        val inner = FakeIndexSource(tree, listR = true)
-        val source = object : RcloneIndexSource {
-            override suspend fun supportsListR(remote: String): Boolean = throw RcloneRpcException("operations/fsinfo", 500, "boom")
-            override suspend fun list(remote: String, path: String, recursive: Boolean) = inner.list(remote, path, recursive)
-        }
-        RcloneIndexer(store, source) { 1L }.run("r")
-        assertEquals(5, store.paths("r").size)
-        assertEquals(listOf("L:", "L:A", "L:B", "L:A/S"), inner.calls)
     }
 }

@@ -3,6 +3,7 @@ import os
 import UIKit
 import AVFoundation
 import Metal
+import Network
 import Libmpv
 import Libavfilter
 import ComposeApp
@@ -300,6 +301,7 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
     func getVideoWidth() -> Int32 { Int32(playerVC?.currentVideoWidth ?? 0) }
     func getVideoHeight() -> Int32 { Int32(playerVC?.currentVideoHeight ?? 0) }
     func getErrorMessage() -> String { playerVC?.currentErrorMessage ?? "" }
+    func getIsReconnecting() -> Bool { playerVC?.isReconnecting ?? false }
     func consumeAudioDroppedNotice() -> Bool { playerVC?.consumeAudioDroppedNotice() ?? false }
     func getMediaInfoJson() -> String { playerVC?.getMediaInfoJson() ?? "{}" }
     func getProperty(name: String) -> String { playerVC?.getString(name) ?? "" }
@@ -596,6 +598,12 @@ final class MPVPlayerViewController: UIViewController {
 
     var audioTracks: [TrackInfo] = []
     static let baseDemuxerLavfOptions = "protocol_whitelist=[file,crypto,data,http,https,tcp,tls]"
+    // Options of FFmpeg's http protocol (libavformat/http.c): reconnect after a disconnect before EOF,
+    // on streamed sources, and on tcp/tls errors. FFmpeg waits 0, 1, 3, 7, 15, 31, 63 s and stops once the
+    // next delay would pass reconnect_delay_max. libmpv applies stream-lavf-o to streams it opens through
+    // libavformat (mpv manual); unknown options are ignored.
+    static let streamLavfOptions =
+        "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=120"
     var demuxerLavfOptions = MPVPlayerViewController.baseDemuxerLavfOptions
     private(set) var tracksGeneration: Int64 = 0
     var subtitleTracks: [TrackInfo] = []
@@ -1008,6 +1016,7 @@ final class MPVPlayerViewController: UIViewController {
             setSetupOption("dscale", "bilinear")
         }
         setSetupOption("demuxer-lavf-o", Self.baseDemuxerLavfOptions)
+        setSetupOption("stream-lavf-o", Self.streamLavfOptions)
 
         checkError(mpv_initialize(mpv))
         isNightModeFilterAttached = false
@@ -1367,7 +1376,7 @@ final class MPVPlayerViewController: UIViewController {
         }
     }
 
-    private func startLoad(_ request: PendingLoadRequest, audioDisabled: Bool = false) {
+    private func startLoad(_ request: PendingLoadRequest, audioDisabled: Bool = false, startSeconds: Double = 0) {
         guard mpv != nil else { return }
         layoutPlayerSurfaces()
         clearPlaybackError()
@@ -1393,7 +1402,11 @@ final class MPVPlayerViewController: UIViewController {
         // A download still running is served by a loopback server that holds a read until the data
         // arrives; libmpv's default 60 s network timeout would stop playback instead of buffering.
         let servesGrowingFile = request.urlString.hasPrefix("http://127.0.0.1:") && request.urlString.contains("/nuvio-growing/")
-        setStringProperty("network-timeout", servesGrowingFile ? "600" : "60")
+        // A dead mobile connection should end a read in 15 s so the reconnect starts early; loopback servers
+        // (rclone serve, engines) can hold a first byte longer and keep libmpv's 60 s default.
+        let isLoopback = request.urlString.contains("://127.0.0.1") || request.urlString.contains("://localhost")
+        let timeout = servesGrowingFile ? "600" : (Self.isRemoteHttpSource(request.urlString) && !isLoopback ? "15" : "60")
+        setStringProperty("network-timeout", timeout)
         isPlayerLoading = true
         isPlayerEnded = false
         isPlayerSeekable = true
@@ -1401,7 +1414,11 @@ final class MPVPlayerViewController: UIViewController {
         invalidateMediaInfoCache()
         isFileLoaded = false
         startupSubtitles = request.subtitles
-        command("loadfile", args: [request.urlString, "replace"])
+        if startSeconds > 0 {
+            command("loadfile", args: [request.urlString, "replace", "-1", String(format: "start=+%.3f", startSeconds)])
+        } else {
+            command("loadfile", args: [request.urlString, "replace"])
+        }
         scheduleStartupWatchdog()
         if let audioUrl = request.audioUrl, !audioUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
@@ -2450,6 +2467,9 @@ final class MPVPlayerViewController: UIViewController {
             deactivateAudioSession()
         }
         isPlayerDestroyed = true
+        networkResumeWork?.cancel()
+        pathMonitor?.cancel()
+        pathMonitor = nil
         isRecoveringFromDeviceLoss = false
         releaseGpuProbeResources()
         flushPendingCoalescedLog()
@@ -2984,6 +3004,70 @@ final class MPVPlayerViewController: UIViewController {
         return raw
     }
 
+    // MARK: - Network loss
+    // A remote stream is never given up on: when libmpv ends the file with an error after FFmpeg's own
+    // reconnects ran out, the source is opened again at the same position once the network is back.
+    // A client HTTP error (4xx) is a real failure and shows as before.
+    private(set) var isReconnecting = false
+    private var networkResumeAttempt = 0
+    private var networkReachable = true
+    private var pathMonitor: NWPathMonitor?
+    private var pendingNetworkResume: (request: PendingLoadRequest, startSeconds: Double)?
+    private var networkResumeWork: DispatchWorkItem?
+
+    static func isRemoteHttpSource(_ urlString: String) -> Bool {
+        let lower = urlString.lowercased()
+        return lower.hasPrefix("http://") || lower.hasPrefix("https://")
+    }
+
+    private func resumeAfterNetworkLoss() -> Bool {
+        guard !isPlayerDestroyed, mpv != nil, isFileLoaded || isReconnecting,
+              let request = lastLoadRequest, Self.isRemoteHttpSource(request.urlString) else { return false }
+        errorStateLock.lock()
+        let clientHttpError = recentPlaybackLogs.contains { $0.contains("HTTP error 4") }
+        errorStateLock.unlock()
+        if clientHttpError { return false }
+        let startSeconds = isFileLoaded ? Double(positionMs) / 1000.0 : (pendingNetworkResume?.startSeconds ?? 0)
+        isReconnecting = true
+        clearPlaybackError()
+        pendingNetworkResume = (request, startSeconds)
+        startPathMonitorIfNeeded()
+        let delay = min(0.5 * pow(2.0, Double(min(networkResumeAttempt, 4))), 5.0)
+        networkResumeAttempt += 1
+        InAppLogBridge.shared.warn(
+            tag: "MPV/iOS",
+            message: "Network loss; reopening at \(Int(startSeconds))s in \(delay)s (reachable=\(networkReachable))"
+        )
+        networkResumeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.networkReachable else { return }
+            self.performNetworkResume()
+        }
+        networkResumeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        return true
+    }
+
+    private func performNetworkResume() {
+        guard isReconnecting, let pending = pendingNetworkResume, !isPlayerDestroyed, mpv != nil else { return }
+        pendingNetworkResume = nil
+        networkResumeWork?.cancel()
+        startLoad(pending.request, startSeconds: pending.startSeconds)
+    }
+
+    private func startPathMonitorIfNeeded() {
+        guard pathMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self else { return }
+            self.networkReachable = path.status == .satisfied
+            // The network is back while a reopen waits: use it at once.
+            if self.networkReachable { self.performNetworkResume() }
+        }
+        pathMonitor = monitor
+        monitor.start(queue: .main)
+    }
+
     private func clearPlaybackError() {
         errorStateLock.lock()
         recentPlaybackLogs.removeAll(keepingCapacity: true)
@@ -3205,6 +3289,8 @@ final class MPVPlayerViewController: UIViewController {
                     DispatchQueue.main.async {
                         self.clearPlaybackError()
                         self.isPlayerLoading = false
+                        self.isReconnecting = false
+                        self.networkResumeAttempt = 0
                         self.playbackStateGeneration &+= 1
                         self.invalidateMediaInfoCache()
                         self.isFileLoaded = true
@@ -3239,11 +3325,13 @@ final class MPVPlayerViewController: UIViewController {
                         if endFile.reason == MPV_END_FILE_REASON_ERROR {
                             let errorText = String(cString: mpv_error_string(endFile.error))
                             let audioRelated = self.isAudioRelatedFailure(errorCode: endFile.error)
+                            // The error is set first so the main-queue work below can replace it.
+                            self.setPlaybackError("[mpv] \(errorText)")
                             DispatchQueue.main.async {
                                 self.cancelPendingDeviceLossResume()
                                 if audioRelated { self.retryLoadWithoutAudio(after: errorText) }
+                                else { _ = self.resumeAfterNetworkLoss() }
                             }
-                            self.setPlaybackError("[mpv] \(errorText)")
                             InAppLogBridge.shared.error(tag: "MPV/iOS", message: "End file error: \(errorText)")
                             print("[MPV] End file error: \(errorText)")
                         }

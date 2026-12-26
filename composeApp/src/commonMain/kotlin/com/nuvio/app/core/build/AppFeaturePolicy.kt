@@ -23,4 +23,6 @@ expect object AppFeaturePolicy {
     val mediaPlaybackForegroundServiceEnabled: Boolean
     val downloadForegroundServiceEnabled: Boolean
     val customServerConnectionsEnabled: Boolean
+    /** Android only: the system dialog that exempts the app from battery optimization; Google Play policy forbids it for most apps. */
+    val batteryExemptionRequestEnabled: Boolean
 }

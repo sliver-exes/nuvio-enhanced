@@ -3,7 +3,18 @@ package com.nuvio.app.features.player
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import com.nuvio.app.core.network.NetworkPowerSettings
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.player_reconnecting
+import nuvio.composeapp.generated.resources.player_reconnecting_hint
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -135,6 +146,32 @@ internal fun BoxScope.PlayerPlaybackOverlays(
             .align(Alignment.Center)
             .padding(top = 58.dp),
     )
+
+    if (playbackSnapshot.isReconnecting && errorMessage == null) {
+        val batteryHint = NetworkPowerSettings.supported && !NetworkPowerSettings.isBatteryExempt()
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(top = 58.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            P2pLoadingStatus(
+                message = stringResource(Res.string.player_reconnecting),
+                progress = null,
+            )
+            if (batteryHint) {
+                Text(
+                    text = stringResource(Res.string.player_reconnecting_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .padding(horizontal = 24.dp)
+                        .clickable(onClick = NetworkPowerSettings::openBatteryExemption),
+                )
+            }
+        }
+    }
 
     PlayerGestureOverlay(
         currentFeedback = currentGestureFeedback,

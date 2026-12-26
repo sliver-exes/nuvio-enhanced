@@ -117,6 +117,7 @@ import com.nuvio.app.R
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.memory.PlaybackShaderGuard
 import com.nuvio.app.core.memory.ShaderLoad
+import com.nuvio.app.core.network.NetworkHold
 import com.nuvio.app.features.streams.normalizeStreamType
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
@@ -467,6 +468,9 @@ private fun ExoPlayerSurface(
     var chaptersProbeDone by remember(playerSourceKey) { mutableStateOf(false) }
     var playbackResumeGeneration by remember(playerSourceKey) { mutableStateOf(0) }
     val stallSession = remember(playerSourceKey) { PlaybackReopenSession(initialPositionMs) }
+    // A network error that reached the player: wait for the network, then open the source again at the same position.
+    var reconnectAttempt by remember(playerSourceKey) { mutableStateOf(0) }
+    var reconnectPending by remember(playerSourceKey) { mutableStateOf(false) }
     val fractionResume = remember(playerSourceKey) {
         FractionResumeHold(initialProgressFraction.resumeStartFraction(initialPositionMs ?: 0L))
     }
@@ -779,6 +783,9 @@ private fun ExoPlayerSurface(
             .setAudioAttributes(playbackAudioAttributes, false)
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
+            // A network stream holds a WakeLock and a WifiLock while it plays (media3 ExoPlayerImpl.updateWakeAndWifiLock);
+            // a local file needs neither.
+            .setWakeMode(if (NetworkRetry.isNetworkSource(sourceUrl)) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE)
 
         val player = if (useLibass) {
             // Set render scale before building the player
@@ -892,6 +899,12 @@ private fun ExoPlayerSurface(
             playerChapters,
             exoMediaInfoCache,
         ).copy(animeEnhancement = animeEnhancementStatus)
+            .let { base ->
+                base.copy(
+                    isReconnecting = NetworkRetry.isNetworkSource(sourceUrl) &&
+                        (reconnectPending || (base.isLoading && !PlaybackNetworkState.isOnline())),
+                )
+            }
             .withFractionResumeHold(fractionResume)
             .let { base ->
                 val session = bluraySession
@@ -1275,6 +1288,26 @@ private fun ExoPlayerSurface(
                     latestOnError.value(null)
                     return
                 }
+                if (!playerDisposed && NetworkRetry.isNetworkPlaybackError(error, sourceUrl)) {
+                    val attempt = reconnectAttempt
+                    reconnectAttempt = attempt + 1
+                    reconnectPending = true
+                    stallSession.onNetworkFailure(positionMs, durationMs)
+                    InAppLogger.warn(
+                        "ExoPlayer/Android",
+                        "network error code=${error.errorCodeName}; reconnecting at ${positionMs}ms attempt=$attempt " +
+                            "online=${PlaybackNetworkState.isOnline()}",
+                    )
+                    coroutineScope.launch {
+                        PlaybackNetworkState.online.first { it }
+                        delay(NetworkRetry.reconnectDelayMs(attempt))
+                        if (playerDisposed) return@launch
+                        preserveAudioSelectionForReload("network reconnect")
+                        playbackResumeGeneration = stallSession.resumeGeneration
+                        latestOnError.value(null)
+                    }
+                    return
+                }
                 if (
                     stallSession.onFailure(
                         failure = error.toPlaybackSourceFailure(),
@@ -1392,6 +1425,8 @@ private fun ExoPlayerSurface(
                 }
                 if (playbackState == Player.STATE_READY) {
                     fallbackStartPositionMs = null
+                    reconnectAttempt = 0
+                    reconnectPending = false
                     stallSession.onReady()
                     latestOnError.value(null)
                     exoPlayer.logCurrentTracks("STATE_READY")
@@ -1700,6 +1735,25 @@ private fun ExoPlayerSurface(
 
         exoPlayer.addListener(listener)
         exoPlayer.addAnalyticsListener(analyticsListener)
+        val networkSource = NetworkRetry.isNetworkSource(sourceUrl)
+        var holdingNetwork = false
+        fun syncNetworkHold() {
+            val want = networkSource && exoPlayer.playWhenReady &&
+                (exoPlayer.playbackState != Player.STATE_ENDED || reconnectPending)
+            if (want == holdingNetwork) return
+            holdingNetwork = want
+            if (want) NetworkHold.acquire("player") else NetworkHold.release("player")
+        }
+        val networkHoldListener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) = syncNetworkHold()
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = syncNetworkHold()
+            override fun onPlayerError(error: PlaybackException) = syncNetworkHold()
+        }
+        if (networkSource) {
+            PlaybackNetworkState.acquire(context)
+            exoPlayer.addListener(networkHoldListener)
+            syncNetworkHold()
+        }
         val usenetStartupListener = object : AnalyticsListener {
             override fun onVideoDecoderInitialized(
                 eventTime: AnalyticsListener.EventTime,
@@ -1716,6 +1770,11 @@ private fun ExoPlayerSurface(
             playerDisposed = true
             PlayerPictureInPictureManager.registerPausePlaybackCallback(null)
             exoPlayer.removeListener(listener)
+            if (networkSource) {
+                exoPlayer.removeListener(networkHoldListener)
+                if (holdingNetwork) NetworkHold.release("player")
+                PlaybackNetworkState.release()
+            }
             exoPlayer.removeAnalyticsListener(analyticsListener)
             exoPlayer.removeAnalyticsListener(usenetStartupListener)
             playerViewRef?.keepScreenOn = false
@@ -2801,14 +2860,34 @@ private fun LibmpvPlayerSurface(
         var lastProgressBufferedMs = -1L
         var stallSinceMs = 0L
         var stallReported = false
+        var wasOnline = true
         val dataMeter = MpvStallWatchdogPolicy.DataMeter()
         var meterStartMs = 0L
+        // The Wi-Fi and wake locks that keep battery saving from cutting a network stream, held only while it plays.
+        var holdingNetwork = false
+        PlaybackNetworkState.acquire(context)
+        try {
         while (isActive) {
             val snapshot = view.snapshot()
+            val wantHold = view.isNetworkSource() && latestPlayWhenReady.value && !snapshot.isEnded
+            if (wantHold != holdingNetwork) {
+                holdingNetwork = wantHold
+                if (wantHold) NetworkHold.acquire("player") else NetworkHold.release("player")
+            }
             latestOnSnapshot.value(snapshot)
             nowPlayingController?.syncPlayback(snapshot)
             view.keepScreenOn = snapshot.isPlaying || snapshot.isLoading
             val nowMs = SystemClock.elapsedRealtime()
+            val onlineNow = PlaybackNetworkState.isOnline()
+            if (onlineNow && !wasOnline && snapshot.isLoading && view.isFileLoaded() &&
+                latestPlayWhenReady.value && view.isNetworkSource()
+            ) {
+                // The network came back while the stream was waiting: reopen it now, not after the next stall limit.
+                InAppLogger.info("MPV/Android", "network back; reloading at positionMs=${snapshot.positionMs}")
+                view.reloadAtPositionWhenOnline(snapshot.positionMs, true, this)
+                stallSinceMs = nowMs
+            }
+            wasOnline = onlineNow
             if (snapshot.isLoading && !snapshot.isEnded && view.isFileLoaded() && latestPlayWhenReady.value) {
                 val stallUrl = latestSourceUrl.value
                 val stallLimitMs = MpvStallWatchdogPolicy.limitMs(
@@ -2834,6 +2913,19 @@ private fun LibmpvPlayerSurface(
                     stallReported = false
                 } else if (stallSinceMs == 0L) {
                     stallSinceMs = nowMs
+                } else if (!stallReported && nowMs - stallSinceMs >= stallLimitMs &&
+                    mpvStallAction(view.isNetworkSource()) == MpvStallAction.ReloadAtPosition
+                ) {
+                    // A network source is never given up on: reopen it at this position once the network is back.
+                    InAppLogger.warn(
+                        "MPV/Android",
+                        "stall watchdog: no progress for ${stallLimitMs / 1000}s on a network source; " +
+                            "reloading at positionMs=${snapshot.positionMs} online=${PlaybackNetworkState.isOnline()}",
+                    )
+                    view.reloadAtPositionWhenOnline(snapshot.positionMs, latestPlayWhenReady.value, this)
+                    stallSinceMs = nowMs
+                    meterStartMs = nowMs
+                    dataMeter.reset()
                 } else if (!stallReported && nowMs - stallSinceMs >= stallLimitMs) {
                     stallReported = true
                     InAppLogger.warn(
@@ -2851,6 +2943,10 @@ private fun LibmpvPlayerSurface(
                 dataMeter.reset()
             }
             delay(STALL_POLL_MS)
+        }
+        } finally {
+            if (holdingNetwork) NetworkHold.release("player")
+            PlaybackNetworkState.release()
         }
     }
 
@@ -3180,6 +3276,7 @@ private class NuvioLibmpvView(
         mpv.setOptionString("tls-verify", "yes")
         mpv.setOptionString("tls-ca-file", "${context.filesDir.path}/cacert.pem")
         mpv.setOptionString("demuxer-lavf-o", MpvBaseDemuxerLavfOptions).logIfMpvError("demuxer-lavf-o")
+        mpv.setOptionString("stream-lavf-o", MpvNetworkOptions.streamLavfOptions).logIfMpvError("stream-lavf-o")
         mpv.setOptionString("cache", "yes").logIfMpvError("cache")
         mpv.setOptionString("cache-secs", "120").logIfMpvError("cache-secs")
         mpv.setOptionString("demuxer-readahead-secs", "120").logIfMpvError("demuxer-readahead-secs")
@@ -3331,7 +3428,10 @@ private class NuvioLibmpvView(
         // its default 60 s and the player would stop instead of buffering (per-file option).
         val timeoutOption = if (GrowingLocalFiles.forUrl(sourceUrl) != null) {
             "network-timeout=$GROWING_FILE_NETWORK_TIMEOUT_SECONDS"
-        } else null
+        } else {
+            MpvNetworkOptions.networkTimeoutSeconds(sourceUrl, isLoopbackPlaybackSource(sourceUrl))
+                ?.let { "network-timeout=$it" }
+        }
         val useInitial = useInitialStart && resumePositionMs <= 0L
         val startPositionMs = if (useInitial) initialStartPositionMs else resumePositionMs
         val startFraction = initialStartFraction.takeIf { useInitial }
@@ -3398,6 +3498,7 @@ private class NuvioLibmpvView(
 
     fun onFileLoaded() {
         fileLoaded = true
+        reconnecting = false
         invalidateMediaInfo()
         executeMpv {
             applyBackBuffer()
@@ -3498,7 +3599,33 @@ private class NuvioLibmpvView(
     }
 
     /** mpv's playback-restart event: the seek is done and output resumed. Logs how long a local seek took. */
+    @Volatile
+    private var reconnecting = false
+    private val reloadPending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun isNetworkSource(): Boolean = NetworkRetry.isNetworkSource(currentSourceUrl)
+
+    /**
+     * The source stopped moving on the network: wait until the device is online, then open it again
+     * at [positionMs]. One reload waits at a time; a returning network is used at once.
+     */
+    fun reloadAtPositionWhenOnline(positionMs: Long, playWhenReady: Boolean, scope: CoroutineScope) {
+        if (released.get() || !reloadPending.compareAndSet(false, true)) return
+        reconnecting = true
+        scope.launch {
+            try {
+                PlaybackNetworkState.online.first { it }
+                if (released.get()) return@launch
+                InAppLogger.info("MPV/Android", "network reload at positionMs=$positionMs")
+                executeMpv { loadCurrentSourceNow(playWhenReady = playWhenReady, resumePositionMs = positionMs) }
+            } finally {
+                reloadPending.set(false)
+            }
+        }
+    }
+
     fun onPlaybackRestart() {
+        reconnecting = false
         val source = currentSourceUrl ?: return
         if (!isLocalPlaybackSource(source)) return
         localSeekTimer.mark("restart", sourceScheme(source))?.let { InAppLogger.info("MPV/Android", it) }
@@ -3594,6 +3721,8 @@ private class NuvioLibmpvView(
             ?: 0
         return PlayerPlaybackSnapshot(
             isLoading = isLoading,
+            isReconnecting = isNetworkSource() &&
+                (reconnecting || (isLoading && !PlaybackNetworkState.isOnline())),
             isOpening = !fileLoaded,
             isPlaying = !paused && !isLoading && !idle && !ended,
             isEnded = ended,

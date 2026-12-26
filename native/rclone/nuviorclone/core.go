@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"errors"
+	"runtime/debug"
 	"sync"
 
 	"github.com/rclone/rclone/fs"
@@ -44,7 +45,13 @@ var (
 // initialize points rclone at its config file and starts the library. The transactions-per-second
 // limiter is built once, by accounting.Start inside librclone.Initialize, from the global config
 // at that moment, so the limit has to be set before that call: an options/set afterwards changes
-// the stored value but never starts the limiter.
+// the stored value but never starts the limiter (fs/accounting/tpslimit.go:16-23).
+//
+// The limiter is one package-level bucket (tpslimit.go:11) that every transaction waits on:
+// fshttp.Transport.RoundTrip (fs/fshttp/http.go:651) for every HTTP based backend including mega, which builds
+// its client with fshttp.NewClient (backend/mega/mega.go:257), plus the two backends that do not use HTTP,
+// sftp (backend/sftp/sftp.go:909) and ftp (backend/ftp/ftp.go:566). Burst is pinned to 1 so the limit is a
+// steady rate. The log level is pinned to NOTICE: INFO and DEBUG lines carry URLs and request details.
 func initialize(configPath string, tpsLimit float64) error {
 	initMu.Lock()
 	defer initMu.Unlock()
@@ -57,7 +64,10 @@ func initialize(configPath string, tpsLimit float64) error {
 	if err := config.SetConfigPath(configPath); err != nil {
 		return err
 	}
-	fs.GetConfig(context.Background()).TPSLimit = tpsLimit
+	cfg := fs.GetConfig(context.Background())
+	cfg.TPSLimit = tpsLimit
+	cfg.TPSLimitBurst = 1
+	cfg.LogLevel = fs.LogLevelNotice
 	librclone.Initialize()
 	initialized = true
 	return nil
@@ -66,6 +76,13 @@ func initialize(configPath string, tpsLimit float64) error {
 // rpc runs one rc call. status is an HTTP status, 200 for success.
 func rpc(method, input string) (output string, status int) {
 	return librclone.RPC(method, input)
+}
+
+// freeMemory returns what the Go runtime has freed back to the operating system. It runs a collection
+// first, which is what debug.FreeOSMemory does. The app calls it after the local servers were stopped for
+// being idle.
+func freeMemory() {
+	debug.FreeOSMemory()
 }
 
 func main() {}

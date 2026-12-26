@@ -530,7 +530,7 @@ internal fun PlayerScreenRuntime.flushWatchProgress(
 }
 
 /** Earliest outro/credits start in the current skip intervals, or null when none is known. */
-private fun PlayerScreenRuntime.knownOutroStartMs(): Long? {
+internal fun PlayerScreenRuntime.knownOutroStartMs(): Long? {
     val durationMs = playbackSnapshot.durationMs
     if (durationMs <= 0L) return null
     return skipIntervals

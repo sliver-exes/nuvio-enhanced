@@ -22,6 +22,7 @@ import com.nuvio.app.features.servers.ServerUserStateProjection
 import com.nuvio.app.features.servers.message
 import com.nuvio.app.features.servers.serverFailure
 import com.nuvio.app.features.anilist.AniListTracker
+import com.nuvio.app.features.anilist.launchAniListRelease
 import com.nuvio.app.features.anilist.withAniListRelease
 import com.nuvio.app.features.tmdb.TmdbMetadataService
 import com.nuvio.app.features.tmdb.TmdbService
@@ -546,17 +547,21 @@ object MetaDetailsRepository {
         tmdbWarmup: Deferred<*>? = null,
     ): MetaDetails {
         TmdbSettingsRepository.ensureLoaded()
-        val tmdbResult = runCatching {
-            withTimeoutOrNull(TMDB_ENRICH_TIMEOUT_MS) {
-                tmdbWarmup?.await()
-                TmdbMetadataService.enrichMeta(
-                    meta = result,
-                    fallbackItemId = id,
-                    settings = TmdbSettingsRepository.snapshot(),
-                )
-            }
-        }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: result
-        val tmdbEnriched = applyAniListRelease(tmdbResult, id)
+        val (tmdbResult, aniListMedia) = coroutineScope {
+            val aniList = launchAniListLookup(listOf(id, result.id))
+            val tmdb = runCatching {
+                withTimeoutOrNull(TMDB_ENRICH_TIMEOUT_MS) {
+                    tmdbWarmup?.await()
+                    TmdbMetadataService.enrichMeta(
+                        meta = result,
+                        fallbackItemId = id,
+                        settings = TmdbSettingsRepository.snapshot(),
+                    )
+                }
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: result
+            tmdb to aniList.await()
+        }
+        val tmdbEnriched = aniListMedia?.let { tmdbResult.withAniListRelease(it) } ?: tmdbResult
         val enriched = if (includeMdbList) {
             MdbListSettingsRepository.ensureLoaded()
             runCatching {
@@ -631,33 +636,32 @@ object MetaDetailsRepository {
 
     private suspend fun tryFetchTmdbFallbackMeta(type: String, id: String): MetaDetails? {
         InAppLogger.info("Metadata/TMDB", "Fetching standalone fallback meta type=$type id=$id")
-        val result = withTimeoutOrNull(TMDB_ENRICH_TIMEOUT_MS) {
-            TmdbMetadataService.fetchStandaloneMeta(
-                type = type,
-                id = id,
-                settings = TmdbSettingsRepository.snapshot(),
-            )
+        val (result, aniListMedia) = coroutineScope {
+            val aniList = launchAniListLookup(listOf(id))
+            val standalone = withTimeoutOrNull(TMDB_ENRICH_TIMEOUT_MS) {
+                TmdbMetadataService.fetchStandaloneMeta(
+                    type = type,
+                    id = id,
+                    settings = TmdbSettingsRepository.snapshot(),
+                )
+            }
+            standalone to aniList.await()
         }
         if (result == null) {
             InAppLogger.warn("Metadata/TMDB", "Standalone fallback returned empty type=$type id=$id")
         } else {
             InAppLogger.info("Metadata/TMDB", "Standalone fallback loaded type=${result.type} id=${result.id} name=${result.name}")
         }
-        return result?.let { applyAniListRelease(it, id) }
+        return result?.let { meta -> aniListMedia?.let { meta.withAniListRelease(it) } ?: meta }
     }
 
     /**
-     * Anime title pages: adds the AniList status and start date where the addon and TMDB left them
-     * out. Best effort and time boxed; any failure leaves [meta] untouched.
+     * Anime title pages: looks up AniList concurrently with the other enrichment so it adds no
+     * latency beyond [ANILIST_RELEASE_TIMEOUT_MS]. Fills the status and start date the addon and
+     * TMDB left out; any failure leaves the meta untouched.
      */
-    private suspend fun applyAniListRelease(meta: MetaDetails, requestedId: String): MetaDetails {
-        val media = runCatching {
-            withTimeoutOrNull(ANILIST_RELEASE_TIMEOUT_MS) {
-                AniListTracker.releaseMedia(listOf(requestedId, meta.id))
-            }
-        }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: return meta
-        return meta.withAniListRelease(media)
-    }
+    private fun CoroutineScope.launchAniListLookup(contentIds: List<String>) =
+        launchAniListRelease(ANILIST_RELEASE_TIMEOUT_MS) { AniListTracker.releaseMedia(contentIds) }
 
     private suspend fun publishLoadedMeta(
         requestKey: String,

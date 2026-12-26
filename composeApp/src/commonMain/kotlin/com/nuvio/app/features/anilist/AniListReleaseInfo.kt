@@ -4,6 +4,11 @@ import com.nuvio.app.core.format.ReleaseDate
 import com.nuvio.app.core.format.isUnreleasedStatus
 import com.nuvio.app.core.format.parseReleaseDate
 import com.nuvio.app.features.details.MetaDetails
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The AniList start date as a [ReleaseDate]; a day without a month is dropped, a year alone is kept. */
 internal fun AniListFuzzyDate.toReleaseDate(): ReleaseDate? {
@@ -44,4 +49,21 @@ internal fun MetaDetails.withAniListRelease(media: AniListMedia): MetaDetails {
         releaseInfo = if (fillDate && releaseInfo.isNullOrBlank()) anilistDate!!.year.toString() else releaseInfo,
         status = if (fillStatus) anilistStatus else status,
     )
+}
+
+/**
+ * Starts [find] right away so it overlaps other enrichment work. The [timeoutMs] budget runs from
+ * launch, not from the await. Failures and timeouts complete with null; cancellation still propagates.
+ */
+internal fun CoroutineScope.launchAniListRelease(
+    timeoutMs: Long,
+    find: suspend () -> AniListMedia?,
+): Deferred<AniListMedia?> = async {
+    try {
+        withTimeoutOrNull(timeoutMs) { find() }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
+    }
 }

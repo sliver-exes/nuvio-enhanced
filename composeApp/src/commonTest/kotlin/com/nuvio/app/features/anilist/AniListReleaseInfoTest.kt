@@ -6,6 +6,10 @@ import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.releaseLabel
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.releaseLabel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -119,5 +123,35 @@ class AniListReleaseInfoTest {
             status = upcoming.status,
         )
         assertEquals(ReleaseLabel.Upcoming(ReleaseDate(2027, 4, 5)), preview.releaseLabel(today))
+    }
+
+    private suspend fun slowTmdb(ms: Long) = delay(ms)
+
+    @Test
+    fun slowAniListDoesNotDelayPastTheLargerOfTmdbAndBudget() = runTest {
+        // TMDB takes 1 s, AniList never answers: result is ready at the 3 s budget, not 1 s + 3 s.
+        coroutineScope {
+            val aniList = launchAniListRelease(3_000L) { delay(60_000L); media("FINISHED") }
+            slowTmdb(1_000L)
+            assertNull(aniList.await())
+        }
+        assertEquals(3_000L, currentTime)
+    }
+
+    @Test
+    fun slowTmdbHidesTheAniListWait() = runTest {
+        coroutineScope {
+            val aniList = launchAniListRelease(3_000L) { delay(2_000L); media("FINISHED") }
+            slowTmdb(5_000L)
+            assertEquals("FINISHED", aniList.await()?.status)
+        }
+        assertEquals(5_000L, currentTime)
+    }
+
+    @Test
+    fun lookupFailureYieldsNull() = runTest {
+        coroutineScope {
+            assertNull(launchAniListRelease(3_000L) { error("boom") }.await())
+        }
     }
 }

@@ -25,6 +25,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
+import org.junit.Before
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -39,6 +40,9 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class DownloadSubtitlesTest {
+    @Before
+    fun ampleStorage() = registerAmpleStorage(RuntimeEnvironment.getApplication())
+
     @get:Rule val temporary = TemporaryFolder()
 
     @Test

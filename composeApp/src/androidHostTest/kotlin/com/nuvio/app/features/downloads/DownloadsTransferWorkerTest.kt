@@ -13,6 +13,7 @@ import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.junit.Before
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -24,6 +25,9 @@ import kotlin.test.assertNotNull
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [26, 34])
 class DownloadsTransferWorkerTest {
+    @Before
+    fun ampleStorage() = registerAmpleStorage(RuntimeEnvironment.getApplication())
+
     @Test
     fun completesDownloadsWithTheDistributionForegroundPolicy(): Unit = runBlocking {
         val context = RuntimeEnvironment.getApplication()

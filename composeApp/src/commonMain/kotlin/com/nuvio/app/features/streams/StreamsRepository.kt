@@ -23,6 +23,7 @@ import com.nuvio.app.features.usenet.BuiltInUsenetOrder
 import com.nuvio.app.features.usenet.UsenetPlayback
 import com.nuvio.app.features.usenet.UsenetRepository
 import com.nuvio.app.features.usenet.UsenetStreamSource
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
@@ -177,7 +179,7 @@ object StreamsRepository {
         }
 
         val downloadedGroup = findDownloadedStreamGroup(type, videoId, parentMetaId, season, episode)
-        launchRcloneGroup(type, videoId, parentMetaId, season, episode, requestToken)
+        val rcloneResult = launchRcloneGroup(type, videoId, parentMetaId, season, episode, requestToken)
 
         val embeddedStreams = MetaDetailsRepository.findEmbeddedStreams(videoId)
         if (embeddedStreams.isNotEmpty()) {
@@ -509,6 +511,16 @@ object StreamsRepository {
                 updateAutoPlayAfterStreamsChanged()
             }
 
+            // A file of the user's own beats the addons: auto-play gives the local index a short head start and, when it
+            // has a match, plays it without waiting for any addon. A slow or empty index only costs the wait.
+            if (isDirectAutoPlayFlow) {
+                val rcloneGroup = withTimeoutOrNull(RCLONE_AUTOPLAY_WAIT_MS) { rcloneResult.await() }
+                val localStream = rcloneGroup?.streams?.firstOrNull()
+                if (localStream != null && _uiState.value.requestToken == requestToken) {
+                    settleAutoPlay(StreamAutoPlayEvaluation(stream = localStream, readyStreams = rcloneGroup.streams))
+                }
+            }
+
             retryContext = StreamRetryContext(
                 token = requestToken,
                 targets = searchTargets,
@@ -794,33 +806,41 @@ object StreamsRepository {
         season: Int?,
         episode: Int?,
         requestToken: String,
-    ) {
+    ): CompletableDeferred<AddonStreamGroup?> {
         rcloneJob?.cancel()
+        val result = CompletableDeferred<AddonStreamGroup?>()
         rcloneJob = scope.launch {
-            val metaId = parentMetaId ?: if (season != null && episode != null) videoId.removeSuffix(":$season:$episode") else videoId
-            val meta = MetaDetailsRepository.peek(type, metaId) ?: return@launch
-            val year = meta.releaseInfo?.let { Regex("(19|20)\\d{2}").find(it)?.value?.toIntOrNull() }
-            val isEpisode = type != "movie" && episode != null
-            val query = RcloneStreamQuery(
-                title = meta.name,
-                year = if (isEpisode) null else year,
-                season = if (isEpisode) season else null,
-                episode = if (isEpisode) episode else null,
-                metaId = metaId,
-            )
-            val group = RcloneStreamSource.group(query, type) ?: return@launch
-            _uiState.update { current ->
-                if (current.requestToken != requestToken) return@update current
-                current.copy(
-                    groups = StreamAutoPlaySelector.orderAddonStreams(
-                        groups = current.groups.filterNot { it.isRcloneSource } + group,
-                        installedOrder = emptyList(),
-                    ),
-                    activeAddonIds = current.activeAddonIds + RCLONE_ADDON_ID,
-                    emptyStateReason = null,
+            try {
+                val metaId = parentMetaId ?: if (season != null && episode != null) videoId.removeSuffix(":$season:$episode") else videoId
+                val meta = MetaDetailsRepository.peek(type, metaId) ?: return@launch
+                val year = meta.releaseInfo?.let { Regex("(19|20)\\d{2}").find(it)?.value?.toIntOrNull() }
+                val isEpisode = type != "movie" && episode != null
+                val query = RcloneStreamQuery(
+                    title = meta.name,
+                    year = if (isEpisode) null else year,
+                    season = if (isEpisode) season else null,
+                    episode = if (isEpisode) episode else null,
+                    metaId = metaId,
                 )
+                val group = RcloneStreamSource.group(query, type) ?: return@launch
+                _uiState.update { current ->
+                    if (current.requestToken != requestToken) return@update current
+                    current.copy(
+                        groups = StreamAutoPlaySelector.orderAddonStreams(
+                            groups = current.groups.filterNot { it.isRcloneSource } + group,
+                            installedOrder = emptyList(),
+                        ),
+                        activeAddonIds = current.activeAddonIds + RCLONE_ADDON_ID,
+                        emptyStateReason = null,
+                    )
+                }
+                result.complete(group)
+            } finally {
+                // Null when there was no group, and when the job was cancelled; a no-op after the group was handed over.
+                result.complete(null)
             }
         }
+        return result
     }
 
     private fun findDownloadedStreamGroup(
@@ -866,3 +886,6 @@ object StreamsRepository {
 }
 
 private const val SMART_AUTOPLAY_UNLIMITED_WAIT_MS = 60_000L
+
+/** How long auto-play waits for the local rclone index before it goes on with the addons. */
+private const val RCLONE_AUTOPLAY_WAIT_MS = 500L

@@ -226,6 +226,10 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
             val before = db.query("SELECT COUNT(*) FROM files WHERE remote = ? AND seen < ?", { it.bindText(1, remote); it.bindLong(2, run) }) {
                 it.getLong(0)
             }.first()
+            db.execute("DELETE FROM file_ids WHERE file_id IN (SELECT id FROM files WHERE remote = ? AND seen < ?)") {
+                it.bindText(1, remote)
+                it.bindLong(2, run)
+            }
             db.execute("DELETE FROM files WHERE remote = ? AND seen < ?") { it.bindText(1, remote); it.bindLong(2, run) }
             db.execute("DELETE FROM tasks WHERE remote = ?") { it.bindText(1, remote) }
             db.execute(
@@ -284,12 +288,6 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
         }
     }
 
-    // The files table has a match_id column from the start; an index built by an older build may not.
-    private fun hasMatchColumn(db: SQLiteConnection): Boolean =
-        matchColumn ?: db.query("PRAGMA table_info(files)") { it.getText(1) }.any { it == "match_id" }.also { matchColumn = it }
-
-    private var matchColumn: Boolean? = null
-
     private val hitColumns = "f.remote, f.path, f.name, f.size, f.title, f.year, f.season, f.episode, f.badges"
 
     private fun readHit(it: SQLiteStatement) = IndexHit(
@@ -322,8 +320,9 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
                     st.bindLong(i, limit.toLong())
                 }, ::readHit).forEach { out["${it.remote}\u0000${it.path}"] = it }
             }
-            if (matchId != null && hasMatchColumn(db)) {
-                val sql = "SELECT $hitColumns FROM files f WHERE f.match_id = ? AND f.kind = 0 AND f.remote IN ($remoteMarks) LIMIT ?"
+            if (matchId != null) {
+                val sql = "SELECT $hitColumns FROM file_ids i JOIN files f ON f.id = i.file_id " +
+                    "WHERE i.id = ? AND f.kind = 0 AND f.remote IN ($remoteMarks) LIMIT ?"
                 db.query(sql, { st ->
                     st.bindText(1, matchId)
                     remotes.forEachIndexed { i, r -> st.bindText(2 + i, r) }
@@ -352,6 +351,7 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
     override fun clear(remote: String): Unit = synchronized(writeLock) {
         val db = write()
         transaction(db) {
+            db.execute("DELETE FROM file_ids WHERE file_id IN (SELECT id FROM files WHERE remote = ?)") { it.bindText(1, remote) }
             db.execute("DELETE FROM files WHERE remote = ?") { it.bindText(1, remote) }
             db.execute("DELETE FROM tasks WHERE remote = ?") { it.bindText(1, remote) }
             db.execute("DELETE FROM runs WHERE remote = ?") { it.bindText(1, remote) }
@@ -361,19 +361,25 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
     override fun setMatch(remote: String, path: String, normTitle: String, year: Int?, matchId: String, replace: Boolean): Unit =
         synchronized(writeLock) {
             val db = write()
+            val ids = RcloneMatchId.titlePageIds(matchId)
             transaction(db) {
-                db.execute("UPDATE files SET match_id = ? WHERE remote = ? AND path = ?") {
-                    it.bindText(1, matchId)
-                    it.bindText(2, remote)
-                    it.bindText(3, path)
-                }
+                // The rows that take the id, read before any update so the "keeps its own id" guard sees the old state.
+                val affected = LinkedHashSet<Long>()
+                db.query("SELECT id FROM files WHERE remote = ? AND path = ?", { it.bindText(1, remote); it.bindText(2, path) }) {
+                    it.getLong(0)
+                }.forEach { affected += it }
+                val guard = if (replace) "" else " AND match_id IS NULL"
                 if (normTitle.isNotEmpty()) {
-                    val guard = if (replace) "" else " AND match_id IS NULL"
-                    db.execute("UPDATE files SET match_id = ? WHERE remote = ? AND kind = 0 AND norm_title = ? AND year IS ?$guard") {
-                        it.bindText(1, matchId)
-                        it.bindText(2, remote)
-                        it.bindText(3, normTitle)
-                        bindOptionalLong(it, 4, year?.toLong())
+                    db.query(
+                        "SELECT id FROM files WHERE remote = ? AND kind = 0 AND norm_title = ? AND year IS ?$guard",
+                        { it.bindText(1, remote); it.bindText(2, normTitle); bindOptionalLong(it, 3, year?.toLong()) },
+                    ) { it.getLong(0) }.forEach { affected += it }
+                }
+                for (fileId in affected) {
+                    db.execute("UPDATE files SET match_id = ? WHERE id = ?") { it.bindText(1, matchId); it.bindLong(2, fileId) }
+                    db.execute("DELETE FROM file_ids WHERE file_id = ?") { it.bindLong(1, fileId) }
+                    for (id in ids) {
+                        db.execute("INSERT OR IGNORE INTO file_ids(file_id, id) VALUES (?, ?)") { it.bindLong(1, fileId); it.bindText(2, id) }
                     }
                 }
             }
@@ -419,7 +425,9 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
             "CREATE UNIQUE INDEX IF NOT EXISTS files_key ON files(remote, path)",
             "CREATE INDEX IF NOT EXISTS files_seen ON files(remote, seen)",
             "CREATE INDEX IF NOT EXISTS files_title ON files(norm_title, year) WHERE kind = 0",
-            "CREATE INDEX IF NOT EXISTS files_match ON files(match_id) WHERE match_id IS NOT NULL",
+            // One row per id a matched file answers to, in the form the title page uses ("tt...", "tmdb:603").
+            "CREATE TABLE IF NOT EXISTS file_ids (file_id INTEGER NOT NULL, id TEXT NOT NULL, PRIMARY KEY (id, file_id)) WITHOUT ROWID",
+            "CREATE INDEX IF NOT EXISTS file_ids_file ON file_ids(file_id)",
             "CREATE TABLE IF NOT EXISTS runs (" +
                 "remote TEXT PRIMARY KEY, run INTEGER NOT NULL, state INTEGER NOT NULL, started INTEGER NOT NULL, " +
                 "last_complete INTEGER NOT NULL DEFAULT 0, files INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0)",

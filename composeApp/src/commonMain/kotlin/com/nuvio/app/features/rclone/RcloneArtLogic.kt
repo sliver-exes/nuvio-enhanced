@@ -274,6 +274,21 @@ internal object RcloneMatchId {
         return if (imdb.isNullOrBlank()) main else "$main|imdb:$imdb"
     }
 
+    /**
+     * The ids a matched file answers to, spelled the way a title page names its title (the catalogue id the stream
+     * request carries): IMDb "tt0133093", TMDB "tmdb:603" (no media type, as in TmdbCollectionSourceResolver's
+     * `id = "tmdb:$id"`), AniList "anilist:21". The index keeps one row per id, so the lookup is an equality on it.
+     */
+    fun titlePageIds(id: String): List<String> =
+        parse(id).mapNotNull { (source, value) ->
+            when (source) {
+                "imdb" -> value.takeIf { it.startsWith("tt") }
+                "tmdb" -> value.substringAfter(':', "").takeIf { it.isNotEmpty() }?.let { "tmdb:$it" }
+                "anilist" -> "anilist:$value"
+                else -> null
+            }
+        }
+
     /** Parts by source: "tmdb" -> "movie:603", "imdb" -> "tt0133093", "anilist" -> "21". */
     fun parse(id: String): Map<String, String> =
         id.split('|').mapNotNull { part ->

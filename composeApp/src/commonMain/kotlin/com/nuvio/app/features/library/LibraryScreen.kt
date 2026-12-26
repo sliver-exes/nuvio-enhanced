@@ -139,6 +139,8 @@ import com.nuvio.app.features.cloud.CloudLibraryItemType
 import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.cloud.CloudLibraryUiState
 import com.nuvio.app.features.cloud.TorboxCloudConnectDialog
+import com.nuvio.app.features.rclone.RcloneLinkRow
+import com.nuvio.app.features.rclone.rememberRcloneLinkVisible
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.features.debrid.DebridProviders
@@ -202,6 +204,7 @@ fun LibraryScreen(
     onSectionViewAllClick: ((LibrarySection, LibrarySortOption) -> Unit)? = null,
     onCloudFilePlay: ((CloudLibraryItem, CloudLibraryFile) -> Unit)? = null,
     onConnectCloudClick: (() -> Unit)? = null,
+    onConnectRcloneClick: (() -> Unit)? = null,
     disintegrationRequest: DisintegrationRequest<String>? = null,
     onCatalogClick: ((HomeCatalogSection) -> Unit)? = null,
     onPreviewClick: ((MetaPreview) -> Unit)? = null,
@@ -265,6 +268,7 @@ fun LibraryScreen(
     }
     var selectedCloudItemKey by rememberSaveable { mutableStateOf<String?>(null) }
     var showTorboxConnectDialog by rememberSaveable { mutableStateOf(false) }
+    val showRcloneLink = rememberRcloneLinkVisible(enabled = sourceMode == LibraryViewMode.Cloud && onConnectRcloneClick != null)
     val torboxConnected = cloudSettings.apiKeyFor(DebridProviders.TORBOX_ID).isNotBlank()
     var libraryGenre by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryYear by rememberSaveable { mutableStateOf<String?>(null) }
@@ -693,6 +697,7 @@ fun LibraryScreen(
                     onBackToItems = { selectedCloudItemKey = null },
                     onRefresh = { CloudLibraryRepository.refresh() },
                     onConnectCloudClick = onConnectCloudClick,
+                    onRcloneLinkClick = onConnectRcloneClick.takeIf { showRcloneLink },
                     onConnectTorboxApiKeyClick = if (torboxConnected) null else {
                         { showTorboxConnectDialog = true }
                     },
@@ -874,6 +879,7 @@ private fun LazyListScope.cloudLibraryContent(
     onBackToItems: () -> Unit,
     onRefresh: () -> Unit,
     onConnectCloudClick: (() -> Unit)?,
+    onRcloneLinkClick: (() -> Unit)? = null,
     onConnectTorboxApiKeyClick: (() -> Unit)? = null,
 ) {
     when {
@@ -892,6 +898,7 @@ private fun LazyListScope.cloudLibraryContent(
                 )
             }
             cloudLibraryTorboxApiKeyConnectItem(onConnectTorboxApiKeyClick)
+            cloudLibraryRcloneLinkItem(onRcloneLinkClick)
         }
 
         !uiState.hasConnectedProvider && uiState.isRefreshing -> {
@@ -909,6 +916,7 @@ private fun LazyListScope.cloudLibraryContent(
                 )
             }
             cloudLibraryTorboxApiKeyConnectItem(onConnectTorboxApiKeyClick)
+            cloudLibraryRcloneLinkItem(onRcloneLinkClick)
         }
 
         else -> {
@@ -1065,6 +1073,18 @@ private fun CloudLibrarySearchField(
             }
         },
     )
+}
+
+private fun LazyListScope.cloudLibraryRcloneLinkItem(
+    onClick: (() -> Unit)?,
+) {
+    if (onClick == null) return
+    item(key = "cloud-library-rclone-link") {
+        RcloneLinkRow(
+            onClick = onClick,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+    }
 }
 
 private fun LazyListScope.cloudLibraryTorboxApiKeyConnectItem(

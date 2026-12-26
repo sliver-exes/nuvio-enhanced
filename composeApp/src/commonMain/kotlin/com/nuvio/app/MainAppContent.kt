@@ -110,6 +110,7 @@ import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.cloud.cloudLibraryDisplayArtworkUrl
 import com.nuvio.app.features.rclone.RcloneExternal
 import com.nuvio.app.features.rclone.RcloneLibrary
+import com.nuvio.app.features.rclone.RcloneSettingsFocus
 import com.nuvio.app.features.rclone.RclonePaths
 import com.nuvio.app.features.cloud.playbackVideoId
 import com.nuvio.app.features.cloud.providerPosterUrl
@@ -191,6 +192,7 @@ import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.core.ui.LocalNuvioBottomNavigationOverlayPadding
 import androidx.compose.foundation.layout.BoxWithConstraints
 import com.nuvio.app.features.settings.AccountSettingsScreen
+import com.nuvio.app.features.settings.SettingsPage
 import com.nuvio.app.features.settings.AddonsSettingsScreen
 import com.nuvio.app.features.settings.ContinueWatchingSettingsScreen
 import com.nuvio.app.features.settings.DownloadLocationPicker
@@ -1738,6 +1740,11 @@ internal fun MainAppContent(
                                 },
                                 onConnectCloudClick = {
                                     requestedSettingsPageName = "Debrid"
+                                    activateTab(AppScreenTab.Settings)
+                                },
+                                onConnectRcloneClick = {
+                                    RcloneSettingsFocus.request()
+                                    requestedSettingsPageName = SettingsPage.Account.name
                                     activateTab(AppScreenTab.Settings)
                                 },
                                 onDownloadsClick = { navController.navigate(DownloadsRoute(downloadsTitle)) },

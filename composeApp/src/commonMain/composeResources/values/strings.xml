@@ -3456,6 +3456,10 @@
     <string name="rclone_cache_hint">Looked-up titles and folder listings. The oldest entries go first when the limit is reached.</string>
     <string name="rclone_cache_clear">Clear cache</string>
     <string name="rclone_section_title">Cloud (rclone)</string>
+    <string name="rclone_link_prompt">Use rclone?</string>
+    <string name="rclone_link_action">Connect in Account settings</string>
+    <string name="rclone_connect_button">Connect rclone</string>
+    <string name="rclone_search_description">rclone cloud storage, remotes, Dropbox, Google Drive, config and indexing</string>
     <string name="rclone_status_connected">Connected</string>
     <string name="rclone_status_summary">%1$d remotes in the config · %2$d active</string>
     <string name="rclone_replace_config">Replace config</string>

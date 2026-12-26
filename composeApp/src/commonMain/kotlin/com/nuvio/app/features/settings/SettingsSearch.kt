@@ -62,6 +62,8 @@ internal sealed class SettingsSearchTarget {
     object Collections : SettingsSearchTarget()
     object SwitchProfile : SettingsSearchTarget()
     object CheckForUpdates : SettingsSearchTarget()
+    /** Account settings, scrolled to the Cloud (rclone) section. */
+    object RcloneSection : SettingsSearchTarget()
 }
 
 internal val SettingsSearchTarget.icon: ImageVector
@@ -70,6 +72,7 @@ internal val SettingsSearchTarget.icon: ImageVector
         SettingsSearchTarget.Collections -> Icons.Default.CollectionsBookmark
         SettingsSearchTarget.SwitchProfile -> Icons.Default.People
         SettingsSearchTarget.CheckForUpdates -> Icons.Default.CloudDownload
+        SettingsSearchTarget.RcloneSection -> SettingsPage.Account.icon
     }
 
 internal data class SettingsSearchEntry(
@@ -430,6 +433,15 @@ internal fun settingsSearchEntries(
         pageLabel = accountPage,
         section = accountPage,
         category = accountCategory,
+    )
+    add(
+        key = "account-rclone",
+        title = stringResource(Res.string.rclone_section_title),
+        description = stringResource(Res.string.rclone_search_description),
+        page = accountPage,
+        section = accountPage,
+        category = accountCategory,
+        target = SettingsSearchTarget.RcloneSection,
     )
     if (accountDeletionEnabled) {
         addRow(

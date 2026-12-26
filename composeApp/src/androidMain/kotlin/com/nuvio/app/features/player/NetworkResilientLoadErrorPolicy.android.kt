@@ -25,9 +25,20 @@ import javax.net.ssl.SSLException
 
 /**
  * Rules for a network stream that drops. A dropped or timed-out connection is retried without a
- * limit; the rest (404, auth, parse) keeps Media3's own retry count and then fails as before.
+ * limit once the source is playing; the rest (404, auth, parse) keeps Media3's own retry count and then fails as before.
  */
 internal object NetworkRetry {
+    /**
+     * True once the current source has rendered its first frame. Before that the 3.9.0 retry count
+     * applies, so a dead source fails fast and the next source is tried (tryFallbackToNextSourceAfterError).
+     * One player is active at a time; the flag is reset when the source changes.
+     */
+    @Volatile
+    var sourceRendered: Boolean = false
+
+    /** Whether a load error is retried without a limit: a network drop, after the first frame. */
+    fun retriesWithoutLimit(networkDrop: Boolean, rendered: Boolean): Boolean = networkDrop && rendered
+
     const val RECONNECT_DELAY_CAP_MS = 5_000L
     /** While the device is offline, retries are polled this often so a returning network is used within a second. */
     const val OFFLINE_POLL_MS = 1_000L
@@ -130,7 +141,7 @@ internal object PlaybackNetworkState {
 /**
  * Media3 retries a failed load until [DefaultLoadErrorHandlingPolicy.getMinimumLoadableRetryCount]
  * (3, or 6 for progressive live) and then fails the player (Loader.LoadTask.maybeThrowError, media3 1.8.0).
- * Here the count is unlimited, and the policy itself ends the retries for everything but a network
+ * Once the source has rendered its first frame the count is unlimited, and the policy itself ends the retries for everything but a network
  * drop: after the default count it answers C.TIME_UNSET, which Media3 treats as a fatal error.
  */
 @OptIn(UnstableApi::class)
@@ -138,13 +149,18 @@ internal open class NetworkResilientLoadErrorPolicy : DefaultLoadErrorHandlingPo
     constructor() : super()
     constructor(minimumLoadableRetryCount: Int) : super(minimumLoadableRetryCount)
 
-    override fun getMinimumLoadableRetryCount(dataType: Int): Int = Int.MAX_VALUE
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int =
+        if (NetworkRetry.sourceRendered) Int.MAX_VALUE else super.getMinimumLoadableRetryCount(dataType)
 
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val backoff = super.getRetryDelayMsFor(loadErrorInfo)
         if (backoff == C.TIME_UNSET) return backoff
         val scheme = loadErrorInfo.loadEventInfo.uri.scheme
-        if (NetworkRetry.isNetworkDrop(loadErrorInfo.exception, scheme)) {
+        if (NetworkRetry.retriesWithoutLimit(
+                NetworkRetry.isNetworkDrop(loadErrorInfo.exception, scheme),
+                NetworkRetry.sourceRendered,
+            )
+        ) {
             return NetworkRetry.retryDelayMs(backoff, PlaybackNetworkState.isOnline())
         }
         val limit = super.getMinimumLoadableRetryCount(loadErrorInfo.mediaLoadData.dataType)

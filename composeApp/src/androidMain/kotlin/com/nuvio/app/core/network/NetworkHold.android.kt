@@ -18,6 +18,7 @@ actual object NetworkHold {
     private var appContext: Context? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var highPerfLock: WifiManager.WifiLock? = null
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
@@ -33,8 +34,12 @@ actual object NetworkHold {
         if (counter.release(tag)) unlockAll(tag)
     }
 
-    // FULL_LOW_LATENCY (API 29) keeps Wi-Fi out of power save, but the platform only honours it
-    // while the app is in the foreground with the screen on; FULL_HIGH_PERF is the earlier mode.
+    // WifiManager docs (developer.android.com/reference/android/net/wifi/WifiManager):
+    // - WIFI_MODE_FULL_HIGH_PERF: active with the screen off and in the background, but deprecated in API 34,
+    //   where a request for it "will now obtain a WIFI_MODE_FULL_LOW_LATENCY lock instead". So it is effective
+    //   for screen-off use up to API 33 only.
+    // - WIFI_MODE_FULL_LOW_LATENCY (API 29): only active while the screen is on and the app is in the foreground.
+    // Both are held where each does something: HIGH_PERF below API 34, LOW_LATENCY from API 29.
     @SuppressLint("WakelockTimeout")
     @Suppress("DEPRECATION")
     private fun lockAll(tag: String) {
@@ -47,15 +52,18 @@ actual object NetworkHold {
             lock.acquire()
             val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
             if (wifi != null) {
-                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                if (Build.VERSION.SDK_INT < 34) {
+                    val hp = highPerfLock ?: wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, LOCK_TAG)
+                        .apply { setReferenceCounted(false) }
+                        .also { highPerfLock = it }
+                    hp.acquire()
                 }
-                val wl = wifiLock ?: wifi.createWifiLock(mode, LOCK_TAG)
-                    .apply { setReferenceCounted(false) }
-                    .also { wifiLock = it }
-                wl.acquire()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val wl = wifiLock ?: wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, LOCK_TAG)
+                        .apply { setReferenceCounted(false) }
+                        .also { wifiLock = it }
+                    wl.acquire()
+                }
             }
             InAppLogger.info("Network/Hold", "acquired by $tag")
         }.onFailure { InAppLogger.warn("Network/Hold", "acquire failed: ${it.message}") }
@@ -64,6 +72,7 @@ actual object NetworkHold {
     private fun unlockAll(tag: String) {
         runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+        runCatching { highPerfLock?.takeIf { it.isHeld }?.release() }
         InAppLogger.info("Network/Hold", "released by $tag")
     }
 }

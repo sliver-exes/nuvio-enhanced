@@ -79,4 +79,31 @@ class NetworkRetryTest {
         assertEquals(MpvStallAction.ReloadAtPosition, mpvStallAction(networkSource = true))
         assertEquals(MpvStallAction.ReportError, mpvStallAction(networkSource = false))
     }
+
+    @Test
+    fun unlimitedRetryOnlyAfterTheFirstFrame() {
+        assertFalse(NetworkRetry.retriesWithoutLimit(networkDrop = true, rendered = false))
+        assertTrue(NetworkRetry.retriesWithoutLimit(networkDrop = true, rendered = true))
+        assertFalse(NetworkRetry.retriesWithoutLimit(networkDrop = false, rendered = true))
+    }
+
+    @Test
+    fun loadRetryCountIsTheMedia3DefaultUntilTheFirstFrame() {
+        val policy = NetworkResilientLoadErrorPolicy()
+        val default = androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy()
+        val type = androidx.media3.common.C.DATA_TYPE_MEDIA
+        NetworkRetry.sourceRendered = false
+        assertEquals(default.getMinimumLoadableRetryCount(type), policy.getMinimumLoadableRetryCount(type))
+        NetworkRetry.sourceRendered = true
+        assertEquals(Int.MAX_VALUE, policy.getMinimumLoadableRetryCount(type))
+        NetworkRetry.sourceRendered = false
+    }
+
+    @Test
+    fun mpvReconnectsForeverOnlyAfterPlaybackStarted() {
+        assertFalse(mpvReconnectsForever(networkSource = true, sourceRendered = false))
+        assertTrue(mpvReconnectsForever(networkSource = true, sourceRendered = true))
+        assertFalse(mpvReconnectsForever(networkSource = false, sourceRendered = true))
+        assertEquals(MpvStallAction.ReportError, mpvStallAction(mpvReconnectsForever(true, false)))
+    }
 }

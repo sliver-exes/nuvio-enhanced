@@ -34,3 +34,10 @@ internal enum class MpvStallAction { ReportError, ReloadAtPosition }
 
 internal fun mpvStallAction(networkSource: Boolean): MpvStallAction =
     if (networkSource) MpvStallAction.ReloadAtPosition else MpvStallAction.ReportError
+
+/**
+ * The unlimited reconnect (ffmpeg reconnect options, stall reload) applies to a network source only after
+ * it started playing. Before that a dead source reports its error so the next source is tried.
+ */
+internal fun mpvReconnectsForever(networkSource: Boolean, sourceRendered: Boolean): Boolean =
+    networkSource && sourceRendered

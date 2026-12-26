@@ -468,6 +468,8 @@ private fun ExoPlayerSurface(
     var chaptersProbeDone by remember(playerSourceKey) { mutableStateOf(false) }
     var playbackResumeGeneration by remember(playerSourceKey) { mutableStateOf(0) }
     val stallSession = remember(playerSourceKey) { PlaybackReopenSession(initialPositionMs) }
+    // A new source starts without a rendered frame, so errors before the first frame fall back quickly.
+    remember(playerSourceKey) { NetworkRetry.sourceRendered = false }
     // A network error that reached the player: wait for the network, then open the source again at the same position.
     var reconnectAttempt by remember(playerSourceKey) { mutableStateOf(0) }
     var reconnectPending by remember(playerSourceKey) { mutableStateOf(false) }
@@ -901,7 +903,7 @@ private fun ExoPlayerSurface(
         ).copy(animeEnhancement = animeEnhancementStatus)
             .let { base ->
                 base.copy(
-                    isReconnecting = NetworkRetry.isNetworkSource(sourceUrl) &&
+                    isReconnecting = NetworkRetry.isNetworkSource(sourceUrl) && NetworkRetry.sourceRendered &&
                         (reconnectPending || (base.isLoading && !PlaybackNetworkState.isOnline())),
                 )
             }
@@ -1288,7 +1290,7 @@ private fun ExoPlayerSurface(
                     latestOnError.value(null)
                     return
                 }
-                if (!playerDisposed && NetworkRetry.isNetworkPlaybackError(error, sourceUrl)) {
+                if (!playerDisposed && NetworkRetry.sourceRendered && NetworkRetry.isNetworkPlaybackError(error, sourceUrl)) {
                     val attempt = reconnectAttempt
                     reconnectAttempt = attempt + 1
                     reconnectPending = true
@@ -1470,6 +1472,7 @@ private fun ExoPlayerSurface(
                 // An in-buffer seek never leaves READY, so there is no later transition to wait for.
                 if (exoPlayer.playbackState == Player.STATE_READY) markLocalSeek("ready")
                 firstFrameRendered.set(true)
+                NetworkRetry.sourceRendered = true
                 if (fractionResume.seekIssued) releaseFractionResumeHold()
                 InAppLogger.info(
                     "ExoPlayer/Android",
@@ -2880,7 +2883,7 @@ private fun LibmpvPlayerSurface(
             val nowMs = SystemClock.elapsedRealtime()
             val onlineNow = PlaybackNetworkState.isOnline()
             if (onlineNow && !wasOnline && snapshot.isLoading && view.isFileLoaded() &&
-                latestPlayWhenReady.value && view.isNetworkSource()
+                latestPlayWhenReady.value && view.reconnectsForever()
             ) {
                 // The network came back while the stream was waiting: reopen it now, not after the next stall limit.
                 InAppLogger.info("MPV/Android", "network back; reloading at positionMs=${snapshot.positionMs}")
@@ -2914,7 +2917,7 @@ private fun LibmpvPlayerSurface(
                 } else if (stallSinceMs == 0L) {
                     stallSinceMs = nowMs
                 } else if (!stallReported && nowMs - stallSinceMs >= stallLimitMs &&
-                    mpvStallAction(view.isNetworkSource()) == MpvStallAction.ReloadAtPosition
+                    mpvStallAction(view.reconnectsForever()) == MpvStallAction.ReloadAtPosition
                 ) {
                     // A network source is never given up on: reopen it at this position once the network is back.
                     InAppLogger.warn(
@@ -3276,7 +3279,6 @@ private class NuvioLibmpvView(
         mpv.setOptionString("tls-verify", "yes")
         mpv.setOptionString("tls-ca-file", "${context.filesDir.path}/cacert.pem")
         mpv.setOptionString("demuxer-lavf-o", MpvBaseDemuxerLavfOptions).logIfMpvError("demuxer-lavf-o")
-        mpv.setOptionString("stream-lavf-o", MpvNetworkOptions.streamLavfOptions).logIfMpvError("stream-lavf-o")
         mpv.setOptionString("cache", "yes").logIfMpvError("cache")
         mpv.setOptionString("cache-secs", "120").logIfMpvError("cache-secs")
         mpv.setOptionString("demuxer-readahead-secs", "120").logIfMpvError("demuxer-readahead-secs")
@@ -3345,6 +3347,7 @@ private class NuvioLibmpvView(
                         originalRequestHeaders == requestHeaders &&
                         currentClearKeys == clearKeys &&
                         currentExternalSubtitles == externalSubtitles
+                if (!sameSource) sourceRendered = false
                 currentSourceUrl = sourceUrl
                 currentSourceAudioUrl = sourceAudioUrl
                 originalRequestHeaders = requestHeaders
@@ -3421,6 +3424,11 @@ private class NuvioLibmpvView(
         // Same rule as the OkHttp and Exo paths: only local hosts, or every host when the user allows it.
         val skipTlsVerify = PlaybackTrustPolicy.mayBeUntrustedUrl(sourceUrl, currentSourceAudioUrl)
         mpv.setPropertyString("tls-verify", if (skipTlsVerify) "no" else "yes")
+        // ffmpeg's http reconnect only after this source played; before that a dead source fails as in 3.9.0.
+        mpv.setPropertyString(
+            "stream-lavf-o",
+            if (sourceRendered && isNetworkSource()) MpvNetworkOptions.streamLavfOptions else "",
+        )
         setPausedNow(!playWhenReady)
         mpv.setPropertyString("aid", "auto")
         fileLoaded = false
@@ -3605,6 +3613,12 @@ private class NuvioLibmpvView(
 
     fun isNetworkSource(): Boolean = NetworkRetry.isNetworkSource(currentSourceUrl)
 
+    /** Set at the first playback-restart of the current source; the unlimited reconnect applies only after it. */
+    @Volatile
+    var sourceRendered = false
+
+    fun reconnectsForever(): Boolean = mpvReconnectsForever(isNetworkSource(), sourceRendered)
+
     /**
      * The source stopped moving on the network: wait until the device is online, then open it again
      * at [positionMs]. One reload waits at a time; a returning network is used at once.
@@ -3626,6 +3640,7 @@ private class NuvioLibmpvView(
 
     fun onPlaybackRestart() {
         reconnecting = false
+        sourceRendered = true
         val source = currentSourceUrl ?: return
         if (!isLocalPlaybackSource(source)) return
         localSeekTimer.mark("restart", sourceScheme(source))?.let { InAppLogger.info("MPV/Android", it) }
@@ -3721,7 +3736,7 @@ private class NuvioLibmpvView(
             ?: 0
         return PlayerPlaybackSnapshot(
             isLoading = isLoading,
-            isReconnecting = isNetworkSource() &&
+            isReconnecting = reconnectsForever() &&
                 (reconnecting || (isLoading && !PlaybackNetworkState.isOnline())),
             isOpening = !fileLoaded,
             isPlaying = !paused && !isLoading && !idle && !ended,

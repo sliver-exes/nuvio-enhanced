@@ -205,8 +205,9 @@ internal class AndroidDownloadScheduler(val context: Context) {
         val fileName = transfer.item.fileName
         if (!isActive(transfer)) return@withLock false
         val destination = File(directory, fileName)
-        // A torrent is read from the engine on localhost, which a network-bound socket can't reach.
-        val client = if (network != null && transfer.item.torrent == null) {
+        // A torrent or a cloud (rclone serve) file is read from a server on localhost, which a network-bound
+        // socket can't reach; 3.9.0 only exempted the torrent (v3.9.0 AndroidDownloadScheduler.kt:207).
+        val client = if (network != null && transfer.item.torrent == null && !isLoopbackDownloadUrl(transfer.item.sourceUrl)) {
             downloadHttpClient.newBuilder()
                 .socketFactory(network.socketFactory)
                 .dns { network.getAllByName(it).toList() }

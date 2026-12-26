@@ -1016,7 +1016,6 @@ final class MPVPlayerViewController: UIViewController {
             setSetupOption("dscale", "bilinear")
         }
         setSetupOption("demuxer-lavf-o", Self.baseDemuxerLavfOptions)
-        setSetupOption("stream-lavf-o", Self.streamLavfOptions)
 
         checkError(mpv_initialize(mpv))
         isNightModeFilterAttached = false
@@ -1330,6 +1329,7 @@ final class MPVPlayerViewController: UIViewController {
         pendingLoadRetryWorkItem?.cancel()
         pendingLoadRetryWorkItem = nil
         lastLoadRequest = request
+        sourceRendered = false
         cancelPendingDeviceLossResume()
         hasGivenUpOnDeviceLossRecovery = false
         deviceLossRecoveryAttempts = 0
@@ -1407,6 +1407,12 @@ final class MPVPlayerViewController: UIViewController {
         let isLoopback = request.urlString.contains("://127.0.0.1") || request.urlString.contains("://localhost")
         let timeout = servesGrowingFile ? "600" : (Self.isRemoteHttpSource(request.urlString) && !isLoopback ? "15" : "60")
         setStringProperty("network-timeout", timeout)
+        // The reconnect options apply once this source has played; before that a dead source fails as in 3.9.0
+        // so the next source is tried.
+        setStringProperty(
+            "stream-lavf-o",
+            sourceRendered && Self.isRemoteHttpSource(request.urlString) ? Self.streamLavfOptions : ""
+        )
         isPlayerLoading = true
         isPlayerEnded = false
         isPlayerSeekable = true
@@ -3010,6 +3016,8 @@ final class MPVPlayerViewController: UIViewController {
     // A client HTTP error (4xx) is a real failure and shows as before.
     private(set) var isReconnecting = false
     private var networkResumeAttempt = 0
+    // Set at the first playback-restart of the current source; the endless reopen only applies after it.
+    private var sourceRendered = false
     private var networkReachable = true
     private var pathMonitor: NWPathMonitor?
     private var pendingNetworkResume: (request: PendingLoadRequest, startSeconds: Double)?
@@ -3021,7 +3029,7 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func resumeAfterNetworkLoss() -> Bool {
-        guard !isPlayerDestroyed, mpv != nil, isFileLoaded || isReconnecting,
+        guard !isPlayerDestroyed, mpv != nil, sourceRendered, isFileLoaded || isReconnecting,
               let request = lastLoadRequest, Self.isRemoteHttpSource(request.urlString) else { return false }
         errorStateLock.lock()
         let clientHttpError = recentPlaybackLogs.contains { $0.contains("HTTP error 4") }
@@ -3312,6 +3320,7 @@ final class MPVPlayerViewController: UIViewController {
                     }
                 case MPV_EVENT_PLAYBACK_RESTART:
                     DispatchQueue.main.async {
+                        self.sourceRendered = true
                         self.applySoftwareDecodeMemoryLimitsIfNeeded()
                         self.updateState()
                         if !self.isEmbeddedPreviewMode {

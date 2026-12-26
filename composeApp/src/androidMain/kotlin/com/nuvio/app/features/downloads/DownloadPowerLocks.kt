@@ -1,9 +1,8 @@
 package com.nuvio.app.features.downloads
 
 import android.content.Context
-import android.net.wifi.WifiManager
-import android.os.Build
 import android.os.PowerManager
+import com.nuvio.app.core.network.NetworkHold
 
 /**
  * Ref-counts the transfers that are moving bytes: [acquire] runs on every [hold] (it is idempotent), and
@@ -31,43 +30,41 @@ internal class PowerHoldTracker(private val acquire: () -> Unit, private val rel
 /**
  * Keeps the CPU and the Wi-Fi radio awake while any download moves bytes, so power saving does not cut the
  * connection. Shared by all parallel downloads; the wake lock also lapses by itself 30 s after the last tick.
+ * The Wi-Fi locks are the app-wide [NetworkHold] (one ref-counted holder shared with playback), taken once per
+ * download id.
  */
-@Suppress("DEPRECATION")
 internal object DownloadPowerLocks {
     private var wake: PowerManager.WakeLock? = null
-    private var wifi: WifiManager.WifiLock? = null
+    private val networkHeld = HashSet<String>()
 
     private val tracker = PowerHoldTracker(
         acquire = {
             runCatching { wake?.acquire(WAKE_LOCK_LAPSE_MS) }
-            runCatching { wifi?.takeIf { !it.isHeld }?.acquire() }
         },
         release = {
             runCatching { wake?.takeIf { it.isHeld }?.release() }
-            runCatching { wifi?.takeIf { it.isHeld }?.release() }
         },
     )
 
     @Synchronized
     private fun ensureLocks(context: Context) {
-        if (wake != null || wifi != null) return
+        if (wake != null) return
         val app = context.applicationContext
         wake = (app.getSystemService(Context.POWER_SERVICE) as? PowerManager)
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Nuvio:download")
-            ?.apply { setReferenceCounted(false) }
-        // The low-latency mode exists from API 29; before that the high-performance one is the only full lock.
-        val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
-        wifi = (app.getSystemService(Context.WIFI_SERVICE) as? WifiManager)
-            ?.createWifiLock(mode, "Nuvio:download")
             ?.apply { setReferenceCounted(false) }
     }
 
     fun hold(context: Context, id: String) {
         ensureLocks(context)
         tracker.hold(id)
+        synchronized(networkHeld) { if (networkHeld.add(id)) NetworkHold.acquire("download:$id") }
     }
 
-    fun release(id: String) = tracker.release(id)
+    fun release(id: String) {
+        tracker.release(id)
+        synchronized(networkHeld) { if (networkHeld.remove(id)) NetworkHold.release("download:$id") }
+    }
 
     private const val WAKE_LOCK_LAPSE_MS = 30_000L
 }

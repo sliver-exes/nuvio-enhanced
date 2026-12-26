@@ -55,4 +55,16 @@ class DownloadNetworkRetryTest {
         DownloadNetworkWait.set("b", false)
         assertTrue(DownloadNetworkWait.waiting.value.isEmpty())
     }
+
+    @Test
+    fun loopbackUrlsAreNeverBoundToANetwork() {
+        assertTrue(isLoopbackDownloadUrl("http://127.0.0.1:8080/a.mkv"))
+        assertTrue(isLoopbackDownloadUrl("http://localhost:9/a"))
+        assertTrue(isLoopbackDownloadUrl("HTTP://LocalHost/a"))
+        assertTrue(isLoopbackDownloadUrl("http://[::1]:5572/x?y=1"))
+        assertTrue(isLoopbackDownloadUrl("http://user:pw@127.0.0.1:1/a"))
+        assertFalse(isLoopbackDownloadUrl("https://example.com/127.0.0.1"))
+        assertFalse(isLoopbackDownloadUrl("http://192.168.1.2:8080/a"))
+        assertFalse(isLoopbackDownloadUrl("https://localhost.example.com/a"))
+    }
 }

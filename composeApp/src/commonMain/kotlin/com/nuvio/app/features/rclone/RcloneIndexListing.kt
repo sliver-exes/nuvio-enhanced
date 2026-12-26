@@ -57,10 +57,13 @@ internal object RcloneIndexListing {
     const val SLICE_DEPTH = 2
 
     /**
-     * An answer longer than this is not parsed. Measured by RcloneIndexMeasureTest, see PART-rc-index.md: the
-     * number is set from the parse memory per 10k entries, so one listing cannot take the app down.
+     * An answer longer than this is not parsed. Measured on the JVM in CI (run 51961807547, RcloneIndexMeasureTest):
+     * one lsjson entry with a 75-character name is 262 characters, 2.6 million characters per 10k entries, and the
+     * parsed rows stay about 5.5 MB per 10k entries. Android keeps strings in UTF-16, so the text alone is twice
+     * that there (an estimate, not measured on a device). 10 million characters is about 38k such entries: well
+     * past any normal folder, and a few tens of MB while parsed.
      */
-    const val MAX_JSON_CHARS = 16_000_000
+    const val MAX_JSON_CHARS = 10_000_000
 
     /** A listing with more raw entries than this is too wide to slice below: its folders are walked one level at a time. */
     const val WIDE_PAGE = 2000

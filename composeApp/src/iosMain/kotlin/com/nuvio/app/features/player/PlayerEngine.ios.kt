@@ -685,6 +685,7 @@ actual fun PlatformPlayerSurface(
                 isPlaying = bridge.getIsPlaying(),
                 isEnded = bridge.getIsEnded(),
                 seekable = bridge.getIsSeekable(),
+                isReconnecting = bridge.getIsReconnecting(),
                 durationMs = durationMs,
                 positionMs = bridge.getPositionMs(),
                 bufferedPositionMs = bridge.getBufferedMs(),

@@ -333,6 +333,8 @@ data class PlayerPlaybackSnapshot(
     val seekable: Boolean = true,
     /** A live or DVR stream: no resume point is worth saving for it. */
     val isLive: Boolean = false,
+    /** The connection dropped (or the device is offline) and the engine is waiting to resume; the player shows "Reconnecting…". */
+    val isReconnecting: Boolean = false,
 ) {
     /**
      * The source is open and cannot be seeked, e.g. a server without byte ranges. A seek would be

@@ -50,7 +50,7 @@ internal fun liveTsExtractorFlags(liveStream: Boolean): Int =
  * busy. IPTV players simply try again, so a channel gets a few quick retries (0.7 s, 1.4 s, 2.1 s)
  * before its error shows. Other errors keep Media3's live defaults.
  */
-internal object LiveLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(
+internal object LiveLoadErrorPolicy : NetworkResilientLoadErrorPolicy(
     DefaultLoadErrorHandlingPolicy.DEFAULT_MIN_LOADABLE_RETRY_COUNT_PROGRESSIVE_LIVE,
 ) {
     private const val HTTP_RETRIES = 3

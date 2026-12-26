@@ -1,0 +1,82 @@
+package com.nuvio.app.features.player
+
+import java.io.EOFException
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class NetworkRetryTest {
+    @Test
+    fun droppedConnectionOnHttpIsANetworkDrop() {
+        assertTrue(NetworkRetry.isNetworkDrop(SocketTimeoutException("timeout"), "https"))
+        assertTrue(NetworkRetry.isNetworkDrop(UnknownHostException("host"), "http"))
+        assertTrue(NetworkRetry.isNetworkDrop(IOException("wrapped", EOFException()), "https"))
+    }
+
+    @Test
+    fun localSourcesAndRealErrorsAreNot() {
+        assertFalse(NetworkRetry.isNetworkDrop(EOFException(), "file"))
+        assertFalse(NetworkRetry.isNetworkDrop(EOFException(), null))
+        assertFalse(NetworkRetry.isNetworkDrop(FileNotFoundException(), "https"))
+        assertFalse(NetworkRetry.isNetworkDrop(IOException("other"), "https"))
+        assertFalse(NetworkRetry.isNetworkDrop(null, "https"))
+    }
+
+    @Test
+    fun reconnectDelayGrowsAndCapsAtFiveSeconds() {
+        assertEquals(listOf(500L, 1000L, 2000L, 4000L, 5000L, 5000L), (0..5).map(NetworkRetry::reconnectDelayMs))
+        assertEquals(500L, NetworkRetry.reconnectDelayMs(-3))
+    }
+
+    @Test
+    fun offlinePollsFasterThanTheBackoff() {
+        assertEquals(1000L, NetworkRetry.retryDelayMs(5000L, online = false))
+        assertEquals(0L, NetworkRetry.retryDelayMs(0L, online = false))
+        assertEquals(5000L, NetworkRetry.retryDelayMs(5000L, online = true))
+    }
+
+    @Test
+    fun onlyHttpIsANetworkSource() {
+        assertTrue(NetworkRetry.isNetworkSource("http://127.0.0.1:8080/x.mkv"))
+        assertTrue(NetworkRetry.isNetworkSource(" HTTPS://a/b"))
+        assertFalse(NetworkRetry.isNetworkSource("file:///sdcard/a.mkv"))
+        assertFalse(NetworkRetry.isNetworkSource(null))
+    }
+
+    @Test
+    fun networkFailureReopensAtThePositionEveryTime() {
+        val session = PlaybackReopenSession(initialPositionMs = null)
+        session.onNetworkFailure(positionMs = 90_000L, durationMs = 600_000L)
+        assertEquals(90_000L, session.prepareStartPositionMs())
+        assertEquals(1, session.resumeGeneration)
+        session.onNetworkFailure(positionMs = 95_000L, durationMs = 600_000L)
+        assertEquals(95_000L, session.prepareStartPositionMs())
+        assertEquals(2, session.resumeGeneration)
+    }
+
+    @Test
+    fun liveStreamKeepsNoPosition() {
+        val session = PlaybackReopenSession(initialPositionMs = null)
+        session.onNetworkFailure(positionMs = 5_000L, durationMs = 0L)
+        assertNull(session.prepareStartPositionMs())
+    }
+
+    @Test
+    fun mpvOptionsAndStallAction() {
+        assertTrue(MpvNetworkOptions.streamLavfOptions.contains("reconnect=1"))
+        assertTrue(MpvNetworkOptions.streamLavfOptions.contains("reconnect_streamed=1"))
+        assertTrue(MpvNetworkOptions.streamLavfOptions.contains("reconnect_on_network_error=1"))
+        assertTrue(MpvNetworkOptions.streamLavfOptions.contains("reconnect_delay_max=120"))
+        assertEquals(15, MpvNetworkOptions.networkTimeoutSeconds("https://a/b", loopback = false))
+        assertNull(MpvNetworkOptions.networkTimeoutSeconds("http://127.0.0.1:1/b", loopback = true))
+        assertNull(MpvNetworkOptions.networkTimeoutSeconds("file:///a", loopback = false))
+        assertEquals(MpvStallAction.ReloadAtPosition, mpvStallAction(networkSource = true))
+        assertEquals(MpvStallAction.ReportError, mpvStallAction(networkSource = false))
+    }
+}

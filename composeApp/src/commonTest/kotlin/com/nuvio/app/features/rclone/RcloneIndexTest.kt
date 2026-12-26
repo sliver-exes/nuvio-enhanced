@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
@@ -361,5 +362,15 @@ class RcloneIndexerTest {
         RcloneIndexer(store, source) { 1L }.run("r")
         assertEquals(listOf("A/S/deep.mkv", "A/a1.mkv", "A/a2.mkv", "root.mkv"), store.paths("r"))
         assertEquals(IndexRunState.Idle, store.status("r").state)
+    }
+
+    @Test
+    fun aMissingRootIsAnErrorNotAnEmptyRemote() = runTest {
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(tree, missing = setOf(""))
+        val failure = runCatching { RcloneIndexer(store, source) { 1L }.run("r") }.exceptionOrNull()
+        assertTrue(failure is RcloneRpcException)
+        assertEquals(0, store.status("r").files)
+        assertNotEquals(IndexRunState.Idle, store.status("r").state)
     }
 }

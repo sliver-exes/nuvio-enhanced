@@ -70,7 +70,7 @@ internal class RcloneIndexer(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (!isMissingFolder(e)) throw e
+                if (task.path.isEmpty() || !isMissingFolder(e)) throw e
                 IndexPage(emptyList(), emptyList())
             }
             var task2 = task
@@ -83,7 +83,7 @@ internal class RcloneIndexer(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (!isMissingFolder(e)) throw e
+                    if (task.path.isEmpty() || !isMissingFolder(e)) throw e
                     IndexPage(emptyList(), emptyList())
                 }
                 task2 = CrawlTask(task.id, task.path, false)
@@ -111,6 +111,7 @@ internal class RcloneIndexer(
         return IndexRunResult(true, added, changed, removed, folderCount, now() - startedMs, skipped, warned)
     }
 
+    // A folder that vanished mid-run is empty. The root is not a folder that can vanish: the remote's own path is wrong.
     private fun isMissingFolder(e: Exception): Boolean =
         e is RcloneRpcException && (e.status == 404 || e.message.orEmpty().contains("not found", ignoreCase = true))
 }

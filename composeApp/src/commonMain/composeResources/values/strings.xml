@@ -3508,6 +3508,7 @@
     <string name="rclone_play_failed">Couldn't play this file.</string>
     <string name="rclone_index_now">Index now</string>
     <string name="rclone_index_running">Indexing %1$s · %2$s files</string>
+    <string name="rclone_index_waiting">Waiting for %1$s to finish</string>
     <string name="rclone_index_none">Not indexed yet</string>
     <string name="rclone_index_partial">Index incomplete · %1$s files</string>
     <string name="rclone_index_updated">Index updated %1$s · %2$s files</string>

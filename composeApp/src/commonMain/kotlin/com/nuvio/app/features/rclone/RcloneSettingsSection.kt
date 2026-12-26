@@ -365,8 +365,11 @@ private fun RemoteRow(
 private fun IndexLine(remote: String, index: RcloneIndexState, onIndexNow: () -> Unit) {
     val status = index.status[remote]
     val running = index.running == remote
+    val waiting = if (!running && remote in index.queued) index.running else null
     val text = when {
         running -> stringResource(Res.string.rclone_index_running, remote, formatCount(index.runningFiles))
+        // Queued behind another remote's run (one run at a time): say so instead of showing the old result with a spinner.
+        waiting != null -> stringResource(Res.string.rclone_index_waiting, waiting)
         status == null || status.state == IndexRunState.None -> stringResource(Res.string.rclone_index_none)
         status.lastCompleteMs > 0 -> stringResource(Res.string.rclone_index_updated, ageText(status.lastCompleteMs), formatCount(status.files))
         else -> stringResource(Res.string.rclone_index_partial, formatCount(status.files))
@@ -434,6 +437,10 @@ private fun HealthLine(remote: String, index: RcloneIndexState, health: RemoteHe
                 style = MaterialTheme.typography.labelSmall,
                 color = if (failed) MaterialTheme.colorScheme.error else color,
             )
+            if (failed && health.kind != RemoteHealthKind.Error && !health.detail.isNullOrBlank()) {
+                // The kind is a guess from rclone's wording; the excerpt is what rclone actually said.
+                Text(text = health.detail, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
             if (failed) {
                 Text(
                     text = stringResource(

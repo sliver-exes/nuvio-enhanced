@@ -3482,4 +3482,21 @@
     <string name="rclone_index_age_minutes">%1$d min ago</string>
     <string name="rclone_index_age_hours">%1$d h ago</string>
     <string name="rclone_index_age_days">%1$d d ago</string>
+    <string name="rclone_health_ok">Connection OK · %1$s</string>
+    <string name="rclone_health_auth">Sign-in expired · %1$s</string>
+    <string name="rclone_health_unreachable">Can't reach it · %1$s</string>
+    <string name="rclone_health_error">Last error %1$s: %2$s</string>
+    <string name="rclone_health_hint_auth">Run rclone config reconnect on your PC, then replace the config here.</string>
+    <string name="rclone_health_hint_unreachable">Check the internet connection and that the server is online, then try Index now.</string>
+    <string name="rclone_health_hint_error">Try Index now. If it keeps failing, check the remote with rclone lsd on your PC.</string>
+    <string name="rclone_health_huge_folders">%1$d folders skipped, too big to read. First: %2$s</string>
+    <string name="rclone_health_huge_hint">Split the folder into subfolders; it is retried weekly.</string>
+    <string name="rclone_howto_title">How to connect</string>
+    <string name="rclone_howto_steps">1. On your PC run: rclone config file\n2. Copy that file to this device, or open it and paste its text.</string>
+    <string name="rclone_howto_docs">rclone docs</string>
+    <string name="rclone_index_on">Index on</string>
+    <string name="rclone_index_on_any">Any connection</string>
+    <string name="rclone_index_on_wifi">Wi-Fi only</string>
+    <string name="rclone_index_charging">Only while charging</string>
+    <string name="rclone_index_net_hint">For the automatic background recheck. Index now always runs.</string>
 </resources>

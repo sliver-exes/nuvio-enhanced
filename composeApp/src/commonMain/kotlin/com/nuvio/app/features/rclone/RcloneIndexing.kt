@@ -113,11 +113,13 @@ internal object RcloneIndexing {
                             "in ${result.folders} folders, ${result.skippedSubtrees} left alone, ${result.oversizeFolders} too large, ${result.durationMs} ms"
                     }
                     RcloneIndexBackground.schedule(remote)
+                    RcloneHealth.recordOk(remote)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     allDone = false
                     log.w { "index of $remote stopped: ${e.message?.take(200)}" }
+                    RcloneHealth.recordFailure(remote, e)
                     _state.update { it.copy(error = e.message?.take(200) ?: "unknown error") }
                 }
                 val (status, warned) = withContext(Dispatchers.Default) { db.status(remote) to db.warnings(remote) }

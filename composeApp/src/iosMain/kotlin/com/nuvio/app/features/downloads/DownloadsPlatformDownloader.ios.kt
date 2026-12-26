@@ -1945,10 +1945,10 @@ internal data class IosDownloadResult(
     val validator: String? = null,
 )
 
-@OptIn(ExperimentalForeignApi::class)
 /** A finished-with-error transfer; [isNetworkDrop] marks a lost or missing connection that a later try can cure. */
 internal class IosTransferException(message: String, val isNetworkDrop: Boolean, val isOffline: Boolean = false) : IllegalStateException(message)
 
+@OptIn(ExperimentalForeignApi::class)
 internal class IosDownloadDelegate(
     private val attemptedRangeRequest: Boolean,
     private val resumeFromBytes: Long,

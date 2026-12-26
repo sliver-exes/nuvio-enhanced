@@ -5,6 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -56,6 +57,11 @@ import nuvio.composeapp.generated.resources.action_play
 import nuvio.composeapp.generated.resources.rclone_download_action
 import nuvio.composeapp.generated.resources.rclone_chip_older
 import nuvio.composeapp.generated.resources.rclone_discover_empty
+import nuvio.composeapp.generated.resources.rclone_live_failed
+import nuvio.composeapp.generated.resources.rclone_live_hint
+import nuvio.composeapp.generated.resources.rclone_live_saved_hint
+import nuvio.composeapp.generated.resources.rclone_live_timeout
+import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.rclone_excluded_count
 import nuvio.composeapp.generated.resources.rclone_excluded_title
 import nuvio.composeapp.generated.resources.rclone_hint_anime
@@ -110,6 +116,8 @@ internal class RcloneDiscoverActions(
     val onPlaylist: (MetaPreview) -> Unit = {},
     /** The list reached its end and the folder has more pages in the index. */
     val onMore: () -> Unit = {},
+    /** Retry of a live folder listing that failed. */
+    val onRetry: () -> Unit = {},
     /** The empty state without remotes: opens Account settings at the Cloud (rclone) section. Null hides the button. */
     val onConnect: (() -> Unit)? = null,
 )
@@ -136,7 +144,8 @@ internal fun LazyListScope.rcloneDiscoverContent(
     }
     val scopeRemotes = state.scope?.let { listOf(it) } ?: state.activeRemotes
     val unindexed = scopeRemotes.all { (index.status[it]?.state ?: IndexRunState.None) == IndexRunState.None }
-    if (unindexed && !state.searching) {
+    // Folders of a remote without an index are listed live; only the Titles view, which is index-only, has nothing to show.
+    if (unindexed && !state.searching && state.titlesMode) {
         item(key = "cloud-not-indexed") {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 HomeEmptyStateCard(
@@ -175,6 +184,18 @@ internal fun LazyListScope.rcloneDiscoverContent(
             }
         }
 
+        state.liveError != null -> item(key = "cloud-live-error") {
+            HomeEmptyStateCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                title = stringResource(
+                    if (state.liveError.timedOut) Res.string.rclone_live_timeout else Res.string.rclone_live_failed,
+                ),
+                message = "",
+                actionLabel = stringResource(Res.string.action_retry),
+                onActionClick = actions.onRetry,
+            )
+        }
+
         view.folders.isEmpty() && view.videos.isEmpty() -> item(key = "cloud-empty") {
             HomeEmptyStateCard(
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -184,6 +205,16 @@ internal fun LazyListScope.rcloneDiscoverContent(
         }
 
         else -> {
+            (view.liveFrom ?: view.savedFrom)?.let { remote ->
+                item(key = "cloud-live-hint") {
+                    LiveHint(
+                        remote = remote,
+                        saved = view.savedFrom != null,
+                        canIndex = index.running != remote && remote !in index.queued,
+                        onIndexNow = { actions.onIndexNow(listOf(remote)) },
+                    )
+                }
+            }
             item(key = "cloud-summary") {
                 Text(
                     text = listOfNotNull(
@@ -325,6 +356,27 @@ internal fun hitSubtitle(hit: IndexHit): String? =
     listOfNotNull(hit.badges.trim().ifEmpty { null }, formatRcloneSize(hit.size).ifEmpty { null })
         .joinToString(" · ")
         .ifEmpty { null }
+
+/** "Live from <remote> · not indexed yet" (or the saved-rows variant), with a compact Index now while no run is under way. */
+@Composable
+private fun LiveHint(remote: String, saved: Boolean, canIndex: Boolean, onIndexNow: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(if (saved) Res.string.rclone_live_saved_hint else Res.string.rclone_live_hint, remote),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (canIndex) {
+            TextButton(onClick = onIndexNow, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                Text(text = stringResource(Res.string.rclone_index_now), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
 
 @Composable
 private fun PathBar(state: RcloneDiscoverState, actions: RcloneDiscoverActions) {

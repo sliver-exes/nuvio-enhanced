@@ -193,8 +193,10 @@ internal object RcloneStreamSource {
 
     /** The one stream of a file opened from Discover; null when the file is not in the index or rclone cannot serve it. */
     suspend fun groupForFile(ref: RcloneItemRef, streamType: String): AddonStreamGroup? = try {
-        val hit = RcloneIndexing.video(ref.remote, ref.path)
-        val stream = hit?.let { streamFor(it, streamType) }
+        val indexed = RcloneIndexing.video(ref.remote, ref.path)
+        // A file of a folder the index does not hold yet (Discover's live view) has no row: its name and the cached listing stand in.
+        val hit = indexed ?: RcloneLive.hitFor(ref)
+        val stream = streamFor(hit, streamType, live = indexed == null)
         stream?.let { AddonStreamGroup(addonName = RCLONE_ADDON_ID, addonId = RCLONE_ADDON_ID, streams = listOf(it)) }
     } catch (e: CancellationException) {
         throw e
@@ -202,11 +204,12 @@ internal object RcloneStreamSource {
         null
     }
 
-    internal suspend fun streamFor(hit: IndexHit, streamType: String): StreamItem? {
+    internal suspend fun streamFor(hit: IndexHit, streamType: String, live: Boolean = false): StreamItem? {
         RcloneTracking.remember(hit)
         val folder = RclonePaths.parent(hit.path)
         val base = hit.name.substringBeforeLast('.')
-        val subtitleNames = RcloneIndexing.subtitleNames(hit.remote, folder, base)
+        // Not indexed: null lets playback read the folder's sidecar names itself (the listing the live view just cached).
+        val subtitleNames = if (live) null else RcloneIndexing.subtitleNames(hit.remote, folder, base)
         val playback = RcloneLibrary.playback(hit.remote, hit.path, subtitleNames) ?: return null
         return StreamItem(
             // Same layout as the downloaded copy: the file name on top, where it is and what it is under it.

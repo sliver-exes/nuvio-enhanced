@@ -183,7 +183,10 @@ fun SearchScreen(
     }
 
     ScreenActivityEffect(cloudMode, discoverUiState.selectedCatalogKey, cloudRemotes) { screenActive ->
-        if (!screenActive || !cloudMode) return@ScreenActivityEffect
+        if (!screenActive || !cloudMode) {
+            RcloneDiscover.pause() // a live folder listing on its way stops when the user leaves
+            return@ScreenActivityEffect
+        }
         RcloneIndexing.refresh(cloudRemotes)
         RcloneDiscover.open(discoverUiState.selectedCatalogKey, cloudRemotes)
     }
@@ -391,6 +394,7 @@ fun SearchScreen(
                             onHint = RcloneDiscover::setHint,
                             onPlaylist = { preview -> onPosterClick?.invoke(preview) },
                             onMore = RcloneDiscover::loadMore,
+                            onRetry = RcloneDiscover::retry,
                             onConnect = onConnectRcloneClick,
                         ),
                     )

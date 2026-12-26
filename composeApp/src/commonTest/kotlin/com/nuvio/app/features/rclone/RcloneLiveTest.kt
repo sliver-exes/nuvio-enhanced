@@ -11,13 +11,19 @@ class RcloneLiveTest {
 
     @Test
     fun remoteWithoutAFinishedRunIsAlwaysLive() {
-        assertTrue(RcloneLiveLogic.useLive(IndexRunState.None))
-        assertTrue(RcloneLiveLogic.useLive(IndexRunState.Running))
+        assertTrue(RcloneLiveLogic.useLive(IndexRunState.None, 0L))
+        assertTrue(RcloneLiveLogic.useLive(IndexRunState.Running, 0L))
     }
 
     @Test
     fun finishedIndexIsAuthoritative() {
-        assertFalse(RcloneLiveLogic.useLive(IndexRunState.Idle))
+        assertFalse(RcloneLiveLogic.useLive(IndexRunState.Idle, 1_000L))
+        assertFalse(RcloneLiveLogic.useLive(IndexRunState.Idle, 0L))
+    }
+
+    @Test
+    fun recheckOverACompleteIndexReadsTheIndex() {
+        assertFalse(RcloneLiveLogic.useLive(IndexRunState.Running, lastCompleteMs = 1_700_000_000_000L))
     }
 
     @Test

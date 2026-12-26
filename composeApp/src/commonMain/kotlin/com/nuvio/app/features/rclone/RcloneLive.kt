@@ -12,11 +12,12 @@ import kotlinx.atomicfu.locks.synchronized
 
 internal object RcloneLiveLogic {
     /**
-     * The folder is listed live whenever the remote's index has no finished run ([runState] is not Idle: never indexed,
-     * running, partial or failed), even when it holds some rows for the folder: they may be incomplete. A finished index
-     * is authoritative, even for an empty folder.
+     * The folder is listed live only when the remote has no complete index: never indexed ([IndexRunState.None]), or a
+     * first run still going or unfinished ([lastCompleteMs] is 0). A remote that has a complete index keeps reading it
+     * while a recheck or "Index now" runs over it: the index rows stay valid, and live listings cost network and tpslimit.
      */
-    fun useLive(runState: IndexRunState): Boolean = runState != IndexRunState.Idle
+    fun useLive(runState: IndexRunState, lastCompleteMs: Long): Boolean =
+        runState == IndexRunState.None || (runState == IndexRunState.Running && lastCompleteMs <= 0L)
 
     /** The live call failed: the folder's index rows are shown (marked as saved) instead of the error when there are any. */
     fun fallBackToIndex(indexHasRows: Boolean): Boolean = indexHasRows

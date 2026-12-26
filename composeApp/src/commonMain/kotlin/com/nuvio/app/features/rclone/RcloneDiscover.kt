@@ -403,8 +403,9 @@ internal object RcloneDiscover {
         if (remote !in active) return CloudFolderView(emptyList(), emptyList())
         // A finished index is authoritative. Without one (never indexed, running, partial, failed) the folder is listed
         // live, because the rows the index has may be incomplete; if that fails, the rows it has are shown instead.
-        val runState = RcloneIndexing.state.value.status[remote]?.state ?: IndexRunState.None
-        if (RcloneLiveLogic.useLive(runState)) {
+        val indexStatus = RcloneIndexing.state.value.status[remote]
+        val runState = indexStatus?.state ?: IndexRunState.None
+        if (RcloneLiveLogic.useLive(runState, indexStatus?.lastCompleteMs ?: 0L)) {
             try {
                 return liveView(remote, folder, force)
             } catch (e: LiveFailed) {

@@ -251,7 +251,7 @@ internal fun LazyListScope.rcloneDiscoverContent(
                                     modifier = Modifier.weight(1f),
                                     menu = {
                                         if (here != null && menuPath != null) {
-                                            FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions)
+                                            FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions, playable = view.liveFrom == null)
                                         }
                                     },
                                 )
@@ -273,7 +273,7 @@ internal fun LazyListScope.rcloneDiscoverContent(
                         onClick = { actions.onEnter(name) },
                         extra = {
                             if (here != null && menuPath != null) {
-                                FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions)
+                                FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions, playable = view.liveFrom == null)
                             }
                         },
                     )
@@ -673,7 +673,7 @@ private fun FilterChips(filter: IndexFilter, actions: RcloneDiscoverActions) {
 
 /** The menu of a folder row: play it as a queue, leave it out of the index, say what kind of folder it is. */
 @Composable
-private fun FolderMenu(remote: String, folder: String, hint: FolderHint?, actions: RcloneDiscoverActions) {
+private fun FolderMenu(remote: String, folder: String, hint: FolderHint?, actions: RcloneDiscoverActions, playable: Boolean = true) {
     var open by remember { mutableStateOf(false) }
     val name = RclonePaths.name(folder)
     Box {
@@ -686,15 +686,18 @@ private fun FolderMenu(remote: String, folder: String, hint: FolderHint?, action
             )
         }
         Menu(expanded = open, onDismissRequest = { open = false }) {
-            MenuItem(text = stringResource(Res.string.rclone_menu_play_all), onClick = {
-                open = false
-                actions.onPlaylist(MetaPreview(id = RclonePlaylistRefs.folderRef(remote, folder, null).encode(), type = "series", name = name))
-            })
-            MenuItem(text = stringResource(Res.string.rclone_menu_shuffle), onClick = {
-                open = false
-                val seed = kotlin.random.Random.nextLong()
-                actions.onPlaylist(MetaPreview(id = RclonePlaylistRefs.folderRef(remote, folder, seed).encode(), type = "series", name = name))
-            })
+            // Play all and Shuffle read the index; a folder listed live is not in it yet, so they come back once indexed.
+            if (playable) {
+                MenuItem(text = stringResource(Res.string.rclone_menu_play_all), onClick = {
+                    open = false
+                    actions.onPlaylist(MetaPreview(id = RclonePlaylistRefs.folderRef(remote, folder, null).encode(), type = "series", name = name))
+                })
+                MenuItem(text = stringResource(Res.string.rclone_menu_shuffle), onClick = {
+                    open = false
+                    val seed = kotlin.random.Random.nextLong()
+                    actions.onPlaylist(MetaPreview(id = RclonePlaylistRefs.folderRef(remote, folder, seed).encode(), type = "series", name = name))
+                })
+            }
             for (kind in FolderHint.values()) {
                 MenuItem(
                     text = stringResource(Res.string.rclone_menu_mark_as, hintLabel(kind)),

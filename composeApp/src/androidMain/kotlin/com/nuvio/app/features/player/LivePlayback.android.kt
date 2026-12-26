@@ -24,6 +24,8 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import com.nuvio.app.core.memory.PlaybackBufferShed
+import com.nuvio.app.core.memory.shedAwareContinueLoading
 
 /*
  * Live TV playback, as Nuvio TV plays its channels (reshaped/livetv in NuvioTV): a live channel is
@@ -138,6 +140,50 @@ internal class LiveStartLoadControl(private val delegate: LoadControl) : LoadCon
         /** Media buffered before a channel resumes after a stall, so it does not stall again at once. */
         const val RESTART_MS = 2_000L
     }
+}
+
+/**
+ * Wraps [delegate] so the buffer can be shed under memory pressure: once [PlaybackBufferShed] is
+ * engaged, loading stops as soon as a short buffer is full (see [shedAwareContinueLoading]). Everything
+ * else, including how the buffer was sized, stays with [delegate].
+ */
+internal class MemoryPressureLoadControl(private val delegate: LoadControl) : LoadControl {
+
+    override fun onPrepared(playerId: PlayerId) = delegate.onPrepared(playerId)
+
+    override fun onTracksSelected(
+        parameters: LoadControl.Parameters,
+        trackGroups: TrackGroupArray,
+        trackSelections: Array<out ExoTrackSelection?>,
+    ) = delegate.onTracksSelected(parameters, trackGroups, trackSelections)
+
+    override fun onStopped(playerId: PlayerId) = delegate.onStopped(playerId)
+
+    override fun onReleased(playerId: PlayerId) = delegate.onReleased(playerId)
+
+    override fun getAllocator(): Allocator = delegate.allocator
+
+    override fun getBackBufferDurationUs(playerId: PlayerId): Long = delegate.getBackBufferDurationUs(playerId)
+
+    override fun retainBackBufferFromKeyframe(playerId: PlayerId): Boolean =
+        delegate.retainBackBufferFromKeyframe(playerId)
+
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
+        shedAwareContinueLoading(
+            shed = PlaybackBufferShed.isShed,
+            bufferedDurationUs = parameters.bufferedDurationUs,
+            playbackSpeed = parameters.playbackSpeed,
+            delegateWants = delegate.shouldContinueLoading(parameters),
+        )
+
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean =
+        delegate.shouldStartPlayback(parameters)
+
+    override fun shouldContinuePreloading(
+        timeline: Timeline,
+        mediaPeriodId: MediaSource.MediaPeriodId,
+        bufferedDurationUs: Long,
+    ): Boolean = delegate.shouldContinuePreloading(timeline, mediaPeriodId, bufferedDurationUs)
 }
 
 /**

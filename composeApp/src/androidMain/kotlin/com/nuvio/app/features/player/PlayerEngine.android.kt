@@ -742,6 +742,7 @@ private fun ExoPlayerSurface(
 
         val loadControl = playerSettings.buildPlaybackLoadControl(localFileSource = isLocalFileSource)
             .let { control -> if (liveStream) LiveStartLoadControl(control) else control }
+            .let { control -> MemoryPressureLoadControl(control) }
 
         val liveShaders = PlayerSettingsRepository.uiState.value.animeToggles()
             .shaderLoad(latestAnimeContent.value, enhance = false)

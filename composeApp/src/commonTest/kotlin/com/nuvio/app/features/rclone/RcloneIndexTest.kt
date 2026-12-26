@@ -163,6 +163,10 @@ internal class FakeIndexSource(
     /** Paths whose answer is over the size limit, for a recursive call only when [oversizeSlices], else always. */
     private val oversize: Set<String> = emptySet(),
     private val oversizeSlices: Boolean = false,
+    /** Paths whose recursive call throws [RcloneTimeoutException]; one-level calls too when [timeoutLevels]. */
+    private val timeoutSlices: Set<String> = emptySet(),
+    private val timeoutLevels: Boolean = false,
+    private val failText: String = "internal error",
 ) : RcloneIndexSource {
     val calls = ArrayList<String>()
     var failOnce = failOn != null
@@ -172,8 +176,9 @@ internal class FakeIndexSource(
         calls += (if (recursive) "S:" else "L:") + path
         if (failOnce && path == failOn) {
             failOnce = false
-            throw RcloneRpcException("operations/list", 500, "timeout")
+            throw RcloneRpcException("operations/list", 500, failText)
         }
+        if (path in timeoutSlices && (recursive || timeoutLevels)) throw RcloneTimeoutException("operations/list", 120_000)
         if (path in oversize && (recursive || !oversizeSlices)) return IndexPage(emptyList(), emptyList(), 0, 99_000_000)
         if (path in missing) throw RcloneRpcException("operations/list", 500, "directory not found")
         val entries = ArrayList<IndexEntry>()
@@ -372,5 +377,34 @@ class RcloneIndexerTest {
         assertTrue(failure is RcloneRpcException)
         assertEquals(0, store.status("r").files)
         assertNotEquals(IndexRunState.Idle, store.status("r").state)
+    }
+
+    @Test
+    fun aSliceThatTimesOutIsListedOneLevelInstead() = runTest {
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(tree, timeoutSlices = setOf("B"))
+        RcloneIndexer(store, source) { 5L }.run("r")
+        assertEquals(listOf("L:", "S:A", "S:B", "L:B"), source.calls)
+        assertEquals(IndexRunState.Idle, store.status("r").state)
+        assertEquals(5, store.paths("r").size)
+    }
+
+    @Test
+    fun aSliceAndItsOneLevelRetryBothTimingOutAbortTheRun() = runTest {
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(tree, timeoutSlices = setOf("B"), timeoutLevels = true)
+        assertFailsWith<RcloneTimeoutException> { RcloneIndexer(store, source) { 5L }.run("r") }
+        assertEquals(listOf("L:", "S:A", "S:B", "L:B"), source.calls)
+        assertEquals(IndexRunState.Running, store.status("r").state)
+    }
+
+    @Test
+    fun aRootTimeoutAndANonTimeoutErrorStillThrowWithoutRetry() = runTest {
+        val rootSource = FakeIndexSource(tree, timeoutSlices = setOf(""), timeoutLevels = true)
+        assertFailsWith<RcloneTimeoutException> { RcloneIndexer(MemoryIndexStore(), rootSource) { 5L }.run("r") }
+        assertEquals(listOf("L:"), rootSource.calls)
+        val other = FakeIndexSource(tree, failOn = "B")
+        assertFailsWith<RcloneRpcException> { RcloneIndexer(MemoryIndexStore(), other) { 5L }.run("r") }
+        assertEquals(listOf("L:", "S:A", "S:B"), other.calls)
     }
 }

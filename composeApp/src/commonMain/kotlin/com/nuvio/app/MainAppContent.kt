@@ -108,6 +108,7 @@ import com.nuvio.app.features.cloud.CloudLibraryPlaybackResult
 import com.nuvio.app.features.cloud.CloudLibraryPlaybackTargetLookupResult
 import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.cloud.cloudLibraryDisplayArtworkUrl
+import com.nuvio.app.features.rclone.RcloneExternal
 import com.nuvio.app.features.rclone.RcloneLibrary
 import com.nuvio.app.features.rclone.RclonePaths
 import com.nuvio.app.features.cloud.playbackVideoId
@@ -859,7 +860,7 @@ internal fun MainAppContent(
             }
             return when (
                 val intentResult = ExternalPlayerPlatform.buildIntent(
-                    request = enrichedRequest,
+                    request = RcloneExternal.prepare(enrichedRequest),
                     playerId = playerSettingsUiState.externalPlayerId,
                 )
             ) {

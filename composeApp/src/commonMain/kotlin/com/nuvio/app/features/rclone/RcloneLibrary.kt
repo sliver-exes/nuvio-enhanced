@@ -314,11 +314,12 @@ internal object RcloneLibrary {
         val name = RclonePaths.name(path)
         // The stream list passes the names it already read from the local index: no listing request then.
         val subtitleNames = knownSubtitleNames ?: sidecarNames(remote, parent)
-        val subtitles = RcloneSubtitles.matching(name, subtitleNames).map { (file, language) ->
+        // The sidecar to start with comes first: the remembered pick of the series, then the preferred language.
+        val subtitles = RcloneSubtitleChoice.arrange(name, RcloneSubtitles.matching(name, subtitleNames)).map { tag ->
             StreamSubtitle(
-                url = RclonePaths.fileUrl(server.baseUrl, RclonePaths.join(parent, file)),
-                language = language,
-                name = file,
+                url = RclonePaths.fileUrl(server.baseUrl, RclonePaths.join(parent, tag.file)),
+                language = tag.language,
+                name = tag.file,
                 headers = headers,
             )
         }

@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,7 +42,9 @@ import nuvio.composeapp.generated.resources.rclone_discover_no_results
 import nuvio.composeapp.generated.resources.rclone_discover_not_indexed
 import nuvio.composeapp.generated.resources.rclone_discover_root
 import nuvio.composeapp.generated.resources.rclone_index_now
+import nuvio.composeapp.generated.resources.rclone_downloaded_copy
 import nuvio.composeapp.generated.resources.rclone_summary
+import nuvio.composeapp.generated.resources.rclone_unavailable_offline
 import org.jetbrains.compose.resources.stringResource
 
 internal class RcloneDiscoverActions(
@@ -133,11 +136,13 @@ internal fun LazyListScope.rcloneDiscoverContent(
             }
             items(count = view.videos.size, key = { "cv:" + view.videos[it].path }) { position ->
                 val hit = view.videos[position]
-                val subtitle = remember(hit) { hitSubtitle(hit) }
+                val mark = rememberOfflineMarks().of(hit)
+                val subtitle = offlineSubtitle(remember(hit) { hitSubtitle(hit) }, mark)
                 CloudRow(
                     icon = Icons.Rounded.Movie,
                     title = hit.name,
                     subtitle = subtitle,
+                    dimmed = mark == OfflineMark.Unavailable,
                     trailing = Icons.Rounded.PlayArrow,
                     trailingDescription = stringResource(Res.string.action_play),
                     onClick = { actions.onVideo(hit.toMetaPreview()) },
@@ -161,18 +166,31 @@ private fun LazyListScope.searchRows(state: RcloneDiscoverState, actions: Rclone
     }
     items(count = state.hits.size, key = { "cs:" + state.hits[it].remote + ":" + state.hits[it].path }) { position ->
         val hit = state.hits[position]
+        val mark = rememberOfflineMarks().of(hit)
         CloudRow(
             icon = Icons.Rounded.Movie,
             title = hit.name,
+            dimmed = mark == OfflineMark.Unavailable,
             subtitle = listOfNotNull(
                 hit.remote + RclonePaths.parent(hit.path).let { if (it.isEmpty()) "" else ":$it" },
-                hitSubtitle(hit),
+                offlineSubtitle(hitSubtitle(hit), mark),
             ).joinToString(" · "),
             trailing = Icons.Rounded.PlayArrow,
             trailingDescription = stringResource(Res.string.action_play),
             onClick = { actions.onVideo(hit.toMetaPreview()) },
         )
     }
+}
+
+/** The detail line with the offline note in front: "Unavailable offline" or "Downloaded". */
+@Composable
+private fun offlineSubtitle(detail: String?, mark: OfflineMark): String? {
+    val note = when (mark) {
+        OfflineMark.Normal -> return detail
+        OfflineMark.Unavailable -> stringResource(Res.string.rclone_unavailable_offline)
+        OfflineMark.LocalCopy -> stringResource(Res.string.rclone_downloaded_copy)
+    }
+    return listOfNotNull(note, detail).joinToString(" · ")
 }
 
 /** "2160p · HDR · HEVC · 12.1 GB": what the file name and size say. */
@@ -235,9 +253,11 @@ private fun CloudRow(
     trailing: ImageVector,
     trailingDescription: String?,
     onClick: () -> Unit,
+    dimmed: Boolean = false,
 ) {
     Surface(
         modifier = Modifier
+            .alpha(if (dimmed) 0.45f else 1f)
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 3.dp)
             .clickable(onClick = onClick),

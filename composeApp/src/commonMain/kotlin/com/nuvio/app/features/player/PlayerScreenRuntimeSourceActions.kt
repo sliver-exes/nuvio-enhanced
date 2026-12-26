@@ -315,7 +315,7 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     val currentPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
     // While the resume seek is still pending the snapshot holds 0; keep the saved resume point then.
     // Decided before the source fields change, because the playback key is derived from them.
-    val reachedPositionMs = reachedPositionMs()
+    val reached = reachedPositionMs()
     flushWatchProgress()
     stopActiveP2pStream()
     // A newer engine session has already replaced it; otherwise the source it played is left.
@@ -347,7 +347,7 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints)
     currentStreamFilename = stream.behaviorHints.filename
     currentStreamInfoHash = stream.infoHash
-    if (!leavingPlaceholder) continueFrom(reachedPositionMs)
+    if (!leavingPlaceholder) continueFrom(reached)
     showSourcesPanel = false
     controlsVisible = true
     InAppLogger.info(
@@ -534,7 +534,7 @@ internal fun PlayerScreenRuntime.switchToSource(
     val leavingPlaceholder = isShortPlaceholderDuration(playbackSnapshot.durationMs)
     // While the resume seek is still pending the snapshot holds 0; keep the saved resume point then.
     // Decided before the source fields change, because the playback key is derived from them.
-    val reachedPositionMs = reachedPositionMs()
+    val reached = reachedPositionMs()
     flushWatchProgress()
     stopActiveP2pStream()
     // A newer engine session has already replaced it; otherwise the source it played is left.
@@ -561,7 +561,7 @@ internal fun PlayerScreenRuntime.switchToSource(
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints, url)
     currentStreamFilename = stream.behaviorHints.filename
     currentStreamInfoHash = stream.infoHash
-    if (!leavingPlaceholder) continueFrom(reachedPositionMs)
+    if (!leavingPlaceholder) continueFrom(reached)
     showSourcesPanel = false
     controlsVisible = true
     InAppLogger.info(

@@ -36,12 +36,22 @@ internal class RcloneIndexDb(
             db.execSQL("PRAGMA journal_mode = WAL")
             db.execSQL("PRAGMA synchronous = NORMAL")
             val migrated = migrateIfNeeded(db)
+            val version = db.query("PRAGMA user_version") { it.getLong(0) }.firstOrNull() ?: 0L
             addSortColumns(db)
             for (sql in SCHEMA) db.execSQL(sql)
-            try {
-                backfillSortKeys(db)
-            } catch (e: Exception) {
-                // Rows without a key only sort first; the next open tries again.
+            if (version < SORT_VERSION) {
+                // Once per database: fill the keys first, then build the index (cheaper than updating indexed rows).
+                // The version is set only after the backfill finished, so an interrupted one starts over next open.
+                val filled = try {
+                    backfillSortKeys(db)
+                    true
+                } catch (e: Exception) {
+                    false // Rows without a key only sort first; the next open tries again.
+                }
+                db.execSQL(SORT_INDEX)
+                if (filled) db.execSQL("PRAGMA user_version = $SORT_VERSION")
+            } else {
+                db.execSQL(SORT_INDEX)
             }
             fts = try {
                 db.execSQL(FTS_TABLE)
@@ -779,6 +789,12 @@ internal class RcloneIndexDb(
             "title TEXT, year INTEGER, season INTEGER, episode INTEGER, badges TEXT NOT NULL DEFAULT '', grp TEXT, " +
             "norm_title TEXT, match_id TEXT, pv INTEGER NOT NULL, seen INTEGER NOT NULL, skey TEXT NOT NULL DEFAULT '')"
 
+        /** Schema version that has the sort keys filled and [SORT_INDEX] built. */
+        const val SORT_VERSION = 3L
+
+        /** A folder's videos in natural order, paged by LIMIT/OFFSET. Built after the key backfill. */
+        const val SORT_INDEX = "CREATE INDEX IF NOT EXISTS files_sort ON files(folder_id, skey)"
+
         val SCHEMA = listOf(
             // One row per folder path, so a path is stored once however many files sit in it.
             "CREATE TABLE IF NOT EXISTS folders (" +
@@ -788,8 +804,6 @@ internal class RcloneIndexDb(
             FILES_TABLE,
             "CREATE UNIQUE INDEX IF NOT EXISTS files_key ON files(folder_id, name)",
             "CREATE INDEX IF NOT EXISTS files_seen ON files(folder_id, seen)",
-            // A folder's videos in natural order, paged by LIMIT/OFFSET.
-            "CREATE INDEX IF NOT EXISTS files_sort ON files(folder_id, skey)",
             // The newest-first pages of a remote's catalogue read this in order.
             "CREATE INDEX IF NOT EXISTS files_recent ON files(kind, mod_time)",
             "CREATE INDEX IF NOT EXISTS files_title ON files(norm_title, year) WHERE kind = 0",
@@ -809,7 +823,6 @@ internal class RcloneIndexDb(
             "CREATE TABLE IF NOT EXISTS warnings (remote TEXT NOT NULL, path TEXT NOT NULL, chars INTEGER NOT NULL, at INTEGER NOT NULL, " +
                 "PRIMARY KEY (remote, path)) WITHOUT ROWID",
             "CREATE VIEW IF NOT EXISTS files_v AS SELECT f.id AS id, f.name AS name, d.path AS path FROM files f JOIN folders d ON d.id = f.folder_id",
-            "PRAGMA user_version = 3",
         )
 
         const val FTS_TABLE = "CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(" +

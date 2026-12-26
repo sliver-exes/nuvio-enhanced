@@ -56,6 +56,7 @@ private const val FidelityFxMpvUrl = "https://gist.github.com/agyild/82219c54522
 private const val ApacheLicenseUrl = "https://www.apache.org/licenses/LICENSE-2.0"
 private const val BackdropLicenseUrl = "https://github.com/Kyant0/AndroidLiquidGlass/blob/kmp/LICENSE"
 private const val SherpaOnnxUrl = "https://github.com/k2-fsa/sherpa-onnx"
+private const val RcloneUrl = "https://github.com/rclone/rclone"
 private const val UsenetEngineUrl = "https://github.com/NuvioMedia/nuvio-usenet-engine"
 
 private data class AttributionItem(
@@ -160,6 +161,16 @@ private fun LicensesAttributionsBody(
                     isTablet = isTablet,
                 )
             }
+            PlainStackDivider()
+            LicenseRow(
+                item = LicenseItem(
+                    titleRes = Res.string.settings_licenses_attributions_rclone_title,
+                    bodyRes = Res.string.settings_licenses_attributions_rclone_body,
+                    licenseRes = Res.string.settings_licenses_attributions_rclone_license,
+                    link = RcloneUrl,
+                ),
+                isTablet = isTablet,
+            )
         }
 
         PlainSettingsStack(

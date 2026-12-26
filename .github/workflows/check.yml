@@ -17,7 +17,7 @@ on:
       - docs/**
       - '**/*.md'
   push:
-    branches: [main]
+    branches: [main, 'feature/**']
     paths-ignore:
       - iosApp/Configuration/Version.xcconfig
       - docs/**

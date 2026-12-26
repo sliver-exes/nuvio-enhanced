@@ -1,0 +1,103 @@
+name: iOS compile
+
+# Compiles the iOS Kotlin/Native code (and links a debug framework) on the xcode-27 runner. check.yml runs on Linux,
+# where Apple targets are skipped, so without this an error in iosMain, a cinterop or the iOS dependencies only
+# shows in the release IPA run. Runs on pull requests that touch iOS-relevant files, and by hand.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - composeApp/src/commonMain/**
+      - composeApp/src/iosMain/**
+      - composeApp/src/iosFull/**
+      - composeApp/src/iosAppStore/**
+      - composeApp/src/nativeInterop/**
+      - composeApp/build.gradle.kts
+      - native/rclone/**
+      - scripts/prepare-ios-dependencies.sh
+      - .github/workflows/ios-compile.yml
+  push:
+    branches: ['feature/**']
+    paths:
+      - composeApp/src/commonMain/**
+      - composeApp/src/iosMain/**
+      - composeApp/src/iosFull/**
+      - composeApp/src/iosAppStore/**
+      - composeApp/src/nativeInterop/**
+      - composeApp/build.gradle.kts
+      - native/rclone/**
+      - scripts/prepare-ios-dependencies.sh
+      - .github/workflows/ios-compile.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-compile-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compile:
+    name: "Compile iOS (full distribution)"
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
+      KOTLIN_DAEMON_JVMARGS: -Xmx1024M
+      NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
+      NUVIO_IOS_DISTRIBUTION: full
+      RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+    steps:
+      - name: Check the VM
+        run: sysctl -n hw.memsize hw.ncpu
+
+      - uses: actions/checkout@v6
+
+      - name: Select Xcode
+        run: ./scripts/ci-select-xcode.sh
+
+      - name: Read the Kotlin version
+        id: kotlin
+        run: |
+          version="$(sed -nE 's/^kotlin = "([^"]+)".*/\1/p' gradle/libs.versions.toml | head -n 1)"
+          [[ -n "${version}" ]] || { echo "No kotlin version in gradle/libs.versions.toml" >&2; exit 1; }
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      - name: Restore Kotlin Native
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ steps.kotlin.outputs.version }}
+
+      - name: Configure runtime properties and Gradle memory
+        run: ./scripts/ci-ios-configure.sh
+
+      - name: Prepare iOS dependencies
+        run: ./scripts/prepare-ios-dependencies.sh
+
+      - name: Compile and link the debug framework
+        run: |
+          ./gradlew :composeApp:compileKotlinIosArm64 :composeApp:cinteropNuviorcloneIosSimulatorArm64 \
+            :composeApp:linkDebugFrameworkIosArm64 --console=plain
+
+      - name: Remove secrets
+        if: always()
+        run: rm -f local.properties

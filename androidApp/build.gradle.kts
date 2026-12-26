@@ -100,6 +100,8 @@ android {
     // and its license notices.
     sourceSets.getByName("main") {
         jniLibs.directories.add("build/generated/usenet/jniLibs")
+        // libnuviorclone.so, downloaded and verified by native/rclone/android.gradle.kts.
+        jniLibs.directories.add("build/generated/rclone/jniLibs")
         assets.directories.add("../native/usenet/licenses")
     }
     sourceSets.getByName("main").baselineProfiles.directories.add("src/main/generated/baselineProfiles")
@@ -290,3 +292,5 @@ dependencies {
 extra["usenetSdkDirectory"] = androidComponents.sdkComponents.sdkDirectory.get().asFile.absolutePath
 extra["usenetNdkVersion"] = android.ndkVersion
 apply(from = rootProject.file("native/usenet/android.gradle.kts"))
+extra["nuvioAbis"] = nuvioAbis
+apply(from = rootProject.file("native/rclone/android.gradle.kts"))

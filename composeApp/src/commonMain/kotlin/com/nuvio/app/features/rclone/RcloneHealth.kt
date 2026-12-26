@@ -41,8 +41,8 @@ internal object RcloneHealthLogic {
         }
     }
 
-    /** What a run that finished with no video file reports: a missing folder is an error above, this is a silent empty one. */
-    const val EMPTY_INDEX = "no video files found: check the remote's folder and, for a crypt remote, its passwords"
+    /** What a run reports when the remote's root listing came back with nothing at all (not merely no videos). */
+    const val EMPTY_INDEX = "This remote looks empty: check its folder and, for a crypt remote, its passwords"
 
     // key=value or key: value pairs that carry secrets, bearer tokens, and the query part of URLs.
     private val secretPair = Regex("""(?i)\b(pass(?:word)?|pwd|secret|token|access_token|refresh_token|client_secret|key|authorization|sig|signature)\b\s*[=:]\s*("[^"]*"|'[^']*'|\S+)""")

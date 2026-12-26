@@ -212,6 +212,23 @@ class RcloneIndexerTest {
     )
 
     @Test
+    fun aRootThatListsNothingIsFlaggedEmpty() = runTest {
+        val result = RcloneIndexer(MemoryIndexStore(), FakeIndexSource(emptyMap())) { 5L }.run("r")
+        assertTrue(result.rootEmpty)
+    }
+
+    @Test
+    fun aRootWithOnlyFoldersOrNoVideosIsNotFlaggedEmpty() = runTest {
+        val folders = RcloneIndexer(MemoryIndexStore(), FakeIndexSource(mapOf("" to listOf("A/"), "A" to emptyList()))) { 5L }.run("r")
+        assertFalse(folders.rootEmpty)
+        val excluded = RcloneIndexer(MemoryIndexStore(), FakeIndexSource(mapOf("" to listOf("A/"), "A" to listOf("a.mkv")))) { 5L }
+        excluded.excluded = { listOf("A") }
+        val result = excluded.run("r")
+        assertFalse(result.rootEmpty)
+        assertEquals(0, result.added)
+    }
+
+    @Test
     fun anExcludedFolderIsNeverListedAndItsRowsAreDropped() = runTest {
         val store = MemoryIndexStore()
         val source = FakeIndexSource(tree)

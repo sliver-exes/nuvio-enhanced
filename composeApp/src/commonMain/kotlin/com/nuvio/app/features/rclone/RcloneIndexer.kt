@@ -26,6 +26,8 @@ internal class IndexRunResult(
     val skippedSubtrees: Int = 0,
     /** Folders skipped for being too large to read. */
     val oversizeFolders: Int = 0,
+    /** The root listing returned no entry of any kind (no folders, no files, before exclusions). */
+    val rootEmpty: Boolean = false,
 )
 
 /**
@@ -56,6 +58,7 @@ internal class RcloneIndexer(
         var folderCount = 0
         var skipped = 0
         var warned = 0
+        var rootEmpty = false
         val skip = excluded(remote)
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -102,6 +105,7 @@ internal class RcloneIndexer(
             }
             // The root is listed one level deep first. A narrow listing sends its folders on as slices, a wide one
             // as one-level walks, which keeps every later answer small.
+            if (task2.path.isEmpty() && page.rawCount == 0) rootEmpty = true
             val sliceNext = page.rawCount <= RcloneIndexListing.WIDE_PAGE
             val next = page.folders.map { it to sliceNext }
             val commit = store.commit(remote, run, task2, page.entries, next)
@@ -114,7 +118,7 @@ internal class RcloneIndexer(
         val removed = store.finish(remote, run, now())
         val done = store.status(remote)
         onProgress(IndexProgress(remote, done.files, 0))
-        return IndexRunResult(true, added, changed, removed, folderCount, now() - startedMs, skipped, warned)
+        return IndexRunResult(true, added, changed, removed, folderCount, now() - startedMs, skipped, warned, rootEmpty)
     }
 
     private fun isUnreachable(e: Exception): Boolean =

@@ -116,7 +116,7 @@ internal object RcloneIndexing {
                             "in ${result.folders} folders, ${result.skippedSubtrees} left alone, ${result.oversizeFolders} too large, ${result.durationMs} ms"
                     }
                     RcloneIndexBackground.schedule(remote)
-                    if (withContext(Dispatchers.Default) { db.status(remote).files } == 0L) {
+                    if (withContext(Dispatchers.Default) { db.status(remote).files } == 0L && result.rootEmpty) {
                         RcloneHealth.recordFailure(remote, IllegalStateException(RcloneHealthLogic.EMPTY_INDEX))
                     } else {
                         RcloneHealth.recordOk(remote)

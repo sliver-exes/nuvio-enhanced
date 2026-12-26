@@ -56,6 +56,10 @@ import nuvio.composeapp.generated.resources.action_play
 import nuvio.composeapp.generated.resources.rclone_download_action
 import nuvio.composeapp.generated.resources.rclone_chip_older
 import nuvio.composeapp.generated.resources.rclone_discover_empty
+import nuvio.composeapp.generated.resources.rclone_live_failed
+import nuvio.composeapp.generated.resources.rclone_live_hint
+import nuvio.composeapp.generated.resources.rclone_live_timeout
+import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.rclone_excluded_count
 import nuvio.composeapp.generated.resources.rclone_excluded_title
 import nuvio.composeapp.generated.resources.rclone_hint_anime
@@ -110,6 +114,8 @@ internal class RcloneDiscoverActions(
     val onPlaylist: (MetaPreview) -> Unit = {},
     /** The list reached its end and the folder has more pages in the index. */
     val onMore: () -> Unit = {},
+    /** Retry of a live folder listing that failed. */
+    val onRetry: () -> Unit = {},
     /** The empty state without remotes: opens Account settings at the Cloud (rclone) section. Null hides the button. */
     val onConnect: (() -> Unit)? = null,
 )
@@ -136,7 +142,8 @@ internal fun LazyListScope.rcloneDiscoverContent(
     }
     val scopeRemotes = state.scope?.let { listOf(it) } ?: state.activeRemotes
     val unindexed = scopeRemotes.all { (index.status[it]?.state ?: IndexRunState.None) == IndexRunState.None }
-    if (unindexed && !state.searching) {
+    // Folders of a remote without an index are listed live; only the Titles view, which is index-only, has nothing to show.
+    if (unindexed && !state.searching && state.titlesMode) {
         item(key = "cloud-not-indexed") {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 HomeEmptyStateCard(
@@ -175,6 +182,18 @@ internal fun LazyListScope.rcloneDiscoverContent(
             }
         }
 
+        state.liveError != null -> item(key = "cloud-live-error") {
+            HomeEmptyStateCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                title = stringResource(
+                    if (state.liveError.timedOut) Res.string.rclone_live_timeout else Res.string.rclone_live_failed,
+                ),
+                message = "",
+                actionLabel = stringResource(Res.string.action_retry),
+                onActionClick = actions.onRetry,
+            )
+        }
+
         view.folders.isEmpty() && view.videos.isEmpty() -> item(key = "cloud-empty") {
             HomeEmptyStateCard(
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -184,6 +203,16 @@ internal fun LazyListScope.rcloneDiscoverContent(
         }
 
         else -> {
+            view.liveFrom?.let { remote ->
+                item(key = "cloud-live-hint") {
+                    Text(
+                        text = stringResource(Res.string.rclone_live_hint, remote),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             item(key = "cloud-summary") {
                 Text(
                     text = listOfNotNull(

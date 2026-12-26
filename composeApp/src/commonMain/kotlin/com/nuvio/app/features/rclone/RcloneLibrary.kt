@@ -356,6 +356,16 @@ internal object RcloneLibrary {
     suspend fun listFolder(remote: String, path: String): RcloneFolder? =
         (fetch(remote, path, force = false) as? RcloneListState.Ready)?.folder
 
+    /**
+     * One folder for Discover's live view (a folder the index does not hold yet): the same listing call and cache as
+     * [listFolder], but with the failure kept so the screen can offer Retry. [force] skips the 15-minute disk copy.
+     * Starts rclone when it is not up; called only when the user opens such a folder.
+     */
+    suspend fun listLive(remote: String, path: String, force: Boolean = false): RcloneListState {
+        if (!awaitReady()) return RcloneListState.Failed("rclone is not ready")
+        return fetch(remote, path, force)
+    }
+
     /** Starts rclone if the Cloud tab has not yet (Continue Watching can open a file first) and waits for it. */
     private suspend fun awaitReady(): Boolean {
         idle.touch()

@@ -118,6 +118,8 @@ internal class CloudFolderView(
     val videos: List<IndexHit>,
     /** More pages of this folder are waiting in the index; the list asks for them as it scrolls to its end. */
     val hasMore: Boolean = false,
+    /** The remote this folder was listed live from because the index does not hold it yet; null: read from the index. */
+    val liveFrom: String? = null,
 )
 
 internal data class RcloneDiscoverState(
@@ -136,12 +138,15 @@ internal data class RcloneDiscoverState(
     val filter: IndexFilter = IndexFilter(),
     val prefs: RcloneBrowseState = RcloneBrowseState(),
     val loadingMore: Boolean = false,
+    /** The live listing of the open folder failed; the screen shows it with Retry. Null: no error. */
+    val liveError: RcloneListState.Failed? = null,
 ) {
     val searching: Boolean get() = query.isNotBlank()
 }
 
 /**
- * Discover's Type "Cloud": browsing and searching the local index of the active remotes. Nothing here calls rclone.
+ * Discover's Type "Cloud": browsing and searching the local index of the active remotes. Search and Titles never call rclone; a folder the
+ * index does not hold yet is listed live, once, when the user opens it (see [RcloneLiveLogic]).
  * With the scope "All active" the top level lists the remotes and the path starts with the remote's name.
  */
 internal object RcloneDiscover {
@@ -152,6 +157,7 @@ internal object RcloneDiscover {
     private var searchJob: Job? = null
     private var moreJob: Job? = null
     private var pager: FolderPager? = null
+    private var interrupted = false
 
     init {
         // The Titles choice, the excluded folders and the hints live in RcloneBrowsePrefs; a change redraws the view.
@@ -160,6 +166,7 @@ internal object RcloneDiscover {
                 val before = _state.value.prefs
                 _state.update { it.copy(prefs = prefs, titlesMode = prefs.titlesView) }
                 if (before != prefs) {
+                    RcloneLive.cache.clear() // live listings are cached with the exclusions applied
                     load(_state.value.path)
                     if (_state.value.query.isNotBlank()) search(_state.value.query)
                 }
@@ -239,7 +246,12 @@ internal object RcloneDiscover {
     fun open(catalogKey: String?, active: List<String>) {
         val remote = remoteOf(catalogKey)?.takeIf { it in active }
         val current = _state.value
-        if (current.scope == remote && current.activeRemotes == active && catalogKey != null) return
+        if (current.scope == remote && current.activeRemotes == active && catalogKey != null) {
+            // Left while a live listing was loading (see pause): open the folder again.
+            if (interrupted) load(current.path)
+            return
+        }
+        interrupted = false
         _state.value = RcloneDiscoverState(scope = remote, activeRemotes = active, query = current.query)
         load("")
         if (current.query.isNotBlank()) search(current.query)
@@ -251,19 +263,39 @@ internal object RcloneDiscover {
 
     fun up() = load(parentOf(_state.value.path))
 
-    fun refresh() = load(_state.value.path)
+    fun refresh() = load(_state.value.path, force = true)
 
-    private fun load(path: String) {
+    /** The Retry of a failed live listing: asks the remote again, skipping the cached copies. */
+    fun retry() = load(_state.value.path, force = true)
+
+    /** Discover left the Cloud view: a live listing still on its way is cancelled, and opened again on return. */
+    fun pause() {
+        val job = loadJob
+        if (job != null && job.isActive && _state.value.loading) {
+            job.cancel()
+            interrupted = true
+        }
+    }
+
+    /** A live listing failed: [failure] says why. Carried out of [folderView] so [load] can show it. */
+    private class LiveFailed(val failure: RcloneListState.Failed) : Exception()
+
+    private fun load(path: String, force: Boolean = false) {
         loadJob?.cancel()
         moreJob?.cancel()
         pager = null
+        interrupted = false
         val current = _state.value
-        _state.update { it.copy(path = path, loading = true, loadingMore = false) }
+        _state.update { it.copy(path = path, loading = true, loadingMore = false, liveError = null) }
         loadJob = scope.launch {
+            var failure: RcloneListState.Failed? = null
             val view = try {
-                folderView(current.scope, current.activeRemotes, path)
+                folderView(current.scope, current.activeRemotes, path, force)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: LiveFailed) {
+                failure = e.failure
+                CloudFolderView(emptyList(), emptyList())
             } catch (e: Exception) {
                 CloudFolderView(emptyList(), emptyList())
             }
@@ -278,7 +310,9 @@ internal object RcloneDiscover {
             } else {
                 null
             }
-            _state.update { if (it.path == path) it.copy(view = view, titles = titles ?: it.titles, loading = false) else it }
+            _state.update {
+                if (it.path == path) it.copy(view = view, titles = titles ?: it.titles, loading = false, liveError = failure) else it
+            }
         }
     }
 
@@ -360,9 +394,19 @@ internal object RcloneDiscover {
             path.substringBefore('/') to path.substringAfter('/', "")
         }
 
-    private suspend fun folderView(scope: String?, active: List<String>, path: String): CloudFolderView {
+    private suspend fun folderView(scope: String?, active: List<String>, path: String, force: Boolean = false): CloudFolderView {
         val target = resolve(scope, path) ?: return CloudFolderView(active.sortedWith(RcloneListing.naturalOrder), emptyList())
         val (remote, folder) = target
+        // A switched-off remote is never asked, whatever the path says.
+        if (remote !in active) return CloudFolderView(emptyList(), emptyList())
+        // Rows in the index win. Only a remote without a finished run is looked at: the folder is shown live when the
+        // index holds nothing for it yet. A finished index is authoritative and costs no extra query.
+        val runState = RcloneIndexing.state.value.status[remote]?.state ?: IndexRunState.None
+        if (runState != IndexRunState.Idle) {
+            val hasRows = RcloneIndexing.childFolders(remote, folder, 0, 1).isNotEmpty() ||
+                RcloneIndexing.childVideos(remote, folder, 0, 1).isNotEmpty()
+            if (RcloneLiveLogic.useLive(runState, hasRows)) return liveView(remote, folder, force)
+        }
         val fresh = FolderPager(
             pageSize = PAGE_SIZE,
             folders = { offset, limit -> RcloneIndexing.childFolders(remote, folder, offset, limit) },
@@ -370,6 +414,17 @@ internal object RcloneDiscover {
         )
         pager = fresh
         return nextView(CloudFolderView(emptyList(), emptyList()), remote, folder, fresh)
+    }
+
+    /** One non-recursive live listing of [folder], from the memory cache unless [force]; a failure is thrown as [LiveFailed]. */
+    private suspend fun liveView(remote: String, folder: String, force: Boolean): CloudFolderView {
+        if (!force) RcloneLive.cache.get(remote, folder)?.let { return it }
+        return when (val answer = RcloneLibrary.listLive(remote, folder, force)) {
+            is RcloneListState.Ready -> RcloneLiveLogic.view(remote, folder, answer.folder, RcloneBrowsePrefs.excluded(remote))
+                .also { RcloneLive.cache.put(remote, folder, it) }
+            is RcloneListState.Failed -> throw LiveFailed(answer)
+            RcloneListState.Loading -> throw LiveFailed(RcloneListState.Failed("still loading"))
+        }
     }
 
     /** [old] plus the next page that has anything visible (excluded rows do not count), and whether more is left. */

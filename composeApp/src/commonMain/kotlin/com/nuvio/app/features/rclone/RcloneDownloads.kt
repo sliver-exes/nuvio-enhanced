@@ -112,12 +112,12 @@ internal object RcloneDownloads {
         val identity = RcloneTracking.identityOf(hit.matchId, episode)
         val title = hit.title?.trim()?.takeIf { it.isNotEmpty() } ?: hit.name.substringBeforeLast('.')
         if (episode == null) {
-            val id = identity?.catalogId ?: ref
-            return Target("movie", id, id, title, null, null)
+            // The video id is the cloud id the offline badge and the title page's Downloaded group look for.
+            return Target("movie", identity?.catalogId ?: ref, RclonePaths.videoId(hit.remote, hit.path), title, null, null)
         }
         val season = hit.season ?: 1
         val show = identity?.catalogId ?: ("cloud-show:" + RcloneNameParser.normalizeTitle(title))
-        return Target("series", show, "$show:$season:$episode", title, season, episode)
+        return Target("series", show, RclonePaths.videoId(hit.remote, hit.path), title, season, episode)
     }
 
     /** Queues [hit] (and the subtitles beside it) in the downloader. Null when rclone cannot serve the file. */

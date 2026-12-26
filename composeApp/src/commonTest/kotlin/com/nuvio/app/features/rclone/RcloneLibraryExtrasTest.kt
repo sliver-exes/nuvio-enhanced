@@ -120,7 +120,9 @@ class RcloneDownloadsTest {
         assertEquals(RcloneItemRef("gd", "Movies/The Matrix (1999).mkv").encode(), plain.parentMetaId)
         val matched = RcloneDownloads.targetFor(hit("Movies/The Matrix (1999).mkv", matchId = "tmdb:movie:603|imdb:tt0133093"))
         assertEquals("tt0133093", matched.parentMetaId)
-        assertEquals("tt0133093", matched.videoId)
+        // The video id is always the cloud id, which the offline badge and the Downloaded group recognise.
+        assertEquals(RclonePaths.videoId("gd", "Movies/The Matrix (1999).mkv"), matched.videoId)
+        assertEquals(RclonePaths.videoId("gd", "Movies/The Matrix (1999).mkv"), plain.videoId)
         assertNull(matched.season)
     }
 
@@ -131,7 +133,7 @@ class RcloneDownloadsTest {
         assertEquals("series", a.contentType)
         assertEquals(a.parentMetaId, b.parentMetaId)
         assertEquals(2, b.episode)
-        assertEquals("${a.parentMetaId}:1:1", a.videoId)
+        assertEquals(RclonePaths.videoId("gd", "Show/S01E01.mkv"), a.videoId)
         // A file without a season is season 1.
         assertEquals(1, RcloneDownloads.targetFor(hit("Show/05.mkv", title = "Some Show", year = null, episode = 5)).season)
     }
@@ -266,5 +268,49 @@ class RcloneRecentRowTest {
     fun theHomeKeyIsRecognised() {
         assertTrue(RcloneRecent.isHomeKey(RcloneRecent.HOME_KEY))
         assertFalse(RcloneRecent.isHomeKey("server:1:2"))
+    }
+}
+
+class RcloneCorrectionTest {
+    @AfterTest
+    fun reset() = RcloneTracking.forget()
+
+    private val query = ArtQuery("Matrix", 1999, null, null, false)
+    private fun candidate(title: String, year: Int?) = ArtCandidate("tmdb", "1", ArtMedia.Movie, title, emptyList(), year, "https://img/p.jpg")
+
+    @Test
+    fun theYearFieldTakesFourDigitsOrNothing() {
+        assertEquals(1999, parseCorrectionYear(" 1999 "))
+        assertNull(parseCorrectionYear("99"))
+        assertNull(parseCorrectionYear(""))
+        assertNull(parseCorrectionYear("19a9"))
+    }
+
+    @Test
+    fun aConfirmedIdKeepsItsTitleIdsAndSaysSo() {
+        val id = "tmdb:movie:603|imdb:tt0133093"
+        assertFalse(RcloneMatchId.isConfirmed(id))
+        val confirmed = RcloneMatchId.confirm(id)
+        assertTrue(RcloneMatchId.isConfirmed(confirmed))
+        assertEquals(confirmed, RcloneMatchId.confirm(confirmed))
+        assertEquals(RcloneMatchId.titlePageIds(id), RcloneMatchId.titlePageIds(confirmed))
+        assertEquals("tt0133093", RcloneTracking.identityOf(confirmed, null)?.catalogId)
+    }
+
+    @Test
+    fun theCorrectedIdReplacesTheOldOneForTrackingAndSave() {
+        val path = "Movies/matrix.mkv"
+        RcloneTracking.remember(hit(path, matchId = "tmdb:movie:111|imdb:tt0000111"))
+        assertEquals("tt0000111", RcloneTracking.knownFile(RcloneItemRef("gd", path).encode())?.identity?.catalogId)
+        RcloneTracking.remember(hit(path, matchId = RcloneMatchId.confirm("tmdb:movie:603|imdb:tt0133093")))
+        assertEquals("tt0133093", RcloneTracking.knownFile(RcloneItemRef("gd", path).encode())?.identity?.catalogId)
+    }
+
+    @Test
+    fun anUnconfirmedMatchNeedsTheConfidenceThreshold() {
+        // Only what passes best() is ever written as an id; anything below the bar is dropped, so it is never scrobbled.
+        assertNull(RcloneMatcher.best(query, listOf(candidate("Completely Different Film", 1999))))
+        assertNull(RcloneMatcher.best(query, listOf(candidate("Matrix", 1971))))
+        assertNotNull(RcloneMatcher.best(query, listOf(candidate("Matrix", 1999))))
     }
 }

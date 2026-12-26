@@ -3474,6 +3474,12 @@
     <string name="rclone_disconnect">Disconnect rclone</string>
     <string name="rclone_download_unavailable">Cloud is not ready. Connect rclone and try again.</string>
     <string name="rclone_download_action">Download</string>
+    <string name="rclone_not_this">Not this?</string>
+    <string name="rclone_correct_title">Title</string>
+    <string name="rclone_correct_year">Year</string>
+    <string name="rclone_correct_search">Search</string>
+    <string name="rclone_correct_none">No titles found.</string>
+    <string name="rclone_correct_done">Title updated.</string>
     <string name="rclone_recent_row">New in your Cloud</string>
     <string name="rclone_play_failed">Couldn't play this file.</string>
     <string name="rclone_index_now">Index now</string>

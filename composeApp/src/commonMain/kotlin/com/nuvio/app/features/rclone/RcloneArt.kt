@@ -30,6 +30,8 @@ private data class StoredMatch(
     val year: Int? = null,
     val posterUrl: String? = null,
     val imdb: String? = null,
+    /** The user picked this title in "Not this?"; it needs no confidence check and is never replaced by a lookup. */
+    val confirmed: Boolean = false,
 ) {
     fun candidate() = ArtCandidate(
         source = source,
@@ -58,6 +60,7 @@ internal object RcloneArt {
     private val log = Logger.withTag("RcloneArt")
     private val json = Json { ignoreUnknownKeys = true }
     private const val LOOKUP_TIMEOUT_MS = 15_000L
+    private const val CORRECTION_RESULTS = 8
     private const val MISS_TTL_MS = 24L * 60 * 60 * 1000
 
     private val lookupLock = Mutex()
@@ -102,6 +105,38 @@ internal object RcloneArt {
         }
     }
 
+    /** Titles for the "Not this?" search: the user's own title and year, best fit first. Empty when nothing is found. */
+    suspend fun search(path: String, name: String, title: String, year: Int?): List<ArtCandidate> {
+        val base = RcloneLookupNames.query(path, RcloneNameParser.parse(name))
+        val query = ArtQuery(title.trim(), year, base.season, base.episode, base.anime)
+        if (query.title.isEmpty()) return emptyList()
+        val found = try {
+            withTimeoutOrNull(LOOKUP_TIMEOUT_MS) { RcloneArtOnline.candidates(query) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.w { "correction search failed: ${e.message?.take(120)}" }
+            null
+        } ?: return emptyList()
+        return found.sortedByDescending { RcloneMatcher.confidence(query, it) }.take(CORRECTION_RESULTS)
+    }
+
+    /**
+     * Stores the title the user picked for this file: the cache answers with it from now on, and the index drops the
+     * old id of the file (and of the files that shared its wrong match) for the new, confirmed one.
+     */
+    suspend fun correct(remote: String, path: String, name: String, candidate: ArtCandidate) {
+        val query = RcloneLookupNames.query(path, RcloneNameParser.parse(name))
+        val imdb = withTimeoutOrNull(LOOKUP_TIMEOUT_MS) { runCatching { RcloneArtOnline.imdbIdFor(candidate) }.getOrNull() }
+        val match = StoredMatch(
+            candidate.source, candidate.id, candidate.media.name, candidate.title, candidate.year, candidate.posterUrl, imdb,
+            confirmed = true,
+        )
+        write(fileFor(query), StoredLookup(LibraryClock.nowEpochMs(), match))
+        noteIndex(remote, path, query, match)
+        log.i { "corrected \"${query.title}\" to ${candidate.source}:${candidate.id}" }
+    }
+
     /**
      * What the cache already knows about this file's title: no request, never a lookup. Null for a file that was never
      * looked up (its title page was not opened) and for a remembered miss. Safe to call for a list of rows.
@@ -129,8 +164,8 @@ internal object RcloneArt {
             path = path,
             normTitle = RcloneNameParser.normalizeTitle(query.title),
             year = query.year,
-            matchId = RcloneMatchId.encode(match.candidate(), match.imdb),
-            replace = false,
+            matchId = RcloneMatchId.encode(match.candidate(), match.imdb).let { if (match.confirmed) RcloneMatchId.confirm(it) else it },
+            replace = match.confirmed,
         )
     }
 }

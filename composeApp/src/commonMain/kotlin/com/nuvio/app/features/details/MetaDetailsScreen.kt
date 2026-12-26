@@ -1508,6 +1508,15 @@ fun MetaDetailsScreen(
                                         }
                                     }
 
+                                    if (com.nuvio.app.features.rclone.RcloneItemRef.isRcloneId(meta.id)) {
+                                        item(key = "detail-rclone-not-this") {
+                                            com.nuvio.app.features.rclone.RcloneNotThis(
+                                                meta = meta,
+                                                modifier = Modifier.padding(horizontal = contentHorizontalPadding),
+                                            )
+                                        }
+                                    }
+
                                     item(key = "detail-bottom-spacer") {
                                         Spacer(modifier = Modifier.height(nuvioSafeBottomPadding(32.dp)))
                                     }

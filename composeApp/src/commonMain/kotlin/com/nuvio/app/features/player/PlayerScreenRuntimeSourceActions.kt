@@ -315,7 +315,7 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     val currentPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
     // While the resume seek is still pending the snapshot holds 0; keep the saved resume point then.
     // Decided before the source fields change, because the playback key is derived from them.
-    val resumeSeekReached = initialSeekApplied && playbackSnapshotKey == activePlaybackKey
+    val reachedPositionMs = reachedPositionMs()
     flushWatchProgress()
     stopActiveP2pStream()
     // A newer engine session has already replaced it; otherwise the source it played is left.
@@ -347,10 +347,7 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints)
     currentStreamFilename = stream.behaviorHints.filename
     currentStreamInfoHash = stream.infoHash
-    if (!leavingPlaceholder && resumeSeekReached) {
-        activeInitialPositionMs = currentPositionMs
-        activeInitialProgressFraction = null
-    }
+    if (!leavingPlaceholder) continueFrom(reachedPositionMs)
     showSourcesPanel = false
     controlsVisible = true
     InAppLogger.info(
@@ -535,10 +532,9 @@ internal fun PlayerScreenRuntime.switchToSource(
         return
     }
     val leavingPlaceholder = isShortPlaceholderDuration(playbackSnapshot.durationMs)
-    val currentPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
     // While the resume seek is still pending the snapshot holds 0; keep the saved resume point then.
     // Decided before the source fields change, because the playback key is derived from them.
-    val resumeSeekReached = initialSeekApplied && playbackSnapshotKey == activePlaybackKey
+    val reachedPositionMs = reachedPositionMs()
     flushWatchProgress()
     stopActiveP2pStream()
     // A newer engine session has already replaced it; otherwise the source it played is left.
@@ -565,10 +561,7 @@ internal fun PlayerScreenRuntime.switchToSource(
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints, url)
     currentStreamFilename = stream.behaviorHints.filename
     currentStreamInfoHash = stream.infoHash
-    if (!leavingPlaceholder && resumeSeekReached) {
-        activeInitialPositionMs = currentPositionMs
-        activeInitialProgressFraction = null
-    }
+    if (!leavingPlaceholder) continueFrom(reachedPositionMs)
     showSourcesPanel = false
     controlsVisible = true
     InAppLogger.info(

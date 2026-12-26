@@ -1296,7 +1296,7 @@ private fun PlayerScreenRuntime.retryServerSourceAfterError(message: String?): B
     val failedUrl = activeSourceUrl
     if (credentialRefreshAttemptedSourceUrl == failedUrl) return false
     credentialRefreshAttemptedSourceUrl = failedUrl
-    val savedPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
+    val savedPositionMs = reachedPositionMs()
     errorMessage = null
     credentialRefreshJob = scope.launch {
         val playback = ServerPlayback.fallback(failedUrl)
@@ -1308,8 +1308,7 @@ private fun PlayerScreenRuntime.retryServerSourceAfterError(message: String?): B
         externalSubtitles = playback.subtitles
         activeSourceUrl = playback.url
         activeSourceHeaders = playback.headers
-        activeInitialPositionMs = savedPositionMs
-        activeInitialProgressFraction = null
+        continueFrom(savedPositionMs)
     }
     return true
 }

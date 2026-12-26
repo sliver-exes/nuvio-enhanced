@@ -142,7 +142,7 @@ private suspend fun PlayerScreenRuntime.runServerTrackSwitch(request: PendingSer
     // A queued choice belongs to the source it was made on; the track index means nothing on another one.
     if (request.sourceKey != currentServerSourceKey()) return
     val url = activeSourceUrl
-    val positionMs = if (initialSeekApplied) playbackSnapshot.positionMs.coerceAtLeast(0L) else activeInitialPositionMs
+    val positionMs = reachedPositionMs()
     val playback = request.restart(url)
     if (playback == null) {
         NuvioToastController.show(getString(request.failureMessage))
@@ -156,7 +156,6 @@ private suspend fun PlayerScreenRuntime.runServerTrackSwitch(request: PendingSer
     externalSubtitles = playback.subtitles
     activeSourceUrl = playback.url
     activeSourceHeaders = playback.headers
-    activeInitialPositionMs = positionMs
-    activeInitialProgressFraction = null
+    continueFrom(positionMs)
     trackPreferenceRestoreApplied = false
 }

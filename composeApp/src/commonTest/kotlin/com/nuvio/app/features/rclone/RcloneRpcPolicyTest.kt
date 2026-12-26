@@ -21,7 +21,7 @@ class RcloneRpcPolicyTest {
     fun theAllowlistIsExactlyTheReadOnlyCalls() {
         assertEquals(
             setOf(
-                "core/version", "config/listremotes", "operations/list", "operations/stat",
+                "core/version", "config/listremotes", "operations/list", "operations/stat", "operations/fsinfo",
                 "serve/start", "serve/stop", "serve/list", "options/get",
             ),
             RcloneRpcPolicy.allowedMethods,
@@ -37,6 +37,8 @@ class RcloneRpcPolicyTest {
         accepts("operations/list", """{"fs":"dropbox:Movies","remote":""}""")
         accepts("operations/list", """{"fs":"my drive:","remote":"Films/2024","opt":{"noModTime":true,"noMimeType":true,"recurse":false}}""")
         accepts("operations/stat", """{"fs":"dropbox:Movies","remote":"a.mkv"}""")
+        accepts("operations/fsinfo", """{"fs":"dropbox:"}""")
+        accepts("operations/list", """{"fs":"dropbox:","remote":"A","opt":{"recurse":true,"filesOnly":true,"noMimeType":true}}""")
         accepts("serve/start", """{"fs":"dropbox:Movies"}""")
         accepts("serve/stop", """{"id":"http-0a1b2c3d"}""")
     }
@@ -55,6 +57,14 @@ class RcloneRpcPolicyTest {
             "serve/types", "vfs/forget", "cache/expire",
             "", "OPERATIONS/LIST", "operations/list ", "/operations/list",
         ).forEach { rejects(it) }
+    }
+
+    @Test
+    fun fsinfoTakesOnlyARemote() {
+        rejects("operations/fsinfo", "{}")
+        rejects("operations/fsinfo", """{"fs":"dropbox:","remote":"x"}""")
+        rejects("operations/fsinfo", """{"fs":"::backend:"}""")
+        rejects("operations/fsinfo", """{"fs":"dropbox:../x"}""")
     }
 
     @Test

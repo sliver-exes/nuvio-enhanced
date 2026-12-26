@@ -1,0 +1,155 @@
+package com.nuvio.app.features.rclone
+
+import co.touchlab.kermit.Logger
+import com.nuvio.app.features.library.LibraryClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+internal data class RcloneIndexState(
+    /** Per remote: what the index holds and when it last finished. */
+    val status: Map<String, IndexStatus> = emptyMap(),
+    /** The remote being indexed right now, with the files counted so far. */
+    val running: String? = null,
+    val runningFiles: Long = 0,
+    val queued: Set<String> = emptySet(),
+    val error: String? = null,
+) {
+    val busy: Boolean get() = running != null || queued.isNotEmpty()
+}
+
+/** What a remote that was never indexed reports. */
+private val emptyStatus = IndexStatus(IndexRunState.None, 0, 0, 0, 0)
+
+/**
+ * The local index of the selected remotes: build, recheck and search. Everything that talks to rclone goes
+ * through [RcloneLibrary.indexSource], so the read-only allowlist and the tpslimit apply. One run at a time.
+ */
+internal object RcloneIndexing {
+    private val log = Logger.withTag("RcloneIndex")
+    private var scope = newScope()
+    private fun newScope() = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val runLock = Mutex()
+    private val storeLock = Mutex()
+    private var store: RcloneIndexStore? = null
+    private val _state = MutableStateFlow(RcloneIndexState())
+    val state: StateFlow<RcloneIndexState> = _state.asStateFlow()
+
+    private suspend fun openStore(): RcloneIndexStore? = storeLock.withLock {
+        store ?: withContext(Dispatchers.Default) {
+            RcloneFiles.directory()?.let { RcloneIndexDb("$it/$INDEX_FILE") }
+        }?.also { store = it }
+    }
+
+    /** Reads the index status of [remotes] into [state]. */
+    suspend fun refresh(remotes: Collection<String>) {
+        val db = openStore() ?: return
+        val status = withContext(Dispatchers.Default) { remotes.associateWith { db.status(it) } }
+        _state.update { it.copy(status = status) }
+    }
+
+    /** True when the remote has no index yet. */
+    fun isUnindexed(remote: String): Boolean = (_state.value.status[remote] ?: emptyStatus).state == IndexRunState.None
+
+    /** Builds or updates the index of [remotes] in the background, one after the other. */
+    fun start(remotes: Collection<String>) {
+        val fresh = remotes.filter { it != _state.value.running && it !in _state.value.queued }
+        if (fresh.isEmpty()) return
+        _state.update { it.copy(queued = it.queued + fresh, error = null) }
+        scope.launch { runQueued(fresh, onlyIfDue = false) }
+    }
+
+    /**
+     * The 24-hour recheck: indexes the remotes whose index is due (or unfinished). Returns true when nothing is left
+     * to do, false when something failed or was cut short, so a background worker can ask to be retried.
+     */
+    suspend fun recheckDue(remotes: Collection<String>): Boolean {
+        val db = openStore() ?: return false
+        val now = LibraryClock.nowEpochMs()
+        val due = withContext(Dispatchers.Default) { remotes.filter { RcloneIndexPolicy.isDue(db.status(it), now) } }
+        if (due.isEmpty()) return true
+        _state.update { it.copy(queued = it.queued + due) }
+        return runQueued(due, onlyIfDue = true)
+    }
+
+    /**
+     * [onlyIfDue] is for the automatic recheck: it was decided before the run lock was free, and another run may have
+     * brought the remote up to date in the meantime.
+     */
+    private suspend fun runQueued(remotes: List<String>, onlyIfDue: Boolean): Boolean = runLock.withLock {
+        val db = openStore()
+        val source = RcloneLibrary.indexSource()
+        if (db == null || source == null) {
+            _state.update { it.copy(queued = it.queued - remotes.toSet(), error = "rclone is not ready") }
+            return@withLock false
+        }
+        val indexer = RcloneIndexer(db, source) { LibraryClock.nowEpochMs() }
+        var allDone = true
+        try {
+            for (remote in remotes) {
+                _state.update { it.copy(running = remote, runningFiles = it.status[remote]?.files ?: 0, queued = it.queued - remote) }
+                if (onlyIfDue && !RcloneIndexPolicy.isDue(withContext(Dispatchers.Default) { db.status(remote) }, LibraryClock.nowEpochMs())) continue
+                try {
+                    val result = indexer.run(remote) { progress ->
+                        _state.update { s -> if (s.running == remote) s.copy(runningFiles = progress.files) else s }
+                    }
+                    log.i { "indexed $remote: +${result.added} ~${result.changed} -${result.removed} in ${result.folders} folders, ${result.durationMs} ms" }
+                    RcloneIndexBackground.schedule(remote)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    allDone = false
+                    log.w { "index of $remote stopped: ${e.message?.take(200)}" }
+                    _state.update { it.copy(error = e.message?.take(200) ?: "unknown error") }
+                }
+                val status = withContext(Dispatchers.Default) { db.status(remote) }
+                _state.update { it.copy(status = it.status + (remote to status)) }
+            }
+        } finally {
+            _state.update { it.copy(running = null, queued = it.queued - remotes.toSet()) }
+        }
+        allDone
+    }
+
+    suspend fun search(query: String, remotes: Collection<String>, limit: Int = SEARCH_LIMIT): List<IndexHit> {
+        val db = openStore() ?: return emptyList()
+        return withContext(Dispatchers.Default) { db.search(query, remotes, limit) }
+    }
+
+    /** Remotes that already have an index, for the background schedule. */
+    suspend fun indexedRemotes(): List<String> {
+        val db = openStore() ?: return emptyList()
+        return withContext(Dispatchers.Default) { db.remotes() }
+    }
+
+    /** Drops the index of everything (the config was replaced or removed). */
+    suspend fun wipe() {
+        // Stop a run that is under way first: it holds the store that is about to be closed.
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        scope = newScope()
+        RcloneIndexBackground.cancelAll()
+        storeLock.withLock {
+            val db = store
+            store = null
+            withContext(Dispatchers.Default) {
+                db?.close()
+                INDEX_FILES.forEach { RcloneFiles.delete(it) }
+            }
+        }
+        _state.value = RcloneIndexState()
+    }
+
+    const val INDEX_FILE = "index.db"
+    private val INDEX_FILES = listOf(INDEX_FILE, "$INDEX_FILE-wal", "$INDEX_FILE-shm")
+    const val SEARCH_LIMIT = 200
+}

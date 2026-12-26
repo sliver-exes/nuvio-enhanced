@@ -1,0 +1,132 @@
+package com.nuvio.app.features.rclone
+
+internal const val INDEX_KIND_VIDEO = 0
+internal const val INDEX_KIND_SUBTITLE = 1
+
+/** One indexed file: a video or a sidecar subtitle, with what the file name says already parsed. */
+internal class IndexEntry(
+    /** Path from the remote's root, "Movies/2019/Film.mkv". */
+    val path: String,
+    val name: String,
+    val size: Long,
+    val modTimeMs: Long,
+    val kind: Int,
+    val title: String? = null,
+    val year: Int? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val badges: String = "",
+    val group: String? = null,
+    val parserVersion: Int = RcloneNameParser.VERSION,
+)
+
+/** One folder still to be listed. [recursive] folders are listed in one call (ListR); the others one level. */
+internal class CrawlTask(val id: Long, val path: String, val recursive: Boolean)
+
+/** What one folder listing returned: files to index and, for a one-level listing, the sub-folders to visit next. */
+internal class IndexPage(val entries: List<IndexEntry>, val folders: List<String>)
+
+internal class IndexCommit(val added: Int, val changed: Int)
+
+internal enum class IndexRunState { None, Running, Idle }
+
+internal class IndexStatus(
+    val state: IndexRunState,
+    val run: Long,
+    /** Epoch ms of the last run that finished, or 0. */
+    val lastCompleteMs: Long,
+    /** Video files in the index for the remote. */
+    val files: Long,
+    val pendingFolders: Long,
+)
+
+internal class IndexHit(
+    val remote: String,
+    val path: String,
+    val name: String,
+    val size: Long,
+    val title: String?,
+    val year: Int?,
+    val season: Int?,
+    val episode: Int?,
+    val badges: String,
+)
+
+/** How an incoming listing row relates to what the index already holds. */
+internal enum class IndexChange { Added, Changed, Unchanged }
+
+internal object RcloneIndexDiff {
+    /** Size, modification time or the parser's rules changed, or the row is new. */
+    fun classify(existing: IndexEntry?, incoming: IndexEntry): IndexChange = when {
+        existing == null -> IndexChange.Added
+        existing.size != incoming.size ||
+            existing.modTimeMs != incoming.modTimeMs ||
+            existing.parserVersion != incoming.parserVersion ||
+            existing.kind != incoming.kind -> IndexChange.Changed
+        else -> IndexChange.Unchanged
+    }
+}
+
+/** When the background recheck is due: a finished index older than 24 hours. */
+internal object RcloneIndexPolicy {
+    const val RECHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+
+    fun isDue(status: IndexStatus, nowMs: Long): Boolean = when (status.state) {
+        IndexRunState.None -> false
+        // A run that was cut short is always due: it resumes from its checkpoint.
+        IndexRunState.Running -> true
+        IndexRunState.Idle -> status.lastCompleteMs <= 0 || nowMs - status.lastCompleteMs >= RECHECK_INTERVAL_MS
+    }
+}
+
+/**
+ * Where the index lives. All calls are blocking and are made off the main thread. A run is a checkpointed walk:
+ * rows are stamped with the run number as they arrive, and [finish] deletes the rows of the remote that no run
+ * stamp reached, which is the diff against the previous state.
+ */
+internal interface RcloneIndexStore {
+    fun status(remote: String): IndexStatus
+
+    /** Starts a new run (dropping the old folder queue) and queues the root folder. Returns the run number. */
+    fun beginRun(remote: String, nowMs: Long): Long
+
+    /** Marks [path] done, writes its rows in one transaction and queues [folders] (path, recursive). */
+    fun commit(remote: String, run: Long, task: CrawlTask, entries: List<IndexEntry>, folders: List<Pair<String, Boolean>>): IndexCommit
+
+    fun nextTask(remote: String, run: Long): CrawlTask?
+
+    /** Deletes the rows no listing of [run] reached and marks the run complete. Returns how many went. */
+    fun finish(remote: String, run: Long, nowMs: Long): Int
+
+    fun search(query: String, remotes: Collection<String>, limit: Int): List<IndexHit>
+
+    /** Remotes that have an index (or a run under way). */
+    fun remotes(): List<String>
+
+    fun clear(remote: String)
+
+    fun close()
+}
+
+/** How long ago an index finished, in the unit the status line shows. */
+internal sealed interface RcloneIndexAge {
+    data object Now : RcloneIndexAge
+
+    data class Minutes(val value: Int) : RcloneIndexAge
+
+    data class Hours(val value: Int) : RcloneIndexAge
+
+    data class Days(val value: Int) : RcloneIndexAge
+
+    companion object {
+        fun of(ageMs: Long): RcloneIndexAge {
+            val minutes = (ageMs.coerceAtLeast(0) / 60_000).toInt()
+            return when {
+                minutes < 1 -> Now
+                minutes < 60 -> Minutes(minutes)
+                minutes < 60 * 48 -> Hours(minutes / 60)
+                else -> Days(minutes / (60 * 24))
+            }
+        }
+    }
+}

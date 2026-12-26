@@ -57,6 +57,7 @@ private const val ApacheLicenseUrl = "https://www.apache.org/licenses/LICENSE-2.
 private const val BackdropLicenseUrl = "https://github.com/Kyant0/AndroidLiquidGlass/blob/kmp/LICENSE"
 private const val SherpaOnnxUrl = "https://github.com/k2-fsa/sherpa-onnx"
 private const val RcloneUrl = "https://github.com/rclone/rclone"
+private const val AndroidxSqliteUrl = "https://developer.android.com/jetpack/androidx/releases/sqlite"
 private const val UsenetEngineUrl = "https://github.com/NuvioMedia/nuvio-usenet-engine"
 
 private data class AttributionItem(
@@ -168,6 +169,16 @@ private fun LicensesAttributionsBody(
                     bodyRes = Res.string.settings_licenses_attributions_rclone_body,
                     licenseRes = Res.string.settings_licenses_attributions_rclone_license,
                     link = RcloneUrl,
+                ),
+                isTablet = isTablet,
+            )
+            PlainStackDivider()
+            LicenseRow(
+                item = LicenseItem(
+                    titleRes = Res.string.settings_licenses_attributions_sqlite_title,
+                    bodyRes = Res.string.settings_licenses_attributions_sqlite_body,
+                    licenseRes = Res.string.settings_licenses_attributions_sqlite_license,
+                    link = AndroidxSqliteUrl,
                 ),
                 isTablet = isTablet,
             )

@@ -145,6 +145,7 @@ import com.nuvio.app.features.rclone.RcloneLibrary
 import com.nuvio.app.features.rclone.RclonePhase
 import com.nuvio.app.features.rclone.RcloneTabActions
 import com.nuvio.app.features.rclone.rcloneCloudContent
+import com.nuvio.app.features.rclone.rememberRcloneSearch
 import com.nuvio.app.features.rclone.rememberRcloneVisible
 import com.nuvio.app.core.ui.PlatformBackHandler
 import nuvio.composeapp.generated.resources.rclone_source_accounts
@@ -281,6 +282,14 @@ fun LibraryScreen(
     var rcloneDialogName by rememberSaveable { mutableStateOf<String?>(null) }
     val rcloneVisible = rememberRcloneVisible(rcloneState, cloudSearchQuery)
     val rcloneBrowsing = sourceMode == LibraryViewMode.Cloud && cloudSourceIsRclone && rcloneState.phase == RclonePhase.Ready
+    var rcloneSearchEverywhere by rememberSaveable { mutableStateOf(false) }
+    val rcloneSearch = rememberRcloneSearch(
+        state = rcloneState,
+        query = cloudSearchQuery,
+        everywhere = rcloneSearchEverywhere,
+        enabled = rcloneBrowsing && cloudSearchVisible,
+        onEverywhere = { rcloneSearchEverywhere = it },
+    )
     val rcloneActive = rcloneState.active
     val rclonePath = rcloneActive?.let { rcloneState.browsers[it]?.path }.orEmpty()
     PlatformBackHandler(enabled = rcloneBrowsing && rcloneActive != null && rclonePath.isNotEmpty()) {
@@ -720,6 +729,7 @@ fun LibraryScreen(
                     visible = rcloneVisible,
                     filter = cloudSearchQuery,
                     filterVisible = cloudSearchVisible,
+                    search = rcloneSearch,
                     actions = RcloneTabActions(
                         onDialog = { rcloneDialogName = it.name },
                         onSelectRemote = {

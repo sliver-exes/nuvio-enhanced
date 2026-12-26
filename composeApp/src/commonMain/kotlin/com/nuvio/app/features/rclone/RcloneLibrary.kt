@@ -134,6 +134,8 @@ internal object RcloneLibrary {
                     return@withLock
                 }
                 cancelJobs()
+                // A new config can point the same remote names at other storage.
+                RcloneIndexing.wipe()
                 pendingConfig = null
                 stored = stored.copy(selected = null, generation = LibraryClock.nowEpochMs().toString(), remember = remember)
                 cache = newCache()
@@ -160,6 +162,7 @@ internal object RcloneLibrary {
         scope.launch {
             connectLock.withLock {
                 cancelJobs()
+                RcloneIndexing.wipe()
                 pendingConfig = null
                 val live = bridge
                 val ids = serverLock.withLock { servers.values.map { it.id }.also { servers.clear() } }
@@ -183,6 +186,7 @@ internal object RcloneLibrary {
         val next = active ?: if (valid.size == 1) valid.first() else null
         _state.update { it.copy(selected = valid, active = next, allView = emptyMap()) }
         selectRemote(next, forceView = true)
+        scope.launch { RcloneIndexing.refresh(valid) }
     }
 
     fun setTpsLimit(value: Double) {
@@ -347,6 +351,18 @@ internal object RcloneLibrary {
         live.startServer("$remote:").also { servers[remote] = it }
     }
 
+    /** The indexer's door to rclone, once rclone is up; null when it cannot start (for example a locked config). */
+    suspend fun indexSource(): RcloneIndexSource? {
+        if (!awaitReady()) return null
+        return bridge?.let(::BridgeIndexSource)
+    }
+
+    /** The selected remotes once rclone is up, empty when it is not: what a background recheck works on. */
+    suspend fun selectedRemotesForIndex(): List<String> {
+        if (!awaitReady()) return emptyList()
+        return state.value.selectedRemotes.map { it.name }
+    }
+
     // ---- connecting -------------------------------------------------------------------------------------------
 
     private fun looksLikeConfig(text: String): Boolean {
@@ -462,6 +478,11 @@ internal object RcloneLibrary {
             )
         }
         selectRemote(single, forceView = true)
+        // A finished index older than a day (or an unfinished one) is brought up to date whenever the app opens.
+        scope.launch {
+            RcloneIndexing.refresh(selected)
+            RcloneIndexing.recheckDue(selected)
+        }
     }
 
     private fun fail(problem: RcloneProblem) {

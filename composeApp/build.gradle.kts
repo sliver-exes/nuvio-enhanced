@@ -662,6 +662,9 @@ kotlin {
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.kotlinx.datetime)
             implementation(libs.kotlinx.atomicfu)
+            // The rclone file index: one SQLite (with FTS5) on Android and iPhone.
+            implementation(libs.androidx.sqlite.core)
+            implementation(libs.androidx.sqlite.bundled)
             implementation(libs.kmpalette.core)
             implementation(libs.androidx.navigation3.ui)
             implementation(libs.kermit)

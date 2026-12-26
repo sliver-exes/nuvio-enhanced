@@ -15,9 +15,25 @@ import (
 	"github.com/rclone/rclone/fs/config"
 	"github.com/rclone/rclone/librclone/librclone"
 
-	_ "github.com/rclone/rclone/backend/all"   // every backend
+	// The common backend set; anything else in a config is reported as unsupported by the bridge.
+	_ "github.com/rclone/rclone/backend/alias"
+	_ "github.com/rclone/rclone/backend/b2"
+	_ "github.com/rclone/rclone/backend/combine"
+	_ "github.com/rclone/rclone/backend/crypt"
+	_ "github.com/rclone/rclone/backend/drive"
+	_ "github.com/rclone/rclone/backend/dropbox"
+	_ "github.com/rclone/rclone/backend/ftp"
+	_ "github.com/rclone/rclone/backend/http"
+	_ "github.com/rclone/rclone/backend/local"
+	_ "github.com/rclone/rclone/backend/mega"
+	_ "github.com/rclone/rclone/backend/onedrive"
+	_ "github.com/rclone/rclone/backend/pcloud"
+	_ "github.com/rclone/rclone/backend/s3"
+	_ "github.com/rclone/rclone/backend/sftp"
+	_ "github.com/rclone/rclone/backend/union"
+	_ "github.com/rclone/rclone/backend/webdav"
 	_ "github.com/rclone/rclone/cmd/serve/http" // registers serve/start type=http (pulls in cmd/serve)
-	_ "github.com/rclone/rclone/fs/operations" // operations/list, operations/stat
+	_ "github.com/rclone/rclone/fs/operations"  // operations/list, operations/stat
 )
 
 var (

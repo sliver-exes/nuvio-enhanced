@@ -664,6 +664,9 @@
     <string name="settings_licenses_attributions_mdblist_body">Nuvio uses MDBList for ratings, watched history and playback tracking. Nuvio is not affiliated with or endorsed by MDBList.</string>
     <string name="settings_licenses_attributions_introdb_title">IntroDB</string>
     <string name="settings_licenses_attributions_introdb_body">Nuvio uses the IntroDB API for community-provided intro, recap, credits, and preview timestamps used by skip controls. Nuvio is not affiliated with or endorsed by IntroDB.</string>
+    <string name="settings_licenses_attributions_rclone_title">rclone 1.76.0</string>
+    <string name="settings_licenses_attributions_rclone_body">Used for the cloud browser. Created by Nick Craig-Wood and the rclone contributors. Nuvio builds it as an in-process library with the common backends only (Dropbox, Google Drive, OneDrive, pCloud, MEGA, S3, B2, WebDAV, SFTP, FTP, HTTP, crypt, union, alias, combine, local) and a thin wrapper that exposes read-only listing and a local read-only server. rclone itself is not modified.</string>
+    <string name="settings_licenses_attributions_rclone_license">Licensed under the MIT License. Copyright (C) 2012 by Nick Craig-Wood.</string>
     <string name="settings_licenses_attributions_mpvkit_title">MPVKit</string>
     <string name="settings_licenses_attributions_mpvkit_body">Used for playback on iOS builds.</string>
     <string name="settings_licenses_attributions_mpvkit_license">MPVKit source alone is licensed under LGPL v3.0. MPVKit bundles, including libmpv and FFmpeg libraries, are also licensed under LGPL v3.0.</string>

@@ -104,6 +104,7 @@ import nuvio.composeapp.generated.resources.rclone_index_now
 import nuvio.composeapp.generated.resources.rclone_index_partial
 import nuvio.composeapp.generated.resources.rclone_index_running
 import nuvio.composeapp.generated.resources.rclone_index_updated
+import nuvio.composeapp.generated.resources.rclone_index_waiting
 import nuvio.composeapp.generated.resources.rclone_import_action
 import nuvio.composeapp.generated.resources.rclone_import_paste_hint
 import nuvio.composeapp.generated.resources.rclone_import_pick_file

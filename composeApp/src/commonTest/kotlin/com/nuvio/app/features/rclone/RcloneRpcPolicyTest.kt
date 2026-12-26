@@ -134,4 +134,11 @@ class RcloneRpcPolicyTest {
         rejects("serve/stop", """{"id":"http-0a1b2c3d/../x"}""")
         rejects("serve/stop")
     }
+
+    @Test
+    fun theConfigUnlockCallIsInternalAndNotOnTheAllowlist() {
+        assertEquals("config/unlock", RcloneRpcPolicy.CONFIG_UNLOCK)
+        assertEquals(false, RcloneRpcPolicy.CONFIG_UNLOCK in RcloneRpcPolicy.allowedMethods)
+        rejects("config/unlock", """{"configPassword":"x"}""")
+    }
 }

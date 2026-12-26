@@ -144,6 +144,7 @@ open class MainActivity : AppCompatActivity() {
         LibraryStorage.initialize(applicationContext)
         LiveTvStorage.initialize(applicationContext)
         AppFileCache.initialize(applicationContext)
+        com.nuvio.app.features.rclone.RcloneFiles.initialize(applicationContext)
         WatchedStorage.initialize(applicationContext)
         MetaScreenSettingsStorage.initialize(applicationContext)
         com.nuvio.app.features.shuffle.EpisodeShuffleStorage.initialize(applicationContext)

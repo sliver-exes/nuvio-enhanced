@@ -108,6 +108,8 @@ import com.nuvio.app.features.cloud.CloudLibraryPlaybackResult
 import com.nuvio.app.features.cloud.CloudLibraryPlaybackTargetLookupResult
 import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.cloud.cloudLibraryDisplayArtworkUrl
+import com.nuvio.app.features.rclone.RcloneLibrary
+import com.nuvio.app.features.rclone.RclonePaths
 import com.nuvio.app.features.cloud.playbackVideoId
 import com.nuvio.app.features.cloud.providerPosterUrl
 import com.nuvio.app.features.collection.CollectionRepository
@@ -1005,6 +1007,41 @@ internal fun MainAppContent(
             }
         }
 
+        suspend fun launchRcloneFile(
+            remote: String,
+            path: String,
+            resumePositionMs: Long? = null,
+            resumeProgressFraction: Float? = null,
+            startFromBeginning: Boolean = false,
+        ): Boolean {
+            val playback = RcloneLibrary.playback(remote, path) ?: return false
+            val folder = RclonePaths.parent(path)
+            val playerLaunch = PlayerLaunch(
+                profileId = activePlaybackProfileId,
+                title = playback.title,
+                sourceUrl = playback.url,
+                sourceHeaders = playback.headers,
+                externalSubtitles = playback.subtitles,
+                streamTitle = playback.title,
+                streamSubtitle = "$remote:$folder",
+                providerName = "rclone",
+                providerAddonId = "cloud:rclone",
+                contentType = CloudLibraryContentType,
+                videoId = playback.videoId,
+                parentMetaId = playback.videoId,
+                parentMetaType = CloudLibraryContentType,
+                initialPositionMs = if (startFromBeginning) 0L else (resumePositionMs ?: 0L),
+                initialProgressFraction = if (startFromBeginning) null else resumeProgressFraction,
+            )
+            if (playerSettingsUiState.externalPlayerEnabled) {
+                openExternalPlayback(playerLaunch)
+            } else {
+                val launchId = PlayerLaunchStore.put(playerLaunch)
+                navController.navigate(PlayerRoute(launchId = launchId, title = playerLaunch.title))
+            }
+            return true
+        }
+
         val batchPickRequest by BatchDownloadCoordinator.pickRequest.collectAsStateWithLifecycle()
         LaunchedEffect(batchPickRequest) {
             val request = batchPickRequest ?: return@LaunchedEffect
@@ -1376,7 +1413,19 @@ internal fun MainAppContent(
 
         val openContinueWatching: (ContinueWatchingItem, Boolean, Boolean) -> Unit = { item, manualSelection, startFromBeginning ->
             resumePromptItem = null
-            if (item.isCloudLibraryContinueWatchingItem()) {
+            val rcloneTarget = RclonePaths.parseVideoId(item.videoId)
+            if (item.isCloudLibraryContinueWatchingItem() && rcloneTarget != null) {
+                coroutineScope.launch {
+                    val launched = launchRcloneFile(
+                        remote = rcloneTarget.first,
+                        path = rcloneTarget.second,
+                        resumePositionMs = item.resumePositionMs,
+                        resumeProgressFraction = item.resumeProgressFraction,
+                        startFromBeginning = startFromBeginning,
+                    )
+                    if (!launched) NuvioToastController.show(cloudLibraryPlayFailedText)
+                }
+            } else if (item.isCloudLibraryContinueWatchingItem()) {
                 coroutineScope.launch {
                     when (
                         val lookup = CloudLibraryRepository.findPlaybackTargetForProgressResult(
@@ -1665,6 +1714,25 @@ internal fun MainAppContent(
                                             !launchCloudLibraryFile(
                                                 item = item,
                                                 file = file,
+                                                resumePositionMs = resumeItem?.resumePositionMs,
+                                                resumeProgressFraction = resumeItem?.resumeProgressFraction,
+                                            )
+                                        ) {
+                                            NuvioToastController.show(cloudLibraryPlayFailedText)
+                                        }
+                                    }
+                                },
+                                onRclonePlay = { remote, path ->
+                                    coroutineScope.launch {
+                                        val videoId = RclonePaths.videoId(remote, path)
+                                        val resumeItem = WatchProgressRepository
+                                            .progressForVideo(videoId = videoId, parentMetaId = videoId)
+                                            ?.takeIf { it.isResumable }
+                                            ?.toContinueWatchingItem()
+                                        if (
+                                            !launchRcloneFile(
+                                                remote = remote,
+                                                path = path,
                                                 resumePositionMs = resumeItem?.resumePositionMs,
                                                 resumeProgressFraction = resumeItem?.resumeProgressFraction,
                                             )

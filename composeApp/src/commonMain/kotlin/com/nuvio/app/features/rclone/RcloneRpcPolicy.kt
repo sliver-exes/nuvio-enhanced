@@ -21,6 +21,10 @@ internal object RcloneRpcPolicy {
     // Read-only; the bridge's own start-up check uses it to confirm the transactions-per-second limit.
     const val OPTIONS_GET = "options/get"
 
+    // Internal only: the bridge calls it to unlock an encrypted rclone.conf. It is not in [allowedMethods], so
+    // nothing that goes through RcloneBridge.rpc can reach it.
+    const val CONFIG_UNLOCK = "config/unlock"
+
     val allowedMethods: Set<String> = setOf(
         VERSION, LIST_REMOTES, LIST, STAT, SERVE_START, SERVE_STOP, SERVE_LIST, OPTIONS_GET,
     )

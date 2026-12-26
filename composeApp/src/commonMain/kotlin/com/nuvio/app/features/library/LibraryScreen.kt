@@ -139,6 +139,16 @@ import com.nuvio.app.features.cloud.CloudLibraryItemType
 import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.cloud.CloudLibraryUiState
 import com.nuvio.app.features.cloud.TorboxCloudConnectDialog
+import com.nuvio.app.features.rclone.RcloneDialog
+import com.nuvio.app.features.rclone.RcloneDialogHost
+import com.nuvio.app.features.rclone.RcloneLibrary
+import com.nuvio.app.features.rclone.RclonePhase
+import com.nuvio.app.features.rclone.RcloneTabActions
+import com.nuvio.app.features.rclone.rcloneCloudContent
+import com.nuvio.app.features.rclone.rememberRcloneVisible
+import com.nuvio.app.core.ui.PlatformBackHandler
+import nuvio.composeapp.generated.resources.rclone_source_accounts
+import nuvio.composeapp.generated.resources.rclone_source_rclone
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.features.debrid.DebridProviders
@@ -202,6 +212,7 @@ fun LibraryScreen(
     onSectionViewAllClick: ((LibrarySection, LibrarySortOption) -> Unit)? = null,
     onCloudFilePlay: ((CloudLibraryItem, CloudLibraryFile) -> Unit)? = null,
     onConnectCloudClick: (() -> Unit)? = null,
+    onRclonePlay: ((remote: String, path: String) -> Unit)? = null,
     disintegrationRequest: DisintegrationRequest<String>? = null,
     onCatalogClick: ((HomeCatalogSection) -> Unit)? = null,
     onPreviewClick: ((MetaPreview) -> Unit)? = null,
@@ -265,6 +276,29 @@ fun LibraryScreen(
     }
     var selectedCloudItemKey by rememberSaveable { mutableStateOf<String?>(null) }
     var showTorboxConnectDialog by rememberSaveable { mutableStateOf(false) }
+    val rcloneState by RcloneLibrary.state.collectAsStateWithLifecycle()
+    var cloudSourceIsRclone by rememberSaveable { mutableStateOf(false) }
+    var rcloneDialogName by rememberSaveable { mutableStateOf<String?>(null) }
+    val rcloneVisible = rememberRcloneVisible(rcloneState, cloudSearchQuery)
+    val rcloneBrowsing = sourceMode == LibraryViewMode.Cloud && cloudSourceIsRclone && rcloneState.phase == RclonePhase.Ready
+    val rcloneActive = rcloneState.active
+    val rclonePath = rcloneActive?.let { rcloneState.browsers[it]?.path }.orEmpty()
+    PlatformBackHandler(enabled = rcloneBrowsing && rcloneActive != null && rclonePath.isNotEmpty()) {
+        if (rcloneActive != null) {
+            cloudSearchQuery = ""
+            RcloneLibrary.back(rcloneActive)
+        }
+    }
+    LaunchedEffect(sourceMode, cloudSourceIsRclone) {
+        if (sourceMode == LibraryViewMode.Cloud && cloudSourceIsRclone) RcloneLibrary.ensureLoaded()
+    }
+    LaunchedEffect(rcloneState.phase, rcloneState.problem, sourceMode, cloudSourceIsRclone) {
+        if (rcloneState.phase == RclonePhase.NeedsPassword && sourceMode == LibraryViewMode.Cloud && cloudSourceIsRclone) {
+            rcloneDialogName = RcloneDialog.Password.name
+        } else if (rcloneState.phase != RclonePhase.NeedsPassword && rcloneDialogName == RcloneDialog.Password.name) {
+            rcloneDialogName = null
+        }
+    }
     val torboxConnected = cloudSettings.apiKeyFor(DebridProviders.TORBOX_ID).isNotBlank()
     var libraryGenre by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryYear by rememberSaveable { mutableStateOf<String?>(null) }
@@ -662,6 +696,54 @@ fun LibraryScreen(
             ) {
 
             if (sourceMode == LibraryViewMode.Cloud) {
+                item(key = "cloud-source-switch") {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LibraryChip(
+                            label = stringResource(Res.string.rclone_source_accounts),
+                            selected = !cloudSourceIsRclone,
+                            onClick = { cloudSourceIsRclone = false },
+                        )
+                        LibraryChip(
+                            label = stringResource(Res.string.rclone_source_rclone),
+                            selected = cloudSourceIsRclone,
+                            onClick = { cloudSourceIsRclone = true },
+                        )
+                    }
+                }
+            }
+            if (sourceMode == LibraryViewMode.Cloud && cloudSourceIsRclone) {
+                rcloneCloudContent(
+                    state = rcloneState,
+                    visible = rcloneVisible,
+                    filter = cloudSearchQuery,
+                    filterVisible = cloudSearchVisible,
+                    actions = RcloneTabActions(
+                        onDialog = { rcloneDialogName = it.name },
+                        onSelectRemote = {
+                            cloudSearchQuery = ""
+                            RcloneLibrary.selectRemote(it)
+                        },
+                        onOpenFolder = { remote, name ->
+                            cloudSearchQuery = ""
+                            RcloneLibrary.openFolder(remote, name)
+                        },
+                        onOpenFromAll = { remote, name ->
+                            cloudSearchQuery = ""
+                            RcloneLibrary.openFromAll(remote, name)
+                        },
+                        onGoTo = { remote, path ->
+                            cloudSearchQuery = ""
+                            RcloneLibrary.goTo(remote, path)
+                        },
+                        onRefresh = RcloneLibrary::refresh,
+                        onPlay = { remote, path -> onRclonePlay?.invoke(remote, path) },
+                        onFilterChange = { cloudSearchQuery = it },
+                    ),
+                )
+            } else if (sourceMode == LibraryViewMode.Cloud) {
                 cloudLibraryContent(
                     uiState = cloudUiState,
                     selectedProviderId = selectedProviderId,
@@ -831,6 +913,12 @@ fun LibraryScreen(
         }
     }
     }
+
+    RcloneDialogHost(
+        dialog = rcloneDialogName?.let { name -> RcloneDialog.entries.firstOrNull { it.name == name } },
+        state = rcloneState,
+        onDismiss = { rcloneDialogName = null },
+    )
 
     if (showTorboxConnectDialog) {
         TorboxCloudConnectDialog(
@@ -1235,7 +1323,7 @@ private fun CloudLibraryToolbar(
 }
 
 @Composable
-private fun LibraryChip(
+internal fun LibraryChip(
     label: String,
     selected: Boolean,
     loading: Boolean = false,

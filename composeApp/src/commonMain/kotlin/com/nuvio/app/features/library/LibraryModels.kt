@@ -16,6 +16,10 @@ data class LibraryItem(
     val logo: String? = null,
     val description: String? = null,
     val releaseInfo: String? = null,
+    /** Provider release date, possibly partial (`2027`, `2027-03`), kept for the poster release badge. */
+    val rawReleaseDate: String? = null,
+    /** Provider production status (e.g. AniList `NOT_YET_RELEASED`), kept for the poster release badge. */
+    val status: String? = null,
     val imdbRating: String? = null,
     val genres: List<String> = emptyList(),
     val posterShape: PosterShape = PosterShape.Poster,
@@ -113,6 +117,8 @@ fun LibraryItem.toMetaPreview(): MetaPreview =
         posterShape = posterShape,
         description = description,
         releaseInfo = releaseInfo,
+        rawReleaseDate = rawReleaseDate,
+        status = status,
         imdbRating = imdbRating,
         genres = genres,
         rawPosterUrl = rawPosterUrl,

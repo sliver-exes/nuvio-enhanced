@@ -233,7 +233,7 @@ internal class AniListIdResolver(
             ),
         )
 
-    private suspend fun animeIdToAniList(prefix: String, id: Long, snapshot: AniListSyncSnapshot?): Long? {
+    internal suspend fun animeIdToAniList(prefix: String, id: Long, snapshot: AniListSyncSnapshot?): Long? {
         if (prefix == "anilist") return id
         snapshot?.let { snap ->
             snap.mappings.values.firstOrNull { mapping ->

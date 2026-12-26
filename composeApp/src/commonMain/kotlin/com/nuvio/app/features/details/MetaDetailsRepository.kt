@@ -21,6 +21,8 @@ import com.nuvio.app.features.servers.ServerItemRef
 import com.nuvio.app.features.servers.ServerUserStateProjection
 import com.nuvio.app.features.servers.message
 import com.nuvio.app.features.servers.serverFailure
+import com.nuvio.app.features.anilist.AniListTracker
+import com.nuvio.app.features.anilist.withAniListRelease
 import com.nuvio.app.features.tmdb.TmdbMetadataService
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
@@ -459,6 +461,7 @@ object MetaDetailsRepository {
     private const val ADDON_META_TIMEOUT_MS = 10_000L
     private const val METADATA_PROVIDER_READY_TIMEOUT_MS = 10_000L
     private const val TMDB_ENRICH_TIMEOUT_MS = 5_000L
+    private const val ANILIST_RELEASE_TIMEOUT_MS = 3_000L
     private const val MDBLIST_ENRICH_TIMEOUT_MS = 5_000L
 
     private suspend fun fetchFirstAvailableMeta(
@@ -543,7 +546,7 @@ object MetaDetailsRepository {
         tmdbWarmup: Deferred<*>? = null,
     ): MetaDetails {
         TmdbSettingsRepository.ensureLoaded()
-        val tmdbEnriched = runCatching {
+        val tmdbResult = runCatching {
             withTimeoutOrNull(TMDB_ENRICH_TIMEOUT_MS) {
                 tmdbWarmup?.await()
                 TmdbMetadataService.enrichMeta(
@@ -553,6 +556,7 @@ object MetaDetailsRepository {
                 )
             }
         }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: result
+        val tmdbEnriched = applyAniListRelease(tmdbResult, id)
         val enriched = if (includeMdbList) {
             MdbListSettingsRepository.ensureLoaded()
             runCatching {
@@ -639,7 +643,20 @@ object MetaDetailsRepository {
         } else {
             InAppLogger.info("Metadata/TMDB", "Standalone fallback loaded type=${result.type} id=${result.id} name=${result.name}")
         }
-        return result
+        return result?.let { applyAniListRelease(it, id) }
+    }
+
+    /**
+     * Anime title pages: adds the AniList status and start date where the addon and TMDB left them
+     * out. Best effort and time boxed; any failure leaves [meta] untouched.
+     */
+    private suspend fun applyAniListRelease(meta: MetaDetails, requestedId: String): MetaDetails {
+        val media = runCatching {
+            withTimeoutOrNull(ANILIST_RELEASE_TIMEOUT_MS) {
+                AniListTracker.releaseMedia(listOf(requestedId, meta.id))
+            }
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull() ?: return meta
+        return meta.withAniListRelease(media)
     }
 
     private suspend fun publishLoadedMeta(

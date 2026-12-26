@@ -360,6 +360,8 @@ internal class AniListProjection(
             poster = media.posterUrl(),
             banner = media.bannerImage,
             releaseInfo = media.releaseYear()?.toString(),
+            rawReleaseDate = media.startReleaseDate()?.toIsoString(),
+            status = media.status,
             imdbRating = media.averageScore?.takeIf { it > 0 }?.let { score ->
                 val tenths = score
                 "${tenths / 10}.${tenths % 10}"

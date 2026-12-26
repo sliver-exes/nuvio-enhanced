@@ -31,6 +31,7 @@ object AniListTracker : TrackingAuthProvider {
     val watchedProvider = AniListWatchedSyncAdapter(sync, writes, store, activeProfile)
     val libraryProvider = AniListTrackingLibraryProvider(sync, writes, ::ensureLoaded)
     internal val ratingProvider = AniListRatingsProvider(sync, writes)
+    private val mediaLookup = AniListMediaLookup(api, resolver) { sync.currentProjection() }
     val authState: StateFlow<AniListAuthState> = store.state
     private val authenticated = MutableStateFlow(store.state.value.isAuthenticated)
     override val isAuthenticated: StateFlow<Boolean> = authenticated.asStateFlow()
@@ -58,6 +59,9 @@ object AniListTracker : TrackingAuthProvider {
             }
         }
     }
+
+    /** Release data for a title page, or null when [contentIds] are not anime AniList can identify. */
+    suspend fun releaseMedia(contentIds: List<String>): AniListMedia? = mediaLookup.find(contentIds)
 
     fun register() {
         if (TrackingProviderRegistry.authProvider(providerId) === this) return

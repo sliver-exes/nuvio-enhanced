@@ -15,6 +15,16 @@ data class ReleaseDate(
     fun toIsoDateOrNull(): String? =
         if (month != null && day != null) "${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}" else null
 
+    /** `yyyy`, `yyyy-MM` or `yyyy-MM-dd`, matching how much is known. Round-trips through [parseReleaseDate]. */
+    fun toIsoString(): String = when {
+        month == null -> pad(year, 4)
+        day == null -> "${pad(year, 4)}-${pad(month, 2)}"
+        else -> "${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}"
+    }
+
+    /** 0 for a bare year, 1 with a month, 2 for a full date. */
+    val precision: Int get() = if (month == null) 0 else if (day == null) 1 else 2
+
     internal fun compareToDay(today: ReleaseDate): Int {
         year.compareTo(today.year).takeIf { it != 0 }?.let { return it }
         if (month == null) return 0
@@ -82,7 +92,7 @@ fun parseReleaseDate(raw: String?): ReleaseDate? {
     return null
 }
 
-internal fun isUnreleasedStatus(status: String?): Boolean {
+fun isUnreleasedStatus(status: String?): Boolean {
     val normalized = status?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
     return normalized in UnreleasedStatuses
 }

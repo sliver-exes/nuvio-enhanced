@@ -324,13 +324,12 @@ private fun LazyListScope.readyContent(
                 }
                 items(count = shown.videos.size, key = { "v:" + shown.videos[it].name }) { index ->
                     val video = shown.videos[index]
-                    EntryRow(
-                        icon = Icons.Rounded.Movie,
-                        title = video.name,
-                        subtitle = formatRcloneSize(video.size).ifEmpty { null },
-                        trailing = Icons.Rounded.PlayArrow,
-                        trailingDescription = stringResource(Res.string.action_play),
-                        onClick = { actions.onPlay(active, RclonePaths.join(path, video.name)) },
+                    RcloneVideoRow(
+                        remote = active,
+                        folder = path,
+                        video = video,
+                        listing = list.folder,
+                        onPlay = { actions.onPlay(active, RclonePaths.join(path, video.name)) },
                     )
                 }
             }
@@ -631,6 +630,7 @@ internal fun RcloneDialogHost(
         RcloneDialog.Remotes -> RemotesDialog(state, onDismiss)
         RcloneDialog.Settings -> SettingsDialog(state, onDismiss)
     }
+    RcloneFixDialogHost()
 }
 
 @Composable
@@ -811,7 +811,15 @@ private fun SettingsDialog(state: RcloneUiState, onDismiss: () -> Unit) {
     var text by rememberSaveable { mutableStateOf(formatLimit(state.tpsLimit)) }
     val parsed = text.trim().toDoubleOrNull()
     val valid = parsed != null && parsed in RcloneLibrary.MIN_TPS_LIMIT..RcloneLibrary.MAX_TPS_LIMIT
+    var autoLookup by remember { mutableStateOf(state.autoLookup) }
+    var thumbnails by remember { mutableStateOf(state.thumbnails) }
+    var thumbsOnMobileData by remember { mutableStateOf(state.thumbsOnMobileData) }
     DialogSurface(onDismissRequest = onDismiss, title = stringResource(Res.string.rclone_settings)) {
+        ArtSettingsRows(autoLookup, thumbnails, thumbsOnMobileData) { lookup, thumbs, mobile ->
+            autoLookup = lookup
+            thumbnails = thumbs
+            thumbsOnMobileData = mobile
+        }
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
@@ -841,6 +849,7 @@ private fun SettingsDialog(state: RcloneUiState, onDismiss: () -> Unit) {
                 text = stringResource(Res.string.action_done),
                 onClick = {
                     parsed?.let { RcloneLibrary.setTpsLimit(it) }
+                    RcloneLibrary.setArtSettings(autoLookup, thumbnails, thumbsOnMobileData)
                     onDismiss()
                 },
                 enabled = valid,

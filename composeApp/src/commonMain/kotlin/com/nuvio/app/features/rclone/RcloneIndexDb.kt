@@ -297,6 +297,27 @@ internal class RcloneIndexDb(private val path: String) : RcloneIndexStore {
         }
     }
 
+    override fun setMatch(remote: String, path: String, normTitle: String, year: Int?, matchId: String, replace: Boolean): Unit =
+        synchronized(writeLock) {
+            val db = write()
+            transaction(db) {
+                db.execute("UPDATE files SET match_id = ? WHERE remote = ? AND path = ?") {
+                    it.bindText(1, matchId)
+                    it.bindText(2, remote)
+                    it.bindText(3, path)
+                }
+                if (normTitle.isNotEmpty()) {
+                    val guard = if (replace) "" else " AND match_id IS NULL"
+                    db.execute("UPDATE files SET match_id = ? WHERE remote = ? AND kind = 0 AND norm_title = ? AND year IS ?$guard") {
+                        it.bindText(1, matchId)
+                        it.bindText(2, remote)
+                        it.bindText(3, normTitle)
+                        bindOptionalLong(it, 4, year?.toLong())
+                    }
+                }
+            }
+        }
+
     override fun close() {
         synchronized(readLock) {
             reader?.close()

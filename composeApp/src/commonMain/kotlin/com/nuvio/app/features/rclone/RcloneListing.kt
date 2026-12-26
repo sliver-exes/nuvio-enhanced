@@ -18,6 +18,10 @@ internal class RcloneFolder(
     val folders: List<String>,
     val videos: List<RcloneVideo>,
     val subtitles: List<String>,
+    /** Artwork beside the videos (poster.jpg, "Movie-poster.jpg" and the like), kept for sidecar art. */
+    val images: List<String> = emptyList(),
+    /** Kodi / Jellyfin .nfo files, kept for sidecar info. */
+    val nfos: List<String> = emptyList(),
 ) {
     val isEmpty: Boolean get() = folders.isEmpty() && videos.isEmpty()
     val rowCount: Int get() = folders.size + videos.size
@@ -59,6 +63,8 @@ internal object RcloneListing {
         val folders = ArrayList<String>()
         val videos = ArrayList<RcloneVideo>()
         val subtitles = ArrayList<String>()
+        val images = ArrayList<String>()
+        val nfos = ArrayList<String>()
         for (entry in entries) {
             if (entry.name.isEmpty()) continue
             if (entry.isDir) {
@@ -68,13 +74,19 @@ internal object RcloneListing {
             when (extension(entry.name)) {
                 in VIDEO_EXTENSIONS -> videos += RcloneVideo(entry.name, entry.size)
                 in SUBTITLE_EXTENSIONS -> subtitles += entry.name
+                in RcloneSidecars.IMAGE_EXTENSIONS -> images += entry.name
+                "nfo" -> nfos += entry.name
             }
         }
+        // A huge folder can hold thousands of images; only the ones that can be art for a video here are kept.
+        val videoBases = videos.map { it.name.substringBeforeLast('.').lowercase() }.toSet()
         return RcloneFolder(
             // A union or alias remote can report a name twice; the lists use names as keys.
             folders = folders.distinct().sortedWith(naturalOrder),
             videos = videos.distinctBy { it.name }.sortedWith(compareBy(naturalOrder) { it.name }),
             subtitles = subtitles.distinct().sortedWith(naturalOrder),
+            images = images.filter { RcloneSidecars.isArtName(it, videoBases) }.distinct().sortedWith(naturalOrder),
+            nfos = nfos.filter { RcloneSidecars.isInfoName(it, videoBases) }.distinct().sortedWith(naturalOrder),
         )
     }
 

@@ -139,7 +139,7 @@ jobs:
           retention-days: 3
 
   ios:
-    name: iOS arm64 (device, simulator)
+    name: iOS IPA libraries (arm64 device, simulator)
     needs: resolve
     runs-on: xcode-27
     timeout-minutes: 60

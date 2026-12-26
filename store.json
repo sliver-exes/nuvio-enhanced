@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "4.0.0",
+          "buildVersion": "216",
+          "date": "2026-12-26T22:24:36Z",
+          "localizedDescription": "## Cloud (rclone)\n- Easier to find: Library › Cloud and Discover › Cloud now link to the rclone setup in Account settings, and settings search finds \"rclone\" and \"cloud\".\n- Folders sort in natural A to Z order, so 2 comes before 10.\n- New grid view for cloud folders, with a List/Grid switch next to Folders/Titles. Your choice is remembered.\n- Counts read \"1 folder\", \"1 video\", \"1 episode\" instead of \"1 videos\".\n- Remote status is more accurate:\n  - \"Sign-in expired\" shows only for real sign-in errors, with rclone's own message underneath.\n  - An old \"Can't reach it\" clears when indexing starts again.\n  - A remote waiting its turn says which remote it is waiting for.\n  - A remote whose folder is missing, or whose crypt passwords don't match, now shows an error instead of \"0 files\".\n- One slow folder no longer stops indexing of the whole remote: it is tried again one level at a time.\n- Folders that aren't indexed yet now show their contents straight from the remote, so you can browse and play right away. Once indexing reaches a folder, it loads from the index again. Search still uses the index only.\n\n## Streaming and downloads hold on through network drops\n- Streams keep going through network drops on Wi-Fi and mobile data. Instead of an error, you see \"Reconnecting…\" and playback picks up at the same spot.\n- Downloads wait for the network and continue from the exact byte they stopped at, through Wi-Fi ↔ mobile switches.\n- Nuvio keeps Wi-Fi at full speed and the phone awake only while data is moving, so idle battery use doesn't change.\n- New in Settings › Playback: \"Keep connection alive\". One tap stops Android battery saving from cutting Nuvio's connection. It also shows whether Data Saver is on.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v4.0.0/nuvio-4.0.0-enhanced-release.ipa",
+          "size": 98450836,
+          "sha256": "6d425fd30d18b2a5eaf88986d947d5a03cd2ba9328dd105b5695708eb17d78da",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "3.9.0",
           "buildVersion": "215",
           "date": "2026-12-26T17:21:50Z",

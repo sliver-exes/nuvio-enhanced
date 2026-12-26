@@ -38,6 +38,7 @@ import kotlinx.coroutines.withContext
 private const val TAG = "P2pStreamingEngine"
 private const val DIAGNOSTIC_TAG = "NuvioP2PDiag"
 private const val DIAGNOSTIC_SAMPLE_INTERVAL_MS = 1_000L
+private const val BYTES_PER_MB = 1024L * 1024L
 
 internal fun buildNuvioEngineConfig(
     stateDirectory: File,
@@ -173,6 +174,12 @@ actual object P2pStreamingEngine {
                 refreshCacheStateFromDisk()
             }
         }
+    }
+
+    /** The engine's own cache figures for the playback memory log line; null while no engine runs. */
+    fun memorySummary(): String? {
+        val stats = engine?.stats?.value ?: return null
+        return "engineMem=${stats.memoryCacheUsedBytes / BYTES_PER_MB}MB engineDisk=${stats.diskCacheUsedBytes / BYTES_PER_MB}MB"
     }
 
     actual suspend fun startStream(request: P2pStreamRequest): String = withContext(Dispatchers.IO) {

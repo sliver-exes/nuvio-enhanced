@@ -17,9 +17,13 @@ import platform.Security.*
 internal actual object TraktAuthStorage {
     private const val payloadKey = "trakt_auth_payload"
 
+    /**
+     * Returns null only when nothing is stored. A Keychain failure (for example a read while the
+     * device is locked) throws, so the caller can tell "signed out" from "unreadable".
+     */
     actual fun loadPayload(profileId: Int): String? {
         val account = ProfileScopedKey.of(payloadKey, profileId)
-        val stored = runCatching { keychainRead(account) }.getOrNull()
+        val stored = keychainRead(account)
         if (stored != null) return stored
         // Older builds kept the JSON in NSUserDefaults; move it into the Keychain on first read.
         val legacy = NSUserDefaults.standardUserDefaults.stringForKey(account) ?: return null
@@ -29,11 +33,11 @@ internal actual object TraktAuthStorage {
         return legacy
     }
 
+    /** Throws when the Keychain write fails; the previous stored value is left untouched. */
     actual fun savePayload(profileId: Int, payload: String) {
         val account = ProfileScopedKey.of(payloadKey, profileId)
-        if (runCatching { keychainWrite(account, payload) }.isSuccess) {
-            NSUserDefaults.standardUserDefaults.removeObjectForKey(account)
-        }
+        keychainWrite(account, payload)
+        NSUserDefaults.standardUserDefaults.removeObjectForKey(account)
     }
 
     actual fun removeProfile(profileId: Int) {

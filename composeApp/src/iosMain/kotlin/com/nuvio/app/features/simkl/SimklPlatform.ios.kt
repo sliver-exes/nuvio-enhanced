@@ -96,9 +96,10 @@ internal actual object SimklAuthStorage {
 
     actual fun removeProfile(profileId: Int) {
         NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(METADATA_KEY, profileId))
-        deleteKeychainValue(ACCESS_TOKEN_KEY, profileId)
-        deleteKeychainValue(REFRESH_TOKEN_KEY, profileId)
-        deleteKeychainValue(CODE_VERIFIER_KEY, profileId)
+        // Each delete is attempted even when an earlier one fails.
+        runCatching { deleteKeychainValue(ACCESS_TOKEN_KEY, profileId) }
+        runCatching { deleteKeychainValue(REFRESH_TOKEN_KEY, profileId) }
+        runCatching { deleteKeychainValue(CODE_VERIFIER_KEY, profileId) }
     }
 
     @OptIn(ExperimentalForeignApi::class)
@@ -109,7 +110,8 @@ internal actual object SimklAuthStorage {
             val result = alloc<CFTypeRefVar>()
             val status = SecItemCopyMatching(query, result.ptr)
             if (status == errSecItemNotFound) return@memScoped null
-            if (status != errSecSuccess) return@memScoped null
+            // Any other status is a read failure (for example a locked Keychain), not "no token".
+            check(status == errSecSuccess) { "Unable to read Simkl credential (OSStatus $status)" }
             val data: CFDataRef = result.value?.reinterpret() ?: return@memScoped null
             try {
                 val length = CFDataGetLength(data).toInt()
@@ -121,6 +123,7 @@ internal actual object SimklAuthStorage {
         }
     }
 
+    /** Throws when the Keychain write fails; the previously stored credential is left untouched. */
     @OptIn(ExperimentalForeignApi::class)
     private fun saveKeychainValue(key: String, value: String?) {
         if (value.isNullOrBlank()) {
@@ -130,7 +133,8 @@ internal actual object SimklAuthStorage {
         // Update in place and only add when missing, so a failed write never removes the stored credential.
         withKeychainQuery(key) { query ->
             val bytes = value.encodeToByteArray().toUByteArray()
-            val data = CFDataCreate(null, bytes.refTo(0), bytes.size.toLong()) ?: return@withKeychainQuery
+            val data = CFDataCreate(null, bytes.refTo(0), bytes.size.toLong())
+                ?: error("Unable to encode Simkl credential")
             val attributes = CFDictionaryCreateMutable(
                 allocator = null,
                 capacity = 0L,
@@ -138,13 +142,16 @@ internal actual object SimklAuthStorage {
                 valueCallBacks = null,
             )
             try {
-                if (attributes == null) return@withKeychainQuery
+                if (attributes == null) error("Unable to create Keychain attributes")
                 CFDictionarySetValue(attributes, kSecValueData, data)
                 val update = SecItemUpdate(query, attributes)
                 if (update == errSecItemNotFound) {
                     CFDictionarySetValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
                     CFDictionarySetValue(query, kSecValueData, data)
-                    SecItemAdd(query, null)
+                    val added = SecItemAdd(query, null)
+                    check(added == errSecSuccess) { "Unable to save Simkl credential (OSStatus $added)" }
+                } else {
+                    check(update == errSecSuccess) { "Unable to update Simkl credential (OSStatus $update)" }
                 }
             } finally {
                 attributes?.let { CFRelease(it) }
@@ -155,7 +162,12 @@ internal actual object SimklAuthStorage {
 
     @OptIn(ExperimentalForeignApi::class)
     private fun deleteKeychainValue(key: String, profileId: Int? = null) {
-        withKeychainQuery(key, profileId) { query -> SecItemDelete(query) }
+        withKeychainQuery(key, profileId) { query ->
+            val status = SecItemDelete(query)
+            check(status == errSecSuccess || status == errSecItemNotFound) {
+                "Unable to clear Simkl credential (OSStatus $status)"
+            }
+        }
     }
 
     @OptIn(ExperimentalForeignApi::class)

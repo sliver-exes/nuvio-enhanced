@@ -6,6 +6,8 @@ import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaVideo
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -413,7 +415,7 @@ object TraktEpisodeMappingService {
         } finally {
             // No-op when already completed; frees waiters on cancellation.
             deferred.complete(emptyList())
-            cacheMutex.withLock { addonEpisodesInFlight.remove(cacheKey) }
+            removeInFlight(addonEpisodesInFlight, cacheKey)
             getAddonTimeMs += startTime.elapsedNow().inWholeMilliseconds
         }
     }
@@ -509,7 +511,18 @@ object TraktEpisodeMappingService {
     }
 
     private suspend fun cleanupTraktFlight(showLookupId: String) {
-        cacheMutex.withLock { traktEpisodesInFlight.remove(showLookupId) }
+        removeInFlight(traktEpisodesInFlight, showLookupId)
+    }
+
+    /**
+     * Must run even when the owner was cancelled while waiting for the mutex, otherwise the
+     * stale entry makes every later caller await an empty result for that show.
+     */
+    private suspend fun removeInFlight(
+        map: MutableMap<String, CompletableDeferred<List<EpisodeMappingEntry>>>,
+        key: String,
+    ) {
+        withContext(NonCancellable) { removeFromGuardedMap(cacheMutex, map, key) }
     }
 
     private fun parseTraktSeasonsPayload(payload: String): List<EpisodeMappingEntry> {
@@ -658,3 +671,7 @@ private data class TraktSeasonEpisodeDto(
     @SerialName("season") val season: Int? = null,
     @SerialName("title") val title: String? = null,
 )
+
+internal suspend fun <K, V> removeFromGuardedMap(mutex: Mutex, map: MutableMap<K, V>, key: K) {
+    mutex.withLock { map.remove(key) }
+}

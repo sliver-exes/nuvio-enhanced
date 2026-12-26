@@ -4,6 +4,9 @@ import com.nuvio.app.core.build.AppVersionConfig
 import com.nuvio.app.features.addons.httpRequestRaw
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -144,6 +147,23 @@ internal object ServerDiscoveryPolicy {
         value.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
 }
 
+/**
+ * Runs [block] under a timeout. A timeout is a connection failure; only a real
+ * cancellation of the calling coroutine is rethrown.
+ * (TimeoutCancellationException is a CancellationException, so it must be told apart.)
+ */
+internal suspend fun <T> guardedRequest(timeoutMs: Long, block: suspend () -> T): T =
+    try {
+        withTimeout(timeoutMs) { block() }
+    } catch (error: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        throw ServerDiscoveryException(ServerDiscoveryFailure.ConnectionFailed, cause = error)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Throwable) {
+        throw ServerDiscoveryException(ServerDiscoveryFailure.ConnectionFailed, cause = error)
+    }
+
 object ServerDiscoveryService {
     private const val requestTimeoutMs = 15_000L
     private const val maxDocumentBytes = 64 * 1024
@@ -153,23 +173,17 @@ object ServerDiscoveryService {
         if (ServerDiscoveryPolicy.isOfficial(discoveryUrl)) {
             throw ServerDiscoveryException(ServerDiscoveryFailure.OfficialServer)
         }
-        val response = try {
-            withTimeout(requestTimeoutMs) {
-                httpRequestRaw(
-                    method = "GET",
-                    url = discoveryUrl,
-                    headers = mapOf(
-                        "Accept" to "application/json",
-                        "User-Agent" to "Mobile/${AppVersionConfig.VERSION_NAME.ifBlank { "dev" }}",
-                    ),
-                    body = "",
-                    maxResponseBodyBytes = maxDocumentBytes + 1,
-                )
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            throw ServerDiscoveryException(ServerDiscoveryFailure.ConnectionFailed, cause = error)
+        val response = guardedRequest(requestTimeoutMs) {
+            httpRequestRaw(
+                method = "GET",
+                url = discoveryUrl,
+                headers = mapOf(
+                    "Accept" to "application/json",
+                    "User-Agent" to "Mobile/${AppVersionConfig.VERSION_NAME.ifBlank { "dev" }}",
+                ),
+                body = "",
+                maxResponseBodyBytes = maxDocumentBytes + 1,
+            )
         }
         if (response.status !in 200..299) {
             throw ServerDiscoveryException(

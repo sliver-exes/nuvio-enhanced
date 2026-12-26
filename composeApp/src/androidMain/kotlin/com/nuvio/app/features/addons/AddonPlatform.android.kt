@@ -274,7 +274,10 @@ private suspend fun executeTextRequest(
                         response.use { current ->
                             val payload = readResponseBody(current.body)
                             if (!current.isSuccessful) {
-                                error(runBlocking { getString(Res.string.network_request_failed_http, current.code) })
+                                throw AddonHttpStatusException(
+                                    current.code,
+                                    runBlocking { getString(Res.string.network_request_failed_http, current.code) },
+                                )
                             }
                             if (payload.isBlank()) {
                                 throw IllegalStateException(runBlocking { getString(Res.string.network_empty_response_body) })

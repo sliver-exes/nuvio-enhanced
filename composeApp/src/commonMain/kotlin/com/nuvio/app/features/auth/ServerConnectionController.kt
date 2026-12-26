@@ -56,7 +56,13 @@ object ServerConnectionController {
         if (!claimed) return
         discoveryJob?.cancel()
         discoveryJob = scope.launch {
-            ServerDiscoveryService.discover(url).fold(
+            val result = try {
+                ServerDiscoveryService.discover(url)
+            } catch (cancel: CancellationException) {
+                _state.update { it.copy(isDiscovering = false) }
+                throw cancel
+            }
+            result.fold(
                 onSuccess = { server ->
                     _state.update { it.copy(isDiscovering = false, discoveredServer = server) }
                 },

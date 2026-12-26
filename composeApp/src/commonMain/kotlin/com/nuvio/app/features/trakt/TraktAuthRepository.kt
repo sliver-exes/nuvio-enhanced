@@ -88,6 +88,8 @@ object TraktAuthRepository : TrackingAuthProvider {
     }
 
     private var hasLoaded = false
+    // True when the stored tokens could not be read. In-memory state is then not authoritative and must not overwrite storage.
+    private var storageUnreadable = false
     private var currentProfileId: Int = 1
     private var profileGeneration: Long = 0L
     private var authState = TraktAuthState()
@@ -103,7 +105,7 @@ object TraktAuthRepository : TrackingAuthProvider {
     }
 
     fun ensureLoaded(profileId: Int) {
-        if (hasLoaded && currentProfileId == profileId) return
+        if (hasLoaded && !storageUnreadable && currentProfileId == profileId) return
         loadFromDisk(profileId)
     }
 
@@ -116,6 +118,7 @@ object TraktAuthRepository : TrackingAuthProvider {
         devicePollingJob = null
         TraktWatchedShowSnapshotRepository.clear()
         hasLoaded = false
+        storageUnreadable = false
         currentProfileId = 1
         profileGeneration += 1L
         authState = TraktAuthState()
@@ -520,13 +523,9 @@ object TraktAuthRepository : TrackingAuthProvider {
 
         val expectedState = authState.pendingAuthorizationState
         val callbackState = parsedUrl.parameters["state"].orEmpty().trim()
-        if (expectedState.isNullOrBlank() || callbackState != expectedState) {
-            clearPendingAuthorization()
-            persist(profileId)
-            publish(
-                isLoading = false,
-                errorMessage = localizedString(Res.string.trakt_invalid_callback_state),
-            )
+        if (!traktCallbackStateMatches(expectedState, callbackState)) {
+            // A forged or stale link must not cancel a sign-in the user actually started.
+            log.w { "Ignoring Trakt callback with unexpected state" }
             return
         }
 
@@ -621,7 +620,7 @@ object TraktAuthRepository : TrackingAuthProvider {
 
         if (profileGeneration != generation && currentProfileId != profileId) {
             // The profile changed during the revoke call: clear only the captured profile's stored credentials.
-            TraktAuthStorage.savePayload(profileId, json.encodeToString(TraktAuthState()))
+            runCatching { TraktAuthStorage.savePayload(profileId, json.encodeToString(TraktAuthState())) }
             return
         }
 
@@ -713,7 +712,8 @@ object TraktAuthRepository : TrackingAuthProvider {
     ) {
         if (traktTokenRefreshResponseAction(status) != TraktTokenRefreshResponseAction.ACCEPT) return
         val parsed = runCatching { json.decodeFromString<TraktTokenResponse>(body) }.getOrNull() ?: return
-        val payload = TraktAuthStorage.loadPayload(profileId).orEmpty().trim()
+        val payload = (readTraktPayload { TraktAuthStorage.loadPayload(profileId) } as? TraktPayloadRead.Loaded)
+            ?.payload.orEmpty()
         if (payload.isBlank()) return
         val stored = runCatching { json.decodeFromString<TraktAuthState>(payload) }.getOrNull() ?: return
         if (stored.refreshToken != usedRefreshToken) return
@@ -730,7 +730,8 @@ object TraktAuthRepository : TrackingAuthProvider {
                 put(AUTH_METHOD_PAYLOAD_KEY, JsonPrimitive(readAuthenticationMethod(payload).storageValue))
             }.toString()
         }.getOrNull() ?: return
-        TraktAuthStorage.savePayload(profileId, merged)
+        runCatching { TraktAuthStorage.savePayload(profileId, merged) }
+            .onFailure { log.w { "Failed to store refreshed Trakt tokens: ${it.message}" } }
     }
 
     private fun invalidateCredentials(profileId: Int) {
@@ -744,10 +745,23 @@ object TraktAuthRepository : TrackingAuthProvider {
     }
 
     private fun loadFromDisk(profileId: Int) {
+        val sameProfile = hasLoaded && currentProfileId == profileId
         currentProfileId = profileId
         profileGeneration += 1L
         hasLoaded = true
-        val payload = TraktAuthStorage.loadPayload(profileId).orEmpty().trim()
+        val read = readTraktPayload { TraktAuthStorage.loadPayload(profileId) }
+        storageUnreadable = read is TraktPayloadRead.Failed
+        if (read is TraktPayloadRead.Failed) {
+            log.w { "Unable to read stored Trakt auth: ${read.error.message}" }
+            // Keep what is in memory for the same profile; never turn an unreadable store into signed-out state.
+            if (!sameProfile) {
+                authState = TraktAuthState()
+                authenticationMethod = TraktAuthenticationMethod.BROWSER_REDIRECT
+            }
+            publish(statusMessage = null, errorMessage = null)
+            return
+        }
+        val payload = (read as TraktPayloadRead.Loaded).payload
         authenticationMethod = readAuthenticationMethod(payload)
         authState = if (payload.isBlank()) {
             TraktAuthState()
@@ -809,6 +823,10 @@ object TraktAuthRepository : TrackingAuthProvider {
     }
 
     private fun persist(profileId: Int = currentProfileId) {
+        if (storageUnreadable && profileId == currentProfileId) {
+            log.w { "Skipping Trakt auth write: stored tokens could not be read" }
+            return
+        }
         val authPayload = runCatching {
             val encodedState = json.encodeToString(authState)
             val stateObject = json.parseToJsonElement(encodedState).jsonObject
@@ -823,7 +841,13 @@ object TraktAuthRepository : TrackingAuthProvider {
             log.w { "Failed to persist Trakt auth method: ${it.message}" }
             json.encodeToString(authState)
         }
-        TraktAuthStorage.savePayload(profileId, authPayload)
+        // One retry; a persistent failure keeps the in-memory session and the previous stored value.
+        val saved = (0 until 2).any {
+            runCatching { TraktAuthStorage.savePayload(profileId, authPayload) }
+                .onFailure { error -> log.w { "Failed to save Trakt auth: ${error.message}" } }
+                .isSuccess
+        }
+        if (!saved) log.e { "Trakt auth could not be saved; tokens may be lost on restart" }
     }
 
     private fun readAuthenticationMethod(payload: String): TraktAuthenticationMethod {

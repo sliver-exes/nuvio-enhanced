@@ -169,7 +169,8 @@ jobs:
         run: |
           sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
           echo "$(go version), SDK ${sdk}"
-          export CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$(xcrun --sdk iphoneos --find clang)"
+          cc="$(xcrun --sdk iphoneos --find clang)"
+          export CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="${cc}"
           export CGO_CFLAGS="-isysroot ${sdk} -target arm64-apple-ios${IOS_MIN}"
           export CGO_LDFLAGS="${CGO_CFLAGS}"
           go build -buildmode=c-archive -tags noselfupdate -trimpath -buildvcs=false \
@@ -180,7 +181,8 @@ jobs:
         working-directory: ${{ runner.temp }}/rclone
         run: |
           sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
-          export CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$(xcrun --sdk iphonesimulator --find clang)"
+          cc="$(xcrun --sdk iphonesimulator --find clang)"
+          export CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="${cc}"
           export CGO_CFLAGS="-isysroot ${sdk} -target arm64-apple-ios${IOS_MIN}-simulator"
           export CGO_LDFLAGS="${CGO_CFLAGS}"
           go build -buildmode=c-archive -tags noselfupdate -trimpath -buildvcs=false \

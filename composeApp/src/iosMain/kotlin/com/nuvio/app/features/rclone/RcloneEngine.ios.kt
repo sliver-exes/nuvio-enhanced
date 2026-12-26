@@ -1,8 +1,11 @@
+@file:OptIn(ExperimentalForeignApi::class)
+
 package com.nuvio.app.features.rclone
 
 import com.nuvio.app.features.rclone.native.NuvioRcloneFree
 import com.nuvio.app.features.rclone.native.NuvioRcloneInitialize
 import com.nuvio.app.features.rclone.native.NuvioRcloneRPC
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc

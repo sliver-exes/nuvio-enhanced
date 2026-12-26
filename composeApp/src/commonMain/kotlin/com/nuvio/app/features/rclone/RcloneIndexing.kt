@@ -184,6 +184,30 @@ internal object RcloneIndexing {
         return withContext(Dispatchers.Default) { db.subtitleNames(remote, folder, namePrefix) }
     }
 
+    /** Size of the index file, for the Storage & cache screen. */
+    suspend fun sizeBytes(): Long {
+        val db = openStore() ?: return 0L
+        return withContext(Dispatchers.Default) { db.sizeBytes() }
+    }
+
+    /** Video files per indexed remote, for the Storage & cache screen. */
+    suspend fun remoteFileCounts(): Map<String, Long> {
+        val db = openStore() ?: return emptyMap()
+        return withContext(Dispatchers.Default) { db.remotes().associateWith { db.status(it).files } }
+    }
+
+    /** Drops the index of one remote (the Storage & cache screen). Not while that remote is being indexed. */
+    suspend fun clearRemote(remote: String): Boolean {
+        if (_state.value.running == remote) return false
+        val db = openStore() ?: return false
+        val status = withContext(Dispatchers.Default) {
+            db.clear(remote)
+            db.status(remote)
+        }
+        _state.update { it.copy(status = it.status + (remote to status), queued = it.queued - remote) }
+        return true
+    }
+
     /** Remotes that already have an index, for the background schedule. */
     suspend fun indexedRemotes(): List<String> {
         val db = openStore() ?: return emptyList()

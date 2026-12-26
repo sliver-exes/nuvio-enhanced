@@ -58,7 +58,8 @@ internal object RcloneArt {
     private val log = Logger.withTag("RcloneArt")
     private val json = Json { ignoreUnknownKeys = true }
     private const val LOOKUP_TIMEOUT_MS = 15_000L
-    private const val MISS_TTL_MS = 24L * 60 * 60 * 1000
+    // "No match" is remembered for 7 days so a title the services do not know is not asked about again.
+    private const val MISS_TTL_MS = 7L * 24 * 60 * 60 * 1000
 
     private val lookupLock = Mutex()
 

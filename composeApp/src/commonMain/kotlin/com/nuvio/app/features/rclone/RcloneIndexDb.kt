@@ -465,6 +465,13 @@ internal class RcloneIndexDb(
         write().query("SELECT remote FROM runs ORDER BY remote") { it.getText(0) }
     }
 
+    override fun sizeBytes(): Long = synchronized(writeLock) {
+        val db = write()
+        val pages = db.query("PRAGMA page_count") { it.getLong(0) }.firstOrNull() ?: 0L
+        val pageSize = db.query("PRAGMA page_size") { it.getLong(0) }.firstOrNull() ?: 0L
+        pages * pageSize
+    }
+
     override fun clear(remote: String): Unit = synchronized(writeLock) {
         val db = write()
         transaction(db) {

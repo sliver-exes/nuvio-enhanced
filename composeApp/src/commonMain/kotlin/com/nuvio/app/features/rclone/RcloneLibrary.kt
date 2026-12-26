@@ -144,6 +144,7 @@ internal object RcloneLibrary {
                 }
                 RcloneDiskCache.dropOldArt()
                 RcloneDiskCache.setCapMb(stored.cacheCapMb)
+                com.nuvio.app.features.storage.StorageCache.applyCaps()
                 refreshCacheSize()
                 val config = RcloneFiles.read(RCLONE_CONFIG_FILE)
                 if (config == null) {

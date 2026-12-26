@@ -295,14 +295,14 @@ private suspend fun executeTextRequest(
     }
 }
 
-actual suspend fun httpGetText(url: String): String =
+actual suspend fun platformHttpGetText(url: String): String =
     executeTextRequest(
         method = "GET",
         url = url,
         headers = mapOf("Accept" to "application/json"),
     )
 
-actual suspend fun httpPostJson(url: String, body: String): String =
+actual suspend fun platformHttpPostJson(url: String, body: String): String =
     executeTextRequest(
         method = "POST",
         url = url,
@@ -313,7 +313,7 @@ actual suspend fun httpPostJson(url: String, body: String): String =
         body = body,
     )
 
-actual suspend fun httpGetTextWithHeaders(
+actual suspend fun platformHttpGetTextWithHeaders(
     url: String,
     headers: Map<String, String>,
 ): String =
@@ -323,7 +323,7 @@ actual suspend fun httpGetTextWithHeaders(
         headers = mapOf("Accept" to "application/json") + headers,
     )
 
-actual suspend fun httpPostJsonWithHeaders(
+actual suspend fun platformHttpPostJsonWithHeaders(
     url: String,
     body: String,
     headers: Map<String, String>,
@@ -338,7 +338,7 @@ actual suspend fun httpPostJsonWithHeaders(
         body = body,
     )
 
-actual suspend fun httpRequestRaw(
+actual suspend fun platformHttpRequestRaw(
     method: String,
     url: String,
     headers: Map<String, String>,

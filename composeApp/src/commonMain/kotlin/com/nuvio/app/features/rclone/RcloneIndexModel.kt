@@ -153,6 +153,9 @@ internal interface RcloneIndexStore {
 
     fun clear(remote: String)
 
+    /** Size of the index file in bytes (pages in use times page size); 0 when unknown. */
+    fun sizeBytes(): Long = 0L
+
     /**
      * True when [path] (and everything below it) must be listed in a recheck: some folder in that subtree is due
      * under [RcloneFolderPolicy], or the subtree was never listed. Stores without folder state always say true.

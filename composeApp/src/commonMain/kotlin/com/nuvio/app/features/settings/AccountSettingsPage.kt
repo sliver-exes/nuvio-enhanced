@@ -32,6 +32,7 @@ import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioSurfaceCard
 import com.nuvio.app.features.rclone.RcloneSettingsSection
+import com.nuvio.app.features.storage.StorageCacheEntry
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.nuvio
 import kotlinx.coroutines.launch
@@ -118,6 +119,8 @@ private fun AccountSettingsBody(
         }
 
         RcloneSettingsSection()
+
+        StorageCacheEntry()
 
         NuvioPrimaryButton(
             text = if (isAnonymousGuest) {

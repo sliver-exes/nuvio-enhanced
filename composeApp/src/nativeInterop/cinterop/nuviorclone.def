@@ -1,0 +1,4 @@
+headers = nuvio_rclone.h
+package = com.nuvio.app.features.rclone.native
+staticLibraries = libnuviorclone.a
+linkerOpts = -lresolv

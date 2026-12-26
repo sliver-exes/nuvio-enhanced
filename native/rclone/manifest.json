@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "rclone": "v1.76.0",
+  "downloadBaseUrl": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/rclone-v1.76.0",
+  "android": {
+    "arm64-v8a": {
+      "file": "libnuviorclone-arm64-v8a.so",
+      "sha256": "3d4f58ea6e2836b456c922fb5595b7cd8bfec82a09fa2e5610ae8a44e9827cb8"
+    },
+    "armeabi-v7a": {
+      "file": "libnuviorclone-armeabi-v7a.so",
+      "sha256": "4a4e086c3dc845b9d9ab4cfb6b1d2552f4f4aec871c72f6732f5a79c8411f902"
+    }
+  },
+  "ios": {
+    "arm64": {
+      "file": "libnuviorclone-ios-arm64.a",
+      "sha256": "cf530c5651729f7c654a5b85dee45136a51cbc2bebc5fd0e9b2b1a3c62ac8d45"
+    },
+    "arm64-simulator": {
+      "file": "libnuviorclone-ios-arm64-simulator.a",
+      "sha256": "040ea2554171f19d3ef5482674e4f1daa978a3f23339441c2704f5388b8f0025"
+    }
+  }
+}

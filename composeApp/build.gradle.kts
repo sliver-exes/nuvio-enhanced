@@ -456,6 +456,10 @@ kotlin {
             "ios-arm64_x86_64-simulator"
         }
         val nuvioEngineSliceDirectory = nuvioEngineAppleFramework.resolve(nuvioEngineSlice)
+        // libnuviorclone.a, downloaded and checksum-verified by scripts/prepare-ios-dependencies.sh.
+        val rcloneLibraryDirectory = rootProject.file(
+            "build/rclone/ios/" + if (iosTarget.name == "iosArm64") "arm64" else "arm64-simulator",
+        )
         iosTarget.compilations.getByName("main") {
             cinterops {
                 create("commoncrypto") {
@@ -478,6 +482,16 @@ kotlin {
                         compilerOpts("-I${nuvioEngineSliceDirectory.resolve("Headers").absolutePath}")
                         extraOpts("-libraryPath", nuvioEngineSliceDirectory.absolutePath)
                     }
+                }
+                if (System.getProperty("os.name").startsWith("Mac")) {
+                    check(rcloneLibraryDirectory.resolve("libnuviorclone.a").isFile) {
+                        "Run scripts/prepare-ios-dependencies.sh to download the rclone library."
+                    }
+                }
+                create("nuviorclone") {
+                    defFile(project.file("src/nativeInterop/cinterop/nuviorclone.def"))
+                    compilerOpts("-I${rootProject.file("native/rclone/include").absolutePath}")
+                    extraOpts("-libraryPath", rcloneLibraryDirectory.absolutePath)
                 }
                 configureEach {
                     extraOpts("-Xccall-mode", "direct")
@@ -519,6 +533,8 @@ kotlin {
                 "-framework", "Security",
                 "-framework", "LocalAuthentication",
                 "-framework", "CoreFoundation",
+                // Go's resolver, linked into libnuviorclone.a.
+                "-lresolv",
             )
             if (iosDistribution == "full") {
                 linkerOpts(

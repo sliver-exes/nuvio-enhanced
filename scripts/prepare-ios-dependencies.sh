@@ -15,6 +15,36 @@ if [[ ! -f "${repository_root}/MPVKit/Package.swift" ]]; then
     git -C "${repository_root}" submodule update --init --depth 1 MPVKit
 fi
 
+# The rclone library (native/rclone/manifest.json): libnuviorclone.a for the device and the simulator, each
+# checked against the pinned SHA-256. Nothing is committed; the files land in build/rclone/ios.
+rclone_manifest="${repository_root}/native/rclone/manifest.json"
+manifest_value() {
+    python3 -I -c 'import json, sys
+node = json.load(open(sys.argv[1]))
+for key in sys.argv[2:]:
+    node = node[key]
+print(node)' "${rclone_manifest}" "$@"
+}
+rclone_base_url="$(manifest_value downloadBaseUrl)"
+for rclone_slice in arm64 arm64-simulator; do
+    rclone_file="$(manifest_value ios "${rclone_slice}" file)"
+    rclone_expected="$(manifest_value ios "${rclone_slice}" sha256)"
+    rclone_target="${repository_root}/build/rclone/ios/${rclone_slice}/libnuviorclone.a"
+    if [[ -f "${rclone_target}" && "$(shasum -a 256 "${rclone_target}" | awk '{print $1}')" == "${rclone_expected}" ]]; then
+        continue
+    fi
+    mkdir -p "$(dirname "${rclone_target}")"
+    curl --fail --location --retry 5 --retry-all-errors --silent --show-error \
+        --output "${rclone_target}.part" "${rclone_base_url}/${rclone_file}"
+    rclone_actual="$(shasum -a 256 "${rclone_target}.part" | awk '{print $1}')"
+    if [[ "${rclone_actual}" != "${rclone_expected}" ]]; then
+        rm -f "${rclone_target}.part"
+        echo "rclone ${rclone_slice} library checksum mismatch." >&2
+        exit 1
+    fi
+    mv "${rclone_target}.part" "${rclone_target}"
+done
+
 if [[ -f "${engine_framework}/Info.plist" ]]; then
     exit 0
 fi

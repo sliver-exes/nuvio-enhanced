@@ -16,7 +16,7 @@ class EngineLeaseTest {
     private val events = Collections.synchronizedList(mutableListOf<String>())
     private var created = 0
 
-    private fun lease(onShutdownStarted: () -> Unit = {}) = EngineLease(
+    private fun newLease(onShutdownStarted: () -> Unit = {}) = EngineLease(
         lock = Mutex(),
         create = { "engine-${++created}".also { events += "create $it" } },
         shutdown = { engine ->
@@ -30,7 +30,7 @@ class EngineLeaseTest {
 
     @Test
     fun holdersShareOneEngineAndTheLastReleaseShutsItDown() = runBlocking {
-        val lease = lease()
+        val lease = newLease()
         val first = lease.acquire()
         val second = lease.acquire()
         assertSame(first, second)
@@ -46,7 +46,7 @@ class EngineLeaseTest {
     @Test
     fun aNewEngineIsNotCreatedUntilTheOldOneHasFinishedShuttingDown() = runBlocking {
         val shutdownStarted = CompletableDeferred<Unit>()
-        val lease = lease { shutdownStarted.complete(Unit) }
+        val lease = newLease { shutdownStarted.complete(Unit) }
         val old = lease.acquire()
         val releasing = launch(Dispatchers.Default) { lease.release(old) }
         shutdownStarted.await()

@@ -20,6 +20,8 @@ import com.nuvio.app.core.logging.trimLevelName
 import com.nuvio.app.core.memory.PlaybackAliveStorage
 import com.nuvio.app.core.memory.PlaybackDiagnostics
 import com.nuvio.app.core.memory.PlatformMemoryProbe
+import com.nuvio.app.core.network.NetworkHold
+import com.nuvio.app.core.network.NetworkPowerSettings
 import com.nuvio.app.core.network.DnsPlatform
 import com.nuvio.app.core.network.SharedOkHttpClient
 import com.nuvio.app.core.network.NetworkErrorInterceptor
@@ -44,6 +46,8 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         DnsPlatform.initialize(this)
         PlatformMemoryProbe.initialize(this)
         PlaybackAliveStorage.initialize(this)
+        NetworkHold.initialize(this)
+        NetworkPowerSettings.initialize(this)
         AppDiagnostics.install(this)
         PlaybackDiagnostics.extraSample = {
             listOfNotNull(processMemorySummary(), P2pStreamingEngine.memorySummary()).joinToString(" ")

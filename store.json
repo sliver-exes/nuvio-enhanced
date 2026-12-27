@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "4.1.1",
+          "buildVersion": "218",
+          "date": "2026-12-27T11:34:29Z",
+          "localizedDescription": "## Fixes\n\n### Archives\n- Extracted downloads keep playing: after \"Extract to play\", the movie no longer shows as unavailable, and you're no longer asked to pick the download folder again. Downloads already affected are relinked by themselves.\n- Extraction never deletes its own result, even when the video inside has the same name as the archive.\n- Extraction now shows its progress on the movie, in Downloads, on episodes and in the notification, with Cancel, just like a download.\n- Subtitles inside archives show the right characters, and subtitle files in a \"Subs\" folder are found.\n- Archives in your cloud folders now show up and play like other archives.\n- On iPhone, extracting into a custom download folder works reliably, and extracted downloads stay available after app updates.\n\n### Cloud (rclone)\n- Folders that aren't indexed yet, or show as empty in the index, are listed live from the cloud instead of \"No videos here\".\n- A folder that only contains a folder of the same name opens straight through.\n- Folder and series downloads include folders that aren't indexed yet, and Series folders download as episodes.\n- Remotes that are off just say \"Off\" after updating.\n- Cloud videos you watch or mark as watched sync to Trakt.\n\n### Downloads\n- A finished download is no longer started again from zero.\n- If Nuvio loses access to your download folder, the download stops with a clear message instead of quietly saving somewhere else.\n- Leftover partial files from deleted downloads are cleaned up.\n- Large iPhone downloads resume where they stopped when mobile data is off.\n- Downloads show \"Waiting for network\" while offline.\n\n### Everything else\n- Search with no matches says \"No results\" instead of showing an error.\n- One broken Trakt list or library item no longer empties your Library or Next Up.\n- Trakt sign-in problems keep your watched marks until you reconnect.\n- Replacing an addon keeps Usenet in its place in the list.\n- On iPhone, switching source while the player is reconnecting no longer brings back the old source.\n- Web pages that need a captcha no longer hang when you open a second one.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v4.1.1/nuvio-4.1.1-enhanced-release.ipa",
+          "size": 99241898,
+          "sha256": "e403e4d539266f21ae9e0d468b1336446ed85e7c3883fde725c7024a08ff7d76",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "4.1.0",
           "buildVersion": "217",
           "date": "2026-12-27T08:34:06Z",

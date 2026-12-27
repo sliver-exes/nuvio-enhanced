@@ -96,13 +96,17 @@ internal actual object ArchivePlatform {
     }
 
     // Used to pick a free name for an unpacked video and to relink one whose record lost its file.
-    actual fun findSibling(uri: String, name: String): String? = withDownloadsDirectory {
+    actual fun findSibling(uri: String, name: String): String? = listSiblings(uri)?.firstOrNull { it.name == name }?.uri
+
+    actual fun listSiblings(uri: String): List<SiblingFile>? = withDownloadsDirectory {
         val directory = uri.toIosPath().substringBeforeLast('/', "")
-        val path = "$directory/$name"
-        if (directory.isNotEmpty() && NSFileManager.defaultManager.fileExistsAtPath(path)) {
-            NSURL.fileURLWithPath(path).absoluteString ?: "file://$path"
-        } else {
-            null
+        if (directory.isEmpty()) return@withDownloadsDirectory null
+        val manager = NSFileManager.defaultManager
+        (manager.contentsOfDirectoryAtPath(directory, null) as? List<*>)?.mapNotNull { entry ->
+            val name = entry as? String ?: return@mapNotNull null
+            val path = "$directory/$name"
+            val size = (manager.attributesOfItemAtPath(path, null)?.get("NSFileSize") as? Number)?.toLong() ?: 0L
+            SiblingFile(NSURL.fileURLWithPath(path).absoluteString ?: "file://$path", name, size)
         }
     }
 

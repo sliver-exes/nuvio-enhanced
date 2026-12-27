@@ -61,11 +61,22 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun pauseRestoredItem(item: DownloadItem) { downloadScheduler?.pause(item.fileName) }
 
+    actual fun downloadFolderAvailable(): Boolean {
+        val tree = DownloadsSettingsRepository.downloadLocationUri.value?.takeIf { it.isNotBlank() } ?: return true
+        return AndroidDownloadExport.writableFolder(tree) != null
+    }
+
     actual fun clearUnfinishedTransfers() { downloadScheduler?.clearUnfinishedTransfers() }
 
     actual fun discardStaleTransferFiles(items: List<DownloadItem>) {
         val scheduler = downloadScheduler ?: return
-        observerScope.launch(Dispatchers.IO) { runCatching { scheduler.sweepOrphans(items) } }
+        observerScope.launch(Dispatchers.IO) {
+            // Only once the repository finished loading, and with its list as it is then (a download enqueued meanwhile is in it).
+            runCatching {
+                DownloadsRepository.ensureLoadedOffMain()
+                scheduler.sweepOrphans(items + DownloadsRepository.uiState.value.items)
+            }
+        }
     }
 
     actual fun start(

@@ -33,7 +33,11 @@ internal fun downloadStatusText(item: DownloadItem): String {
             stringResource(Res.string.downloads_status_downloading, size)
         }
         DownloadStatus.Queued -> stringResource(Res.string.downloads_status_queued)
-        DownloadStatus.Paused -> stringResource(Res.string.downloads_status_paused, size)
+        DownloadStatus.Paused -> if (item.errorMessage == DOWNLOAD_FOLDER_UNAVAILABLE) {
+            stringResource(Res.string.downloads_status_folder_unavailable)
+        } else {
+            stringResource(Res.string.downloads_status_paused, size)
+        }
         DownloadStatus.Completed -> stringResource(
             Res.string.downloads_status_completed,
             formatBytes(item.totalBytes?.takeIf { it > 0L } ?: item.downloadedBytes),

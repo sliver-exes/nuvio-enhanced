@@ -124,17 +124,27 @@ internal class AndroidDownloadScheduler(val context: Context) {
      * Only the files this app writes for a transfer are touched; finished downloads never are. [items] are the
      * items of every profile.
      */
-    fun sweepOrphans(items: List<DownloadItem>) {
-        val ids = items.mapTo(HashSet()) { it.id }
-        val names = items.flatMapTo(HashSet()) { listOfNotNull(it.fileName, it.resumeFromFileName) }
-        store.transfers.value.values.filter { it.item.id !in ids }.forEach { orphan ->
+    fun sweepOrphans(
+        items: List<DownloadItem>,
+        nowMs: Long = System.currentTimeMillis(),
+        graceMs: Long = SWEEP_GRACE_MS,
+    ) {
+        // A file replaced by a re-download is still owned (and playable) until the new one finishes.
+        val owned = items + items.mapNotNull { it.replaces }
+        val ids = owned.mapTo(HashSet()) { it.id }
+        val names = owned.flatMapTo(HashSet()) { listOfNotNull(it.fileName, it.resumeFromFileName) }
+        // Newly created files and the ones a running transfer writes are never swept.
+        fun inUse(fileName: String) = lock(fileName).isLocked
+        store.transfers.value.values
+            .filter { it.item.id !in ids && nowMs - it.item.updatedAtEpochMs >= graceMs && !inUse(it.item.fileName) }
+            .forEach { orphan ->
             File(directory, "${orphan.item.fileName}.part").delete()
             orphan.partialDocumentUri?.let(AndroidDownloadExport::delete)
             remove(orphan.item.fileName)
         }
         directory.listFiles().orEmpty()
-            .filter { it.isFile && it.name.endsWith(".part") }
-            .filter { it.name.removeSuffix(".part").let { base -> base !in names && store.get(base) == null } }
+            .filter { it.isFile && it.name.endsWith(".part") && nowMs - it.lastModified() >= graceMs }
+            .filter { it.name.removeSuffix(".part").let { base -> base !in names && store.get(base) == null && !inUse(base) } }
             .forEach { it.delete() }
     }
 
@@ -283,9 +293,11 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 AndroidDownloadExport.writableFolder(treeUri)
             }
             if (transfer.exportTreeUri != null && exportFolder == null) {
-                // Moving on to app storage would restart from 0 and strand the partial file in the lost folder.
-                Log.w(TAG, "Download location unavailable, stopping $fileName")
-                fail(transfer, IOException(FOLDER_ACCESS_LOST))
+                // Moving on to app storage would restart from 0 and strand the partial file in the lost folder. Paused,
+                // not failed: the repository shows the reason and starts it again when the folder can be written.
+                Log.w(TAG, "Download location unavailable, pausing $fileName")
+                DownloadFolderWait.set(transfer.item.id, true)
+                updateActive(transfer) { it.copy(item = it.item.copy(status = DownloadStatus.Paused, errorMessage = null)) }
                 notifyCurrent(fileName)
                 return@withLock false
             }
@@ -652,8 +664,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
         const val GENERATION = "download_generation"
         const val JOB_NAMESPACE = "nuvio-downloads"
         private const val TAG = "NuvioDownloads"
-        internal const val FOLDER_ACCESS_LOST =
-            "The download folder is not accessible. Allow access to it again in Settings, then retry; the download continues where it stopped."
+        internal const val SWEEP_GRACE_MS = 10 * 60 * 1000L
     }
 }
 

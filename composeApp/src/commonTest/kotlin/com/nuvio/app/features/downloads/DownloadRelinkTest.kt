@@ -65,4 +65,56 @@ class DownloadRelinkTest {
         val local = item("l", "file:///data/l.mkv")
         assertFalse(folderAccessLost(local, listOf(local)) { false })
     }
+
+    private fun sibling(name: String, size: Long, folder: String = "file:///a/") = com.nuvio.app.features.archive.SiblingFile(folder + name, name, size)
+
+    @Test
+    fun relinkNeedsTheRecordsSizeAndAFileNoOneOwns() {
+        val siblings = listOf(sibling("Show.mkv", 500L), sibling("Show.mp4", 999L))
+        // The size matches and nobody owns it.
+        assertEquals("Show.mkv", pickRelink("Show.zip", 500L, siblings, emptySet(), emptySet())?.name)
+        // Another record owns that file (by uri, or by name): no link.
+        assertEquals(null, pickRelink("Show.zip", 500L, siblings, setOf("file:///a/Show.mkv"), emptySet()))
+        assertEquals(null, pickRelink("Show.zip", 500L, siblings, emptySet(), setOf("Show.mkv")))
+        // A different size, or no known size: left unlinked.
+        assertEquals(null, pickRelink("Show.zip", 600L, siblings, emptySet(), emptySet()))
+        assertEquals(null, pickRelink("Show.zip", 400L, siblings, emptySet(), emptySet()))
+        assertEquals(null, pickRelink("Show.zip", null, siblings, emptySet(), emptySet()))
+    }
+
+    @Test
+    fun relinkMatchesTheHopeRecordThatHoldsTheArchiveSize() {
+        val archive = 15_456_437_879L
+        val video = 15_454_078_965L
+        val siblings = listOf(sibling("Hope.mkv", video), sibling("Hope.nfo", 1_000L))
+        // A 4.1.0 record that lost its link holds the archive's size; the video is just under it.
+        assertEquals("Hope.mkv", pickRelink("Hope.zip", archive, siblings, emptySet(), emptySet())?.name)
+        assertTrue(sizeFitsRecord(video, archive))
+        // A record that kept the video's own size matches exactly; bigger than the archive, or under 95%, does not.
+        assertTrue(sizeFitsRecord(video, video))
+        assertFalse(sizeFitsRecord(archive + 1, archive))
+        assertFalse(sizeFitsRecord(archive / 100 * 94, archive))
+    }
+
+    @Test
+    fun deletingAnUnpackRemovesOnlyTheVideoTheJobMade() {
+        val siblings = listOf(
+            sibling("Hope.zip", 100L), sibling("Hope.mkv", 90L), sibling("Hope.mkv.part", 10L), sibling("Other.mkv", 5L),
+        )
+        val gone = com.nuvio.app.features.archive.jobOutputsToRemove(siblings, "Hope.mkv", "file:///a/Hope.zip", emptySet()).map { it.name }
+        assertEquals(listOf("Hope.mkv", "Hope.mkv.part"), gone)
+        // A file another record owns stays.
+        val owned = com.nuvio.app.features.archive.jobOutputsToRemove(siblings, "Hope.mkv", "file:///a/Hope.zip", setOf("file:///a/Hope.mkv")).map { it.name }
+        assertEquals(listOf("Hope.mkv.part"), owned)
+        // Never the archive itself, even if the names collide.
+        assertEquals(emptyList(), com.nuvio.app.features.archive.jobOutputsToRemove(siblings, "Hope.zip", "file:///a/Hope.zip", emptySet()))
+    }
+
+    @Test
+    fun foldersPausedForAccessStartAgainOnlyWhenItIsBack() {
+        val paused = item("p", null, status = DownloadStatus.Paused).copy(errorMessage = DOWNLOAD_FOLDER_UNAVAILABLE)
+        val plain = item("q", null, status = DownloadStatus.Paused)
+        assertEquals(listOf("p"), folderPausedToResume(listOf(paused, plain), folderAvailable = true))
+        assertEquals(emptyList(), folderPausedToResume(listOf(paused, plain), folderAvailable = false))
+    }
 }

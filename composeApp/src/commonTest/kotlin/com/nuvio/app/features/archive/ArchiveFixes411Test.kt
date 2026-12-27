@@ -45,6 +45,16 @@ class ArchiveFixes411Test {
     }
 
     @Test
+    fun archiveIsDeletedOnlyAfterTheRecordTookTheVideo() {
+        assertTrue(shouldDeleteArchive(adopted = true, videoUri = "file:///a/x.mkv", archiveUri = "file:///a/x.zip", deleteSetting = true))
+        // No record found (another profile, deleted): both files stay.
+        assertFalse(shouldDeleteArchive(adopted = false, videoUri = "file:///a/x.mkv", archiveUri = "file:///a/x.zip", deleteSetting = true))
+        // Never the video itself, and never when the setting is off.
+        assertFalse(shouldDeleteArchive(adopted = true, videoUri = "file:///a/x.zip", archiveUri = "file:///a/x.zip", deleteSetting = true))
+        assertFalse(shouldDeleteArchive(adopted = true, videoUri = "file:///a/x.mkv", archiveUri = "file:///a/x.zip", deleteSetting = false))
+    }
+
+    @Test
     fun rejectedLinkExpiresAndIsKeyedByUrl() {
         val rejected = RejectedLinks(ttlMs = 60_000L)
         rejected.add("https://h/a.zip", nowMs = 1_000L)

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.os.StatFs
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -109,13 +110,22 @@ internal actual object ArchivePlatform {
             runCatching { uri.toFile().delete() }.getOrDefault(false)
         }
 
-    actual fun findSibling(uri: String, name: String): String? = runCatching {
+    actual fun findSibling(uri: String, name: String): String? =
+        listSiblings(uri)?.firstOrNull { it.name == name }?.uri
+
+    /** The folder that holds [uri] itself (not the current download location), listed with one provider query. */
+    actual fun listSiblings(uri: String): List<SiblingFile>? = runCatching {
         if (AndroidDownloadExport.isContentUri(uri)) {
-            val tree = DownloadsSettingsRepository.downloadLocationUri.value ?: return@runCatching null
-            val folder = AndroidDownloadExport.writableFolder(tree) ?: return@runCatching null
-            folder.findFile(name)?.takeIf { it.isFile }?.uri?.toString()
+            val ctx = context ?: return@runCatching null
+            val document = Uri.parse(uri)
+            val id = DocumentsContract.getDocumentId(document)
+            val parentId = if ('/' in id) id.substringBeforeLast('/') else id.substringBefore(':') + ":"
+            val parent = DocumentsContract.buildDocumentUriUsingTree(document, parentId)
+            DocumentFile.fromTreeUri(ctx, parent)?.listFiles()?.filter { it.isFile }
+                ?.map { SiblingFile(it.uri.toString(), it.name.orEmpty(), it.length()) }
         } else {
-            File(uri.toFile().parentFile, name).takeIf { it.isFile }?.toURI()?.toString()
+            uri.toFile().parentFile?.listFiles()?.filter { it.isFile }
+                ?.map { SiblingFile(it.toURI().toString(), it.name, it.length()) }
         }
     }.getOrNull()
 

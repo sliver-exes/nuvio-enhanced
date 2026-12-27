@@ -3476,7 +3476,7 @@
     <string name="rclone_connect_button">Connect rclone</string>
     <string name="rclone_search_description">rclone cloud storage, remotes, Dropbox, Google Drive, config and indexing</string>
     <string name="rclone_status_connected">Connected</string>
-    <string name="rclone_status_summary">%1$d remotes in the config · %2$d active</string>
+    <string name="rclone_status_summary">%1$d shown · %2$d active</string>
     <string name="rclone_row_title">rclone</string>
     <string name="rclone_row_not_connected">Not connected</string>
     <string name="rclone_row_summary">%1$d of %2$d remotes active</string>
@@ -3601,7 +3601,10 @@
     <string name="rclone_index_none">Not indexed yet</string>
     <string name="rclone_index_left_folders">Index incomplete · %1$d folders left</string>
     <string name="rclone_index_partial">Index incomplete · %1$s files</string>
-    <string name="rclone_index_updated">Index updated %1$s · %2$s files</string>
+    <plurals name="rclone_index_updated">
+        <item quantity="one">Index updated %1$s · %2$s file</item>
+        <item quantity="other">Index updated %1$s · %2$s files</item>
+    </plurals>
     <string name="rclone_index_age_now">just now</string>
     <string name="rclone_index_age_minutes">%1$d min ago</string>
     <string name="rclone_index_age_hours">%1$d h ago</string>

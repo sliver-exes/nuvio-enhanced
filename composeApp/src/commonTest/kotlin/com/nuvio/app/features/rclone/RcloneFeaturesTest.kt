@@ -70,4 +70,18 @@ class RcloneFeaturesTest {
         assertFalse(cache.of("bad")!!.slowModTime)
         assertEquals(3, calls)
     }
+
+    @Test
+    fun clearingTheCacheMakesAReImportedRemoteBeReadAgain() = runTest {
+        var slow = true
+        val cache = RemoteFeatureCache { """{"Features":{"SlowModTime":$slow,"ListR":${!slow}}}""" }
+        assertTrue(cache.of("gdrive")!!.slowModTime)
+        slow = false
+        // Still the old answer until the config is replaced.
+        assertTrue(cache.of("gdrive")!!.slowModTime)
+        cache.clear()
+        val fresh = cache.of("gdrive")!!
+        assertFalse(fresh.slowModTime)
+        assertTrue(fresh.listR)
+    }
 }

@@ -65,6 +65,7 @@ internal class RcloneIndexDb(
             } catch (e: Exception) {
                 false
             }
+            resetRootPathRows(db)
             if (migrated) {
                 // Gives the pages the old rows used back to the file; a failure only leaves the file larger.
                 try {
@@ -90,6 +91,25 @@ internal class RcloneIndexDb(
             for (sql in MIGRATION) db.execSQL(sql)
         }
         return true
+    }
+
+    /**
+     * Version 4 to 5: every index made before the fix of the list paths (operations/list answers from the fs root, see
+     * [RcloneIndexListing.relativeTo]) holds doubled paths and folders marked listed that never were. All rows, run
+     * records and folder states go, so each switched-on remote is "not indexed" at the next start and goes through the
+     * queue again; settings live elsewhere and stay. The version is set last: an interrupted reset starts over.
+     */
+    private fun resetRootPathRows(db: SQLiteConnection) {
+        val version = db.query("PRAGMA user_version") { it.getLong(0) }.firstOrNull() ?: 0L
+        if (!needsRootPathReset(version)) return
+        try {
+            transaction(db) {
+                for (sql in ROOT_PATH_RESET) db.execSQL(sql)
+            }
+            db.execSQL("PRAGMA user_version = $ROOT_PATH_VERSION")
+        } catch (e: Exception) {
+            // Stays at the old version; the next open tries again.
+        }
     }
 
     /** Version 2 to 3: the natural sort keys of folder paths and file names. A database made before has no such columns. */
@@ -911,6 +931,23 @@ internal class RcloneIndexDb(
 
         /** Schema version that has per-folder state and the file triggers that leave out "other" files. */
         const val MIRROR_VERSION = 4L
+
+        /** Schema version after the list-path fix: older databases are emptied once (see [resetRootPathRows]). */
+        const val ROOT_PATH_VERSION = 5L
+
+        /** True for a database that went through the mirror migration but not yet the list-path reset. Older ones migrate first. */
+        fun needsRootPathReset(version: Long): Boolean = version in MIRROR_VERSION until ROOT_PATH_VERSION
+
+        /** Files first: their triggers read the folder row. */
+        val ROOT_PATH_RESET = listOf(
+            "DELETE FROM file_ids",
+            "DELETE FROM added",
+            "DELETE FROM files",
+            "DELETE FROM folders",
+            "DELETE FROM tasks",
+            "DELETE FROM warnings",
+            "DELETE FROM runs",
+        )
 
         /** A live listing's file row: keeps what a run stored (parse fields, a known modification time). */
         const val UPSERT_LIVE = "INSERT INTO files(folder_id, name, size, mod_time, kind, title, year, season, episode, badges, grp, norm_title, pv, seen, skey) " +

@@ -20,10 +20,11 @@ import platform.Foundation.valueForHTTPHeaderField
 import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
 import platform.WebKit.WKNavigationActionPolicy
-import platform.WebKit.WKNavigationTypeLinkActivated
 import platform.WebKit.WKNavigationDelegateProtocol
 import platform.WebKit.WKNavigationResponse
 import platform.WebKit.WKNavigationResponsePolicy
+import platform.WebKit.WKUserScript
+import platform.WebKit.WKUserScriptInjectionTime
 import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration
 import platform.WebKit.WKWebsiteDataStore
@@ -35,6 +36,12 @@ private const val IOS_SAFARI_USER_AGENT =
         "Version/17.0 Mobile/15E148 Safari/604.1"
 
 private const val PAGE_LOAD_TIMEOUT_SECONDS = 60.0
+
+/** window.open works within about a second of a touch or click and returns null otherwise, so only script-only popups (ads) are blocked. */
+private const val POPUP_GUARD_SCRIPT =
+    "(function(){var t=0;var m=function(){t=Date.now();};" +
+        "['touchstart','touchend','mousedown','click'].forEach(function(n){window.addEventListener(n,m,true);});" +
+        "var o=window.open;window.open=function(){return Date.now()-t<1000?o.apply(window,arguments):null;};})();"
 
 @OptIn(ExperimentalForeignApi::class)
 @Composable
@@ -63,6 +70,13 @@ internal actual fun WebResolverWebView(
             configuration = WKWebViewConfiguration().apply {
                 websiteDataStore = WKWebsiteDataStore.defaultDataStore()
                 preferences.javaScriptCanOpenWindowsAutomatically = false
+                userContentController.addUserScript(
+                    WKUserScript(
+                        source = POPUP_GUARD_SCRIPT,
+                        injectionTime = WKUserScriptInjectionTime.WKUserScriptInjectionTimeAtDocumentStart,
+                        forMainFrameOnly = false,
+                    ),
+                )
             },
         ).apply {
             customUserAgent = userAgent
@@ -128,10 +142,10 @@ private class WebResolverNavigationDelegate(
             // intent-like schemes (itms-apps:, tel:, custom app links) never leave the page view.
             !isAllowedWebUrl(url) -> decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
             // A link that wants a new window (target=_blank) loads in this view instead.
-            // Only a tap opens it: a window opened by a script is an ad and is dropped.
+            // A link that wants a new window (target=_blank, or window.open the page script lets through after a tap) loads in this view.
             decidePolicyForNavigationAction.targetFrame == null -> {
                 decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
-                if (decidePolicyForNavigationAction.navigationType == WKNavigationTypeLinkActivated) webView.loadRequest(urlRequest)
+                webView.loadRequest(urlRequest)
             }
             else -> decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyAllow)
         }

@@ -119,32 +119,81 @@ internal fun extractCandidateUrls(html: String, pageUrl: String, acceptArchives:
     rankCandidateUrls(collectPageReferences(html), pageUrl, acceptArchives = acceptArchives)
 
 /**
- * Script a page view runs every second, one line per fact, addresses already absolute: video and
- * source addresses ("V"), link addresses ("A"), addresses the page already requested such as an
- * m3u8 or mp4 fetched by its player ("A" too, from the resource timing list), the title ("T"), and
- * "C" when the page is a bot check (Cloudflare, hCaptcha, reCAPTCHA, Turnstile).
+ * Script a page view runs every second, one line per fact, addresses already absolute:
+ * "V" a video or source element's current address, "A" a link, "R\t<initiatorType>\t<address>" an
+ * address the page already requested (resource timing: a player's m3u8 or mp4), "T" the title, and
+ * "F\t<vendor>\t<w>\t<h>\t<visible>\t<badge>" for each captcha frame (vendor hcaptcha, recaptcha or
+ * turnstile; badge 1 inside reCAPTCHA's corner badge) and "X" when the body text asks to verify a human.
+ * [isBlockingChallenge] decides from these lines.
  */
 internal const val DOM_SCAN_SCRIPT =
     "(function(){var o=[];" +
-        "document.querySelectorAll('video[src],video source[src],audio source[src]').forEach(function(e){if(e.src)o.push('V\\t'+e.src);});" +
+        "document.querySelectorAll('video,video source,audio source').forEach(function(e){var u=e.currentSrc||e.src;if(u)o.push('V\\t'+u);});" +
         "document.querySelectorAll('a[href]').forEach(function(e){if(e.href)o.push('A\\t'+e.href);});" +
-        "try{performance.getEntriesByType('resource').slice(-300).forEach(function(e){o.push('A\\t'+e.name);});}catch(x){}" +
+        "try{performance.getEntriesByType('resource').slice(-300).forEach(function(e){o.push('R\\t'+e.initiatorType+'\\t'+e.name);});}catch(x){}" +
         "o.push('T\\t'+document.title);" +
-        "if(/just a moment|attention required|verify you are human|security check/i.test(document.title)||" +
-        "document.querySelector('#challenge-form,#cf-challenge-running,.cf-turnstile,iframe[src*=\\'hcaptcha\\'],iframe[src*=\\'recaptcha\\'],iframe[src*=\\'challenges.cloudflare\\']'))o.push('C\\t1');" +
+        "document.querySelectorAll('iframe').forEach(function(e){var s=e.src||'';" +
+        "var v=/hcaptcha/i.test(s)?'hcaptcha':/recaptcha/i.test(s)?'recaptcha':/challenges\\.cloudflare/i.test(s)?'turnstile':'';" +
+        "if(!v)return;var r=e.getBoundingClientRect(),c=getComputedStyle(e);" +
+        "var vis=c.display!=='none'&&c.visibility!=='hidden'&&c.opacity!=='0'?1:0;" +
+        "o.push('F\\t'+v+'\\t'+Math.round(r.width)+'\\t'+Math.round(r.height)+'\\t'+vis+'\\t'+(e.closest('.grecaptcha-badge')?1:0));});" +
+        "try{if(/verify you are human|complete the action below/i.test(document.body.innerText.slice(0,4000)))o.push('X\\t1');}catch(x){}" +
         "return o.join('\\n');})()"
 
-/** Reads the text [DOM_SCAN_SCRIPT] returned back into candidate links (video and link lines only). */
+/** Reads the text [DOM_SCAN_SCRIPT] returned back into candidate links (video, link and requested-address lines). */
 internal fun parseDomScan(result: String?): List<CandidateRef> =
     result.orEmpty().lineSequence().mapNotNull { line ->
         val kind = line.substringBefore('\t', "")
-        val value = line.substringAfter('\t', "")
-        if (value.isBlank() || (kind != "V" && kind != "A")) null else CandidateRef(value, isMediaElement = kind == "V")
+        val value = if (kind == "R") line.substringAfterLast('\t', "") else line.substringAfter('\t', "")
+        if (value.isBlank() || (kind != "V" && kind != "A" && kind != "R")) null else CandidateRef(value, isMediaElement = kind == "V")
     }.toList()
 
-/** True when [result] of [DOM_SCAN_SCRIPT] says the page is a bot check a person has to pass. */
-internal fun parseDomChallenge(result: String?): Boolean =
-    result.orEmpty().lineSequence().any { it.startsWith("C\t") }
+/** Smallest frame that can hold a checkbox or a challenge; the invisible reCAPTCHA badge frame is smaller or in a badge. */
+private const val MIN_CHALLENGE_WIDTH = 100
+private const val MIN_CHALLENGE_HEIGHT = 50
+
+/**
+ * True only for a bot check a person has to act on: a visible captcha frame of real size outside
+ * reCAPTCHA's corner badge, or Cloudflare's interactive page (it asks to verify a human). An invisible
+ * reCAPTCHA v3 badge, a hidden frame and Cloudflare's self-passing "Just a moment" page are not blocking:
+ * the hidden view keeps waiting for them.
+ */
+internal fun isBlockingChallenge(scan: String?): Boolean =
+    scan.orEmpty().lineSequence().any { line ->
+        val parts = line.split('\t')
+        when (parts.firstOrNull()) {
+            "X" -> true
+            "F" -> parts.size >= 6 &&
+                (parts[2].toIntOrNull() ?: 0) >= MIN_CHALLENGE_WIDTH &&
+                (parts[3].toIntOrNull() ?: 0) >= MIN_CHALLENGE_HEIGHT &&
+                parts[4] == "1" && parts[5] != "1"
+            else -> false
+        }
+    }
+
+/**
+ * The file the page itself already loaded, without requesting anything: a video element's current
+ * address, else a requested address that names a media file (or archive when [acceptArchives]) and was
+ * loaded as media, xhr, fetch or video. Links are not candidates here: opening one can use up a
+ * one-time download link. Null when there is none yet.
+ */
+internal fun pageLoadedFileUrl(scan: String?, pageUrl: String, acceptArchives: Boolean = false): String? {
+    var requested: String? = null
+    for (line in scan.orEmpty().lineSequence()) {
+        val kind = line.substringBefore('\t', "")
+        if (kind == "V") {
+            resolvePageReference(pageUrl, line.substringAfter('\t', "").trim())?.let { return it }
+        } else if (kind == "R" && requested == null) {
+            val parts = line.split('\t')
+            if (parts.size < 3 || parts[1] !in loadedKinds) continue
+            val url = resolvePageReference(pageUrl, parts[2]) ?: continue
+            if (hasMediaFileName(url) || (acceptArchives && hasArchiveFileName(url))) requested = url
+        }
+    }
+    return requested
+}
+
+private val loadedKinds = setOf("media", "video", "audio", "xmlhttprequest", "fetch", "other")
 
 /**
  * True when a probe reply is a file and not a page: video or audio, a manifest, a generic binary or

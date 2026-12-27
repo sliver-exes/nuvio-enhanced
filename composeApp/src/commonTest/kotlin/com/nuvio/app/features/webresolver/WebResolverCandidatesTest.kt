@@ -108,12 +108,45 @@ class WebResolverCandidatesTest {
     }
 
     @Test
-    fun domScanReadsOnlyVideoAndLinkLinesAndSpotsChallenges() {
-        val scan = "T\tJust a moment...\nC\t1\nV\thttps://a.example/v.m3u8\nA\thttps://a.example/x.mkv"
-        assertEquals(2, parseDomScan(scan).size)
-        assertTrue(parseDomChallenge(scan))
-        assertFalse(parseDomChallenge("V\thttps://a.example/v.mp4"))
-        assertFalse(parseDomChallenge(null))
+    fun domScanReadsVideoLinkAndRequestedLines() {
+        val scan = "T\tx\nV\thttps://a.example/v.m3u8\nA\thttps://a.example/x.mkv\nR\txmlhttprequest\thttps://c.example/i.m3u8"
+        assertEquals(listOf("https://a.example/v.m3u8", "https://a.example/x.mkv", "https://c.example/i.m3u8"), parseDomScan(scan).map { it.value })
+    }
+
+    private fun frame(vendor: String, w: Int, h: Int, visible: Int = 1, badge: Int = 0) = "F\t$vendor\t$w\t$h\t$visible\t$badge"
+
+    @Test
+    fun visibleCaptchaWidgetsBlock() {
+        assertTrue(isBlockingChallenge(frame("recaptcha", 304, 78)))
+        assertTrue(isBlockingChallenge(frame("hcaptcha", 303, 78)))
+        assertTrue(isBlockingChallenge("T\tx\n" + frame("turnstile", 300, 65)))
+        assertTrue(isBlockingChallenge("T\tJust a moment...\nX\t1"))
+    }
+
+    @Test
+    fun invisibleOrSelfPassingChecksDoNotBlock() {
+        // reCAPTCHA v3 corner badge, a hidden frame, a tiny frame, Cloudflare's self-passing page
+        assertFalse(isBlockingChallenge(frame("recaptcha", 256, 60, badge = 1)))
+        assertFalse(isBlockingChallenge(frame("recaptcha", 304, 78, visible = 0)))
+        assertFalse(isBlockingChallenge(frame("recaptcha", 0, 0)))
+        assertFalse(isBlockingChallenge("T\tJust a moment...\nA\thttps://a.example/x"))
+        assertFalse(isBlockingChallenge("V\thttps://a.example/v.mp4"))
+        assertFalse(isBlockingChallenge(null))
+    }
+
+    @Test
+    fun visibleBrowserTakesOnlyWhatThePageLoaded() {
+        val page = "https://host.example/watch"
+        // links are never taken, even when they look like files
+        assertNull(pageLoadedFileUrl("A\thttps://cdn.example/a.mkv", page))
+        assertEquals("https://cdn.example/v.mp4", pageLoadedFileUrl("A\thttps://x.example/a.mkv\nV\thttps://cdn.example/v.mp4", page))
+        assertNull(pageLoadedFileUrl("V\tblob:https://host.example/uuid", page))
+        assertEquals(
+            "https://cdn.example/h/i.m3u8?t=1",
+            pageLoadedFileUrl("R\tscript\thttps://cdn.example/a.mp4\nR\tfetch\thttps://cdn.example/h/i.m3u8?t=1", page),
+        )
+        assertNull(pageLoadedFileUrl("R\tfetch\thttps://cdn.example/pack.zip", page))
+        assertEquals("https://cdn.example/pack.zip", pageLoadedFileUrl("R\tfetch\thttps://cdn.example/pack.zip", page, acceptArchives = true))
     }
 
     @Test

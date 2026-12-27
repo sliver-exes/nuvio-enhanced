@@ -3589,4 +3589,15 @@
     <string name="storage_cache_include_downloads">Also delete downloaded files</string>
     <string name="storage_cache_clear_all_confirm_title">Delete downloads too?</string>
     <string name="storage_cache_clear_all_confirm_message">Every downloaded file will be deleted from this device. This cannot be undone.</string>
+    <string name="archive_peek_title">Archive contents</string>
+    <string name="archive_season_pack">Season pack</string>
+    <string name="archive_peek_summary">%1$d of %2$d files \u00B7 %3$s</string>
+    <string name="archive_all_videos">Videos only</string>
+    <string name="archive_none">Nothing in this archive can be played.</string>
+    <string name="archive_download_selected">Download %1$s</string>
+    <string name="archive_browser_title">Inside this archive</string>
+    <string name="archive_play">Play</string>
+    <string name="archive_extract">Extract</string>
+    <string name="archive_encrypted">Password</string>
+    <string name="archive_size_unknown">Size unknown</string>
 </resources>

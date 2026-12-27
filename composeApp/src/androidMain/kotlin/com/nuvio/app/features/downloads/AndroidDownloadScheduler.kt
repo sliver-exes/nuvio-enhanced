@@ -139,6 +139,9 @@ internal class AndroidDownloadScheduler(val context: Context) {
         context.getSystemService(JobScheduler::class.java).forNamespace(JOB_NAMESPACE)
 
     fun restore(item: DownloadItem): DownloadItem {
+        // A finished record is final. The transfer kept under the same file name is the old download of an
+        // archive; after an unpack the record points at the video, and the transfer still points at the deleted archive.
+        if (item.status == DownloadStatus.Completed) return item
         var transfer = store.get(item.fileName)?.takeIf { it.item.id == item.id }
             ?: return if (item.status == DownloadStatus.Downloading) {
                 item.copy(status = DownloadStatus.Queued, errorMessage = null)

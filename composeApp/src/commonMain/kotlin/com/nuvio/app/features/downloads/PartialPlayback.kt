@@ -146,7 +146,7 @@ internal fun DownloadItem.localPartialSource(
     isRunning: () -> Boolean = { false },
     awaitingTransfer: Boolean = false,
 ): PartialPlaySource? {
-    if (location == null) return null
+    if (location == null || extracting) return null
     if (status != DownloadStatus.Downloading && status != DownloadStatus.Paused) return null
     // downloadedBytes counts every written byte, holes included; only the safe prefix is playable.
     // A background-session download has its bytes outside the .part until it is moved to the in-app
@@ -181,6 +181,7 @@ internal fun DownloadItem.canPlayPartially(
     inBackgroundSession: () -> Boolean = { DownloadsPlatformDownloader.isBackgroundSessionTransfer(id) },
     location: () -> PartialFileLocation? = { DownloadsPlatformDownloader.partialFileLocation(fileName) },
 ): Boolean {
+    if (extracting) return false
     if (status != DownloadStatus.Downloading && status != DownloadStatus.Paused) return false
     if (!PartialPlayback.isPlayable(downloadedBytes, totalBytes)) return false
     if (status == DownloadStatus.Downloading && inBackgroundSession()) return true

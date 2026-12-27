@@ -15,6 +15,7 @@ import com.nuvio.app.features.webresolver.hasArchiveFileName
 import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.archive.ArchiveJobs
+import com.nuvio.app.features.archive.ArchivePlatform
 import com.nuvio.app.features.archive.ArchivePlanHandoff
 import com.nuvio.app.features.archive.ArchiveAutoExtract
 import com.nuvio.app.features.archive.pick.ArchiveEntrySubtitles
@@ -49,8 +50,12 @@ import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
 object DownloadsRepository {
+    /** The stored list; every decision in this file reads it. */
     private val _uiState = MutableStateFlow(DownloadsUiState())
-    val uiState: StateFlow<DownloadsUiState> = _uiState.asStateFlow()
+
+    /** What the screens read: the stored list with running archive extractions shown as progress. */
+    private val _display = MutableStateFlow(DownloadsUiState())
+    val uiState: StateFlow<DownloadsUiState> = _display.asStateFlow()
 
     private val _hasUnseenCompleted = MutableStateFlow(false)
     val hasUnseenCompleted: StateFlow<Boolean> = _hasUnseenCompleted.asStateFlow()
@@ -158,7 +163,7 @@ object DownloadsRepository {
         metadata.clear()
         _hasUnseenCompleted.value = false
         OfflineMetadataRepository.clear()
-        _uiState.value = DownloadsUiState()
+        setStoredState(DownloadsUiState())
         notifyLiveStatusPlatform()
     }
 
@@ -263,9 +268,9 @@ object DownloadsRepository {
 
     /** A finished download in a picked folder whose access grant is gone. */
     fun isFolderAccessLost(item: DownloadItem): Boolean =
-        item.status == DownloadStatus.Completed &&
-            item.localFileUri?.startsWith("content:", ignoreCase = true) == true &&
-            playableLocalFileUri(item) == null
+        folderAccessLost(item, _uiState.value.items) { other ->
+            DownloadsPlatformDownloader.resolveLocalFileUri(other.localFileUri, other.fileName) != null
+        }
 
     fun findFolderAccessLostDownload(
         parentMetaId: String,
@@ -593,6 +598,11 @@ object DownloadsRepository {
     /** Pauses the download if it is running or queued; otherwise resumes or retries it. */
     fun togglePause(downloadId: String) {
         ensureLoaded()
+        // An unpack shown as a download cannot be paused; its button cancels it.
+        if (ArchiveJobs.isRunning(downloadId)) {
+            ArchiveJobs.cancel(downloadId)
+            return
+        }
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
         if (item.isActive) pauseDownload(downloadId) else resumeDownload(downloadId)
     }
@@ -759,7 +769,7 @@ object DownloadsRepository {
         val payload = DownloadsStorage.loadPayload().orEmpty().trim()
         if (payload.isEmpty()) {
             OfflineMetadataRepository.ensureLoaded()
-            _uiState.value = DownloadsUiState()
+            setStoredState(DownloadsUiState())
             OfflineMetadataRepository.setDownloads(emptyList())
             notifyLiveStatusPlatform()
             DownloadsPlatformDownloader.discardStaleTransferFiles(otherProfilesItems())
@@ -820,7 +830,7 @@ object DownloadsRepository {
             }
         }
 
-        _uiState.value = DownloadsUiState(queuedNormalized)
+        setStoredState(DownloadsUiState(queuedNormalized))
         OfflineMetadataRepository.setDownloads(queuedNormalized)
         DownloadsPlatformDownloader.discardStaleTransferFiles(queuedNormalized + otherProfilesItems())
         notifyLiveStatusPlatform()
@@ -1026,14 +1036,7 @@ object DownloadsRepository {
         downloadById(downloadId)?.localFileUri?.let { archiveUri -> ArchiveEntrySubtitles.saveFromLocalArchive(archiveUri, video.uri) }
         runBlocking {
             withContext(Dispatchers.Main.immediate) {
-                mutateItem(downloadId) { current ->
-                    current.copy(
-                        localFileUri = video.uri,
-                        downloadedBytes = video.bytes,
-                        totalBytes = video.bytes,
-                        updatedAtEpochMs = DownloadsClock.nowEpochMs(),
-                    )
-                }
+                mutateItem(downloadId) { current -> current.repointedTo(video, DownloadsClock.nowEpochMs()) }
                 val updated = downloadById(downloadId)
                 if (updated != null) {
                     scope.launch {
@@ -1198,16 +1201,28 @@ object DownloadsRepository {
         if (items.any { it.status == DownloadStatus.Completed && previousStatuses[it.id].let { status -> status != null && status != DownloadStatus.Completed } }) {
             _hasUnseenCompleted.value = true
         }
-        _uiState.value = DownloadsUiState(
-            items = items,
-        )
+        setStoredState(DownloadsUiState(items = items))
         OfflineMetadataRepository.setDownloads(items)
         notifyLiveStatusPlatform()
     }
 
     private fun notifyLiveStatusPlatform() {
         runCatching {
-            DownloadsLiveStatusPlatform.onItemsChanged(_uiState.value.items)
+            DownloadsLiveStatusPlatform.onItemsChanged(_display.value.items)
+        }
+    }
+
+    private fun setStoredState(state: DownloadsUiState) {
+        _uiState.value = state
+        _display.value = state.withExtraction(ArchiveJobs.states.value)
+    }
+
+    /** An extraction published progress (about once a second): refresh what the screens and the live status show. */
+    internal fun onExtractionChanged() {
+        // Called from the extraction thread; the lists and the live status are only touched on main.
+        scope.launch {
+            _display.value = _uiState.value.withExtraction(ArchiveJobs.states.value)
+            notifyLiveStatusPlatform()
         }
     }
 
@@ -1224,12 +1239,27 @@ object DownloadsRepository {
         }
     }
 
+    /**
+     * Records written by earlier versions after an unpack lost their link (the platform handed back the archive's
+     * old transfer record, whose file was deleted). The video is still next to where the archive was, named after it.
+     */
+    private fun relinkExtractedVideo(item: DownloadItem): DownloadItem {
+        val archiveUri = item.localFileUri ?: return item
+        val candidates = extractedVideoNameCandidates(ArchivePlatform.fileName(archiveUri).ifBlank { item.fileName })
+            .ifEmpty { extractedVideoNameCandidates(item.fileName) }
+        for (name in candidates) {
+            val found = ArchivePlatform.findSibling(archiveUri, name) ?: continue
+            return item.copy(localFileUri = found)
+        }
+        return item
+    }
+
     private fun normalizeCompletedLocalFileUri(item: DownloadItem): DownloadItem {
         if (item.status != DownloadStatus.Completed) return item
         val resolvedUri = DownloadsPlatformDownloader.resolveLocalFileUri(
             localFileUri = item.localFileUri,
             destinationFileName = item.fileName,
-        ) ?: return item
+        ) ?: return relinkExtractedVideo(item)
         return if (resolvedUri != item.localFileUri) {
             item.copy(localFileUri = resolvedUri)
         } else {

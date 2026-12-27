@@ -3678,4 +3678,8 @@
     <string name="archive_extract_done">Unpacked %1$s</string>
     <string name="archive_extract_notification_title">Extracting %1$s</string>
     <string name="archive_extract_cancel">Cancel</string>
+    <string name="downloads_status_extracting">Extracting</string>
+    <string name="downloads_status_extracting_size">Extracting %1$s</string>
+    <string name="downloads_live_extracting">Extracting %1$s • %2$s</string>
+    <string name="downloads_live_extracting_with_total">Extracting %1$s • %2$s / %3$s</string>
 </resources>

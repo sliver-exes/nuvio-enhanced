@@ -16,7 +16,9 @@ internal fun downloadStatusText(item: DownloadItem): String {
 
     val waitingForNetwork = item.id in DownloadNetworkWait.waiting.collectAsState().value
     return when (item.status) {
-        DownloadStatus.Downloading -> if (waitingForNetwork) {
+        DownloadStatus.Downloading -> if (item.extracting) {
+            stringResource(Res.string.downloads_status_extracting_size, size)
+        } else if (waitingForNetwork) {
             stringResource(Res.string.downloads_status_waiting_network)
         } else {
             stringResource(Res.string.downloads_status_downloading, size)

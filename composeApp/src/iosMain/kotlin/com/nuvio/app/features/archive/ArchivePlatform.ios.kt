@@ -95,6 +95,9 @@ internal actual object ArchivePlatform {
             NSFileManager.defaultManager.removeItemAtPath(path, null)
     }
 
+    // The stale-record bug this serves is Android's (a transfer record that outlives the unpack); nothing to relink here.
+    actual fun findSibling(uri: String, name: String): String? = null
+
     actual fun freeBytesNear(uri: String): Long? {
         val stats = DownloadsStoragePlatform.getDeviceStorageStats()
         return if (stats.totalBytes > 0L) stats.freeBytes else null

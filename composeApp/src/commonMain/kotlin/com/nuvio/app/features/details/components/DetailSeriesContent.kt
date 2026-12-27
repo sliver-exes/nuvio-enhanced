@@ -1353,7 +1353,11 @@ internal fun EpisodeDownloadBadge(
     val contentColor = MaterialTheme.colorScheme.onPrimary
     val canPlayPartially = downloadItem.rememberCanPlayPartially()
     val canPlay = downloadItem.status != DownloadStatus.Completed && canPlayPartially
-    val label = if (canPlay) {
+    val label = if (downloadItem.extracting) {
+        val percent = (downloadItem.progressFraction * 100f).toInt()
+        val extractingText = stringResource(Res.string.downloads_status_extracting)
+        if (hasKnownSize) "$extractingText · $percent%" else extractingText
+    } else if (canPlay) {
         "${stringResource(Res.string.action_play)} · ${formatDownloadBadgeProgress(downloadItem.downloadedBytes, downloadItem.totalBytes)}"
     } else when (downloadItem.status) {
         DownloadStatus.Completed -> stringResource(Res.string.provider_downloaded)

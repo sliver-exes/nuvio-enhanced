@@ -77,10 +77,13 @@ private data class RcloneStoredState(
     val showInStreams: Boolean = true,
 )
 
-/** Which remotes are selected after a config is (re)loaded: the saved choice if it still fits, else the default. */
+/**
+ * Which remotes are switched on after a config is (re)loaded: the saved choice if it still fits. A config with no saved
+ * choice (a fresh import) has every remote off; the user switches on the ones to use.
+ */
 internal fun resolveRcloneSelection(saved: List<String>?, remotes: List<RcloneRemote>): Set<String> {
     val usable = remotes.filter { it.supported }.map { it.name }.toSet()
-    return if (saved == null) RcloneRemotes.defaultSelection(remotes) else saved.filter { it in usable }.toSet()
+    return saved?.filter { it in usable }?.toSet().orEmpty()
 }
 
 /**
@@ -217,14 +220,16 @@ internal object RcloneLibrary {
     fun setSelected(names: Set<String>) {
         val current = _state.value
         val valid = names.filter { name -> current.remotes.any { it.name == name && it.supported } }.toSet()
+        val (switchedOn, switchedOff) = selectionChange(current.selected, valid)
         stored = stored.copy(selected = valid.toList())
         persist()
         _state.update { it.copy(selected = valid) }
         _activeRemotes.value = current.remotes.filter { it.name in valid }.map { it.name }
+        // Off: the run is cancelled and the remote leaves the line. On: only that remote joins it.
+        switchedOff.forEach { RcloneIndexing.switchedOff(it) }
         scope.launch {
             RcloneIndexing.refresh(valid)
-            // A remote that was just switched on and never indexed is indexed right away.
-            RcloneIndexing.start(valid.filter { RcloneIndexing.isUnindexed(it) })
+            switchedOn.forEach { RcloneIndexing.switchedOn(it) }
         }
     }
 
@@ -364,6 +369,30 @@ internal object RcloneLibrary {
     suspend fun listLive(remote: String, path: String, force: Boolean = false): RcloneListState {
         if (!awaitReady()) return RcloneListState.Failed("rclone is not ready")
         return fetch(remote, path, force)
+    }
+
+    /**
+     * The videos in [folder] of a remote that has no index yet, for "Download folder": one operations/list call, recursive
+     * when [includeSubfolders] (rclone's own depth limit, the same call the indexer slices with), started by the user
+     * and under the tpslimit like every call. Null when rclone is not up, the call fails or the answer is too big to read.
+     */
+    suspend fun listForDownload(remote: String, folder: String, includeSubfolders: Boolean): List<IndexHit>? {
+        if (!awaitReady()) return null
+        val live = bridge ?: return null
+        return try {
+            val depth = if (includeSubfolders) RcloneRpcPolicy.MAX_LIST_DEPTH else 1
+            val request = RcloneIndexListing.sliceRequest(remote, folder, depth)
+            val output = live.rpcWithin(RcloneRpcPolicy.LIST, request, RcloneIndexListing.CALL_TIMEOUT_MS)
+            if (output.length > RcloneIndexListing.MAX_JSON_CHARS) return null
+            val page = withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, folder, depth) }
+            page.entries
+                .filter { it.kind == INDEX_KIND_VIDEO }
+                .map { RcloneLiveLogic.hitFor(remote, it.path, it.size) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /** Starts rclone if the Cloud tab has not yet (Continue Watching can open a file first) and waits for it. */

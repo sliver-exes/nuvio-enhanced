@@ -554,7 +554,7 @@ private fun MobileSettingsScreen(
                 SettingsSearchTarget.CheckForUpdates -> onCheckForUpdatesClick?.invoke()
                 SettingsSearchTarget.RcloneSection -> {
                     RcloneSettingsFocus.request()
-                    onAccountClick()
+                    onPageChange(SettingsPage.Debrid)
                 }
             }
         }
@@ -1000,7 +1000,7 @@ private fun TabletSettingsScreen(
                     SettingsSearchTarget.CheckForUpdates -> onCheckForUpdatesClick?.invoke()
                     SettingsSearchTarget.RcloneSection -> {
                         RcloneSettingsFocus.request()
-                        openInlinePage(SettingsPage.Account)
+                        openInlinePage(SettingsPage.Debrid)
                     }
                 }
             }

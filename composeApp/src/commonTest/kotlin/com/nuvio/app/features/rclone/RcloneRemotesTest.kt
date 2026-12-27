@@ -80,14 +80,53 @@ class RcloneRemoteSelectionTest {
     }
 
     @Test
-    fun everythingSupportedIsSelectedExceptTheBaseBehindACrypt() {
-        assertEquals(setOf("vault", "drive", "lonely-crypt"), RcloneRemotes.defaultSelection(remotes))
+    fun aFreshImportHasEveryRemoteOff() {
+        assertEquals(emptySet(), resolveRcloneSelection(null, remotes))
     }
 
     @Test
     fun aSavedChoiceKeepsOnlyRemotesThatStillExistAndWork() {
         assertEquals(setOf("box", "drive"), resolveRcloneSelection(listOf("box", "drive", "gone", "azure"), remotes))
         assertEquals(emptySet(), resolveRcloneSelection(emptyList(), remotes))
-        assertEquals(RcloneRemotes.defaultSelection(remotes), resolveRcloneSelection(null, remotes))
+    }
+
+    @Test
+    fun combineUnionAndAliasRecordTheRemotesTheyAreBuiltFrom() {
+        val parsed = RcloneRemotes.parse(
+            """
+            [pb]
+            type = drive
+            [box]
+            type = dropbox
+            [Nuvio]
+            type = combine
+            upstreams = movies=pb:Movies "tv=box:TV"
+            [all]
+            type = union
+            upstreams = pb:a box:b:ro /local/path
+            [short]
+            type = alias
+            remote = box:deep
+            """.trimIndent(),
+        )
+        assertEquals(listOf("pb", "box"), parsed.single { it.name == "Nuvio" }.members)
+        assertEquals(listOf("pb", "box"), parsed.single { it.name == "all" }.members)
+        assertEquals(listOf("box"), parsed.single { it.name == "short" }.members)
+    }
+
+    @Test
+    fun upstreamWordsWithoutAColonNameNoRemote() {
+        assertEquals(listOf("a", "b"), RcloneRemotes.upstreamRemotes("combine", "x=a:p y=b: z=/tmp"))
+    }
+
+    @Test
+    fun alsoInNamesOnlySwitchedOnRemotesThatContainIt() {
+        val all = listOf(
+            RcloneRemote("pb", "drive", true),
+            RcloneRemote("Nuvio", "combine", true, members = listOf("pb")),
+            RcloneRemote("Off", "combine", true, members = listOf("pb")),
+        )
+        assertEquals(listOf("Nuvio"), RcloneRemotes.alsoIn("pb", all, setOf("pb", "Nuvio")))
+        assertEquals(emptyList(), RcloneRemotes.alsoIn("Nuvio", all, setOf("pb", "Nuvio")))
     }
 }

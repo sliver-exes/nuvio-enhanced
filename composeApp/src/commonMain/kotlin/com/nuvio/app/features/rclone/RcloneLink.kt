@@ -34,8 +34,8 @@ internal fun rcloneLinkVisible(configOnDisk: Boolean?, phase: RclonePhase): Bool
     configOnDisk == false && (phase == RclonePhase.Loading || phase == RclonePhase.NotConnected)
 
 /**
- * A one-shot request to scroll Settings > Account to the Cloud (rclone) section. Whoever sends the user to the
- * Account page sets it; the page clears it once it has scrolled.
+ * A one-shot request to open the rclone sheet on Connected Services. Whoever sends the user to that page (settings
+ * search, Discover's Connect button, Library) sets it; the rclone row opens the sheet and clears it.
  */
 internal object RcloneSettingsFocus {
     private val _pending = MutableStateFlow(false)
@@ -62,6 +62,16 @@ internal fun rememberRcloneLinkVisible(enabled: Boolean): Boolean {
         if (active && enabled) configOnDisk = RcloneLibrary.hasConfig()
     }
     return enabled && rcloneLinkVisible(configOnDisk, state.phase)
+}
+
+/** Whether a config is stored: null until read. Library uses it to show the rclone row instead of the link. */
+@Composable
+internal fun rememberRcloneConfigured(enabled: Boolean): Boolean {
+    var configOnDisk by remember { mutableStateOf<Boolean?>(null) }
+    ScreenActivityEffect(enabled) { active ->
+        if (active && enabled) configOnDisk = RcloneLibrary.hasConfig()
+    }
+    return enabled && configOnDisk == true
 }
 
 /** A small secondary row: the prompt, then the action in the accent colour. */

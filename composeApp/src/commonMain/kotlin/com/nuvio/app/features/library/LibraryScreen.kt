@@ -139,7 +139,9 @@ import com.nuvio.app.features.cloud.CloudLibraryItemType
 import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.cloud.CloudLibraryUiState
 import com.nuvio.app.features.cloud.TorboxCloudConnectDialog
+import com.nuvio.app.features.rclone.RcloneLibraryRow
 import com.nuvio.app.features.rclone.RcloneLinkRow
+import com.nuvio.app.features.rclone.rememberRcloneConfigured
 import com.nuvio.app.features.rclone.rememberRcloneLinkVisible
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
@@ -269,6 +271,7 @@ fun LibraryScreen(
     var selectedCloudItemKey by rememberSaveable { mutableStateOf<String?>(null) }
     var showTorboxConnectDialog by rememberSaveable { mutableStateOf(false) }
     val showRcloneLink = rememberRcloneLinkVisible(enabled = sourceMode == LibraryViewMode.Cloud && onConnectRcloneClick != null)
+    val rcloneConfigured = rememberRcloneConfigured(enabled = sourceMode == LibraryViewMode.Cloud)
     val torboxConnected = cloudSettings.apiKeyFor(DebridProviders.TORBOX_ID).isNotBlank()
     var libraryGenre by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryYear by rememberSaveable { mutableStateOf<String?>(null) }
@@ -698,6 +701,7 @@ fun LibraryScreen(
                     onRefresh = { CloudLibraryRepository.refresh() },
                     onConnectCloudClick = onConnectCloudClick,
                     onRcloneLinkClick = onConnectRcloneClick.takeIf { showRcloneLink },
+                    rcloneConfigured = rcloneConfigured,
                     onConnectTorboxApiKeyClick = if (torboxConnected) null else {
                         { showTorboxConnectDialog = true }
                     },
@@ -880,6 +884,8 @@ private fun LazyListScope.cloudLibraryContent(
     onRefresh: () -> Unit,
     onConnectCloudClick: (() -> Unit)?,
     onRcloneLinkClick: (() -> Unit)? = null,
+    /** A config is stored: the rclone row replaces the link, and the empty card does not claim nothing is connected. */
+    rcloneConfigured: Boolean = false,
     onConnectTorboxApiKeyClick: (() -> Unit)? = null,
 ) {
     when {
@@ -898,7 +904,7 @@ private fun LazyListScope.cloudLibraryContent(
                 )
             }
             cloudLibraryTorboxApiKeyConnectItem(onConnectTorboxApiKeyClick)
-            cloudLibraryRcloneLinkItem(onRcloneLinkClick)
+            cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
         }
 
         !uiState.hasConnectedProvider && uiState.isRefreshing -> {
@@ -909,14 +915,16 @@ private fun LazyListScope.cloudLibraryContent(
             item {
                 HomeEmptyStateCard(
                     modifier = Modifier.padding(horizontal = 16.dp),
-                    title = stringResource(Res.string.cloud_library_connect_title),
+                    title = stringResource(
+                        if (rcloneConfigured) Res.string.cloud_library_no_debrid_title else Res.string.cloud_library_connect_title,
+                    ),
                     message = stringResource(Res.string.cloud_library_connect_message),
                     actionLabel = stringResource(Res.string.cloud_library_connect_action),
                     onActionClick = onConnectCloudClick,
                 )
             }
             cloudLibraryTorboxApiKeyConnectItem(onConnectTorboxApiKeyClick)
-            cloudLibraryRcloneLinkItem(onRcloneLinkClick)
+            cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
         }
 
         else -> {
@@ -941,7 +949,7 @@ private fun LazyListScope.cloudLibraryContent(
             }
             val selectedItem = filteredItems.firstOrNull { it.stableKey == selectedCloudItemKey }
 
-            if (selectedItem == null) cloudLibraryRcloneLinkItem(onRcloneLinkClick)
+            if (selectedItem == null) cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
 
             if (selectedItem != null) {
                 item {
@@ -1079,7 +1087,15 @@ private fun CloudLibrarySearchField(
 
 private fun LazyListScope.cloudLibraryRcloneLinkItem(
     onClick: (() -> Unit)?,
+    configured: Boolean,
 ) {
+    // With a config the row (status, opens the sheet) takes the place of the "Use rclone? Connect" link.
+    if (configured) {
+        item(key = "cloud-library-rclone-row") {
+            RcloneLibraryRow(modifier = Modifier.padding(horizontal = 16.dp))
+        }
+        return
+    }
     if (onClick == null) return
     item(key = "cloud-library-rclone-link") {
         RcloneLinkRow(

@@ -1744,7 +1744,7 @@ internal fun MainAppContent(
                                 },
                                 onConnectRcloneClick = {
                                     RcloneSettingsFocus.request()
-                                    requestedSettingsPageName = SettingsPage.Account.name
+                                    requestedSettingsPageName = SettingsPage.Debrid.name
                                     activateTab(AppScreenTab.Settings)
                                 },
                                 onDownloadsClick = { navController.navigate(DownloadsRoute(downloadsTitle)) },

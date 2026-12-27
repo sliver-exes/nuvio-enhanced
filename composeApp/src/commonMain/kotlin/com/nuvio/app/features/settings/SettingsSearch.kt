@@ -72,7 +72,7 @@ internal val SettingsSearchTarget.icon: ImageVector
         SettingsSearchTarget.Collections -> Icons.Default.CollectionsBookmark
         SettingsSearchTarget.SwitchProfile -> Icons.Default.People
         SettingsSearchTarget.CheckForUpdates -> Icons.Default.CloudDownload
-        SettingsSearchTarget.RcloneSection -> SettingsPage.Account.icon
+        SettingsSearchTarget.RcloneSection -> SettingsPage.Debrid.icon
     }
 
 internal data class SettingsSearchEntry(
@@ -438,9 +438,9 @@ internal fun settingsSearchEntries(
         key = "account-rclone",
         title = stringResource(Res.string.rclone_section_title),
         description = stringResource(Res.string.rclone_search_description),
-        page = accountPage,
-        section = accountPage,
-        category = accountCategory,
+        page = stringResource(Res.string.compose_settings_page_debrid),
+        section = stringResource(Res.string.compose_settings_page_debrid),
+        category = stringResource(SettingsCategory.Services.labelRes),
         target = SettingsSearchTarget.RcloneSection,
     )
     if (accountDeletionEnabled) {

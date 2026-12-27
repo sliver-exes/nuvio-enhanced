@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -31,6 +32,12 @@ private const val HINT_FEED_LIMIT = 500
 
 /** Rows of a folder read from the index at a time. */
 private const val PAGE_SIZE = 200
+
+/** Typing in the folder filter waits this long for a pause before it queries. */
+private const val FILTER_DEBOUNCE_MS = 200L
+
+/** Most videos the "include subfolders" filter returns. */
+private const val SUBFOLDER_FILTER_LIMIT = 500
 
 /** The Titles view reads this many of the newest files of each remote. */
 private const val TITLES_PER_REMOTE = 2000
@@ -142,8 +149,21 @@ internal data class RcloneDiscoverState(
     val loadingMore: Boolean = false,
     /** The live listing of the open folder failed; the screen shows it with Retry. Null: no error. */
     val liveError: RcloneListState.Failed? = null,
+    /** The "Filter this folder" box: open or not, and what it holds. Cleared when the open folder changes. */
+    val filterOpen: Boolean = false,
+    val filterText: String = "",
+    /** Also look in the folders below (indexed folders only; a search of the index under this path). */
+    val includeSubfolders: Boolean = false,
+    /** The open folder narrowed by [filterText]; null while nothing is typed. */
+    val filterView: CloudFolderView? = null,
+    /** (matching, all) entries of the folder for the "N of M" line; all is null when it is not known (subfolders included). */
+    val filterCounts: Pair<Int, Int?>? = null,
+    val filtering: Boolean = false,
 ) {
     val searching: Boolean get() = query.isNotBlank()
+
+    /** What the folder list shows: the filtered rows while a filter is typed, else the whole folder. */
+    val shown: CloudFolderView get() = filterView ?: view
 }
 
 /**
@@ -159,6 +179,8 @@ internal object RcloneDiscover {
     private var searchJob: Job? = null
     private var moreJob: Job? = null
     private var pager: FolderPager? = null
+    private var filterJob: Job? = null
+    private var filterPager: FolderPager? = null
     private var interrupted = false
 
     init {
@@ -288,7 +310,16 @@ internal object RcloneDiscover {
         pager = null
         interrupted = false
         val current = _state.value
-        _state.update { it.copy(path = path, loading = true, loadingMore = false, liveError = null) }
+        // Leaving the folder clears its filter; a reload of the same folder keeps it and applies it to the new rows.
+        val sameFolder = current.path == path
+        if (!sameFolder) {
+            filterJob?.cancel()
+            filterPager = null
+        }
+        _state.update {
+            val loading = it.copy(path = path, loading = true, loadingMore = false, liveError = null)
+            if (sameFolder) loading else loading.copy(filterOpen = false, filterText = "", includeSubfolders = false, filterView = null, filterCounts = null, filtering = false)
+        }
         loadJob = scope.launch {
             var failure: RcloneListState.Failed? = null
             val view = try {
@@ -314,6 +345,95 @@ internal object RcloneDiscover {
             }
             _state.update {
                 if (it.path == path) it.copy(view = view, titles = titles ?: it.titles, loading = false, liveError = failure) else it
+            }
+            if (_state.value.path == path && _state.value.filterText.isNotBlank()) applyFilter(immediately = true)
+        }
+    }
+
+    // ---- the filter of the open folder --------------------------------------------------------------------------
+
+    fun setFilterOpen(open: Boolean) {
+        if (open) _state.update { it.copy(filterOpen = true) } else resetFilter()
+    }
+
+    fun setFilter(text: String) {
+        _state.update { it.copy(filterText = text) }
+        applyFilter()
+    }
+
+    fun setIncludeSubfolders(on: Boolean) {
+        _state.update { it.copy(includeSubfolders = on) }
+        applyFilter(immediately = true)
+    }
+
+    private fun resetFilter() {
+        filterJob?.cancel()
+        filterPager = null
+        _state.update { it.copy(filterOpen = false, filterText = "", includeSubfolders = false, filterView = null, filterCounts = null, filtering = false) }
+    }
+
+    /**
+     * Narrows the open folder by the filter text. A live folder is filtered in memory (its listing is cached; no rclone
+     * call). An indexed one asks the index: the name test is in the query, so paging stays right ([FolderPager] on the
+     * filtered queries), and it runs off the main thread after a short pause in typing.
+     */
+    private fun applyFilter(immediately: Boolean = false) {
+        filterJob?.cancel()
+        moreJob?.cancel()
+        val start = _state.value
+        val text = start.filterText
+        if (text.isBlank()) {
+            filterPager = null
+            _state.update { it.copy(filterView = null, filterCounts = null, filtering = false, loadingMore = false) }
+            return
+        }
+        val path = start.path
+        filterJob = scope.launch {
+            if (!immediately) delay(FILTER_DEBOUNCE_MS)
+            val current = _state.value
+            if (current.path != path || current.filterText != text) return@launch
+            _state.update { it.copy(filtering = true, loadingMore = false) }
+            val view = current.view
+            val target = resolve(current.scope, path)
+            val include = current.includeSubfolders
+            var pagerUsed: FolderPager? = null
+            val result: Pair<CloudFolderView, Pair<Int, Int?>> = try {
+                if (target == null || view.liveFrom != null) {
+                    val narrowed = RcloneFolderFilter.apply(view, text)
+                    narrowed to (RcloneFolderFilter.size(narrowed) to RcloneFolderFilter.size(view))
+                } else {
+                    val (remote, folder) = target
+                    val key = RcloneFolderFilter.sqlKey(text)
+                    val excluded = RcloneBrowsePrefs.excluded(remote)
+                    if (include) {
+                        val hits = RcloneIndexing.videosUnder(remote, folder, key, SUBFOLDER_FILTER_LIMIT)
+                            .filterNot { RcloneExclude.isExcluded(it.path, excluded) }
+                        CloudFolderView(emptyList(), hits, savedFrom = view.savedFrom) to (hits.size to null)
+                    } else {
+                        val p = FolderPager(
+                            pageSize = PAGE_SIZE,
+                            folders = { offset, limit -> RcloneIndexing.filteredChildFolders(remote, folder, key, offset, limit) },
+                            videos = { offset, limit -> RcloneIndexing.filteredChildVideos(remote, folder, key, offset, limit) },
+                        )
+                        pagerUsed = p
+                        val first = nextView(CloudFolderView(emptyList(), emptyList(), savedFrom = view.savedFrom), remote, folder, p)
+                        val (matchedFolders, matchedVideos) = RcloneIndexing.countChildren(remote, folder, key)
+                        val (allFolders, allVideos) = RcloneIndexing.countChildren(remote, folder, "")
+                        first to ((matchedFolders + matchedVideos) to (allFolders + allVideos))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CloudFolderView(emptyList(), emptyList()) to (0 to null)
+            }
+            _state.update {
+                if (it.path == path && it.filterText == text && it.includeSubfolders == include) {
+                    filterPager = pagerUsed
+                    it.copy(filterView = result.first, filterCounts = result.second, filtering = false)
+                } else {
+                    it
+                }
             }
         }
     }
@@ -456,20 +576,29 @@ internal object RcloneDiscover {
     /** The folder list scrolled to its end: reads the next page of the open folder. */
     fun loadMore() {
         val current = _state.value
-        val p = pager ?: return
+        val filtered = current.filterView != null && filterPager != null
+        val p = (if (filtered) filterPager else pager) ?: return
+        val base = if (filtered) current.filterView!! else current.view
         val target = resolve(current.scope, current.path) ?: return
-        if (!current.view.hasMore || current.loadingMore || current.loading || current.titlesMode || current.searching) return
+        if (!base.hasMore || current.loadingMore || current.loading || current.titlesMode || current.searching) return
         val path = current.path
         _state.update { it.copy(loadingMore = true) }
         moreJob = scope.launch {
             val view = try {
-                nextView(current.view, target.first, target.second, p)
+                nextView(base, target.first, target.second, p)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                current.view.let { CloudFolderView(it.folders, it.videos, hasMore = false) }
+                CloudFolderView(base.folders, base.videos, hasMore = false)
             }
-            _state.update { if (it.path == path && pager === p) it.copy(view = view, loadingMore = false) else it }
+            _state.update {
+                when {
+                    it.path != path -> it
+                    filtered && filterPager === p -> it.copy(filterView = view, loadingMore = false)
+                    !filtered && pager === p -> it.copy(view = view, loadingMore = false)
+                    else -> it
+                }
+            }
         }
     }
 }

@@ -17,7 +17,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.automirrored.rounded.ViewList
@@ -26,6 +28,8 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,7 +66,14 @@ import nuvio.composeapp.generated.resources.rclone_live_hint
 import nuvio.composeapp.generated.resources.rclone_live_saved_hint
 import nuvio.composeapp.generated.resources.rclone_live_timeout
 import nuvio.composeapp.generated.resources.action_retry
+import nuvio.composeapp.generated.resources.compose_search_clear
+import nuvio.composeapp.generated.resources.rclone_download_folder
 import nuvio.composeapp.generated.resources.rclone_excluded_count
+import nuvio.composeapp.generated.resources.rclone_folder_filter_action
+import nuvio.composeapp.generated.resources.rclone_folder_filter_count
+import nuvio.composeapp.generated.resources.rclone_folder_filter_hint
+import nuvio.composeapp.generated.resources.rclone_folder_filter_none
+import nuvio.composeapp.generated.resources.rclone_folder_filter_sub
 import nuvio.composeapp.generated.resources.rclone_excluded_title
 import nuvio.composeapp.generated.resources.rclone_hint_anime
 import nuvio.composeapp.generated.resources.rclone_hint_movies
@@ -118,8 +129,14 @@ internal class RcloneDiscoverActions(
     val onMore: () -> Unit = {},
     /** Retry of a live folder listing that failed. */
     val onRetry: () -> Unit = {},
-    /** The empty state without remotes: opens Account settings at the Cloud (rclone) section. Null hides the button. */
+    /** The empty state without remotes: opens Connected Services, where the rclone sheet is. Null hides the button. */
     val onConnect: (() -> Unit)? = null,
+    /** The filter icon of the chip row, the text of the box and the "Include subfolders" switch. */
+    /** "Download folder" of a folder's menu and of the open folder's header: opens the confirm sheet. */
+    val onDownloadFolder: (remote: String, folder: String) -> Unit = RcloneFolderDownloads::open,
+    val onFilterOpen: (Boolean) -> Unit = RcloneDiscover::setFilterOpen,
+    val onFilter: (String) -> Unit = RcloneDiscover::setFilter,
+    val onSubfolders: (Boolean) -> Unit = RcloneDiscover::setIncludeSubfolders,
 )
 
 /** The content under Discover's filter row while Type is Cloud: a search result list, or the folder view. */
@@ -174,7 +191,7 @@ internal fun LazyListScope.rcloneDiscoverContent(
         return
     }
     item(key = "cloud-path") { PathBar(state, actions) }
-    val view = state.view
+    val view = state.shown
     // Where the folders on screen live, for their menus; null above the remotes.
     val here = RcloneDiscover.resolve(state.scope, state.path)
     when {
@@ -194,6 +211,16 @@ internal fun LazyListScope.rcloneDiscoverContent(
                 actionLabel = stringResource(Res.string.action_retry),
                 onActionClick = actions.onRetry,
             )
+        }
+
+        view.folders.isEmpty() && view.videos.isEmpty() && state.filterText.isNotBlank() -> item(key = "cloud-filter-none") {
+            if (!state.filtering) {
+                HomeEmptyStateCard(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    title = stringResource(Res.string.rclone_folder_filter_none),
+                    message = "",
+                )
+            }
         }
 
         view.folders.isEmpty() && view.videos.isEmpty() -> item(key = "cloud-empty") {
@@ -410,6 +437,18 @@ private fun PathBar(state: RcloneDiscoverState, actions: RcloneDiscoverActions) 
                 Crumb(part) { actions.onGoTo(target) }
             }
         }
+        // The open folder's own download: not on the remote list, and not on a folder listed live that failed.
+        val here = RcloneDiscover.resolve(state.scope, state.path)
+        if (here != null) {
+            IconButton(onClick = { actions.onDownloadFolder(here.first, here.second) }, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = stringResource(Res.string.rclone_download_folder),
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -591,6 +630,51 @@ private fun ChipPill(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** The "Filter this folder" field with its clear button, the "N of M" count and, for indexed folders, Include subfolders. */
+@Composable
+private fun FolderFilterBox(state: RcloneDiscoverState, actions: RcloneDiscoverActions) {
+    val canSub = state.view.liveFrom == null && RcloneDiscover.resolve(state.scope, state.path) != null
+    // The text is held here so typing is never behind the state flow; the library gets every change.
+    var text by remember { mutableStateOf(state.filterText) }
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it; actions.onFilter(it) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text(stringResource(Res.string.rclone_folder_filter_hint)) },
+            trailingIcon = {
+                IconButton(onClick = { if (text.isEmpty()) actions.onFilterOpen(false) else { text = ""; actions.onFilter("") } }) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(Res.string.compose_search_clear), modifier = Modifier.size(18.dp))
+                }
+            },
+        )
+        val counts = state.filterCounts
+        if (counts != null && state.filterText.isNotBlank()) {
+            val all = counts.second
+            Text(
+                text = if (all != null) {
+                    stringResource(Res.string.rclone_folder_filter_count, counts.first, all)
+                } else {
+                    formatCount(counts.first.toLong())
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        if (canSub) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { actions.onSubfolders(!state.includeSubfolders) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = state.includeSubfolders, onCheckedChange = actions.onSubfolders)
+                Text(text = stringResource(Res.string.rclone_folder_filter_sub), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
 /** Folders / Titles, and the excluded folders of what is on screen (a list to restore them from). */
 @Composable
 private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, actions: RcloneDiscoverActions) {
@@ -615,10 +699,21 @@ private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, acti
                 )
             }
         }
+        if (!state.titlesMode && !state.searching) {
+            IconButton(onClick = { actions.onFilterOpen(!state.filterOpen) }, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.FilterList,
+                    contentDescription = stringResource(Res.string.rclone_folder_filter_action),
+                    modifier = Modifier.size(20.dp),
+                    tint = if (state.filterOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (excluded.isNotEmpty()) {
             ChipPill(stringResource(Res.string.rclone_excluded_count, excluded.size), selected = false) { showExcluded = true }
         }
     }
+    if (state.filterOpen && !state.titlesMode && !state.searching) FolderFilterBox(state, actions)
     if (showExcluded && excluded.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { showExcluded = false },
@@ -698,6 +793,10 @@ private fun FolderMenu(remote: String, folder: String, hint: FolderHint?, action
                     actions.onPlaylist(MetaPreview(id = RclonePlaylistRefs.folderRef(remote, folder, seed).encode(), type = "series", name = name))
                 })
             }
+            MenuItem(text = stringResource(Res.string.rclone_download_folder), onClick = {
+                open = false
+                actions.onDownloadFolder(remote, folder)
+            })
             for (kind in FolderHint.values()) {
                 MenuItem(
                     text = stringResource(Res.string.rclone_menu_mark_as, hintLabel(kind)),

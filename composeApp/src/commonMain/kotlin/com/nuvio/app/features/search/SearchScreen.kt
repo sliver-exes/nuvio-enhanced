@@ -156,6 +156,7 @@ fun SearchScreen(
     val cloudIndex by RcloneIndexing.state.collectAsStateWithLifecycle()
     // Type "Cloud": the folder view and the search read the local index; no addon request is made for it.
     val cloudMode = discoverUiState.selectedType == RCLONE_DISCOVER_TYPE
+    if (cloudMode) com.nuvio.app.features.rclone.RcloneFolderDownloadHost()
     var query by rememberSaveable { mutableStateOf("") }
     var lastRequestedQuery by rememberSaveable { mutableStateOf<String?>(null) }
     var observedOfflineState by remember { mutableStateOf(false) }

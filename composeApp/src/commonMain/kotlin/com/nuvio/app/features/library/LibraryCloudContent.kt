@@ -74,6 +74,13 @@ internal fun cloudWatchedKeys(
     return if (extra.isEmpty()) watchedKeys else watchedKeys + extra
 }
 
+/** The detail line of a cloud card: the release info, then the episode count of a series ("2019 · 24 episodes"); the count alone when there is no year. */
+internal fun cloudReleaseLine(base: String, hasYear: Boolean, episodes: String?): String = when {
+    episodes == null -> base
+    hasYear -> "$base · $episodes"
+    else -> episodes
+}
+
 /** The projection of the Cloud grid: Downloaded's own function, local-source rules (default sort = Recently Added). */
 internal fun buildCloudProjection(
     sections: List<LibrarySection>,

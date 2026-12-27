@@ -369,3 +369,13 @@ internal sealed interface RcloneIndexAge {
         }
     }
 }
+
+/** The folder scope of [RcloneIndexStore.searchUnder] as the bounds of a binary range over the folder column. */
+internal object RcloneFolderScope {
+    /**
+     * The folders strictly below [folder] are the paths in [from, to): they start with "folder/" and end below the greatest
+     * code point. Case matters ("Shows" is not "shows") and no character of the name is special; "Shows2/" is outside.
+     */
+    fun below(folder: String): Pair<String, String> = "$folder/" to "$folder/" + RcloneIndexDb.PATH_RANGE_END
+
+}

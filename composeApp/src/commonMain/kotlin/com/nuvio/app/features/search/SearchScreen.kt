@@ -70,7 +70,10 @@ import com.nuvio.app.features.addons.hasPendingEnabledManifests
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.rclone.RCLONE_DISCOVER_TYPE
 import com.nuvio.app.features.rclone.RcloneDiscover
+import com.nuvio.app.features.rclone.RcloneCardMenu
+import com.nuvio.app.features.rclone.RcloneCardMenuItem
 import com.nuvio.app.features.rclone.RcloneDiscoverActions
+import com.nuvio.app.features.rclone.rememberRcloneCardActionsHost
 import com.nuvio.app.features.rclone.RcloneIndexing
 import com.nuvio.app.features.rclone.RcloneLibrary
 import com.nuvio.app.features.rclone.rcloneDiscoverContent
@@ -302,8 +305,11 @@ fun SearchScreen(
             homeSectionHorizontalPaddingForWidth(maxWidth.value)
         }
         val searchShown = isSearchVisible || query.isNotBlank()
+        val cloudFolderName = cloudState.path.substringAfterLast('/').takeIf { cloudMode && it.isNotEmpty() }
         val headerTitle = if (searchShown) {
             stringResource(Res.string.compose_nav_search)
+        } else if (cloudFolderName != null) {
+            cloudFolderName
         } else {
             stringResource(Res.string.compose_search_discover_title)
         }
@@ -416,6 +422,14 @@ fun SearchScreen(
                             onMore = RcloneDiscover::loadMore,
                             onRetry = RcloneDiscover::retry,
                             onConnect = onConnectRcloneClick,
+                            cardMenu = { card, extras, dismiss ->
+                                RcloneCardMenu(
+                                    card = card,
+                                    onDismiss = dismiss,
+                                    host = rememberRcloneCardActionsHost(),
+                                    extraItems = extras.map { RcloneCardMenuItem(it.icon, it.label, it.selected, it.onClick) },
+                                )
+                            },
                         ),
                     )
                 } else if (query.isBlank()) {

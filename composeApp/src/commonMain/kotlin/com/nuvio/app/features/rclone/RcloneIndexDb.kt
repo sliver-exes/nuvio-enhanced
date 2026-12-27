@@ -595,15 +595,17 @@ internal class RcloneIndexDb(
     }
 
     /**
-     * [search] inside [folder] and below it: the folder's own files (`d.path = ?`) and its sub-folders (`d.path LIKE 'folder/%'`),
+     * [search] inside [folder] and below it: the folder's own files (`d.path = ?`) and its sub-folders (a binary range, see [RcloneFolderScope]),
      * so "Shows" never reaches "Shows2". The scope is in the same query, so the limit applies to rows inside it.
      */
     override fun searchUnder(query: String, remotes: Collection<String>, folder: String, limit: Int): List<IndexHit> {
         if (folder.isEmpty()) return search(query, remotes, limit)
         val words = RcloneNameParser.normalizeTitle(query).split(' ').filter { it.isNotEmpty() }
         if (words.isEmpty() || remotes.isEmpty()) return emptyList()
-        val scope = "(d.path = ? OR d.path LIKE ? ESCAPE '\\')"
-        val below = folder.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+        // Not LIKE: SQLite's LIKE ignores ASCII case, so "Shows" would reach "shows/", and it needs % _ \ escaped. A binary
+        // range on the folder column is exact on any name and keeps the boundary: "Shows" never holds "Shows2/".
+        val scope = "(d.path = ? OR (d.path >= ? AND d.path < ?))"
+        val (from, to) = RcloneFolderScope.below(folder)
         return synchronized(readLock) {
             val db = read()
             val marks = remotes.joinToString(",") { "?" }
@@ -617,8 +619,9 @@ internal class RcloneIndexDb(
                     st.bindText(1, words.joinToString(" ") { "\"$it\"*" })
                     remotes.forEachIndexed { i, r -> st.bindText(2 + i, r) }
                     st.bindText(2 + remotes.size, folder)
-                    st.bindText(3 + remotes.size, below)
-                    st.bindLong(4 + remotes.size, limit.toLong())
+                    st.bindText(3 + remotes.size, from)
+                    st.bindText(4 + remotes.size, to)
+                    st.bindLong(5 + remotes.size, limit.toLong())
                 }
             } else {
                 val likes = words.joinToString(" AND ") { "lower(f.name || ' ' || d.path) LIKE ? ESCAPE '\\'" }
@@ -627,9 +630,10 @@ internal class RcloneIndexDb(
                 bind = { st ->
                     remotes.forEachIndexed { i, r -> st.bindText(1 + i, r) }
                     st.bindText(1 + remotes.size, folder)
-                    st.bindText(2 + remotes.size, below)
-                    words.forEachIndexed { i, w -> st.bindText(3 + remotes.size + i, "%" + w + "%") }
-                    st.bindLong(3 + remotes.size + words.size, limit.toLong())
+                    st.bindText(2 + remotes.size, from)
+                    st.bindText(3 + remotes.size, to)
+                    words.forEachIndexed { i, w -> st.bindText(4 + remotes.size + i, "%" + w + "%") }
+                    st.bindLong(4 + remotes.size + words.size, limit.toLong())
                 }
             }
             db.query(sql, bind, ::readHit)

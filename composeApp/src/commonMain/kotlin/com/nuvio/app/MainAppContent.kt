@@ -108,6 +108,7 @@ import com.nuvio.app.features.cloud.CloudLibraryPlaybackResult
 import com.nuvio.app.features.cloud.CloudLibraryPlaybackTargetLookupResult
 import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.cloud.cloudLibraryDisplayArtworkUrl
+import com.nuvio.app.features.rclone.RcloneCloudNav
 import com.nuvio.app.features.rclone.RcloneExternal
 import com.nuvio.app.features.rclone.RcloneLibrary
 import com.nuvio.app.features.rclone.RcloneSettingsFocus
@@ -1778,6 +1779,10 @@ internal fun MainAppContent(
                                     RcloneSettingsFocus.request()
                                     requestedSettingsPageName = SettingsPage.Debrid.name
                                     activateTab(AppScreenTab.Settings)
+                                },
+                                onCloudFolderClick = { remote, folder ->
+                                    RcloneCloudNav.openFolder(remote, folder)
+                                    activateTab(AppScreenTab.Search)
                                 },
                                 onDownloadsClick = { navController.navigate(DownloadsRoute(downloadsTitle)) },
                                 onOpenDownload = ::openDownloadedItem,

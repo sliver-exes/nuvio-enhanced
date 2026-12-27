@@ -89,6 +89,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -141,6 +142,7 @@ import com.nuvio.app.features.cloud.CloudLibraryUiState
 import com.nuvio.app.features.cloud.TorboxCloudConnectDialog
 import com.nuvio.app.features.downloads.StoredOfflineMeta
 import com.nuvio.app.features.rclone.CloudCard
+import com.nuvio.app.features.rclone.CloudCardKind
 import com.nuvio.app.features.rclone.RcloneCardMenu
 import com.nuvio.app.features.rclone.RcloneFolderDownloadHost
 import com.nuvio.app.features.rclone.RcloneLibraryRow
@@ -202,6 +204,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -435,6 +438,22 @@ fun LibraryScreen(
                 stored = item.releaseInfo,
                 hydrated = hydratedReleaseInfo[item.libraryReleaseInfoKey()],
                 fallback = unknownReleaseLabel,
+            )
+        }
+    }
+    // Series cards of the cloud grid carry an episode-count line under the poster, after the year when there is one.
+    val cloudEpisodeCounts = remember(cloudShownCards) {
+        cloudShownCards.filter { it.kind == CloudCardKind.Series && it.episodeCount > 0 }.associate { it.id to it.episodeCount }
+    }
+    val cloudEpisodeLines by produceState(emptyMap<Int, String>(), cloudEpisodeCounts) {
+        value = cloudEpisodeCounts.values.distinct().associateWith { getPluralString(Res.plurals.downloads_episodes, it, it) }
+    }
+    val cloudReleaseInfoFor = remember(releaseInfoFor, cloudEpisodeCounts, cloudEpisodeLines) {
+        { item: LibraryItem ->
+            cloudReleaseLine(
+                base = releaseInfoFor(item),
+                hasYear = !item.releaseInfo.isNullOrBlank(),
+                episodes = cloudEpisodeCounts[item.id]?.let(cloudEpisodeLines::get),
             )
         }
     }
@@ -767,7 +786,7 @@ fun LibraryScreen(
                     searchVisible = cloudSearchVisible,
                     searchQuery = cloudSearchQuery,
                     onSearchQueryChange = { cloudSearchQuery = it },
-                    releaseInfoFor = releaseInfoFor,
+                    releaseInfoFor = cloudReleaseInfoFor,
                     watchedKeys = cloudWatchedKeySet,
                     fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
                     onPosterClick = cloudPosterClick,

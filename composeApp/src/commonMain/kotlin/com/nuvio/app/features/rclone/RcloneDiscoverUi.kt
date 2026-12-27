@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tv
@@ -58,8 +57,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nuvio.app.core.ui.Menu
-import com.nuvio.app.core.ui.MenuItem
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.components.HomeEmptyStateCard
 import nuvio.composeapp.generated.resources.Res
@@ -91,7 +88,6 @@ import nuvio.composeapp.generated.resources.rclone_menu_exclude
 import nuvio.composeapp.generated.resources.rclone_menu_mark_as
 import nuvio.composeapp.generated.resources.rclone_menu_play_all
 import nuvio.composeapp.generated.resources.rclone_menu_shuffle
-import nuvio.composeapp.generated.resources.rclone_more_actions
 import nuvio.composeapp.generated.resources.rclone_restore
 import nuvio.composeapp.generated.resources.rclone_series_summary
 import nuvio.composeapp.generated.resources.rclone_titles_summary
@@ -162,8 +158,8 @@ internal class RcloneDiscoverActions(
     /** A folder row came on screen: resolves whether it is a series folder (one Series card). */
     val onFolderCard: suspend (remote: String, folder: String) -> Unit = RcloneDiscover::requestFolderCard,
     /**
-     * The long-press card menu of a row. Part B's RcloneCardMenu is wired in here by the integration; it shows its own
-     * items and then [extraItems] (Select, Play all, Shuffle, Mark as type, Exclude). Empty until then.
+     * The long-press card menu of a row: Part B's RcloneCardMenu (library, watched, download) and then [extraItems]
+     * (Select, Play all, Shuffle, Mark as type, Exclude). It is the only folder menu; the screen supplies it.
      */
     val cardMenu: @Composable (card: CloudCard, extraItems: List<CloudMenuExtra>, onDismiss: () -> Unit) -> Unit = { _, _, _ -> },
 )
@@ -334,7 +330,6 @@ internal fun LazyListScope.rcloneDiscoverContent(
                                     onLongClick = { menuOpen = true },
                                     modifier = Modifier.weight(1f),
                                     menu = {
-                                        FolderMenu(remote = here.first, folder = folder, hint = hint, actions = actions)
                                         if (menuOpen) {
                                             val dismiss = { menuOpen = false }
                                             actions.cardMenu(card, rowExtras(dismiss, key, here.first, folder, hint, actions), dismiss)
@@ -384,7 +379,6 @@ internal fun LazyListScope.rcloneDiscoverContent(
                         selected = key in state.selection,
                         onLongClick = { menuOpen = true },
                         extra = {
-                            FolderMenu(remote = here.first, folder = folder, hint = hint, actions = actions)
                             if (menuOpen) {
                                 val dismiss = { menuOpen = false }
                                 actions.cardMenu(card, rowExtras(dismiss, key, here.first, folder, hint, actions), dismiss)
@@ -983,61 +977,6 @@ private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, acti
             },
             confirmButton = { TextButton(onClick = { showExcluded = false }) { Text(stringResource(Res.string.action_done)) } },
         )
-    }
-}
-
-/** The menu of a folder row: play it as a queue, leave it out of the index, say what kind of folder it is. */
-@Composable
-private fun FolderMenu(remote: String, folder: String, hint: FolderHint?, actions: RcloneDiscoverActions, playable: Boolean = true) {
-    var open by remember { mutableStateOf(false) }
-    val name = RclonePaths.name(folder)
-    Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.size(32.dp)) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = stringResource(Res.string.rclone_more_actions),
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Menu(expanded = open, onDismissRequest = { open = false }) {
-            // Play all and Shuffle read the index; a folder listed live is not in it yet, so they come back once indexed.
-            if (playable) {
-                MenuItem(text = stringResource(Res.string.rclone_menu_play_all), onClick = {
-                    open = false
-                    actions.onPlaylist(MetaPreview(id = RclonePlaylistRefs.folderRef(remote, folder, null).encode(), type = "series", name = name))
-                })
-                MenuItem(text = stringResource(Res.string.rclone_menu_shuffle), onClick = {
-                    open = false
-                    val seed = kotlin.random.Random.nextLong()
-                    actions.onPlaylist(MetaPreview(id = RclonePlaylistRefs.folderRef(remote, folder, seed).encode(), type = "series", name = name))
-                })
-            }
-            MenuItem(text = stringResource(Res.string.rclone_download_folder), onClick = {
-                open = false
-                actions.onDownloadFolder(remote, folder)
-            })
-            for (kind in FolderHint.values()) {
-                MenuItem(
-                    text = stringResource(Res.string.rclone_menu_mark_as, hintLabel(kind)),
-                    selected = hint == kind,
-                    onClick = {
-                        open = false
-                        actions.onHint(remote, folder, kind)
-                    },
-                )
-            }
-            if (hint != null) {
-                MenuItem(text = stringResource(Res.string.rclone_menu_clear_hint), onClick = {
-                    open = false
-                    actions.onHint(remote, folder, null)
-                })
-            }
-            MenuItem(text = stringResource(Res.string.rclone_menu_exclude), onClick = {
-                open = false
-                actions.onExclude(remote, folder, true)
-            })
-        }
     }
 }
 

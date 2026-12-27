@@ -46,7 +46,12 @@ import nuvio.composeapp.generated.resources.episode_mark_watched
 import org.jetbrains.compose.resources.stringResource
 
 /** One more row of the card menu, added by the caller (Part C passes its folder items: Play all, Shuffle, Mark as, Exclude). */
-internal class RcloneCardMenuItem(val icon: ImageVector, val title: String, val onClick: () -> Unit)
+internal class RcloneCardMenuItem(
+    val icon: ImageVector?,
+    val title: String,
+    val selected: Boolean = false,
+    val onClick: () -> Unit,
+)
 
 /** The rows [RcloneCardMenu] can offer for a card, in menu order. */
 internal enum class CardMenuAction { AddToLibrary, RemoveFromLibrary, MarkWatched, MarkUnwatched, Download, Select }
@@ -245,6 +250,7 @@ internal fun RcloneCardMenu(
                     NuvioBottomSheetActionRow(
                         icon = extra.icon,
                         title = extra.title,
+                        selected = extra.selected,
                         onClick = {
                             extra.onClick()
                             close()

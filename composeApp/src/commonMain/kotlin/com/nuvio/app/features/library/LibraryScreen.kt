@@ -794,40 +794,42 @@ fun LibraryScreen(
                     onGenreSelected = { genre -> libraryGenre = genre },
                     onYearSelected = { year -> libraryYear = year },
                     onWatchedFilterSelected = { filter -> libraryWatchedFilterName = filter.name },
-                    debrid = if (cloudUiState.isEnabled && cloudUiState.hasConnectedProvider) {
-                        {
-                            cloudLibraryContent(
-                                uiState = cloudUiState,
-                                selectedProviderId = selectedProviderId,
-                                selectedType = selectedType,
-                                selectedCloudItemKey = selectedCloudItemKey,
-                                searchQuery = cloudSearchQuery,
-                                searchVisible = false,
-                                onSearchQueryChange = { cloudSearchQuery = it },
-                                onProviderSelected = {
-                                    selectedProviderId = it
-                                    selectedTypeName = null
-                                    selectedCloudItemKey = null
-                                },
-                                onTypeSelected = {
-                                    selectedTypeName = it?.name
-                                    selectedCloudItemKey = null
-                                },
-                                onItemSelected = { item ->
-                                    val playableFiles = item.playableFiles
-                                    when {
-                                        playableFiles.size == 1 -> onCloudFilePlay?.invoke(item, playableFiles.first())
-                                        playableFiles.size > 1 -> selectedCloudItemKey = item.stableKey
-                                    }
-                                },
-                                onFileSelected = { item, file -> onCloudFilePlay?.invoke(item, file) },
-                                onBackToItems = { selectedCloudItemKey = null },
-                                onRefresh = { CloudLibraryRepository.refresh() },
-                                onConnectCloudClick = onConnectCloudClick,
-                            )
-                        }
-                    } else {
-                        null
+                    debridHeader = cloudGridDebridPlan(cloudUiState.isEnabled, cloudUiState.hasConnectedProvider).header,
+                    debrid = {
+                        cloudLibraryContent(
+                            uiState = cloudUiState,
+                            selectedProviderId = selectedProviderId,
+                            selectedType = selectedType,
+                            selectedCloudItemKey = selectedCloudItemKey,
+                            searchQuery = cloudSearchQuery,
+                            searchVisible = false,
+                            onSearchQueryChange = { cloudSearchQuery = it },
+                            onProviderSelected = {
+                                selectedProviderId = it
+                                selectedTypeName = null
+                                selectedCloudItemKey = null
+                            },
+                            onTypeSelected = {
+                                selectedTypeName = it?.name
+                                selectedCloudItemKey = null
+                            },
+                            onItemSelected = { item ->
+                                val playableFiles = item.playableFiles
+                                when {
+                                    playableFiles.size == 1 -> onCloudFilePlay?.invoke(item, playableFiles.first())
+                                    playableFiles.size > 1 -> selectedCloudItemKey = item.stableKey
+                                }
+                            },
+                            onFileSelected = { item, file -> onCloudFilePlay?.invoke(item, file) },
+                            onBackToItems = { selectedCloudItemKey = null },
+                            onRefresh = { CloudLibraryRepository.refresh() },
+                            onConnectCloudClick = onConnectCloudClick,
+                            rcloneConfigured = true,
+                            showRcloneRow = false,
+                            onConnectTorboxApiKeyClick = if (torboxConnected) null else {
+                                { showTorboxConnectDialog = true }
+                            },
+                        )
                     },
                     rcloneRow = { cloudLibraryRcloneLinkItem(onConnectRcloneClick.takeIf { showRcloneLink }, rcloneConfigured) },
                 )
@@ -1061,7 +1063,9 @@ private fun LazyListScope.cloudGridContent(
     onGenreSelected: (String?) -> Unit,
     onYearSelected: (String?) -> Unit,
     onWatchedFilterSelected: (LibraryWatchedFilter) -> Unit,
-    debrid: (LazyListScope.() -> Unit)?,
+    /** Whether the "Debrid" header sits above the Torbox rows (a connected provider); the section itself always shows. */
+    debridHeader: Boolean,
+    debrid: LazyListScope.() -> Unit,
     rcloneRow: LazyListScope.() -> Unit,
 ) {
     rcloneRow()
@@ -1129,7 +1133,7 @@ private fun LazyListScope.cloudGridContent(
             )
         }
     }
-    if (debrid != null) {
+    if (debridHeader) {
         item(key = "cloud-grid-debrid-header") {
             Text(
                 text = stringResource(Res.string.cloudlib_b_debrid_header),
@@ -1138,9 +1142,20 @@ private fun LazyListScope.cloudGridContent(
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
             )
         }
-        debrid()
     }
+    // Always below the grid, as 4.1.2 showed it: the Torbox rows, or the "Connect Torbox" prompt when none is connected.
+    debrid()
 }
+
+/** What the Library > Cloud grid shows under the rclone cards. */
+internal data class CloudGridDebridPlan(val showSection: Boolean, val header: Boolean)
+
+/**
+ * The Torbox section is never dropped (4.1.2 always showed it, with its connect prompt); only the "Debrid" header is
+ * tied to a connected provider, because the connect prompt stands alone.
+ */
+internal fun cloudGridDebridPlan(isEnabled: Boolean, hasConnectedProvider: Boolean): CloudGridDebridPlan =
+    CloudGridDebridPlan(showSection = true, header = isEnabled && hasConnectedProvider)
 
 private fun LazyListScope.cloudLibraryContent(
     uiState: CloudLibraryUiState,
@@ -1161,6 +1176,8 @@ private fun LazyListScope.cloudLibraryContent(
     /** A config is stored: the rclone row replaces the link, and the empty card does not claim nothing is connected. */
     rcloneConfigured: Boolean = false,
     onConnectTorboxApiKeyClick: (() -> Unit)? = null,
+    /** False under the rclone grid, which already has its own rclone row. */
+    showRcloneRow: Boolean = true,
 ) {
     when {
         !uiState.isLoaded -> {
@@ -1178,7 +1195,7 @@ private fun LazyListScope.cloudLibraryContent(
                 )
             }
             cloudLibraryTorboxApiKeyConnectItem(onConnectTorboxApiKeyClick)
-            cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
+            if (showRcloneRow) cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
         }
 
         !uiState.hasConnectedProvider && uiState.isRefreshing -> {
@@ -1198,7 +1215,7 @@ private fun LazyListScope.cloudLibraryContent(
                 )
             }
             cloudLibraryTorboxApiKeyConnectItem(onConnectTorboxApiKeyClick)
-            cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
+            if (showRcloneRow) cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
         }
 
         else -> {
@@ -1223,7 +1240,7 @@ private fun LazyListScope.cloudLibraryContent(
             }
             val selectedItem = filteredItems.firstOrNull { it.stableKey == selectedCloudItemKey }
 
-            if (selectedItem == null) cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
+            if (selectedItem == null && showRcloneRow) cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
 
             if (selectedItem != null) {
                 item {

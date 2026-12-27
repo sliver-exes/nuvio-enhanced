@@ -74,6 +74,8 @@ import nuvio.composeapp.generated.resources.rclone_index_stop_all
 import nuvio.composeapp.generated.resources.rclone_index_wifi_wait
 import nuvio.composeapp.generated.resources.rclone_locked_action
 import nuvio.composeapp.generated.resources.rclone_locked_message
+import nuvio.composeapp.generated.resources.rclone_notice_seal_pending
+import nuvio.composeapp.generated.resources.rclone_notice_session_only
 import nuvio.composeapp.generated.resources.rclone_locked_title
 import nuvio.composeapp.generated.resources.rclone_remote_unsupported
 import nuvio.composeapp.generated.resources.rclone_remove_config
@@ -160,6 +162,19 @@ internal fun RcloneSheet(onDismiss: () -> Unit) {
                     )
                 }
                 RclonePhase.Ready -> {
+                    state.notice?.let { notice ->
+                        Text(
+                            text = stringResource(
+                                when (notice) {
+                                    RcloneNotice.SealPending -> Res.string.rclone_notice_seal_pending
+                                    RcloneNotice.SessionOnly -> Res.string.rclone_notice_session_only
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
                     if (state.remotes.size >= RCLONE_SHEET_FILTER_FROM) {
                         FilterField(filter) { filter = it }
                     }

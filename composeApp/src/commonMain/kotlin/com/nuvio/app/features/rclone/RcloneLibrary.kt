@@ -59,6 +59,8 @@ internal data class RcloneUiState(
     /** The limit rclone started with; a changed [tpsLimit] applies from the next start. */
     val runningTpsLimit: Double? = null,
     val rememberPassword: Boolean = false,
+    /** Set when the config could not be sealed by the secret store ([RcloneNotice]); shown as a small notice. */
+    val notice: RcloneNotice? = null,
     /** The size limit of the metadata and listing cache in MB; the oldest entries go first. */
     val cacheCapMb: Int = RcloneDiskCache.DEFAULT_CAP_MB,
     /** What the cache holds now, in bytes. */
@@ -157,6 +159,8 @@ internal object RcloneLibrary {
     private var cache = newCache()
     // An imported encrypted config waits here, off disk, until its password is right.
     private var pendingConfig: String? = null
+    // True once rclone was started on the session-only file: its path cannot change until the process restarts.
+    private var sessionBridge = false
     private val vault = RcloneConfigVault()
     private val servers = HashMap<String, RcloneServer>()
     private val idle = RcloneIdleTracker(now = { LibraryClock.nowEpochMs() })
@@ -188,6 +192,8 @@ internal object RcloneLibrary {
                         showInStreams = stored.showInStreams,
                     )
                 }
+                // A session-only config of an earlier run is unreadable (its passphrase was never stored): drop it.
+                RcloneFiles.delete(RCLONE_SESSION_CONFIG_FILE)
                 RcloneDiskCache.dropOldArt()
                 RcloneDiskCache.setCapMb(stored.cacheCapMb)
                 com.nuvio.app.features.storage.StorageCache.applyCaps()
@@ -254,6 +260,7 @@ internal object RcloneLibrary {
                 if (live != null) ids.forEach { runCatching { live.stopServer(it) } }
                 RcloneFiles.delete(RCLONE_CONFIG_FILE)
                 RcloneFiles.delete(RcloneConfigVault.KEY_FILE)
+                RcloneFiles.delete(RCLONE_SESSION_CONFIG_FILE)
                 RcloneFiles.delete(STATE_FILE)
                 runCatching { vault.forget() }
                 runCatching { LiveTvSecretStorage.write(PASSWORD_KEY, null) }
@@ -556,6 +563,10 @@ internal object RcloneLibrary {
             return
         }
         var vaultOpened = false
+        // The password that opens a config already on disk that is not sealed (kept when sealing is not possible).
+        var diskPassword: String? = null
+        var notice: RcloneNotice? = null
+        var confName = RCLONE_CONFIG_FILE
         if (!imported && kind == RcloneConfigCrypto.Kind.Encrypted) {
             val keyText = RcloneFiles.read(RcloneConfigVault.KEY_FILE)
             if (keyText != null) {
@@ -589,6 +600,7 @@ internal object RcloneLibrary {
                     needsSeal = true
                     val remembered = if (enteredPassword == null && kind == RcloneConfigCrypto.Kind.Encrypted) readRemembered() else null
                     val candidate = enteredPassword ?: remembered
+                    diskPassword = candidate
                     if (candidate == null) {
                         if (imported) pendingConfig = config
                         _state.update { it.copy(phase = RclonePhase.NeedsPassword, problem = null) }
@@ -624,18 +636,36 @@ internal object RcloneLibrary {
                 fail(RcloneProblem.NoRemotes)
                 return
             }
-            val sealed = try {
-                withContext(Dispatchers.Default) { vault.seal(plain) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // No secret store, no config on disk: never fall back to a plaintext file.
-                fail(RcloneProblem.StartFailed)
-                return
+            // A secret store that cannot be written never leaves the app without a config (see [planSeal]).
+            val plan = withContext(Dispatchers.Default) {
+                if (sessionBridge) planSessionOnly(plain) else planSeal(vault, plain, imported, diskPassword)
             }
-            password = sealed.passphrase
-            toWrite = sealed.confText
-            keyToWrite = sealed.keyFileText
+            when (plan) {
+                is SealPlan.Seal -> {
+                    password = plan.sealed.passphrase
+                    toWrite = plan.sealed.confText
+                    keyToWrite = plan.sealed.keyFileText
+                }
+                is SealPlan.KeepOnDisk -> {
+                    if (sessionBridge) {
+                        fail(RcloneProblem.StartFailed)
+                        return
+                    }
+                    password = plan.password
+                    notice = RcloneNotice.SealPending
+                }
+                is SealPlan.SessionOnly -> {
+                    // rclone keeps the config path it started with: a running engine on the real file cannot move.
+                    if (bridge != null && !sessionBridge) {
+                        fail(RcloneProblem.StartFailed)
+                        return
+                    }
+                    password = plan.passphrase
+                    toWrite = plan.confText
+                    confName = RCLONE_SESSION_CONFIG_FILE
+                    notice = RcloneNotice.SessionOnly
+                }
+            }
         }
         pendingConfig = null
         val unlockedWith: String? = password
@@ -651,17 +681,18 @@ internal object RcloneLibrary {
                 // Already running: hand over the new password before the file changes, so that rclone never
                 // tries to read an encrypted file with the old key.
                 if (unlockedWith != null) live.unlockConfig(unlockedWith)
-                if (toWrite != null && !saveSealed(keyToWrite, toWrite)) error("could not save the config")
+                if (toWrite != null && !saveSealed(keyToWrite, confName, toWrite)) error("could not save the config")
             } else {
-                if (toWrite != null && !saveSealed(keyToWrite, toWrite)) error("could not save the config")
+                if (toWrite != null && !saveSealed(keyToWrite, confName, toWrite)) error("could not save the config")
                 val directory = RcloneFiles.directory() ?: error("no storage")
                 val created = RcloneBridge.createOrNull(stored.tpsLimit, onActivity = idle::touch)
                 if (created == null) {
                     _state.update { it.copy(phase = RclonePhase.Unavailable) }
                     return
                 }
-                created.initialize("$directory/$RCLONE_CONFIG_FILE", unlockedWith)
+                created.initialize("$directory/$confName", unlockedWith)
                 bridge = created
+                sessionBridge = confName == RCLONE_SESSION_CONFIG_FILE
                 startIdleWatch()
             }
         } catch (e: CancellationException) {
@@ -684,12 +715,14 @@ internal object RcloneLibrary {
                 return
             }
             // The typed password is not needed again: the sealed file opens with the vault. Nothing is remembered.
-            runCatching { LiveTvSecretStorage.write(PASSWORD_KEY, null) }
+            // An unsealed file on disk still opens only with it, so a remembered password stays then.
+            if (notice != RcloneNotice.SealPending) runCatching { LiveTvSecretStorage.write(PASSWORD_KEY, null) }
         }
         val hidden = resolveRcloneHidden(stored.hidden, remotes)
         val selected = resolveRcloneSelection(stored.selected, remotes, hidden)
         stored = stored.copy(selected = selected.toList(), hidden = hidden.toList())
-        persist()
+        // A session-only config writes nothing: not even the state file.
+        if (notice != RcloneNotice.SessionOnly) persist()
         _activeRemotes.value = remotes.filter { it.name in selected }.map { it.name }
         _state.update {
             it.copy(
@@ -699,6 +732,7 @@ internal object RcloneLibrary {
                 selected = selected,
                 hidden = hidden,
                 runningTpsLimit = stored.tpsLimit,
+                notice = notice,
             )
         }
         refreshCacheSize()
@@ -710,8 +744,8 @@ internal object RcloneLibrary {
     }
 
     /** Key file first, then the config (replaced in one step by [RcloneFiles.write]): the old plaintext is gone with it. */
-    private fun saveSealed(keyText: String?, confText: String): Boolean =
-        (keyText == null || RcloneFiles.write(RcloneConfigVault.KEY_FILE, keyText)) && RcloneFiles.write(RCLONE_CONFIG_FILE, confText)
+    private fun saveSealed(keyText: String?, confName: String, confText: String): Boolean =
+        (keyText == null || RcloneFiles.write(RcloneConfigVault.KEY_FILE, keyText)) && RcloneFiles.write(confName, confText)
 
     private fun fail(problem: RcloneProblem) {
         _state.update { it.copy(phase = RclonePhase.Failed, problem = problem) }

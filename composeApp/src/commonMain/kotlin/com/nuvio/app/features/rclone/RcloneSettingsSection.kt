@@ -85,6 +85,8 @@ import nuvio.composeapp.generated.resources.rclone_health_hint_error
 import nuvio.composeapp.generated.resources.rclone_health_hint_unreachable
 import nuvio.composeapp.generated.resources.rclone_health_huge_folders
 import nuvio.composeapp.generated.resources.rclone_health_huge_hint
+import nuvio.composeapp.generated.resources.rclone_health_retry_folders
+import nuvio.composeapp.generated.resources.rclone_health_unreadable_folders
 import nuvio.composeapp.generated.resources.rclone_health_ok
 import nuvio.composeapp.generated.resources.rclone_health_unreachable
 import nuvio.composeapp.generated.resources.rclone_howto_docs
@@ -231,21 +233,23 @@ internal fun HealthLine(remote: String, index: RcloneIndexState, health: RemoteH
                 )
             }
         }
-        if (warnings.isNotEmpty()) {
-            Text(
-                text = stringResource(Res.string.rclone_health_huge_folders, warnings.size, warnings.first().path),
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = stringResource(Res.string.rclone_health_huge_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-            )
+        val summary = WarningSummary.of(warnings)
+        summary.tooBig?.let { group ->
+            WarningText(stringResource(Res.string.rclone_health_huge_folders, group.count, group.firstPath), color, 2)
+            WarningText(stringResource(Res.string.rclone_health_huge_hint), color, 3)
+        }
+        summary.unreadable?.let { group ->
+            WarningText(stringResource(Res.string.rclone_health_unreadable_folders, group.count, group.firstPath), color, 2)
+        }
+        summary.retryLater?.let { group ->
+            WarningText(stringResource(Res.string.rclone_health_retry_folders, group.count, group.firstPath), color, 2)
         }
     }
+}
+
+@Composable
+private fun WarningText(text: String, color: androidx.compose.ui.graphics.Color, maxLines: Int) {
+    Text(text = text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

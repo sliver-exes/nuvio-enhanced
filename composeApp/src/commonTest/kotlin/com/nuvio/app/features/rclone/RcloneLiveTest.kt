@@ -45,6 +45,29 @@ class RcloneLiveTest {
     }
 
     @Test
+    fun aLiveListingWritesEveryFileThroughWithItsListedTime() {
+        val listing = RcloneFolder(
+            folders = emptyList(),
+            videos = listOf(RcloneVideo("Film.2019.mkv", 10)),
+            subtitles = emptyList(),
+            files = listOf(
+                RcloneFile("Film.2019.mkv", 10, 1_700_000_000_000L),
+                RcloneFile("Film.2019.en.srt", 3, 1_700_000_001_000L),
+                RcloneFile("readme.txt", 2, 1_700_000_002_000L),
+                RcloneFile("data.bin", 1, 0L),
+            ),
+        )
+        val rows = RcloneLiveLogic.entriesFor("Movies", listing)
+        assertEquals(
+            listOf("Movies/Film.2019.mkv", "Movies/Film.2019.en.srt", "Movies/readme.txt", "Movies/data.bin"),
+            rows.map { it.path },
+        )
+        assertEquals(listOf(INDEX_KIND_VIDEO, INDEX_KIND_SUBTITLE, INDEX_KIND_OTHER, INDEX_KIND_OTHER), rows.map { it.kind })
+        assertEquals(listOf(1_700_000_000_000L, 1_700_000_001_000L, 1_700_000_002_000L, 0L), rows.map { it.modTimeMs })
+        assertEquals(2019, rows.first().year)
+    }
+
+    @Test
     fun failedLiveCallFallsBackToIndexRowsOnlyWhenThereAreSome() {
         assertTrue(RcloneLiveLogic.fallBackToIndex(indexHasRows = true))
         assertFalse(RcloneLiveLogic.fallBackToIndex(indexHasRows = false))

@@ -22,6 +22,25 @@ internal object RcloneLiveLogic {
     /** One live listing as index rows: videos and subtitles parsed from the name, artwork and .nfo as other files. */
     fun entriesFor(folder: String, listing: RcloneFolder): List<IndexEntry> {
         val out = ArrayList<IndexEntry>()
+        listing.files?.let { files ->
+            // Every file, as the index run stores them, with the time the listing gave (0 when the backend gave none).
+            for (file in files) {
+                val path = RclonePaths.join(folder, file.name)
+                when (RcloneListing.extension(file.name)) {
+                    in RcloneListing.VIDEO_EXTENSIONS -> {
+                        val parsed = RcloneNameParser.parse(file.name)
+                        out += IndexEntry(
+                            path = path, name = file.name, size = file.size, modTimeMs = file.modTimeMs,
+                            kind = INDEX_KIND_VIDEO, title = parsed.title, year = parsed.year, season = parsed.season,
+                            episode = parsed.episode, badges = parsed.badges.joinToString(","), group = parsed.group,
+                        )
+                    }
+                    in RcloneListing.SUBTITLE_EXTENSIONS -> out += IndexEntry(path, file.name, file.size, file.modTimeMs, INDEX_KIND_SUBTITLE)
+                    else -> out += IndexEntry(path, file.name, file.size, file.modTimeMs, INDEX_KIND_OTHER)
+                }
+            }
+            return out
+        }
         for (video in listing.videos.distinctBy { it.name }) {
             val parsed = RcloneNameParser.parse(video.name)
             out += IndexEntry(

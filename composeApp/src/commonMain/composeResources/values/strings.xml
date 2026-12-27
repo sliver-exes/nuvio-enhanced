@@ -3594,6 +3594,7 @@
     <string name="rclone_index_running">Indexing %1$s · %2$s files</string>
     <string name="rclone_index_waiting">Waiting for %1$s to finish</string>
     <string name="rclone_index_none">Not indexed yet</string>
+    <string name="rclone_index_left_folders">Index incomplete · %1$d folders left</string>
     <string name="rclone_index_partial">Index incomplete · %1$s files</string>
     <string name="rclone_index_updated">Index updated %1$s · %2$s files</string>
     <string name="rclone_index_age_now">just now</string>
@@ -3608,6 +3609,8 @@
     <string name="rclone_health_hint_unreachable">Check the internet connection and that the server is online, then try Index now.</string>
     <string name="rclone_health_hint_error">Try Index now. If it keeps failing, check the remote with rclone lsd on your PC.</string>
     <string name="rclone_health_huge_folders">%1$d folders skipped, too big to read. First: %2$s</string>
+    <string name="rclone_health_unreadable_folders">%1$d folders could not be read. First: %2$s</string>
+    <string name="rclone_health_retry_folders">%1$d folders failed and are tried again later. First: %2$s</string>
     <string name="rclone_health_huge_hint">Split the folder into subfolders; it is retried weekly.</string>
     <string name="rclone_howto_title">How to connect</string>
     <string name="rclone_howto_steps">1. On your PC run: rclone config file\n2. Copy that file to this device, or open it and paste its text.</string>

@@ -752,7 +752,12 @@ internal class RcloneIndexDb(
 
     override fun subtreeDue(remote: String, path: String, nowMs: Long): Boolean = synchronized(writeLock) {
         val (where, binds) = subtree(path)
-        val due = "(? - checked >= CASE WHEN ? - changed < ${RcloneFolderPolicy.RECENT_WINDOW_MS} " +
+        // A skipped folder waits as RcloneFolderPolicy.retryAfterMs says (same numbers as here); any other by when it last changed.
+        val due = "(? - checked >= CASE WHEN state = $SKIPPED THEN " +
+            "(CASE WHEN reason = ${RcloneFolderState.REASON_TIMEOUT} THEN " +
+            "MIN(${RcloneFolderPolicy.OLD_INTERVAL_MS}, ${RcloneFolderPolicy.RETRY_BASE_MS} << MAX(0, MIN(attempts - 1, ${RcloneFolderPolicy.RETRY_MAX_SHIFT}))) " +
+            "ELSE ${RcloneFolderPolicy.OLD_INTERVAL_MS} END) " +
+            "WHEN ? - changed < ${RcloneFolderPolicy.RECENT_WINDOW_MS} " +
             "THEN ${RcloneFolderPolicy.DAY_MS} ELSE ${RcloneFolderPolicy.OLD_INTERVAL_MS} END)"
         val row = write().query(
             "SELECT COUNT(*), COALESCE(SUM($due), 0) FROM folders WHERE remote = ? AND $where",
@@ -788,7 +793,7 @@ internal class RcloneIndexDb(
         }
     }
 
-    override fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long, retryLater: Boolean): Unit = synchronized(writeLock) {
+    override fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long): Unit = synchronized(writeLock) {
         val db = write()
         transaction(db) {
             db.execute("INSERT OR REPLACE INTO warnings(remote, path, chars, at) VALUES (?, ?, ?, ?)") {
@@ -797,8 +802,8 @@ internal class RcloneIndexDb(
                 it.bindLong(3, chars)
                 it.bindLong(4, nowMs)
             }
-            // A row for the folder, checked now and never "recent", so a recheck tries it again only once a week;
-            // with retryLater it counts as never checked, so the next recheck lists it again.
+            // A row for the folder, checked now. When it is tried again follows [RcloneFolderPolicy.retryAfterMs]:
+            // a folder that failed for a reason that may pass backs off by attempt count, the rest is tried weekly.
             val run = db.query("SELECT run FROM runs WHERE remote = ?", { it.bindText(1, remote) }) { it.getLong(0) }.firstOrNull() ?: 0L
             db.execute(
                 "INSERT INTO folders(remote, path, kpath, changed, checked, seen, state, reason, attempts) VALUES (?, ?, ?, 0, ?, ?, $SKIPPED, ?, 1) " +
@@ -808,7 +813,7 @@ internal class RcloneIndexDb(
                 it.bindText(1, remote)
                 it.bindText(2, path)
                 it.bindText(3, RcloneSortKey.of(path))
-                it.bindLong(4, if (retryLater) 0L else nowMs)
+                it.bindLong(4, nowMs)
                 it.bindLong(5, run)
                 it.bindLong(6, RcloneFolderState.reason(chars).toLong())
             }

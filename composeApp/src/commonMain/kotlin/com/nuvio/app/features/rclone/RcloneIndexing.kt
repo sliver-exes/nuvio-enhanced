@@ -251,10 +251,7 @@ internal object RcloneIndexing {
                     RcloneHealth.confirmOk(remote)
                     _state.update { s -> if (s.running == remote) s.copy(runningFiles = progress.files) else s }
                 }
-                log.i {
-                    "indexed $remote (${if (full) "full" else "recheck"}): +${result.added} ~${result.changed} -${result.removed} " +
-                        "in ${result.folders} folders, ${result.skippedSubtrees} left alone, ${result.oversizeFolders} too large, ${result.durationMs} ms"
-                }
+                log.i { "indexed $remote (${if (full) "full" else "recheck"}): +${result.added} ~${result.changed} -${result.removed} ${result.summary()} in ${result.durationMs} ms" }
                 RcloneIndexBackground.schedule(remote)
                 if (withContext(Dispatchers.Default) { db.status(remote).files } == 0L && result.rootEmpty) {
                     RcloneHealth.recordFailure(remote, IllegalStateException(RcloneHealthLogic.EMPTY_INDEX))
@@ -325,10 +322,13 @@ internal object RcloneIndexing {
         val db = openStore() ?: return emptyList()
         return withContext(Dispatchers.Default) {
             val prefs = RcloneBrowsePrefs.state.value
-            val fetch = if (filter.isEmpty && prefs.exclude.isEmpty()) limit else maxOf(limit, FILTER_FETCH)
-            db.search(query, remotes, fetch)
+            val plain = filter.isEmpty && prefs.exclude.isEmpty()
+            // With several remotes a duplicate can take a slot, so twice the wanted rows are read.
+            val fetch = if (!plain) maxOf(limit, FILTER_FETCH) else if (remotes.size < 2) limit else limit * 2
+            val kept = db.search(query, remotes, fetch)
                 .filter { filter.matches(it) && !RcloneExclude.isExcluded(it.path, prefs.excluded(it.remote)) }
-                .take(limit)
+            // The same file under a combine remote and under its upstream shows once (first active remote's path).
+            RcloneIndexDedupe.byNameAndSize(kept, remotes.toList()).take(limit)
         }
     }
 

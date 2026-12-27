@@ -47,7 +47,7 @@ internal class IndexRunResult(
     /** Of [failedFolders]: for good (access denied, not found) and ones that may pass (timeouts, server errors). */
     val errorFolders: Int = 0,
     val timeoutFolders: Int = 0,
-    /** Folders not listed because of the Exclude setting or because another remote covers them. */
+    /** Folders not listed because of the Exclude setting. */
     val excludedFolders: Int = 0,
     /** Files this run saw, by kind. */
     val videoFiles: Int = 0,
@@ -97,12 +97,6 @@ internal class RcloneIndexer(
     /** Folders to leave out, per remote (the Exclude setting). Not listed, and their rows are not stamped, so a run drops them. */
     var excluded: (String) -> Collection<String> = { emptyList() }
 
-    /**
-     * Folders of a remote that another selected remote already indexes (see [RcloneUpstreams.covered]); "" is the whole
-     * remote. Left out like [excluded] folders, so the same files are not indexed and listed twice.
-     */
-    var covered: (String) -> Collection<String> = { emptyList() }
-
     /** List calls in flight at once. */
     var concurrency: Int = RcloneIndexListing.CONCURRENCY
 
@@ -137,10 +131,8 @@ internal class RcloneIndexer(
         var others = 0
         var rootEmpty = false
         var retryable = 0
-        val coveredPaths = covered(remote)
-        val wholeRemoteCovered = "" in coveredPaths
-        val skip = excluded(remote) + coveredPaths
-        fun isSkipped(path: String) = wholeRemoteCovered || RcloneExclude.isExcluded(path, skip)
+        val skip = excluded(remote)
+        fun isSkipped(path: String) = RcloneExclude.isExcluded(path, skip)
         // A backend with ListR lists a whole subtree in one call; anything else is walked in slices.
         val listR = try {
             source.supportsListR(remote)
@@ -276,7 +268,7 @@ internal class RcloneIndexer(
                         store.recordWarning(
                             remote, task.path,
                             if (outcome.permanent) RcloneIndexWarnings.UNREADABLE else RcloneIndexWarnings.RETRY_LATER,
-                            now(), retryLater = !outcome.permanent,
+                            now(),
                         )
                         store.skip(remote, run, task, task.path)
                         failed++
@@ -297,7 +289,7 @@ internal class RcloneIndexer(
                         }
                         // The root is listed one level deep first. A narrow listing sends its folders on as slices, a wide one
                         // as one-level walks, which keeps every later answer small.
-                        if (task2.path.isEmpty() && page.rawCount == 0 && !wholeRemoteCovered) rootEmpty = true
+                        if (task2.path.isEmpty() && page.rawCount == 0) rootEmpty = true
                         val sliceNext = page.rawCount <= RcloneIndexListing.WIDE_PAGE
                         val next = page.folders.map { it to sliceNext }
                         for (entry in page.entries) when (entry.kind) {
@@ -357,77 +349,6 @@ internal class RcloneIndexer(
         const val MAX_CONSECUTIVE_RETRYABLE = 5
 
         private val OFFLINE_HINTS = listOf("no such host", "network is unreachable", "no route to host")
-    }
-}
-
-/**
- * Which folders of a combine, union or alias remote another selected remote already indexes. The config is the text of
- * rclone.conf. A combine remote's `upstreams` are `dir=remote:path` pairs and each `dir` is a top-level folder of the
- * combine remote (backend/combine/combine.go: ListP at the root lists the upstream dirs; NewFs splits "dir=remote" and
- * refuses a "/" in dir; v1.76.0), so the whole `dir` subtree is a second copy of what `remote` lists. An alias or union
- * remote is a view of its upstreams, so when all of them are active the whole remote is a copy ("").
- */
-internal object RcloneUpstreams {
-    fun covered(config: String, remote: String, selected: Collection<String>): List<String> {
-        val section = sections(config)[remote] ?: return emptyList()
-        val others = selected.filter { it != remote }.toSet()
-        fun active(target: String): Boolean = upstreamName(target)?.let { it in others } == true
-        return when (section["type"]) {
-            "combine" -> tokens(section["upstreams"].orEmpty()).mapNotNull { pair ->
-                val eq = pair.indexOf('=')
-                if (eq <= 0) null else pair.substring(0, eq).takeIf { active(pair.substring(eq + 1)) }
-            }
-            "alias" -> if (active(section["remote"].orEmpty())) listOf("") else emptyList()
-            "union" -> tokens(section["upstreams"].orEmpty()).let { all ->
-                if (all.isNotEmpty() && all.all { active(it) }) listOf("") else emptyList()
-            }
-            else -> emptyList()
-        }
-    }
-
-    // "remote:path" or "remote:path:ro"; a connection string (":backend:") or a "remote,opt=x:" override has no config name to match.
-    private fun upstreamName(target: String): String? {
-        val colon = target.indexOf(':')
-        if (colon <= 0) return null
-        val name = target.substring(0, colon)
-        return name.takeIf { ',' !in it }
-    }
-
-    /** Space separated values, a double-quoted one may hold spaces (the form rclone's SpaceSepList reads). */
-    private fun tokens(text: String): List<String> {
-        val out = ArrayList<String>()
-        val current = StringBuilder()
-        var quoted = false
-        var any = false
-        for (c in text) {
-            when {
-                c == '"' -> { quoted = !quoted; any = true }
-                c.isWhitespace() && !quoted -> {
-                    if (any) out += current.toString()
-                    current.clear()
-                    any = false
-                }
-                else -> { current.append(c); any = true }
-            }
-        }
-        if (any) out += current.toString()
-        return out
-    }
-
-    private fun sections(config: String): Map<String, Map<String, String>> {
-        val result = LinkedHashMap<String, MutableMap<String, String>>()
-        var current: MutableMap<String, String>? = null
-        for (raw in config.lineSequence()) {
-            val line = raw.trim()
-            if (line.isEmpty() || line.startsWith('#') || line.startsWith(';')) continue
-            if (line.startsWith('[') && line.endsWith(']')) {
-                current = LinkedHashMap<String, String>().also { result[line.substring(1, line.length - 1)] = it }
-            } else {
-                val eq = line.indexOf('=')
-                if (eq > 0) current?.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim())
-            }
-        }
-        return result
     }
 }
 

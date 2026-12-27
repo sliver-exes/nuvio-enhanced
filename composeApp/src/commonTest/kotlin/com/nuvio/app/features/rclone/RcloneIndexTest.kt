@@ -120,8 +120,8 @@ internal open class MemoryIndexStore : RcloneIndexStore {
     /** Warnings as recorded: path, code or chars, retryLater. */
     val recorded = ArrayList<Triple<String, Long, Boolean>>()
 
-    override fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long, retryLater: Boolean) {
-        recorded += Triple(path, chars, retryLater)
+    override fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long) {
+        recorded += Triple(path, chars, chars == RcloneIndexWarnings.RETRY_LATER)
         left += path
         listedPaths -= path
     }
@@ -672,84 +672,6 @@ class RcloneIndexerTest {
         assertEquals(IndexRunState.Idle, store.status("r").state)
         assertTrue(again.calls.size < 8, "committed folders are not listed again: ${again.calls}")
         assertEquals(8, store.paths("r").size)
-    }
-
-    @Test
-    fun aFolderCoveredByAnotherRemoteIsNotListed() = runTest {
-        val store = MemoryIndexStore()
-        val source = FakeIndexSource(tree)
-        val indexer = RcloneIndexer(store, source) { 5L }
-        indexer.covered = { listOf("A") }
-        indexer.run("r")
-        assertEquals(listOf("L:", "S:B"), source.calls)
-        assertEquals(listOf("B/b1.mkv", "root.mkv"), store.paths("r"))
-    }
-
-    @Test
-    fun aRemoteCoveredAsAWholeListsNothingAndIsNotFlaggedEmpty() = runTest {
-        val store = MemoryIndexStore()
-        val source = FakeIndexSource(tree)
-        val indexer = RcloneIndexer(store, source) { 5L }
-        indexer.covered = { listOf("") }
-        val result = indexer.run("r")
-        assertTrue(store.paths("r").isEmpty())
-        assertEquals(IndexRunState.Idle, store.status("r").state)
-        assertTrue(result.completed)
-        assertFalse(result.rootEmpty)
-    }
-}
-
-class RcloneUpstreamsTest {
-    private val config = """
-        [pb-drop]
-        type = dropbox
-
-        [gd]
-        type = drive
-
-        [Nuvio]
-        type = combine
-        upstreams = movies=pb-drop:Movies "my shows=gd:TV Shows" misc=other:x
-
-        [view]
-        type = alias
-        remote = pb-drop:Movies
-
-        [merged]
-        type = union
-        upstreams = pb-drop:a gd:b:ro
-
-        [partial]
-        type = union
-        upstreams = pb-drop:a nope:b
-    """.trimIndent()
-
-    @Test
-    fun aCombineDirIsCoveredWhenItsUpstreamIsActive() {
-        assertEquals(listOf("movies", "my shows"), RcloneUpstreams.covered(config, "Nuvio", listOf("Nuvio", "pb-drop", "gd")))
-        assertEquals(listOf("movies"), RcloneUpstreams.covered(config, "Nuvio", listOf("Nuvio", "pb-drop")))
-        assertTrue(RcloneUpstreams.covered(config, "Nuvio", listOf("Nuvio")).isEmpty())
-    }
-
-    @Test
-    fun anUpstreamThatIsNotActiveIsNotCoveredAndARemoteDoesNotCoverItself() {
-        assertTrue(RcloneUpstreams.covered(config, "Nuvio", listOf("misc")).isEmpty())
-        assertTrue(RcloneUpstreams.covered(config, "pb-drop", listOf("pb-drop", "gd")).isEmpty())
-    }
-
-    @Test
-    fun anAliasOrUnionIsCoveredAsAWholeOnlyWhenAllItsUpstreamsAre() {
-        assertEquals(listOf(""), RcloneUpstreams.covered(config, "view", listOf("pb-drop")))
-        assertTrue(RcloneUpstreams.covered(config, "view", listOf("gd")).isEmpty())
-        assertEquals(listOf(""), RcloneUpstreams.covered(config, "merged", listOf("pb-drop", "gd")))
-        assertTrue(RcloneUpstreams.covered(config, "merged", listOf("pb-drop")).isEmpty())
-        assertTrue(RcloneUpstreams.covered(config, "partial", listOf("pb-drop", "gd")).isEmpty())
-    }
-
-    @Test
-    fun aMissingRemoteOrAnotherTypeCoversNothing() {
-        assertTrue(RcloneUpstreams.covered(config, "ghost", listOf("pb-drop")).isEmpty())
-        assertTrue(RcloneUpstreams.covered(config, "gd", listOf("pb-drop")).isEmpty())
     }
 }
 

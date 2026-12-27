@@ -7,7 +7,7 @@ internal sealed interface RemoteLine {
     data object WaitingForWifi : RemoteLine
     data object NotIndexed : RemoteLine
     data class Indexed(val lastCompleteMs: Long, val files: Long) : RemoteLine
-    data class Partial(val files: Long) : RemoteLine
+    data class Partial(val files: Long, val leftFolders: Long = 0) : RemoteLine
 
     /** True while the remote runs or waits, so its row shows a progress mark. */
     val busy: Boolean get() = this is Running || this is Queued || this is WaitingForWifi
@@ -24,7 +24,7 @@ internal object RcloneSheetLogic {
         return when {
             status == null || status.state == IndexRunState.None -> RemoteLine.NotIndexed
             status.lastCompleteMs > 0 -> RemoteLine.Indexed(status.lastCompleteMs, status.files)
-            else -> RemoteLine.Partial(status.files)
+            else -> RemoteLine.Partial(status.files, status.leftFolders)
         }
     }
 

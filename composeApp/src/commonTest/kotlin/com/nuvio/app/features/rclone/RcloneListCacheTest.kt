@@ -36,6 +36,19 @@ class RcloneListCacheTest {
     }
 
     @Test
+    fun theFilesOfAListingSurviveTheCache() {
+        val withFiles = RcloneFolder(
+            folders = emptyList(), videos = listOf(RcloneVideo("a.mkv", 42)), subtitles = emptyList(),
+            files = listOf(RcloneFile("a.mkv", 42, 5L), RcloneFile("b.txt", 1, 0L)),
+        )
+        cache.write("box", "F", withFiles)
+        assertEquals(withFiles.files, assertNotNull(cache.read("box", "F")).folder.files)
+        // A file written before files were kept reads as "unknown", not as "empty".
+        cache.write("box", "G", folder)
+        assertNull(assertNotNull(cache.read("box", "G")).folder.files)
+    }
+
+    @Test
     fun aListingExpiresAfterFifteenMinutes() {
         cache.write("box", "", folder)
         clock += 15 * 60_000 - 1

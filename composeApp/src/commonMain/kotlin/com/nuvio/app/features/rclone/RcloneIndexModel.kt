@@ -102,6 +102,32 @@ internal class IndexHit(
     val matchId: String? = null,
 )
 
+/**
+ * A combine, alias or union remote and the remotes it is built from list the same file twice, at two paths. Search and
+ * Titles show a file once: hits with the same name and size are one file, and the one kept is on the first of [order]
+ * (the active remotes in their order); among hits on the same remote the first one stays. Browsing is not affected.
+ */
+internal object RcloneIndexDedupe {
+    fun byNameAndSize(hits: List<IndexHit>, order: List<String>): List<IndexHit> {
+        if (hits.size < 2) return hits
+        val rank = HashMap<String, Int>()
+        order.forEachIndexed { i, remote -> rank.getOrPut(remote) { i } }
+        fun rankOf(hit: IndexHit) = rank[hit.remote] ?: Int.MAX_VALUE
+        val best = HashMap<Pair<String, Long>, IndexHit>()
+        for (hit in hits) {
+            val key = hit.name to hit.size
+            val kept = best[key]
+            if (kept == null || rankOf(hit) < rankOf(kept)) best[key] = hit
+        }
+        // Each group sits where its first member was, so the order of the answer (relevance, newest first) holds.
+        val placed = HashSet<Pair<String, Long>>()
+        return hits.mapNotNull { hit ->
+            val key = hit.name to hit.size
+            if (placed.add(key)) best.getValue(key) else null
+        }
+    }
+}
+
 /** The direct contents of one indexed folder: sub-folders that hold videos (names only) and the videos right in it. */
 internal class IndexChildren(val folders: List<String>, val videos: List<IndexHit>)
 
@@ -148,6 +174,24 @@ internal object RcloneFolderPolicy {
         if (nowMs - changedMs < RECENT_WINDOW_MS) DAY_MS else OLD_INTERVAL_MS
 
     fun isDue(checkedMs: Long, changedMs: Long, nowMs: Long): Boolean = nowMs - checkedMs >= intervalMs(changedMs, nowMs)
+
+    /** First wait before a skipped folder that may pass (a timeout, a server error) is listed again; it doubles per attempt. */
+    const val RETRY_BASE_MS = 30L * 60 * 1000
+
+    /** The doubling stops here, so the shift in SQL stays small; 30 min * 2^9 is already past the weekly cap. */
+    const val RETRY_MAX_SHIFT = 9
+
+    /**
+     * How long a folder that was skipped waits before the next recheck lists it again. [attempts] counts the failed
+     * tries so far (1 after the first). A timeout or server error backs off 30 min, 1 h, 2 h ... up to a week; a folder
+     * that cannot be read for good (access denied) or is too large is tried weekly.
+     */
+    fun retryAfterMs(reason: Int, attempts: Long): Long =
+        if (reason == RcloneFolderState.REASON_TIMEOUT) {
+            minOf(OLD_INTERVAL_MS, RETRY_BASE_MS shl (attempts - 1).coerceIn(0L, RETRY_MAX_SHIFT.toLong()).toInt())
+        } else {
+            OLD_INTERVAL_MS
+        }
 }
 
 /**
@@ -257,10 +301,10 @@ internal interface RcloneIndexStore {
 
     /**
      * Remembers that [path] was left out of the run (see [IndexWarning]): [chars] is the size of an answer that was too
-     * large to read, or one of the negative [RcloneIndexWarnings] codes for a folder that could not be listed. With
-     * [retryLater] the folder is due again at the next recheck instead of after its usual interval.
+     * large to read, or one of the negative [RcloneIndexWarnings] codes for a folder that could not be listed. The
+     * folder is due again after [RcloneFolderPolicy.retryAfterMs].
      */
-    fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long, retryLater: Boolean = false) = Unit
+    fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long) = Unit
 
     fun warnings(remote: String): List<IndexWarning> = emptyList()
 

@@ -447,7 +447,7 @@ internal object RcloneDiscover {
             val hint = RcloneHints.effective(prefs.hintsOf(hit.remote), RclonePaths.parent(hit.path))
             if (hint == FolderHint.Other) null else RcloneHints.adjust(hit, hint)
         }
-        return RcloneTitles.group(visible)
+        return RcloneTitles.group(RcloneIndexDedupe.byNameAndSize(visible, remotes))
     }
 
     /** Empty query clears the results; the Discover search box feeds this while Type is Cloud. */

@@ -61,6 +61,7 @@ import nuvio.composeapp.generated.resources.rclone_unhide
 import nuvio.composeapp.generated.resources.rclone_index_active
 import nuvio.composeapp.generated.resources.rclone_index_also_in
 import nuvio.composeapp.generated.resources.rclone_index_age_days
+import nuvio.composeapp.generated.resources.rclone_index_left_folders
 import nuvio.composeapp.generated.resources.rclone_index_none
 import nuvio.composeapp.generated.resources.rclone_index_now
 import nuvio.composeapp.generated.resources.rclone_index_partial
@@ -416,7 +417,9 @@ private fun lineText(remote: String, line: RemoteLine): String = when (line) {
     RemoteLine.WaitingForWifi -> stringResource(Res.string.rclone_index_wifi_wait)
     RemoteLine.NotIndexed -> stringResource(Res.string.rclone_index_none)
     is RemoteLine.Indexed -> stringResource(Res.string.rclone_index_updated, ageText(line.lastCompleteMs), formatCount(line.files))
-    is RemoteLine.Partial -> stringResource(Res.string.rclone_index_partial, formatCount(line.files))
+    is RemoteLine.Partial ->
+        if (line.leftFolders > 0) stringResource(Res.string.rclone_index_left_folders, line.leftFolders.toInt())
+        else stringResource(Res.string.rclone_index_partial, formatCount(line.files))
 }
 
 @Composable

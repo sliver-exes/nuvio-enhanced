@@ -463,7 +463,7 @@ private fun activeStateText(item: DownloadItem, fetchingInfo: Boolean): String =
     DownloadStatus.Failed -> item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
     DownloadStatus.Downloading -> stringResource(
         if (item.extracting) Res.string.downloads_status_extracting
-        else if (item.id in DownloadNetworkWait.waiting.collectAsState().value) Res.string.downloads_status_waiting_network
+        else if (rememberWaitingForNetwork(item.id)) Res.string.downloads_status_waiting_network
         else if (item.downloadedBytes <= 0L) Res.string.downloads_status_connecting else Res.string.downloads_status_downloading_plain,
     )
     DownloadStatus.Completed -> stringResource(Res.string.downloads_status_downloading_plain)

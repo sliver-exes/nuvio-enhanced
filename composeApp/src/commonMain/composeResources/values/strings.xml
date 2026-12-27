@@ -3512,6 +3512,8 @@
     <string name="rclone_folder_download_summary">%1$d videos · %2$s</string>
     <string name="rclone_folder_download_confirm">Download %1$d videos</string>
     <string name="rclone_folder_download_skipped">%1$d already downloaded or queued, left out.</string>
+    <string name="rclone_folder_download_capped">This folder is very large: only the first part was read, so some files are not listed.</string>
+    <string name="rclone_series_download_unindexed">Some cloud storage is not fully indexed yet, so episodes may be missing.</string>
     <string name="rclone_folder_download_large">That is a lot of files (%1$d). Queueing them takes a while and a lot of space.</string>
     <string name="rclone_folder_download_space">Not enough free space: the files need %1$s and %2$s is free.</string>
     <string name="rclone_folder_download_wifi">Mobile data downloads are off, so these wait for Wi-Fi.</string>

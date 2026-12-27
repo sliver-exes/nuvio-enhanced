@@ -2,9 +2,18 @@ package com.nuvio.app.features.downloads
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+
+/** Whether download [id] waits for the network. Only a change of this answer recomposes the caller, not every set() of any row. */
+@Composable
+internal fun rememberWaitingForNetwork(id: String): Boolean {
+    val waiting = DownloadNetworkWait.waiting.collectAsState()
+    return remember(id) { derivedStateOf { id in waiting.value } }.value
+}
 
 @Composable
 internal fun downloadStatusText(item: DownloadItem): String {
@@ -14,7 +23,7 @@ internal fun downloadStatusText(item: DownloadItem): String {
         formatBytes(item.downloadedBytes)
     }
 
-    val waitingForNetwork = item.id in DownloadNetworkWait.waiting.collectAsState().value
+    val waitingForNetwork = rememberWaitingForNetwork(item.id)
     return when (item.status) {
         DownloadStatus.Downloading -> if (item.extracting) {
             stringResource(Res.string.downloads_status_extracting_size, size)

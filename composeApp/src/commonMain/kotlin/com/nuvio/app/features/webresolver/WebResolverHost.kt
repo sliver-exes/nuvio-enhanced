@@ -40,7 +40,10 @@ internal object WebResolverHost {
         onResult: (WebResolverCapture?) -> Unit,
         onCancel: () -> Unit = {},
     ) {
+        // A second request replaces the first: tell the first caller it was cancelled, or it waits forever.
+        val replaced = resolving
         resolving = PendingAutomaticResolve(request, onResult, onCancel)
+        replaced?.onCancel?.invoke()
     }
 
     /** Stops a running automatic resolve without calling its callbacks (its owner went away). */
@@ -54,7 +57,10 @@ internal object WebResolverHost {
         onCaptured: (WebResolverCapture) -> Unit,
         onClosed: () -> Unit = {},
     ) {
+        // Same for the visible browser: the replaced page's owner hears that it closed without a file.
+        val replaced = pending
         pending = PendingWebResolver(request, onCaptured, onClosed)
+        replaced?.onClosed?.invoke()
     }
 
     @Composable

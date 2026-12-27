@@ -133,6 +133,10 @@ internal object RcloneHints {
         return hit.copyWith(title = title ?: hit.title, season = season, episode = episode)
     }
 
+    /** [adjust] with the hint that governs [hit]'s folder, found in [hints] (folder path to hint). */
+    fun adjustFor(hit: IndexHit, hints: Map<String, FolderHint>): IndexHit =
+        adjust(hit, effective(hints, RclonePaths.parent(hit.path)))
+
     private fun IndexHit.copyWith(title: String? = this.title, season: Int?, episode: Int?) = IndexHit(
         remote = remote, path = path, name = name, size = size, title = title, year = year,
         season = season, episode = episode, badges = badges,
@@ -327,7 +331,17 @@ internal object RclonePlaylists {
         folder: String,
         limit: Int,
         children: suspend (String) -> IndexChildren,
-    ): List<IndexHit> {
+    ): List<IndexHit> = collectCapped(folder, limit, children).hits
+
+    /** What [collectCapped] found; [truncated] is true when the video or folder cap left part of the tree unread. */
+    class Collected(val hits: List<IndexHit>, val truncated: Boolean)
+
+    /** Like [collect], but says when a cap cut the walk short, so a caller can tell the user instead of dropping files silently. */
+    suspend fun collectCapped(
+        folder: String,
+        limit: Int,
+        children: suspend (String) -> IndexChildren,
+    ): Collected {
         val out = ArrayList<IndexHit>()
         val queue = ArrayDeque<String>()
         queue.addLast(folder)
@@ -339,7 +353,8 @@ internal object RclonePlaylists {
             out += found.videos
             for (name in found.folders.sortedWith(RcloneListing.naturalOrder)) queue.addLast(RclonePaths.join(current, name))
         }
-        return if (out.size > limit) out.take(limit) else out
+        val truncated = queue.isNotEmpty() || out.size > limit
+        return Collected(if (out.size > limit) out.take(limit) else out, truncated)
     }
 
     const val MAX_FOLDERS = 400

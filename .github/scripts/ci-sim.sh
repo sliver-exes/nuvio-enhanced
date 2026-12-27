@@ -104,6 +104,8 @@ fi
 
 jvmargs="-Xmx5g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC"
 
+# -Pkotlin.incremental=false: the restored build state can break the incremental compile (run 52124849677: "Incremental
+# compilation failed: The following FqNames can't be derived from DirtyData"); this job compiles from the task inputs.
 # --rerun: never an up-to-date or cached "pass" from an earlier run; the tests read servers and fixtures that are not Gradle inputs.
 rm -rf composeApp/build/test-results
 gradle_status=0
@@ -116,6 +118,7 @@ gradle_status=0
   -Pnuvio.abis=arm64-v8a \
   -Dorg.gradle.jvmargs="${jvmargs}" \
   -Pkotlin.compiler.execution.strategy=in-process \
+  -Pkotlin.incremental=false \
   --stacktrace || gradle_status=$?
 
 # ---- 4. report -------------------------------------------------------------------------------------------------------

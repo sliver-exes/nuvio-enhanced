@@ -92,6 +92,9 @@ class TraktSimTest {
         SimHttp.restore()
         if (::server.isInitialized) server.close()
         // Leave no signed-in Trakt behind: other host tests in this JVM (ExternalPlaybackProgressTest) would push to it.
+        // clearLocalState only resets memory: TraktAuthStorage keeps the Application's prefs object of this test, still holding
+        // the sign-in, and a later test that never initialises it would read that and see Trakt connected.
+        runCatching { TraktAuthStorage.removeProfile(1) }
         runCatching { TraktAuthRepository.clearLocalState() }
         runCatching { TraktProgressRepository.clearLocalState() }
         runCatching { TraktLibraryRepository.clearLocalState() }

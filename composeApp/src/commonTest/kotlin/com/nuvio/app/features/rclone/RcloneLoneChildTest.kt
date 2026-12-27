@@ -28,3 +28,25 @@ class RcloneLoneChildTest {
         assertEquals("Nuvio/pb-drop", RcloneLoneChild.upFrom("Nuvio/pb-drop/pb-drop", emptySet()))
     }
 }
+
+class RcloneUnindexedLiveTest {
+    @Test
+    fun anEmptyIndexReadIsCheckedLiveBeforeSayingNoVideos() {
+        assertEquals(true, RcloneLiveLogic.retryLive(CloudFolderView(emptyList(), emptyList())))
+        assertEquals(false, RcloneLiveLogic.retryLive(CloudFolderView(listOf("a"), emptyList())))
+        assertEquals(false, RcloneLiveLogic.retryLive(CloudFolderView(emptyList(), emptyList(), hasMore = true)))
+    }
+
+    @Test
+    fun anUnlistedFolderIsLive() {
+        assertEquals(true, RcloneLiveLogic.useLive(folderListed = false))
+    }
+
+    @Test
+    fun excludedRowsAreCountedNotLost() {
+        val listing = RcloneFolder(folders = listOf("Index", "Other"), videos = emptyList(), subtitles = emptyList())
+        val view = RcloneLiveLogic.view("Nuvio", "pb-drop", listing, listOf("pb-drop/Index"))
+        assertEquals(listOf("Other"), view.folders)
+        assertEquals(1, view.hiddenExcluded)
+    }
+}

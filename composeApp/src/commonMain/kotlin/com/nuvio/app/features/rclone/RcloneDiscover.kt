@@ -130,6 +130,8 @@ internal class CloudFolderView(
     val liveFrom: String? = null,
     /** The remote's live listing failed and these are the index's (possibly incomplete) rows for the folder; null otherwise. */
     val savedFrom: String? = null,
+    /** Rows left out because their folder is in the Excluded list; the empty state says so instead of "No videos here". */
+    val hiddenExcluded: Int = 0,
 )
 
 internal data class RcloneDiscoverState(
@@ -530,7 +532,16 @@ internal object RcloneDiscover {
                 return CloudFolderView(saved.folders, saved.videos, saved.hasMore, savedFrom = remote)
             }
         }
-        return indexView(remote, folder)
+        val fromIndex = indexView(remote, folder)
+        // The index says this folder is empty. Only a complete listing may say "No videos here": ask the remote once.
+        if (RcloneLiveLogic.retryLive(fromIndex)) {
+            try {
+                return liveView(remote, folder, force)
+            } catch (e: LiveFailed) {
+                // Offline or failing: what the index has is all there is.
+            }
+        }
+        return fromIndex
     }
 
     private suspend fun indexView(remote: String, folder: String): CloudFolderView {
@@ -563,12 +574,16 @@ internal object RcloneDiscover {
         val excluded = RcloneBrowsePrefs.excluded(remote)
         var folders = old.folders
         var videos = old.videos
+        var hidden = old.hiddenExcluded
         do {
             val page = p.next()
-            folders = folders + page.folders.filterNot { RcloneExclude.isExcluded(RclonePaths.join(folder, it), excluded) }
-            videos = videos + page.videos.filterNot { RcloneExclude.isExcluded(it.path, excluded) }
+            val shownFolders = page.folders.filterNot { RcloneExclude.isExcluded(RclonePaths.join(folder, it), excluded) }
+            val shownVideos = page.videos.filterNot { RcloneExclude.isExcluded(it.path, excluded) }
+            hidden += (page.folders.size - shownFolders.size) + (page.videos.size - shownVideos.size)
+            folders = folders + shownFolders
+            videos = videos + shownVideos
         } while (!p.done && folders.size == old.folders.size && videos.size == old.videos.size)
-        return CloudFolderView(folders, videos, hasMore = !p.done, liveFrom = old.liveFrom, savedFrom = old.savedFrom)
+        return CloudFolderView(folders, videos, hasMore = !p.done, liveFrom = old.liveFrom, savedFrom = old.savedFrom, hiddenExcluded = hidden)
     }
 
     /** The folder list scrolled to its end: reads the next page of the open folder. */

@@ -19,6 +19,9 @@ internal object RcloneLiveLogic {
      */
     fun useLive(folderListed: Boolean, force: Boolean = false): Boolean = force || !folderListed
 
+    /** The folder read from the index came out with no folder and no video: ask the remote before saying "No videos here". */
+    fun retryLive(fromIndex: CloudFolderView): Boolean = fromIndex.folders.isEmpty() && fromIndex.videos.isEmpty() && !fromIndex.hasMore
+
     /** One live listing as index rows: videos and subtitles parsed from the name, artwork and .nfo as other files. */
     fun entriesFor(folder: String, listing: RcloneFolder): List<IndexEntry> {
         val out = ArrayList<IndexEntry>()
@@ -62,14 +65,17 @@ internal object RcloneLiveLogic {
 
     /** One live listing as the rows the folder view shows: folders and videos in the index's order, excluded paths left out. */
     fun view(remote: String, folder: String, listing: RcloneFolder, excluded: Collection<String>): CloudFolderView {
-        val folders = listing.folders.distinct()
+        val allFolders = listing.folders.distinct()
+        val folders = allFolders
             .filterNot { RcloneExclude.isExcluded(RclonePaths.join(folder, it), excluded) }
             .sortedWith(byName)
-        val videos = listing.videos.distinctBy { it.name }
+        val allVideos = listing.videos.distinctBy { it.name }
             .map { hitFor(remote, RclonePaths.join(folder, it.name), it.size) }
+        val videos = allVideos
             .filterNot { RcloneExclude.isExcluded(it.path, excluded) }
             .sortedWith(compareBy<IndexHit> { RcloneSortKey.of(it.name) }.thenBy { it.name })
-        return CloudFolderView(folders, videos, hasMore = false, liveFrom = remote)
+        val hidden = (allFolders.size - folders.size) + (allVideos.size - videos.size)
+        return CloudFolderView(folders, videos, hasMore = false, liveFrom = remote, hiddenExcluded = hidden)
     }
 
     /** A row for a file seen live: what the indexer would have stored, parsed from the name. */

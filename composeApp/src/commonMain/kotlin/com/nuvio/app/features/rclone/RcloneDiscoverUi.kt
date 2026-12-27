@@ -60,6 +60,7 @@ import nuvio.composeapp.generated.resources.action_play
 import nuvio.composeapp.generated.resources.rclone_download_action
 import nuvio.composeapp.generated.resources.rclone_chip_older
 import nuvio.composeapp.generated.resources.rclone_discover_empty
+import nuvio.composeapp.generated.resources.rclone_discover_empty_hidden
 import nuvio.composeapp.generated.resources.rclone_live_failed
 import nuvio.composeapp.generated.resources.rclone_live_hint
 import nuvio.composeapp.generated.resources.rclone_live_saved_hint
@@ -224,7 +225,7 @@ internal fun LazyListScope.rcloneDiscoverContent(
             HomeEmptyStateCard(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 title = stringResource(Res.string.rclone_discover_empty),
-                message = "",
+                message = if (view.hiddenExcluded > 0) stringResource(Res.string.rclone_discover_empty_hidden, view.hiddenExcluded) else "",
             )
         }
 

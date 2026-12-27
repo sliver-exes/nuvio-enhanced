@@ -123,13 +123,13 @@ class StreamMapperTest {
         assertEquals("Show.S01E01.mkv", file.name)
         assertContentEquals(video, read(file, listOf(bytes)))
         assertEquals(1, file.segments.size)
-        assertEquals(1024L + 512L - 512L + 512L, file.segments[0].offset) // two headers and one data block before it
+        assertEquals(1536L, file.segments[0].offset) // header, data block, header
     }
 
     @Test
     fun tarWithPaxLongNameAndSplitIntoParts() {
         val bytes = tarPax()
-        val cut = 1500
+        val cut = 2600
         val parts = listOf(bytes.copyOfRange(0, cut), bytes.copyOfRange(cut, bytes.size))
         val mapping = assertIs<ArchiveMapping.Entries>(StreamMappers.map(listOf(part("p.tar.001", parts[0]), part("p.tar.002", parts[1]))))
         val best = assertNotNull(mapping.bestVideo())
@@ -141,7 +141,7 @@ class StreamMapperTest {
 
     @Test
     fun tarWithBadChecksumIsCorruptAndGarbageIsNotTar() {
-        val bytes = tarUstar().also { it[10] = (it[10] + 1).toByte() }
+        val bytes = tarUstar().also { it[1024 + 10] = (it[1024 + 10] + 1).toByte() }
         val unreadable = assertIs<ArchiveMapping.Unreadable>(StreamMappers.map(listOf(part("x.tar", bytes))))
         assertEquals(NotStreamableReason.Corrupt, unreadable.result.reason)
     }

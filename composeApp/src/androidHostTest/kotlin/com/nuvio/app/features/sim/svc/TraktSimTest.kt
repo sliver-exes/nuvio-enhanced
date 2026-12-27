@@ -357,7 +357,7 @@ class TraktSimTest {
         val slowNext = AtomicBoolean(false)
         server.on("GET", "/sync/playback/episodes") {
             val body = playback.get()
-            if (slowNext.compareAndSet(true, false)) SimReply.json(body, delayMs = 1_500L) else SimReply.json(body)
+            if (slowNext.compareAndSet(true, false)) SimReply.json(body, delayMs = 2_500L) else SimReply.json(body)
         }
         server.on("DELETE", "/sync/playback/77") {
             playback.set("[]")
@@ -370,7 +370,8 @@ class TraktSimTest {
 
                 slowNext.set(true)
                 val stale = async(Dispatchers.Default) { TraktProgressRepository.refreshNow() }
-                delay(400)
+                // wait until the slow GET has reached the server (it read the list before the delete), then remove
+                while (server.count("GET", "/sync/playback/episodes") < 2) delay(20)
                 TraktProgressRepository.removeProgress(imdb, 1, 2)
                 stale.await()
             }
@@ -443,6 +444,8 @@ class TraktSimTest {
             SimReply.json(
                 """[{"plays":2,"last_watched_at":"${now()}","show":{"title":"Seed Show","year":2021,"ids":{"trakt":6,"slug":"seed-show","imdb":"tt0000506","tmdb":66}},""" +
                     """"seasons":[{"number":1,"episodes":[{"number":1,"plays":1,"last_watched_at":"${now()}"},{"number":2,"plays":1,"last_watched_at":"${now()}"}]}]}]""",
+                // one page: without this header the app asks for the next page until its page cap (TraktWatchedShowSnapshotRepository.kt fetchPages)
+                headers = mapOf("X-Pagination-Page-Count" to "1"),
             ),
         )
     }

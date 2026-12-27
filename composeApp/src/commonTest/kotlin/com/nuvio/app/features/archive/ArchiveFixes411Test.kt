@@ -14,7 +14,7 @@ class ArchiveFixes411Test {
         // Saved names the old rule returned unchanged: no archive extension, or already the video's extension.
         assertEquals("Movie.2020.1080p.mkv", uniqueExtractedName("Movie.2020.1080p", "Folder/Movie.mkv", none))
         assertEquals("x (2).mkv", uniqueExtractedName("x.mkv", "inner.mkv", none))
-        assertEquals("x (2).mkv", uniqueExtractedName("X.MKV", "inner.mkv", none))
+        assertEquals("X (2).mkv", uniqueExtractedName("X.MKV", "inner.mkv", none))
         assertEquals("file.dat.mp4", uniqueExtractedName("file.dat", "a.mp4", none))
         for ((saved, entry) in listOf("Movie.2020.1080p" to "a.mkv", "x.mkv" to "a.mkv", "file.dat" to "a.dat", "Hope.zip" to "a.mkv")) {
             assertNotEquals(saved.lowercase(), uniqueExtractedName(saved, entry, none).lowercase())

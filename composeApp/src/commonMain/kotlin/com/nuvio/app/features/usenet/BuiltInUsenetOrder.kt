@@ -38,5 +38,9 @@ object BuiltInUsenetOrder {
         return Move(combined.filterNotNull(), combined.subList(0, usenetAt).filterNotNull())
     }
 
+    /** [addonsAbove] with the addon at [oldUrl] now at [newUrl], so a replaced addon keeps built-in Usenet where it was. */
+    fun replaceUrl(addonsAbove: List<String>?, oldUrl: String, newUrl: String): List<String>? =
+        addonsAbove?.map { if (key(it) == key(oldUrl)) newUrl else it }?.distinct()
+
     private fun key(url: String) = url.trim().trimEnd('/').lowercase()
 }

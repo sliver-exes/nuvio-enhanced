@@ -89,4 +89,14 @@ class BuiltInUsenetOrderTest {
         assertEquals(names + BUILT_IN_USENET_GROUP_NAME, BuiltInUsenetOrder.sourceOrder(names, urls, BUILT_IN_USENET_GROUP_NAME, null))
         assertEquals(names, BuiltInUsenetOrder.sourceOrder(names, urls, null, emptyList()))
     }
+
+    @Test
+    fun replacedAddonKeepsBuiltInUsenetsPlace() {
+        val above = listOf("https://a.example/")
+        val moved = BuiltInUsenetOrder.replaceUrl(above, "https://A.example", "https://new.example/manifest")
+        assertEquals(listOf("https://new.example/manifest"), moved)
+        assertEquals(2, BuiltInUsenetOrder.index(listOf("https://new.example/manifest", "https://b.example", "https://c.example"), moved) + 1)
+        assertNull(BuiltInUsenetOrder.replaceUrl(null, "x", "y"))
+        assertEquals(above, BuiltInUsenetOrder.replaceUrl(above, "https://b.example", "https://z.example"))
+    }
 }

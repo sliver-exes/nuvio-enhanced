@@ -1331,6 +1331,12 @@ final class MPVPlayerViewController: UIViewController {
         lastLoadRequest = request
         sourceRendered = false
         cancelPendingDeviceLossResume()
+        // A reopen still pending for the previous source must not load it over this one.
+        isReconnecting = false
+        pendingNetworkResume = nil
+        networkResumeWork?.cancel()
+        networkResumeWork = nil
+        networkResumeAttempt = 0
         hasGivenUpOnDeviceLossRecovery = false
         deviceLossRecoveryAttempts = 0
         audioDropRetryUsed = false

@@ -43,6 +43,8 @@ import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
 import kotlin.math.abs
 
 private const val BASE_URL = "https://api.trakt.tv"
@@ -383,26 +385,28 @@ object TraktProgressRepository {
             hasLoadedRemoteProgress = false,
         )
 
-        val completedEntries = runCatching {
-            coroutineScope {
-                val history = async { fetchHistoryEntries(headers) }
-                val watchedShowSeeds = async { fetchWatchedShowSeedEntries(headers) }
-                val hiddenShows = async { fetchHiddenShowIds(headers) }
-                
-                val list = history.await() + watchedShowSeeds.await()
-                hiddenShows.await()?.let { hiddenProgressShowIds.value = it }
-                list
+        // History and the watched-shows snapshot are separate parts: what loaded is used, the rest is reported.
+        val parts = coroutineScope {
+            val history = async { runCatching { fetchHistoryEntries(headers) } }
+            val watchedShowSeeds = async { runCatching { fetchWatchedShowSeedEntries(headers) } }
+            val hiddenShows = async { runCatching { fetchHiddenShowIds(headers) } }
+            val historyResult = history.await()
+            val seedsResult = watchedShowSeeds.await()
+            val hiddenResult = hiddenShows.await()
+            listOf(historyResult, seedsResult, hiddenResult).forEach { result ->
+                (result.exceptionOrNull() as? CancellationException)?.let { throw it }
             }
-        }.onFailure { error ->
-            if (error is CancellationException) throw error
-            log.w { "Failed to fetch Trakt history snapshot: ${error.message}" }
-        }.getOrNull()
+            hiddenResult.getOrNull()?.let { hiddenProgressShowIds.value = it }
+            mergeTraktHistoryParts(historyResult, seedsResult)
+        }
+        if (parts.partFailed) log.w { "A Trakt history part failed; showing what loaded" }
+        val completedEntries = parts.entries
 
         if (completedEntries == null) {
             if (!isLatestRefreshRequest(requestId)) return
             publishProgressState(
                 isLoading = false,
-                errorMessage = null,
+                errorMessage = getString(Res.string.trakt_progress_load_failed),
                 hasLoadedRemoteProgress = false,
             )
             return
@@ -416,7 +420,7 @@ object TraktProgressRepository {
         publishProgressState(
             entries = remoteEntriesSnapshot,
             isLoading = false,
-            errorMessage = null,
+            errorMessage = if (parts.partFailed) getString(Res.string.trakt_progress_load_failed) else null,
             hasLoadedRemoteProgress = true,
         )
 
@@ -771,7 +775,13 @@ object TraktProgressRepository {
             cutoffMs?.let { append("&start_at=").append(epochMsToTraktIso(it)) }
         }
         val payload = traktGetText(url = url, headers = headers)
-        val mapped = json.decodeFromString<List<TraktHistoryMovieItem>>(payload)
+        // One item that does not decode is skipped; it must not fail the whole history.
+        val mapped = json.parseToJsonElement(payload).jsonArray
+            .mapNotNull { element ->
+                runCatching { json.decodeFromJsonElement<TraktHistoryMovieItem>(element) }
+                    .onFailure { log.w { "Skipping unreadable Trakt movie history item: ${it.message}" } }
+                    .getOrNull()
+            }
             .mapIndexedNotNull { index, item -> mapHistoryMovie(item = item, fallbackIndex = index) }
             .filter { entry -> cutoffMs == null || entry.lastUpdatedEpochMs >= cutoffMs }
             .distinctBy { entry -> entry.videoId }
@@ -1707,3 +1717,15 @@ private data class TraktHiddenItem(
     @SerialName("show") val show: TraktMedia? = null,
     @SerialName("movie") val movie: TraktMedia? = null,
 )
+
+internal class TraktHistoryParts(val entries: List<WatchProgressEntry>?, val partFailed: Boolean)
+
+/** History and watched-shows seeds are independent: null entries only when both failed. */
+internal fun mergeTraktHistoryParts(
+    history: Result<List<WatchProgressEntry>>,
+    seeds: Result<List<WatchProgressEntry>>,
+): TraktHistoryParts {
+    val loaded = listOfNotNull(history.getOrNull(), seeds.getOrNull())
+    val failed = history.isFailure || seeds.isFailure
+    return TraktHistoryParts(entries = if (loaded.isEmpty()) null else loaded.flatten(), partFailed = failed)
+}

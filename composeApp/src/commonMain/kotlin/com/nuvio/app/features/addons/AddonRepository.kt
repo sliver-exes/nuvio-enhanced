@@ -1,5 +1,7 @@
 package com.nuvio.app.features.addons
 
+import com.nuvio.app.features.usenet.BuiltInUsenetOrder
+import com.nuvio.app.features.usenet.UsenetRepository
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
@@ -450,6 +452,13 @@ object AddonRepository {
                     },
                 ),
             )
+        }
+        // Built-in Usenet's place is keyed by addon URL (device-local); follow the addon to its new URL.
+        if (existing.manifestUrl != manifest.transportUrl) {
+            UsenetRepository.sources().addonsAbove?.let { above ->
+                val moved = BuiltInUsenetOrder.replaceUrl(above, existing.manifestUrl, manifest.transportUrl)
+                if (moved != above) UsenetRepository.updateSources { it.copy(addonsAbove = moved) }
+            }
         }
         persist()
         pushToServer()

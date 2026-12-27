@@ -64,13 +64,12 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * One folder's contents for the actions that walk folders (Play all, Shuffle): the index, or, for a remote whose
- * index is not complete (the same test the folder view uses, [RcloneLiveLogic.useLive]), the live listing. A failed
+ * index has not listed the folder (the same test the folder view uses, [RcloneLiveLogic.useLive]), the live listing. A failed
  * live call falls back to what the index has.
  */
 internal object RcloneFolderSource {
     suspend fun children(remote: String, folder: String): IndexChildren {
-        val status = RcloneIndexing.state.value.status[remote]
-        if (RcloneLiveLogic.useLive(status?.state ?: IndexRunState.None, status?.lastCompleteMs ?: 0L)) {
+        if (RcloneLiveLogic.useLive(RcloneIndexing.folderListed(remote, folder))) {
             val live = RcloneLibrary.listLive(remote, folder) as? RcloneListState.Ready
             if (live != null) {
                 val excluded = RcloneBrowsePrefs.excluded(remote)
@@ -268,8 +267,7 @@ internal object RcloneFolderDownloads {
 
     /** The videos in or under [folder]: the index when it holds the remote, else one live recursive listing. */
     private suspend fun candidates(remote: String, folder: String, includeSubfolders: Boolean): List<IndexHit>? {
-        val status = RcloneIndexing.state.value.status[remote]
-        val live = RcloneLiveLogic.useLive(status?.state ?: IndexRunState.None, status?.lastCompleteMs ?: 0L)
+        val live = RcloneLiveLogic.useLive(RcloneIndexing.folderListed(remote, folder))
         if (!live) {
             return if (includeSubfolders) {
                 RclonePlaylists.collect(folder, INDEX_LIMIT) { RcloneIndexing.children(remote, it) }

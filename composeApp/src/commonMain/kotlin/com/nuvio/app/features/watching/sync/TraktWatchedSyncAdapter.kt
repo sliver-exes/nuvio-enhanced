@@ -50,16 +50,14 @@ internal fun isRetryableTraktPushStatus(status: Int): Boolean = status == 429 ||
 internal fun isTraktAuthPushStatus(status: Int): Boolean = status == 401 || status == 403
 
 /**
- * True when the batch was not taken and must stay queued for the next sync. [status] is the history POST (null: no
- * response), [remapStatus] the remapped-episode retry, if one was made. A whole-batch 4xx other than auth is given the
- * remap retry first (a not-found show); it fails only when that does not land either.
+ * True when the batch must stay queued for the next sync: no response, 401/403, 429 or 5xx, on the history POST
+ * ([status]) or on the remapped-episode retry ([remapStatus]). Any other 4xx (400/404/409/422) is permanent and the
+ * batch is dropped, as before; the caller logs it.
  */
 internal fun traktHistoryPushFailed(status: Int?, remapStatus: Int?): Boolean {
     if (status == null) return true
-    if (isRetryableTraktPushStatus(status) || isTraktAuthPushStatus(status)) return true
-    val remapFailed = remapStatus?.let { isRetryableTraktPushStatus(it) || isTraktAuthPushStatus(it) } == true
-    if (status in 200..299) return remapFailed
-    return remapStatus == null || remapStatus !in 200..299
+    fun keepQueued(code: Int) = isRetryableTraktPushStatus(code) || isTraktAuthPushStatus(code)
+    return keepQueued(status) || (remapStatus != null && keepQueued(remapStatus))
 }
 
 /**
@@ -199,8 +197,8 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         if (items.isEmpty()) return
         val (resolved, unresolvedCloud) = resolveCloudMarks(items)
         pushMapped(profileId, TrackingAnimeIdMapper.toImdbWatchedItems(resolved))
-        // Not pushed, so not counted as pushed: the caller keeps these local and queued.
-        if (unresolvedCloud > 0) error("Trakt history push: $unresolvedCloud cloud mark(s) have no imdb/tmdb id")
+        // Cloud marks without an imdb/tmdb id stay local only; they do not fail (or re-send) the rest of the batch.
+        if (unresolvedCloud > 0) log.i { "Trakt history push: $unresolvedCloud cloud mark(s) have no imdb/tmdb id, kept local" }
     }
 
     private suspend fun resolveCloudMarks(items: Collection<WatchedItem>): Pair<List<WatchedItem>, Int> {
@@ -338,6 +336,9 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         // Surface transport errors and every non-2xx (401, 429, 5xx, other 4xx) so the caller keeps the keys dirty
         // and retries on the next sync; nothing here loops.
         if (response != null && response.status == 401) TraktAuthRepository.onPushUnauthorized()
+        if (response != null && response.status !in 200..299 && !traktHistoryPushFailed(response.status, retryStatus)) {
+            log.w { "Trakt rejected the history batch with HTTP ${response.status}; dropping it" }
+        }
         if (traktHistoryPushFailed(response?.status, retryStatus)) {
             error("Trakt history push failed: ${response?.status ?: "no response"}")
         }

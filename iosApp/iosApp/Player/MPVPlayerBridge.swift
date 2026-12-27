@@ -418,6 +418,8 @@ final class MPVPlayerViewController: UIViewController {
     private var pendingSubtitleUrl: String?
     /// Latest add-on subtitle, re-added after a device-loss rebuild (not part of the load request).
     private var lastAddonSubtitleUrl: String?
+    // Local copy path -> the add-on subtitle URL it was downloaded from.
+    private var subtitleLocalCopies: [String: String] = [:]
     /// Bumped per subtitle pick/clear so late RTL-fix downloads of older picks are dropped.
     private var subtitleRequestId: UInt64 = 0
     private(set) var isFileLoaded = false
@@ -438,6 +440,21 @@ final class MPVPlayerViewController: UIViewController {
                 if self.isPlayerPlaying { self.pausePlayback() }
             }
             self.audioHardwareChanged()
+        }
+        controller.onInterruption = { [weak self] began, shouldResume in
+            guard let self, self.mpv != nil, !self.isPlayerDestroyed else { return }
+            if began {
+                // Like Android's focus loss: pause now, and resume only what was playing.
+                if self.isPlayerPlaying {
+                    self.resumeAfterInterruption = true
+                    self.requestSystemPlaying(false)
+                }
+                return
+            }
+            let resume = self.resumeAfterInterruption && shouldResume
+            self.resumeAfterInterruption = false
+            self.audioHardwareChanged()
+            if resume { self.requestSystemPlaying(true) }
         }
         return controller
     }()
@@ -872,6 +889,7 @@ final class MPVPlayerViewController: UIViewController {
         }
     }
 
+    private var resumeAfterInterruption = false
     private var audioReloadWorkItem: DispatchWorkItem?
     private var lastAudioReloadLatency: TimeInterval = 0
 
@@ -1310,8 +1328,11 @@ final class MPVPlayerViewController: UIViewController {
 
     private func queueLoad(_ request: PendingLoadRequest) {
         lastAddonSubtitleUrl = nil
+        subtitleLocalCopies.removeAll()
         // A subtitle queued for the previous source must not attach to this one.
         pendingSubtitleUrl = nil
+        // A subtitle still downloading for the previous source is dropped when it arrives.
+        subtitleRequestId &+= 1
         pendingLoadRequest = request
         attemptStartPendingLoad()
     }
@@ -1328,6 +1349,7 @@ final class MPVPlayerViewController: UIViewController {
         pendingLoadRequest = nil
         pendingLoadRetryWorkItem?.cancel()
         pendingLoadRetryWorkItem = nil
+        subtitleRequestId &+= 1
         lastLoadRequest = request
         sourceRendered = false
         cancelPendingDeviceLossResume()
@@ -1848,21 +1870,18 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     func retryPlayback() {
-        guard mpv != nil else { return }
+        guard mpv != nil, let request = lastLoadRequest else { return }
         clearPlaybackError()
-        applyRequestHeaders(activeRequestHeaders)
-        playbackStateGeneration &+= 1
-        invalidateMediaInfoCache()
-        isFileLoaded = false
-        scheduleStartupWatchdog()
         let coreGeneration = mpvGeneration
         mpvQueue.async { [weak self] in
-            guard let self, self.mpvGeneration == coreGeneration else { return }
-            guard self.mpv != nil, let path = self.getString("path") else { return }
+            guard let self, self.mpvGeneration == coreGeneration, self.mpv != nil else { return }
             let pos = self.getDouble("time-pos")
-            self.command("loadfile", args: [path, "replace"])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.command("seek", args: [String(format: "%.3f", pos), "absolute"])
+            DispatchQueue.main.async { [weak self] in
+                // Same source and core only: a newer load or a rebuild supersedes the retry.
+                guard let self, !self.isPlayerDestroyed, self.mpvGeneration == coreGeneration,
+                      self.lastLoadRequest?.queuedAtUptime == request.queuedAtUptime else { return }
+                if let addonSubtitle = self.lastAddonSubtitleUrl { self.pendingSubtitleUrl = addonSubtitle }
+                self.startLoad(request, startSeconds: pos.isFinite ? max(0, pos) : 0)
             }
         }
     }
@@ -2099,7 +2118,8 @@ final class MPVPlayerViewController: UIViewController {
                 guard let self, self.mpvGeneration == coreGeneration,
                       self.subtitleRequestId == requestId else { return }
                 if let localPath {
-                    InAppLogBridge.shared.info(tag: "MPV/SubRtl", message: "using RTL-fixed subtitle copy")
+                    InAppLogBridge.shared.info(tag: "MPV/SubRtl", message: "using the downloaded subtitle copy")
+                    self.subtitleLocalCopies[localPath] = url
                     self.command("sub-add", args: [localPath, "select", title])
                 } else {
                     let streamHeaders = self.activeRequestHeaders
@@ -2133,11 +2153,12 @@ final class MPVPlayerViewController: UIViewController {
         }
         var title: String?
         var language: String?
+        let replacedNames = Set([replacedUrl] + subtitleLocalCopies.filter { $0.value == replacedUrl }.map(\.key))
         let count = getInt("track-list/count")
         for i in stride(from: count - 1, through: 0, by: -1) {
             guard (getString("track-list/\(i)/type") ?? "") == "sub",
                   getFlag("track-list/\(i)/external"),
-                  getString("track-list/\(i)/external-filename") == replacedUrl else { continue }
+                  replacedNames.contains(getString("track-list/\(i)/external-filename") ?? "") else { continue }
             title = getString("track-list/\(i)/title") ?? (replacedUrl as NSString).lastPathComponent
             language = getString("track-list/\(i)/lang")
             break
@@ -2156,7 +2177,7 @@ final class MPVPlayerViewController: UIViewController {
                   getFlag("track-list/\(i)/external"),
                   let filename = getString("track-list/\(i)/external-filename"),
                   filename != path,
-                  filename == replacedUrl || filename.hasPrefix(earlierCopyPrefix) else { continue }
+                  replacedNames.contains(filename) || filename.hasPrefix(earlierCopyPrefix) else { continue }
             let id = getInt("track-list/\(i)/id")
             command("sub-remove", args: ["\(id)"], checkForErrors: false)
         }
@@ -2472,6 +2493,7 @@ final class MPVPlayerViewController: UIViewController {
         pendingSubtitleUrl = nil
         isFileLoaded = false
         if !isEmbeddedPreviewMode {
+            cachedNowPlayingMetadata = nil
             nowPlayingController.invalidate()
         }
         clearPlaybackError()
@@ -2914,7 +2936,8 @@ final class MPVPlayerViewController: UIViewController {
     }
 
     private func publishNowPlayingForPlaybackSession() {
-        guard !isEmbeddedPreviewMode else { return }
+        // A trailing main-queue handler must not re-activate the session of a destroyed player.
+        guard !isEmbeddedPreviewMode, !isPlayerDestroyed else { return }
         activateAudioSessionForPlayback()
         if isViewLoaded, view.window != nil {
             becomeFirstResponder()

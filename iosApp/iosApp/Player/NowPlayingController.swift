@@ -33,9 +33,13 @@ final class PlayerNowPlayingController {
     private var publishedAt: TimeInterval = 0
     private var hasPublishedInfo = false
     private static let positionDriftToleranceMs: Double = 1_500
+    // The Now Playing card and the remote commands are global: only the newest controller owns them,
+    // so a retired player (for example one left in PiP) cannot tear down the active player's.
+    private static weak var active: PlayerNowPlayingController?
 
     init(owner: MPVPlayerViewController) {
         self.owner = owner
+        Self.active = self
         configureRemoteCommands()
     }
 
@@ -144,6 +148,7 @@ final class PlayerNowPlayingController {
         playbackState = PlaybackState()
         publishedState = nil
         hasPublishedInfo = false
+        guard Self.active === self || Self.active == nil else { return }
         DispatchQueue.main.async {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         }
@@ -152,6 +157,7 @@ final class PlayerNowPlayingController {
     func invalidate() {
         clear()
         removeRemoteCommandTargets()
+        if Self.active === self { Self.active = nil }
     }
 
     private func applyNowPlayingInfo() {
@@ -278,6 +284,8 @@ final class PlayerNowPlayingController {
         }
         remoteTargets.removeAll(keepingCapacity: false)
 
+        // Another controller owns the shared commands now; keep them enabled for it.
+        guard Self.active == nil || Self.active === self else { return }
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.isEnabled = false
         center.pauseCommand.isEnabled = false

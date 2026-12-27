@@ -46,6 +46,9 @@ internal expect object DownloadsPlatformDownloader {
 
     fun clearUnfinishedTransfers()
 
+    /** False when a download folder was chosen and cannot be written now (card removed, access revoked). */
+    fun downloadFolderAvailable(): Boolean
+
     /** Deletes kept finished-transfer files that no queued or downloading item in [items] can adopt. */
     fun discardStaleTransferFiles(items: List<DownloadItem>)
 

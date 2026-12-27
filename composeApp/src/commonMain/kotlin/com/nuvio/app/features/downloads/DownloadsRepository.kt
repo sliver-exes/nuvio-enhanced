@@ -15,6 +15,8 @@ import com.nuvio.app.features.webresolver.hasArchiveFileName
 import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.archive.ArchiveJobs
+import com.nuvio.app.features.archive.ArchivePlatform
+import com.nuvio.app.features.archive.SiblingFile
 import com.nuvio.app.features.archive.ArchivePlanHandoff
 import com.nuvio.app.features.archive.ArchiveAutoExtract
 import com.nuvio.app.features.archive.pick.ArchiveEntrySubtitles
@@ -49,8 +51,12 @@ import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
 object DownloadsRepository {
+    /** The stored list; every decision in this file reads it. */
     private val _uiState = MutableStateFlow(DownloadsUiState())
-    val uiState: StateFlow<DownloadsUiState> = _uiState.asStateFlow()
+
+    /** What the screens read: the stored list with running archive extractions shown as progress. */
+    private val _display = MutableStateFlow(DownloadsUiState())
+    val uiState: StateFlow<DownloadsUiState> = _display.asStateFlow()
 
     private val _hasUnseenCompleted = MutableStateFlow(false)
     val hasUnseenCompleted: StateFlow<Boolean> = _hasUnseenCompleted.asStateFlow()
@@ -97,6 +103,12 @@ object DownloadsRepository {
     /** One load for every caller on any thread: the others wait and return with the list in place. */
     fun ensureLoaded() = loader.ensure()
 
+    /** Starts again the downloads paused for a missing folder, once it can be written (card back, access given again). */
+    private fun resumeFolderPaused() {
+        val ids = folderPausedToResume(_uiState.value.items, DownloadsPlatformDownloader.downloadFolderAvailable())
+        if (ids.isNotEmpty()) resumeDownloads(ids)
+    }
+
     /** Restarts queued downloads when limits or network transport allow them again. */
     private fun observeInputs() {
         if (isObservingInputs) return
@@ -122,9 +134,13 @@ object DownloadsRepository {
                 advanceDownloadQueue()
             }
             .launchIn(scope)
+        DownloadsSettingsRepository.downloadLocationUri
+            .onEach { if (hasLoaded) resumeFolderPaused() }
+            .launchIn(scope)
         AppForegroundMonitor.events()
             .onEach { visibility ->
                 if (visibility == AppVisibility.Foreground && hasLoaded) {
+                    resumeFolderPaused()
                     advanceDownloadQueue()
                     backfillSkipIntervals()
                 }
@@ -158,7 +174,7 @@ object DownloadsRepository {
         metadata.clear()
         _hasUnseenCompleted.value = false
         OfflineMetadataRepository.clear()
-        _uiState.value = DownloadsUiState()
+        setStoredState(DownloadsUiState())
         notifyLiveStatusPlatform()
     }
 
@@ -263,9 +279,9 @@ object DownloadsRepository {
 
     /** A finished download in a picked folder whose access grant is gone. */
     fun isFolderAccessLost(item: DownloadItem): Boolean =
-        item.status == DownloadStatus.Completed &&
-            item.localFileUri?.startsWith("content:", ignoreCase = true) == true &&
-            playableLocalFileUri(item) == null
+        folderAccessLost(item, _uiState.value.items) { other ->
+            DownloadsPlatformDownloader.resolveLocalFileUri(other.localFileUri, other.fileName) != null
+        }
 
     fun findFolderAccessLostDownload(
         parentMetaId: String,
@@ -593,6 +609,11 @@ object DownloadsRepository {
     /** Pauses the download if it is running or queued; otherwise resumes or retries it. */
     fun togglePause(downloadId: String) {
         ensureLoaded()
+        // An unpack shown as a download cannot be paused; its button cancels it.
+        if (ArchiveJobs.isRunning(downloadId)) {
+            ArchiveJobs.cancel(downloadId)
+            return
+        }
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
         if (item.isActive) pauseDownload(downloadId) else resumeDownload(downloadId)
     }
@@ -724,7 +745,10 @@ object DownloadsRepository {
         val current = _uiState.value.items
         val targets = current.filter { it.id in ids }
         if (targets.isEmpty()) return
-        targets.forEach { item -> dropHandle(item.id)?.cancel() }
+        targets.forEach { item ->
+            dropHandle(item.id)?.cancel()
+            ArchiveEntrySubtitles.discard(item.id)
+        }
         // A cancelled re-download gives its old, still playable file back.
         val restored = targets.mapNotNull { it.replaces }
             .filter { old -> current.none { it.id == old.id } }
@@ -739,6 +763,9 @@ object DownloadsRepository {
         // moves on once they are done so a next download never meets a file that is still being removed.
         scope.launch {
             withContext(Dispatchers.Default) {
+                // Deleting is explicit intent: an unpack of the record stops and the video it made goes with it.
+                val kept = remainingItems.mapNotNullTo(HashSet()) { it.localFileUri }
+                targets.forEach { item -> ArchiveJobs.discard(item.id, kept) }
                 targets.forEach { item ->
                     val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) ?: item.localFileUri
                     DownloadsPlatformDownloader.partialFileLocation(item.fileName)?.let { GrowingLocalFiles.remove(it.finalUri) }
@@ -753,13 +780,14 @@ object DownloadsRepository {
     }
 
     private fun loadFromDisk() {
+        relinkQueue.clear()
         OfflineMetadataRepository.reload()
         _hasUnseenCompleted.value = false
         loadedProfileId = ProfileRepository.activeProfileId
         val payload = DownloadsStorage.loadPayload().orEmpty().trim()
         if (payload.isEmpty()) {
             OfflineMetadataRepository.ensureLoaded()
-            _uiState.value = DownloadsUiState()
+            setStoredState(DownloadsUiState())
             OfflineMetadataRepository.setDownloads(emptyList())
             notifyLiveStatusPlatform()
             DownloadsPlatformDownloader.discardStaleTransferFiles(otherProfilesItems())
@@ -820,8 +848,9 @@ object DownloadsRepository {
             }
         }
 
-        _uiState.value = DownloadsUiState(queuedNormalized)
+        setStoredState(DownloadsUiState(queuedNormalized))
         OfflineMetadataRepository.setDownloads(queuedNormalized)
+        relinkMissingVideos()
         DownloadsPlatformDownloader.discardStaleTransferFiles(queuedNormalized + otherProfilesItems())
         notifyLiveStatusPlatform()
         if (shouldPersistNormalized) {
@@ -847,13 +876,14 @@ object DownloadsRepository {
      * otherwise its own stored list, so a transfer that ends under another profile still lands in
      * the right place.
      */
-    private fun mutateOwned(owner: Int, downloadId: String, transform: (DownloadItem) -> DownloadItem) {
+    private fun mutateOwned(owner: Int, downloadId: String, transform: (DownloadItem) -> DownloadItem): Boolean {
         if (owner == loadedProfileId) {
+            val exists = downloadById(downloadId) != null
             mutateItem(downloadId, transform)
-            return
+            return exists
         }
         val payload = DownloadsStorage.loadPayload(owner).orEmpty().trim()
-        if (payload.isEmpty()) return
+        if (payload.isEmpty()) return false
         var changed = false
         val checked = DownloadsCodec.decodeChecked(payload)
         if (checked.droppedItems > 0) DownloadsStorage.backupUnreadablePayload(owner, payload)
@@ -866,6 +896,7 @@ object DownloadsRepository {
             }
         }
         if (changed) DownloadsStorage.savePayload(owner, DownloadsCodec.encodePayload(items))
+        return changed
     }
 
     /**
@@ -991,7 +1022,9 @@ object DownloadsRepository {
                     dropHandle(item.id)
                     mutateOwned(owner, item.id) { current ->
                         if (current.status != DownloadStatus.Downloading) return@mutateOwned current
-                        current.copy(status = DownloadStatus.Paused, errorMessage = null)
+                        val folderLost = item.id in DownloadFolderWait.waiting.value
+                        DownloadFolderWait.set(item.id, false)
+                        current.copy(status = DownloadStatus.Paused, errorMessage = DOWNLOAD_FOLDER_UNAVAILABLE.takeIf { folderLost })
                     }
                     advanceDownloadQueue()
                 }
@@ -1019,20 +1052,25 @@ object DownloadsRepository {
     /**
      * Points a finished download at the video unpacked from its archive. Called from the extraction worker
      * thread, and returns only once the record is updated, because the archive is deleted right after.
-     * The record's file name stays: it keys the platform's own bookkeeping.
+     * The record takes the video's file name, so a moved app container (iOS) still resolves it by name. The platform
+     * keys its transfer records by file name (Android: AndroidDownloadStore), so the archive's record is dropped
+     * here instead of staying behind under a name no download owns (what 67d74d270 kept the old name to avoid).
+     * [owner] is the profile whose list holds the record; another profile's record is updated in its stored list.
+     * Returns false when no record was found: nothing is deleted then (the caller keeps video and archive, and the
+     * job stays stored), since a record missing from a list can also be one that is not loaded yet.
      */
-    internal fun repointToExtractedVideo(downloadId: String, video: ExtractedVideo) {
+    internal fun repointToExtractedVideo(downloadId: String, video: ExtractedVideo, owner: Int): Boolean {
+        val item = ownedItem(owner, downloadId) ?: return false
         // The archive is deleted right after this returns: its subtitles are read now.
-        downloadById(downloadId)?.localFileUri?.let { archiveUri -> ArchiveEntrySubtitles.saveFromLocalArchive(archiveUri, video.uri) }
+        item.localFileUri?.let { archiveUri -> ArchiveEntrySubtitles.saveFromLocalArchive(archiveUri, video.uri) }
+        val archiveName = item.fileName
+        var adopted = false
         runBlocking {
             withContext(Dispatchers.Main.immediate) {
-                mutateItem(downloadId) { current ->
-                    current.copy(
-                        localFileUri = video.uri,
-                        downloadedBytes = video.bytes,
-                        totalBytes = video.bytes,
-                        updatedAtEpochMs = DownloadsClock.nowEpochMs(),
-                    )
+                adopted = mutateOwned(owner, downloadId) { current -> current.repointedTo(video, DownloadsClock.nowEpochMs()) }
+                if (!adopted) return@withContext
+                if (archiveName != video.fileName) {
+                    scope.launch(Dispatchers.Default) { DownloadsPlatformDownloader.removePartialFile(archiveName) }
                 }
                 val updated = downloadById(downloadId)
                 if (updated != null) {
@@ -1042,6 +1080,18 @@ object DownloadsRepository {
                 }
             }
         }
+        return adopted
+    }
+
+    /** Whether profile [owner] still has the record [downloadId]. */
+    internal fun hasRecord(owner: Int, downloadId: String): Boolean = ownedItem(owner, downloadId) != null
+
+    /** The record [downloadId] of profile [owner]: from the loaded list, otherwise from that profile's stored list. */
+    private fun ownedItem(owner: Int, downloadId: String): DownloadItem? {
+        if (owner == loadedProfileId) return downloadById(downloadId)
+        val payload = DownloadsStorage.loadPayload(owner).orEmpty().trim()
+        if (payload.isEmpty()) return null
+        return DownloadsCodec.decodePayload(payload).items.firstOrNull { it.id == downloadId }
     }
 
     private var skipBackfillJob: Job? = null
@@ -1198,16 +1248,28 @@ object DownloadsRepository {
         if (items.any { it.status == DownloadStatus.Completed && previousStatuses[it.id].let { status -> status != null && status != DownloadStatus.Completed } }) {
             _hasUnseenCompleted.value = true
         }
-        _uiState.value = DownloadsUiState(
-            items = items,
-        )
+        setStoredState(DownloadsUiState(items = items))
         OfflineMetadataRepository.setDownloads(items)
         notifyLiveStatusPlatform()
     }
 
     private fun notifyLiveStatusPlatform() {
         runCatching {
-            DownloadsLiveStatusPlatform.onItemsChanged(_uiState.value.items)
+            DownloadsLiveStatusPlatform.onItemsChanged(_display.value.items)
+        }
+    }
+
+    private fun setStoredState(state: DownloadsUiState) {
+        _uiState.value = state
+        _display.value = state.withExtraction(ArchiveJobs.states.value)
+    }
+
+    /** An extraction published progress (about once a second): refresh what the screens and the live status show. */
+    internal fun onExtractionChanged() {
+        // Called from the extraction thread; the lists and the live status are only touched on main.
+        scope.launch {
+            _display.value = _uiState.value.withExtraction(ArchiveJobs.states.value)
+            notifyLiveStatusPlatform()
         }
     }
 
@@ -1224,12 +1286,54 @@ object DownloadsRepository {
         }
     }
 
+    /** Records that lost the file of an unpacked archive, found while loading; relinked off the main thread afterwards. */
+    private val relinkQueue = mutableListOf<DownloadItem>()
+
+    /**
+     * Records written by earlier versions after an unpack lost their link (the platform handed back the archive's
+     * old transfer record, whose file was deleted). The video is still in the record's own folder, named after the
+     * archive. One folder listing per folder; see [pickRelink] for what may be linked.
+     */
+    private fun relinkMissingVideos() {
+        val queue = relinkQueue.toList()
+        relinkQueue.clear()
+        if (queue.isEmpty()) return
+        val owner = loadedProfileId
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                val items = _uiState.value.items
+                val ownedUris = items.mapNotNullTo(HashSet()) { it.localFileUri }
+                val ownedNames = items.mapTo(HashSet()) { it.fileName }
+                val result = mutableListOf<Pair<DownloadItem, SiblingFile>>()
+                queue.groupBy { it.localFileUri.orEmpty().replace("%2F", "/").substringBeforeLast('/') }.values.forEach { group ->
+                    val siblings = ArchivePlatform.listSiblings(group.first().localFileUri ?: return@forEach) ?: return@forEach
+                    group.forEach { item ->
+                        val archiveName = ArchivePlatform.fileName(item.localFileUri.orEmpty()).ifBlank { item.fileName }
+                        val match = pickRelink(archiveName, item.totalBytes, siblings, ownedUris, ownedNames)
+                            ?: pickRelink(item.fileName, item.totalBytes, siblings, ownedUris, ownedNames)
+                        if (match != null) {
+                            ownedUris += match.uri
+                            ownedNames += match.name
+                            result += item to match
+                        }
+                    }
+                }
+                result
+            }
+            found.forEach { (item, match) ->
+                mutateOwned(owner, item.id) { current ->
+                    if (current.localFileUri == item.localFileUri) current.copy(localFileUri = match.uri, fileName = match.name) else current
+                }
+            }
+        }
+    }
+
     private fun normalizeCompletedLocalFileUri(item: DownloadItem): DownloadItem {
         if (item.status != DownloadStatus.Completed) return item
         val resolvedUri = DownloadsPlatformDownloader.resolveLocalFileUri(
             localFileUri = item.localFileUri,
             destinationFileName = item.fileName,
-        ) ?: return item
+        ) ?: return item.also { if (it.mayNeedRelink()) relinkQueue += it }
         return if (resolvedUri != item.localFileUri) {
             item.copy(localFileUri = resolvedUri)
         } else {

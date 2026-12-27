@@ -1,7 +1,10 @@
 package com.nuvio.app.features.archive
 
 import com.nuvio.app.features.downloads.DownloadItem
+import com.nuvio.app.features.downloads.DownloadsClock
 import com.nuvio.app.features.downloads.LOOPBACK_PATH_PREFIX
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
@@ -73,9 +76,36 @@ internal object ArchivePlayGate {
     }
 }
 
+private const val REJECT_MEMORY_MS = 60_000L
+
+private fun now(): Long = DownloadsClock.nowEpochMs()
+
+/**
+ * Links that did not probe as streamable, remembered for [ttlMs] only: a timeout, a 5xx or a moment offline must not
+ * make the same link play as a raw zip until the app restarts. Keyed by link and time.
+ */
+internal class RejectedLinks(private val ttlMs: Long) {
+    private val at = HashMap<String, Long>()
+    private val lock = SynchronizedObject()
+
+    fun add(url: String, nowMs: Long) {
+        synchronized(lock) { at[url] = nowMs }
+    }
+
+    fun contains(url: String, nowMs: Long): Boolean = synchronized(lock) {
+        val since = at[url] ?: return false
+        if (nowMs < since || nowMs - since >= ttlMs) {
+            at.remove(url)
+            false
+        } else {
+            true
+        }
+    }
+}
+
 /** Zip links from add-ons ("movie.zip" streams) play through the same loopback server over HTTP Range. */
 internal object ArchiveStreamGate {
-    private val rejected = HashSet<String>()
+    private val rejected = RejectedLinks(REJECT_MEMORY_MS)
 
     /** True for the loopback links this app serves itself (growing files, archive proxies). */
     fun isOwnLoopback(url: String): Boolean {
@@ -100,11 +130,11 @@ internal object ArchiveStreamGate {
      * player runs, starting after 8 MB, with seeks ahead of the decoder waiting.
      */
     suspend fun proxied(url: String, headers: Map<String, String>): String? {
-        if (!worthProbing(url) || url in rejected) return null
+        if (!worthProbing(url) || rejected.contains(url, now())) return null
         return withContext(Dispatchers.IO) {
             val probe = ArchivePlatform.openRemoteSource(url, headers)
             if (probe == null) {
-                rejected += url
+                rejected.add(url, now())
                 return@withContext null
             }
             val result = try {
@@ -129,7 +159,7 @@ internal object ArchiveStreamGate {
                     }
                 null -> null
             }
-            if (served == null) rejected += url
+            if (served == null) rejected.add(url, now())
             served
         }
     }

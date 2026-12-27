@@ -2,6 +2,10 @@ package com.nuvio.app.features.watching.sync
 
 import com.nuvio.app.features.addons.DefaultRawHttpResponseMaxBytes
 import com.nuvio.app.features.addons.RawHttpResponse
+import com.nuvio.app.features.rclone.RcloneIdentity
+import com.nuvio.app.features.rclone.RcloneKnownFile
+import com.nuvio.app.features.tracking.TrackingExternalIds
+import com.nuvio.app.features.tracking.TrackingMediaKind
 import com.nuvio.app.features.trakt.TRAKT_WATCHED_MAX_RESPONSE_BODY_BYTES
 import com.nuvio.app.features.trakt.TraktWatchedHttpEngine
 import com.nuvio.app.features.trakt.TraktWatchedHttpException
@@ -179,6 +183,53 @@ class TraktWatchedSyncAdapterTest {
         assertTrue(isRetryableTraktPushStatus(503))
         assertFalse(isRetryableTraktPushStatus(201))
         assertFalse(isRetryableTraktPushStatus(404))
+    }
+
+    @Test
+    fun `only auth, rate limit, server and network failures keep the marks queued`() {
+        assertTrue(traktHistoryPushFailed(status = 401, remapStatus = null))
+        assertTrue(traktHistoryPushFailed(status = 403, remapStatus = null))
+        assertTrue(traktHistoryPushFailed(status = 429, remapStatus = null))
+        assertTrue(traktHistoryPushFailed(status = 503, remapStatus = null))
+        assertTrue(traktHistoryPushFailed(status = null, remapStatus = null))
+        assertTrue(traktHistoryPushFailed(status = 201, remapStatus = 503))
+        for (permanent in listOf(400, 404, 409, 422)) {
+            assertFalse(traktHistoryPushFailed(status = permanent, remapStatus = null))
+            assertFalse(traktHistoryPushFailed(status = permanent, remapStatus = 404))
+        }
+        assertFalse(traktHistoryPushFailed(status = 201, remapStatus = null))
+    }
+
+    private fun cloudFile(imdb: String?, tmdb: Long?, kind: TrackingMediaKind, season: Int? = null, episode: Int? = null) =
+        RcloneKnownFile(
+            identity = RcloneIdentity("x", if (kind == TrackingMediaKind.MOVIE) "movie" else "series", TrackingExternalIds(imdb = imdb, tmdb = tmdb), kind),
+            title = "T", year = 2000, season = season, episode = episode,
+        )
+
+    @Test
+    fun `a cloud movie mark is pushed under the matched imdb id`() {
+        val mark = WatchedItem(id = "rclone:r:a.mkv", type = "cloud", name = "a.mkv", markedAtEpochMs = 5L)
+        val mapped = cloudWatchedAsCatalogItem(mark, cloudFile("tt0133093", 603, TrackingMediaKind.MOVIE))
+        assertEquals("tt0133093", mapped?.id)
+        assertEquals("movie", mapped?.type)
+        assertTrue(mapped?.shouldSyncToTraktHistory() == true)
+    }
+
+    @Test
+    fun `a cloud mark falls back to tmdb and a file with no usable id stays local`() {
+        val mark = WatchedItem(id = "rclone:r:a.mkv", type = "movie", name = "a", markedAtEpochMs = 5L)
+        assertEquals("tmdb:603", cloudWatchedAsCatalogItem(mark, cloudFile(null, 603, TrackingMediaKind.MOVIE))?.id)
+        assertEquals(null, cloudWatchedAsCatalogItem(mark, cloudFile(null, null, TrackingMediaKind.MOVIE)))
+        assertEquals(null, cloudWatchedAsCatalogItem(mark, cloudFile("tt1", null, TrackingMediaKind.SHOW)))
+    }
+
+    @Test
+    fun `a cloud episode mark takes season and episode from the matched file`() {
+        val mark = WatchedItem(id = "rclone:r:s.mkv", type = "cloud", name = "s", markedAtEpochMs = 5L)
+        val mapped = cloudWatchedAsCatalogItem(mark, cloudFile("tt9", null, TrackingMediaKind.SHOW, season = 2, episode = 4))
+        assertEquals("series", mapped?.type)
+        assertEquals(2, mapped?.season)
+        assertEquals(4, mapped?.episode)
     }
 
     private fun response(

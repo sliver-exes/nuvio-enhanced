@@ -58,6 +58,24 @@ internal class DropRetryBudget(private val stallLimitMs: Long = DROP_STALL_LIMIT
 
 internal const val DROP_STALL_LIMIT_MS = 10 * 60 * 1000L
 
+/** Marker stored as the message of a Paused download whose folder is not available; the row shows its own text. */
+internal const val DOWNLOAD_FOLDER_UNAVAILABLE = "download_folder_unavailable"
+
+/** Downloads (by item id) the platform just paused because the chosen download folder cannot be written. */
+internal object DownloadFolderWait {
+    private val _waiting = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    val waiting: kotlinx.coroutines.flow.StateFlow<Set<String>> = _waiting
+
+    fun set(id: String, isWaiting: Boolean) {
+        _waiting.value = if (isWaiting) _waiting.value + id else _waiting.value - id
+    }
+}
+
+/** The paused-for-folder downloads that can start again: all of them once the folder is available. */
+internal fun folderPausedToResume(items: List<DownloadItem>, folderAvailable: Boolean): List<String> =
+    if (!folderAvailable) emptyList()
+    else items.filter { it.status == DownloadStatus.Paused && it.errorMessage == DOWNLOAD_FOLDER_UNAVAILABLE }.map { it.id }
+
 /** Downloads (by item id) that are running but have lost their connection and are trying again. */
 internal object DownloadNetworkWait {
     private val _waiting = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())

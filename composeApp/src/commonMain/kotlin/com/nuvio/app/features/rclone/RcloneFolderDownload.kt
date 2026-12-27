@@ -47,6 +47,7 @@ import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.rclone_download_all
 import nuvio.composeapp.generated.resources.rclone_download_folder
 import nuvio.composeapp.generated.resources.rclone_download_season
+import nuvio.composeapp.generated.resources.rclone_folder_download_capped
 import nuvio.composeapp.generated.resources.rclone_folder_download_confirm
 import nuvio.composeapp.generated.resources.rclone_folder_download_done
 import nuvio.composeapp.generated.resources.rclone_folder_download_empty
@@ -59,6 +60,7 @@ import nuvio.composeapp.generated.resources.rclone_folder_download_space
 import nuvio.composeapp.generated.resources.rclone_folder_download_summary
 import nuvio.composeapp.generated.resources.rclone_folder_download_wifi
 import nuvio.composeapp.generated.resources.rclone_folder_filter_sub
+import nuvio.composeapp.generated.resources.rclone_series_download_unindexed
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
@@ -68,16 +70,26 @@ import org.jetbrains.compose.resources.stringResource
  * live call falls back to what the index has.
  */
 internal object RcloneFolderSource {
-    suspend fun children(remote: String, folder: String): IndexChildren {
-        if (RcloneLiveLogic.useLive(RcloneIndexing.folderListed(remote, folder))) {
+    suspend fun children(remote: String, folder: String): IndexChildren = resolve(
+        listed = RcloneIndexing.folderListed(remote, folder),
+        live = {
             val live = RcloneLibrary.listLive(remote, folder) as? RcloneListState.Ready
-            if (live != null) {
-                val excluded = RcloneBrowsePrefs.excluded(remote)
-                val view = RcloneLiveLogic.view(remote, folder, live.folder, excluded)
-                return IndexChildren(view.folders, view.videos)
+            live?.let {
+                val view = RcloneLiveLogic.view(remote, folder, it.folder, RcloneBrowsePrefs.excluded(remote))
+                IndexChildren(view.folders, view.videos)
             }
-        }
-        return RcloneIndexing.children(remote, folder)
+        },
+        index = { RcloneIndexing.children(remote, folder) },
+    )
+
+    /** Index first; the live listing only when the index has not listed the folder, and the index again if live fails. Unit-tested. */
+    suspend fun resolve(
+        listed: Boolean,
+        live: suspend () -> IndexChildren?,
+        index: suspend () -> IndexChildren,
+    ): IndexChildren {
+        if (RcloneLiveLogic.useLive(listed)) live()?.let { return it }
+        return index()
     }
 }
 
@@ -106,6 +118,7 @@ internal object RcloneSeriesDownloadLogic {
         metaId: String?,
         season: Int?,
         blockedVideoIds: Set<String>,
+        partial: Boolean = false,
     ): FolderDownloadPlan {
         val episodes = candidates
             .distinctBy { it.remote to it.path }
@@ -127,8 +140,13 @@ internal object RcloneSeriesDownloadLogic {
             totalBytes = ordered.sumOf { it.size.coerceAtLeast(0L) },
             unknownSizes = ordered.count { it.size < 0 },
             skipped = blocked.size,
+            partial = partial,
         )
     }
+
+    /** True when a remote in [remotes] has no finished index run or still has folders unlisted: a title search over the index can miss its files. */
+    fun indexIncomplete(status: Map<String, IndexStatus>, remotes: Collection<String>): Boolean =
+        remotes.any { r -> status[r].let { it == null || it.lastCompleteMs == 0L || it.leftFolders > 0 } }
 }
 
 /** What "Download folder" would queue, worked out before anything is. */
@@ -140,6 +158,8 @@ internal class FolderDownloadPlan(
     val unknownSizes: Int,
     /** Files left out because they are downloaded already or waiting in the queue. */
     val skipped: Int,
+    /** The walk hit the folder or video cap (or the index of a remote is incomplete): the list may be missing files. */
+    val partial: Boolean = false,
 ) {
     val count: Int get() = files.size
 
@@ -156,7 +176,13 @@ internal object RcloneFolderDownloadLogic {
      * [includeSubfolders] false only the videos right in [folder] count. Files whose download id is in
      * [blockedVideoIds] (downloaded or queued already) are skipped, not counted in the size.
      */
-    fun select(candidates: List<IndexHit>, folder: String, includeSubfolders: Boolean, blockedVideoIds: Set<String>): FolderDownloadPlan {
+    fun select(
+        candidates: List<IndexHit>,
+        folder: String,
+        includeSubfolders: Boolean,
+        blockedVideoIds: Set<String>,
+        partial: Boolean = false,
+    ): FolderDownloadPlan {
         val prefix = if (folder.isEmpty()) "" else "$folder/"
         val inScope = candidates
             .distinctBy { it.remote to it.path }
@@ -171,6 +197,7 @@ internal object RcloneFolderDownloadLogic {
             totalBytes = ordered.sumOf { it.size.coerceAtLeast(0L) },
             unknownSizes = ordered.count { it.size < 0 },
             skipped = blocked.size,
+            partial = partial,
         )
     }
 
@@ -234,12 +261,14 @@ internal object RcloneFolderDownloads {
                 val series = start.series
                 if (series != null) {
                     val keys = RcloneStreamMatcher.titleKeys(series.title)
-                    val (byId, byTitle) = RcloneIndexing.candidatesFor(keys, series.metaId, RcloneLibrary.activeRemotes.value, SERIES_CANDIDATES)
-                    RcloneSeriesDownloadLogic.select(byId + byTitle, keys, series.metaId, series.season, blockedIds())
+                    val remotes = RcloneLibrary.activeRemotes.value
+                    val (byId, byTitle) = RcloneIndexing.candidatesFor(keys, series.metaId, remotes, SERIES_CANDIDATES)
+                    val incomplete = RcloneSeriesDownloadLogic.indexIncomplete(RcloneIndexing.state.value.status, remotes)
+                    RcloneSeriesDownloadLogic.select(byId + byTitle, keys, series.metaId, series.season, blockedIds(), incomplete)
                 } else {
-                    val candidates = candidates(start.remote, start.folder, start.includeSubfolders)
-                    if (candidates == null) null else {
-                        RcloneFolderDownloadLogic.select(candidates, start.folder, start.includeSubfolders, blockedIds())
+                    val found = candidates(start.remote, start.folder, start.includeSubfolders)
+                    if (found == null) null else {
+                        RcloneFolderDownloadLogic.select(found.hits, start.folder, start.includeSubfolders, blockedIds(), found.truncated)
                     }
                 }
             } catch (e: CancellationException) {
@@ -265,17 +294,19 @@ internal object RcloneFolderDownloads {
             .toSet()
     }
 
-    /** The videos in or under [folder]: the index when it holds the remote, else one live recursive listing. */
-    private suspend fun candidates(remote: String, folder: String, includeSubfolders: Boolean): List<IndexHit>? {
-        val live = RcloneLiveLogic.useLive(RcloneIndexing.folderListed(remote, folder))
-        if (!live) {
-            return if (includeSubfolders) {
-                RclonePlaylists.collect(folder, INDEX_LIMIT) { RcloneIndexing.children(remote, it) }
-            } else {
-                RcloneIndexing.childVideos(remote, folder, 0, INDEX_LIMIT)
-            }
+    /**
+     * The videos in or under [folder]: index first, a live listing for every folder the index has not listed (the
+     * top folder as one recursive call), and a flag when the folder cap cut the walk short.
+     */
+    private suspend fun candidates(remote: String, folder: String, includeSubfolders: Boolean): RclonePlaylists.Collected? {
+        if (RcloneLiveLogic.useLive(RcloneIndexing.folderListed(remote, folder))) {
+            val all = RcloneLibrary.listForDownload(remote, folder, includeSubfolders) ?: return null
+            return RclonePlaylists.Collected(all, false)
         }
-        return RcloneLibrary.listForDownload(remote, folder, includeSubfolders)
+        if (!includeSubfolders) {
+            return RclonePlaylists.Collected(RcloneFolderSource.children(remote, folder).videos, false)
+        }
+        return RclonePlaylists.collectCapped(folder, INDEX_LIMIT) { RcloneFolderSource.children(remote, it) }
     }
 
     /** Checks the space, then queues every file in order and says how it went. */
@@ -364,6 +395,7 @@ internal fun RcloneFolderDownloadHost(forSeries: Boolean = false) {
                 )
             }
             if (plan != null && plan.skipped > 0) Note(stringResource(Res.string.rclone_folder_download_skipped, plan.skipped))
+            if (plan != null && plan.partial) Note(stringResource(if (current.series != null) Res.string.rclone_series_download_unindexed else Res.string.rclone_folder_download_capped))
             if (plan != null && plan.large) Note(stringResource(Res.string.rclone_folder_download_large, plan.count))
             current.noSpace?.let { (need, free) ->
                 Text(

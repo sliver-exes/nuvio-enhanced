@@ -3,6 +3,10 @@ package com.nuvio.app.features.watching.sync
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.RawHttpResponse
 import com.nuvio.app.features.addons.httpRequestRaw
+import com.nuvio.app.features.rclone.RcloneItemRef
+import com.nuvio.app.features.rclone.RcloneKnownFile
+import com.nuvio.app.features.rclone.RcloneTracking
+import com.nuvio.app.features.tracking.TrackingMediaKind
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.features.tracking.TrackingAnimeIdMapper
 import com.nuvio.app.features.tracking.TrackingProviderId
@@ -42,6 +46,34 @@ private val platformTraktWatchedHttpEngine = TraktWatchedHttpEngine { url, heade
 }
 
 internal fun isRetryableTraktPushStatus(status: Int): Boolean = status == 429 || status >= 500
+
+internal fun isTraktAuthPushStatus(status: Int): Boolean = status == 401 || status == 403
+
+/**
+ * True when the batch must stay queued for the next sync: no response, 401/403, 429 or 5xx, on the history POST
+ * ([status]) or on the remapped-episode retry ([remapStatus]). Any other 4xx (400/404/409/422) is permanent and the
+ * batch is dropped, as before; the caller logs it.
+ */
+internal fun traktHistoryPushFailed(status: Int?, remapStatus: Int?): Boolean {
+    if (status == null) return true
+    fun keepQueued(code: Int) = isRetryableTraktPushStatus(code) || isTraktAuthPushStatus(code)
+    return keepQueued(status) || (remapStatus != null && keepQueued(remapStatus))
+}
+
+/**
+ * A cloud mark ("rclone:..." id, type "movie" or "cloud") as the matched catalogue title Trakt knows, or null when the
+ * file has no imdb/tmdb id (or is an episode without numbers): such a mark stays local.
+ */
+internal fun cloudWatchedAsCatalogItem(item: WatchedItem, file: RcloneKnownFile): WatchedItem? {
+    val ids = file.identity.ids
+    val catalogId = ids.imdb?.takeIf { it.startsWith("tt") } ?: ids.tmdb?.let { "tmdb:$it" } ?: return null
+    if (file.identity.kind == TrackingMediaKind.MOVIE) {
+        return item.copy(id = catalogId, type = "movie", season = null, episode = null, videoId = null)
+    }
+    val season = item.season ?: file.season ?: 1
+    val episode = item.episode ?: file.episode ?: return null
+    return item.copy(id = catalogId, type = "series", season = season, episode = episode, videoId = null)
+}
 
 object TraktWatchedSyncAdapter : TrackingWatchedProvider {
     override val providerId: TrackingProviderId = TrackingProviderId.TRAKT
@@ -163,7 +195,24 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         items: Collection<WatchedItem>,
     ) {
         if (items.isEmpty()) return
-        pushMapped(profileId, TrackingAnimeIdMapper.toImdbWatchedItems(items))
+        val (resolved, unresolvedCloud) = resolveCloudMarks(items)
+        pushMapped(profileId, TrackingAnimeIdMapper.toImdbWatchedItems(resolved))
+        // Cloud marks without an imdb/tmdb id stay local only; they do not fail (or re-send) the rest of the batch.
+        if (unresolvedCloud > 0) log.i { "Trakt history push: $unresolvedCloud cloud mark(s) have no imdb/tmdb id, kept local" }
+    }
+
+    private suspend fun resolveCloudMarks(items: Collection<WatchedItem>): Pair<List<WatchedItem>, Int> {
+        var unresolved = 0
+        val out = items.mapNotNull { item ->
+            val key = RcloneTracking.fileKey(item.id) ?: return@mapNotNull item
+            val ref = RcloneItemRef.parse(key)
+            val file = RcloneTracking.knownFile(key)
+                ?: ref?.let { runCatching { RcloneTracking.remember(it.remote, it.path) }.getOrNull(); RcloneTracking.knownFile(key) }
+            val mapped = file?.let { cloudWatchedAsCatalogItem(item, it) }
+            if (mapped == null) unresolved += 1
+            mapped
+        }
+        return out to unresolved
     }
 
     private suspend fun pushMapped(
@@ -257,7 +306,7 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
             if (e is CancellationException) throw e
             log.w { "Failed to push watched items to Trakt: ${e.message}" }
         }.getOrNull()
-        var pushFailed = response == null || response.isRetryableFailure()
+        var retryStatus: Int? = null
 
         val responseBody = response?.body?.takeIf { it.isNotBlank() }?.let { payload ->
             runCatching { json.decodeFromString<TraktHistoryAddResponseDto>(payload) }.getOrNull()
@@ -270,21 +319,30 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         )
         // When the whole request failed with a retryable error, nothing of this batch was added. A remapped
         // retry only covers some episodes, so it must not turn that into success: the caller retries the batch.
-        if (shouldRetryRemap && !pushFailed) {
+        val keepQueuedNow = response == null || response.isRetryableFailure() || isTraktAuthPushStatus(response.status)
+        if (shouldRetryRemap && !keepQueuedNow) {
             val episodeItems = items.filter {
                 it.season != null && it.episode != null &&
                     it.type.trim().lowercase() !in listOf("movie", "film")
             }
             if (episodeItems.isNotEmpty()) {
                 val retryResponse = retryWithRemappedEpisodes(headers, episodeItems)
-                if (retryResponse != null && retryResponse.isRetryableFailure()) pushFailed = true
+                retryStatus = retryResponse?.status
             }
         }
         if (shows.isNotEmpty()) {
             TraktWatchedShowSnapshotRepository.clear()
         }
-        // Surface transport errors, 429 and 5xx so the caller keeps the keys dirty.
-        if (pushFailed) error("Trakt history push failed: ${response?.status ?: "no response"}")
+        // Surface transport errors and every non-2xx (401, 429, 5xx, other 4xx) so the caller keeps the keys dirty
+        // and retries on the next sync; nothing here loops.
+        if (response != null && response.status == 401) TraktAuthRepository.onPushUnauthorized()
+        if (response != null && response.status !in 200..299 && !traktHistoryPushFailed(response.status, retryStatus)) {
+            log.w { "Trakt rejected the history batch with HTTP ${response.status}; dropping it" }
+        }
+        if (traktHistoryPushFailed(response?.status, retryStatus)) {
+            error("Trakt history push failed: ${response?.status ?: "no response"}")
+        }
+        TraktAuthRepository.onPushAccepted()
     }
 
     private fun RawHttpResponse.isRetryableFailure(): Boolean = isRetryableTraktPushStatus(status)
@@ -379,7 +437,7 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         items: Collection<WatchedItem>,
     ) {
         if (items.isEmpty()) return
-        deleteMapped(profileId, TrackingAnimeIdMapper.toImdbWatchedItems(items))
+        deleteMapped(profileId, TrackingAnimeIdMapper.toImdbWatchedItems(resolveCloudMarks(items).first))
     }
 
     private suspend fun deleteMapped(

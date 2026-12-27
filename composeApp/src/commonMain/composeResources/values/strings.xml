@@ -721,6 +721,7 @@
     <string name="downloads_status_connecting">Connecting</string>
     <string name="downloads_status_downloading_plain">Downloading</string>
     <string name="downloads_status_paused_plain">Paused</string>
+    <string name="downloads_status_folder_unavailable">Download folder not available</string>
     <string name="downloads_downloading_chip">%1$d downloading</string>
     <string name="downloads_status_paused">Paused • %1$s</string>
     <string name="downloads_watched_count">%1$d watched</string>
@@ -3512,6 +3513,8 @@
     <string name="rclone_folder_download_summary">%1$d videos · %2$s</string>
     <string name="rclone_folder_download_confirm">Download %1$d videos</string>
     <string name="rclone_folder_download_skipped">%1$d already downloaded or queued, left out.</string>
+    <string name="rclone_folder_download_capped">This folder is very large: only the first part was read, so some files are not listed.</string>
+    <string name="rclone_series_download_unindexed">Some cloud storage is not fully indexed yet, so episodes may be missing.</string>
     <string name="rclone_folder_download_large">That is a lot of files (%1$d). Queueing them takes a while and a lot of space.</string>
     <string name="rclone_folder_download_space">Not enough free space: the files need %1$s and %2$s is free.</string>
     <string name="rclone_folder_download_wifi">Mobile data downloads are off, so these wait for Wi-Fi.</string>
@@ -3526,6 +3529,7 @@
     <string name="rclone_discover_not_indexed">Not indexed yet</string>
     <string name="rclone_discover_no_remotes">Switch a remote on in Connected Services settings to see it here.</string>
     <string name="rclone_discover_empty">No videos here.</string>
+    <string name="rclone_discover_empty_hidden">%1$d excluded items are hidden. Restore them from Excluded.</string>
     <string name="rclone_live_hint">Live from %1$s · not indexed yet</string>
     <string name="rclone_live_saved_hint">Could not reach %1$s · showing the saved index</string>
     <string name="rclone_live_timeout">The remote did not answer in time.</string>
@@ -3678,4 +3682,8 @@
     <string name="archive_extract_done">Unpacked %1$s</string>
     <string name="archive_extract_notification_title">Extracting %1$s</string>
     <string name="archive_extract_cancel">Cancel</string>
+    <string name="downloads_status_extracting">Extracting</string>
+    <string name="downloads_status_extracting_size">Extracting %1$s</string>
+    <string name="downloads_live_extracting">Extracting %1$s • %2$s</string>
+    <string name="downloads_live_extracting_with_total">Extracting %1$s • %2$s / %3$s</string>
 </resources>

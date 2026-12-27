@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import com.nuvio.app.features.archive.ArchiveJobs
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -114,11 +116,11 @@ internal fun DownloadItemActions(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         val (icon, label, onClick) = when (item.status) {
-            DownloadStatus.Downloading, DownloadStatus.Queued -> Triple(
-                Icons.Rounded.Pause,
-                Res.string.compose_action_pause,
-                { DownloadsRepository.pauseDownload(item.id) },
-            )
+            DownloadStatus.Downloading, DownloadStatus.Queued -> if (item.extracting) {
+                Triple(Icons.Rounded.Close, Res.string.action_cancel, { ArchiveJobs.cancel(item.id) })
+            } else {
+                Triple(Icons.Rounded.Pause, Res.string.compose_action_pause, { DownloadsRepository.pauseDownload(item.id) })
+            }
             DownloadStatus.Paused -> Triple(
                 Icons.Rounded.PlayArrow,
                 Res.string.action_resume,

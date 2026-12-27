@@ -92,6 +92,25 @@ internal fun nameForInnerVideo(savedName: String, entryName: String): String {
     }
 }
 
+/**
+ * Name for a video unpacked next to its archive [archiveName]: the archive name with the video's extension, and
+ * never the archive's own name or one [taken] already ("Show.zip" gives "Show.mkv", then "Show (2).mkv"). A saved
+ * name without an archive extension ("Movie.2020") or already ending in the video's extension ("x.mkv" holding a
+ * zip) used to come back unchanged, so the unpacked video replaced the archive it was read from.
+ */
+internal fun uniqueExtractedName(archiveName: String, entryName: String, taken: (String) -> Boolean): String {
+    val entryExt = entryName.substringAfterLast('.', "").lowercase().takeIf { it in VIDEO_EXTENSIONS } ?: "mkv"
+    val ext = archiveName.substringAfterLast('.', "").lowercase()
+    val base = if (ext in ARCHIVE_EXTENSIONS || ext == entryExt) archiveName.substringBeforeLast('.') else archiveName
+    var candidate = "$base.$entryExt"
+    var count = 2
+    while (candidate.equals(archiveName, ignoreCase = true) || taken(candidate)) {
+        candidate = "$base ($count).$entryExt"
+        count++
+    }
+    return candidate
+}
+
 /** True when the URL's path ends in an archive extension (zip, rar, 7z, tar...): worth a peek inside. */
 internal fun isArchiveUrl(url: String): Boolean = hasArchiveExtension(url)
 

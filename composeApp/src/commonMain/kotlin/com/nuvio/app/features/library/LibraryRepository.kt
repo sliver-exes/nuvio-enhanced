@@ -220,10 +220,15 @@ object LibraryRepository {
 
     private fun completeLoadFromDisk(token: LibraryProfileToken): Boolean {
         val payload = LibraryStorage.loadPayload(token.profileId).orEmpty().trim()
-        val storedPayload = if (payload.isNotEmpty()) {
-            LibraryStoragePayloadCodec.decode(payload)
+        val decoded = if (payload.isNotEmpty()) {
+            LibraryStoragePayloadCodec.decodeChecked(payload)
         } else {
-            StoredLibraryPayload()
+            LibraryPayloadDecode(StoredLibraryPayload(), skipped = 0, unreadable = false)
+        }
+        val storedPayload = decoded.payload
+        // What cannot be read (or is dropped row by row) is kept once in a side copy before the next save replaces it.
+        if (decoded.unreadable || decoded.skipped > 0) {
+            backupUnreadableLibraryPayload(token.profileId, payload, LibraryStorage::loadPayload, LibraryStorage::savePayload)
         }
 
         return localState.completeProfileLoad(
@@ -880,3 +885,19 @@ private fun localizedLibraryOtherTitle(): String =
 private fun localizedStringOrDefault(resource: StringResource, fallback: String): String =
     runCatching { runBlocking { getString(resource) } }
         .getOrDefault(fallback)
+
+/** The side key the raw payload of [profileId] is backed up under; negative, so no profile can own it. */
+internal fun libraryBackupProfileId(profileId: Int): Int = -1000 - profileId
+
+/** Copies [raw] to the side key unless a backup is already there: the first unreadable copy is never overwritten. */
+internal fun backupUnreadableLibraryPayload(
+    profileId: Int,
+    raw: String,
+    load: (Int) -> String?,
+    save: (Int, String) -> Unit,
+): Boolean {
+    val key = libraryBackupProfileId(profileId)
+    if (!load(key).isNullOrEmpty()) return false
+    save(key, raw)
+    return true
+}

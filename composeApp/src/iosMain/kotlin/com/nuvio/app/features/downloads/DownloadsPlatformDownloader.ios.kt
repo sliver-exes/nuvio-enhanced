@@ -424,6 +424,9 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun clearUnfinishedTransfers() = Unit
 
+    // A lost folder is reported through the access-lost row (isFolderAccessLost); transfers here do not pause for it.
+    actual fun downloadFolderAvailable(): Boolean = true
+
     actual fun discardStaleTransferFiles(items: List<DownloadItem>) {
         val liveIds = items.filter { it.status == DownloadStatus.Queued || it.status == DownloadStatus.Downloading }
             .mapTo(mutableSetOf()) { it.id }
@@ -852,15 +855,24 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
         }
     }
 
-    /** Waits (at most 2 s) for the one-time live task scan; on timeout callers behave as before. */
+    /**
+     * Waits for the one-time live task scan, in 2 s slices up to 60 s. Both callers run off the main thread; a slow cold
+     * start used to time out after 2 s, so a surviving task looked absent (a second writer started, a deleted item's
+     * task kept running).
+     */
     fun awaitLiveTaskScan() {
         ensureSessionCreated()
-        if (synchronized(liveScanLock) { liveScanFinished }) return
-        val timedOut = dispatch_semaphore_wait(
-            liveScanSignal,
-            dispatch_time(DISPATCH_TIME_NOW, 2_000_000_000L),
-        ) != 0L
-        if (!timedOut) dispatch_semaphore_signal(liveScanSignal) // let any other waiter through too
+        repeat(30) {
+            if (synchronized(liveScanLock) { liveScanFinished }) return
+            val signalled = dispatch_semaphore_wait(
+                liveScanSignal,
+                dispatch_time(DISPATCH_TIME_NOW, 2_000_000_000L),
+            ) == 0L
+            if (signalled) {
+                dispatch_semaphore_signal(liveScanSignal) // let any other waiter through too
+                return
+            }
+        }
     }
 
     /** Runs [block] on the main thread once the live task scan is done, without blocking the caller. */
@@ -1767,7 +1779,9 @@ private fun takeResumeData(fileName: String): Pair<NSData, Boolean>? {
             ?.takeIf { it.length > 0uL }
             ?.let { it to cellular }
     }
-    removeResumeData(fileName)
+    // Only the data that is used goes: cellular data skipped while mobile data is off is the progress of a large
+    // transfer, and is wanted again when mobile data is allowed.
+    if (taken != null) removePathIfExists(resumeDataPath(fileName, taken.second))
     return taken
 }
 

@@ -51,6 +51,7 @@ import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.compose_action_off
 import nuvio.composeapp.generated.resources.rclone_badge_crypt
 import nuvio.composeapp.generated.resources.rclone_connect_action
 import nuvio.composeapp.generated.resources.rclone_connect_message
@@ -163,9 +164,11 @@ internal fun RcloneSheet(onDismiss: () -> Unit) {
                     }
                     var hiddenOpen by rememberSaveable { mutableStateOf(false) }
                     // The filter searches every name, hidden ones included.
-                    val (shown, hiddenShown) = remember(state.remotes, state.selected, state.hidden, filter) {
+                    // The field only exists from RCLONE_SHEET_FILTER_FROM remotes up: below that a left-over filter must not apply.
+                    val activeFilter = if (state.remotes.size >= RCLONE_SHEET_FILTER_FROM) filter else ""
+                    val (shown, hiddenShown) = remember(state.remotes, state.selected, state.hidden, activeFilter) {
                         val (on, hid) = orderRemotesForSheet(state.remotes, state.selected, state.hidden)
-                        val keep = { r: RcloneRemote -> filter.isBlank() || r.name.contains(filter.trim(), ignoreCase = true) }
+                        val keep = { r: RcloneRemote -> activeFilter.isBlank() || r.name.contains(activeFilter.trim(), ignoreCase = true) }
                         on.filter(keep) to hid.filter(keep)
                     }
                     LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
@@ -245,7 +248,7 @@ private fun SheetHeader(
             )
             if (state.phase == RclonePhase.Ready) {
                 Text(
-                    text = stringResource(Res.string.rclone_status_summary, state.remotes.size - state.hidden.size, state.selectedRemotes.size) +
+                    text = stringResource(Res.string.rclone_status_summary, state.shownSupportedCount, state.selectedRemotes.size) +
                         hiddenSuffix(state.hidden.size),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -368,7 +371,14 @@ private fun RemoteRow(
                 }
             }
         }
-        if (on) {
+        if (!on) {
+            Text(
+                text = stringResource(Res.string.compose_action_off),
+                modifier = Modifier.padding(start = 34.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
             val line = RcloneSheetLogic.remoteLine(remote.name, index)
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 34.dp),
@@ -416,6 +426,7 @@ private fun lineText(remote: String, line: RemoteLine): String = when (line) {
     is RemoteLine.Queued -> stringResource(Res.string.rclone_index_queued, line.position)
     RemoteLine.WaitingForWifi -> stringResource(Res.string.rclone_index_wifi_wait)
     RemoteLine.NotIndexed -> stringResource(Res.string.rclone_index_none)
+    RemoteLine.Off -> stringResource(Res.string.compose_action_off)
     is RemoteLine.Indexed -> stringResource(Res.string.rclone_index_updated, ageText(line.lastCompleteMs), formatCount(line.files))
     is RemoteLine.Partial ->
         if (line.leftFolders > 0) stringResource(Res.string.rclone_index_left_folders, line.leftFolders.toInt())

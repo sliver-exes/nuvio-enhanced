@@ -61,6 +61,11 @@ internal actual object DownloadsLiveStatusPlatform {
     }
 
     actual fun onItemsChanged(items: List<DownloadItem>) {
+        // An unpack shown as a download has its own notification (see buildExtractNotification).
+        syncNotifications(items.filterNot { it.extracting })
+    }
+
+    private fun syncNotifications(items: List<DownloadItem>) {
         val context = appContext ?: return
         if (items.any { it.status == DownloadStatus.Downloading }) requestNotificationPermission(context)
         if (!canPostNotifications(context)) return
@@ -172,6 +177,26 @@ internal actual object DownloadsLiveStatusPlatform {
         updateGroupSummary(context, manager)
     }
 
+    /**
+     * The notification of an archive extraction: the download notification of [item] (title, artwork, percent bar,
+     * size, speed and time left) in its Extracting form, with Cancel as the only action. Speed comes from the
+     * tracker, where the extraction records it under the download's id.
+     */
+    internal fun buildExtractNotification(
+        context: Context,
+        item: DownloadItem,
+        bytesDone: Long,
+        bytesTotal: Long,
+    ): android.app.Notification = buildNotification(
+        context,
+        item.copy(
+            status = DownloadStatus.Downloading,
+            downloadedBytes = bytesDone.coerceAtLeast(0L),
+            totalBytes = bytesTotal.takeIf { it > 0L },
+            extracting = true,
+        ),
+    )
+
     internal fun buildNotification(context: Context, item: DownloadItem): android.app.Notification {
         val subtitle = buildSubtitle(item)
         val launchIntent = Intent().apply {
@@ -213,17 +238,31 @@ internal actual object DownloadsLiveStatusPlatform {
                     .setSortKey(startedAt.toString().padStart(16, '0'))
                     .setOngoing(true)
                     .setPriority(NotificationCompat.PRIORITY_LOW)
-                    .addAction(
+                if (item.extracting) {
+                    notificationBuilder.addAction(
                         0,
-                        runBlocking { getString(Res.string.compose_action_pause) },
+                        runBlocking { getString(Res.string.action_cancel) },
                         buildActionPendingIntent(
                             context = context,
-                            action = DownloadsNotificationActionReceiver.actionPause,
+                            action = DownloadsNotificationActionReceiver.actionCancelExtract,
                             downloadId = item.id,
                             fileName = item.fileName,
                         ),
                     )
-                    .addAction(cancelAction(context, item))
+                } else {
+                    notificationBuilder
+                        .addAction(
+                            0,
+                            runBlocking { getString(Res.string.compose_action_pause) },
+                            buildActionPendingIntent(
+                                context = context,
+                                action = DownloadsNotificationActionReceiver.actionPause,
+                                downloadId = item.id,
+                                fileName = item.fileName,
+                            ),
+                        )
+                        .addAction(cancelAction(context, item))
+                }
 
                 val progress = progressPercent(item)
                 if (progress >= 0) {
@@ -292,7 +331,16 @@ internal actual object DownloadsLiveStatusPlatform {
     private fun buildSubtitle(item: DownloadItem): String {
         val detail = item.episodeCode() ?: item.displaySubtitle
         return when (item.status) {
-            DownloadStatus.Downloading -> if (item.torrent != null && item.downloadedBytes <= 0L) {
+            DownloadStatus.Downloading -> if (item.extracting) {
+                val done = formatBytes(item.downloadedBytes)
+                val total = item.totalBytes?.let(::formatBytes)
+                val progress = if (total != null) {
+                    runBlocking { getString(Res.string.downloads_live_extracting_with_total, detail, done, total) }
+                } else {
+                    runBlocking { getString(Res.string.downloads_live_extracting, detail, done) }
+                }
+                (listOf(progress) + speedAndTimeLeft(item)).joinToString(DownloadTextSeparator)
+            } else if (item.torrent != null && item.downloadedBytes <= 0L) {
                 runBlocking { getString(Res.string.downloads_live_torrent_waiting) }
             } else {
                 val downloaded = formatBytes(item.downloadedBytes)

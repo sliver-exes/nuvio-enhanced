@@ -906,7 +906,7 @@ internal fun MainAppContent(
         }
 
         suspend fun openDownloadedItemResolved(item: DownloadItem, sourceUrlOverride: String? = null) {
-            val partial = item.takeIf { it.status != DownloadStatus.Completed }?.let { running ->
+            val partial = item.takeIf { it.status != DownloadStatus.Completed && !it.extracting }?.let { running ->
                 // Read before the switch: afterwards the download is no longer in the background session.
                 val inBackgroundSession = running.status == DownloadStatus.Downloading &&
                     DownloadsPlatformDownloader.isBackgroundSessionTransfer(running.id)

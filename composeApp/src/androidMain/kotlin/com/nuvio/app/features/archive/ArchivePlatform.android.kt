@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.os.StatFs
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -16,6 +17,7 @@ import com.nuvio.app.features.downloads.DownloadSink
 import com.nuvio.app.features.downloads.DownloadsLiveStatusPlatform
 import com.nuvio.app.features.downloads.DownloadsNotificationActionReceiver
 import com.nuvio.app.features.downloads.DownloadsPlatformDownloader
+import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.DownloadsSettingsRepository
 import com.nuvio.app.features.downloads.DownloadsStoragePlatform
 import com.nuvio.app.features.downloads.FileDownloadSink
@@ -108,6 +110,25 @@ internal actual object ArchivePlatform {
             runCatching { uri.toFile().delete() }.getOrDefault(false)
         }
 
+    actual fun findSibling(uri: String, name: String): String? =
+        listSiblings(uri)?.firstOrNull { it.name == name }?.uri
+
+    /** The folder that holds [uri] itself (not the current download location), listed with one provider query. */
+    actual fun listSiblings(uri: String): List<SiblingFile>? = runCatching {
+        if (AndroidDownloadExport.isContentUri(uri)) {
+            val ctx = context ?: return@runCatching null
+            val document = Uri.parse(uri)
+            val id = DocumentsContract.getDocumentId(document)
+            val parentId = if ('/' in id) id.substringBeforeLast('/') else id.substringBefore(':') + ":"
+            val parent = DocumentsContract.buildDocumentUriUsingTree(document, parentId)
+            DocumentFile.fromTreeUri(ctx, parent)?.listFiles()?.filter { it.isFile }
+                ?.map { SiblingFile(it.uri.toString(), it.name.orEmpty(), it.length()) }
+        } else {
+            uri.toFile().parentFile?.listFiles()?.filter { it.isFile }
+                ?.map { SiblingFile(it.toURI().toString(), it.name, it.length()) }
+        }
+    }.getOrNull()
+
     actual fun freeBytesNear(uri: String): Long? =
         if (AndroidDownloadExport.isContentUri(uri)) {
             DownloadsSettingsRepository.downloadLocationUri.value?.let(DownloadsStoragePlatform::freeBytesAt)
@@ -161,6 +182,18 @@ internal actual object ArchivePlatform {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         if (!manager.areNotificationsEnabled()) return
+        if (state == ArchiveNotifyState.Running) {
+            // Same look as the download's own notification: title, artwork, percent bar, size, speed, time left, Cancel.
+            val item = DownloadsRepository.downloadById(downloadId)
+            if (item != null) {
+                try {
+                    manager.notify(id, DownloadsLiveStatusPlatform.buildExtractNotification(ctx, item, bytesDone, bytesTotal))
+                } catch (_: SecurityException) {
+                    // Notifications were revoked while the job ran; the job itself is unaffected.
+                }
+                return
+            }
+        }
         val builder = NotificationCompat.Builder(ctx, DownloadsLiveStatusPlatform.channelId)
             .setSmallIcon(com.nuvio.app.R.drawable.ic_notification_small)
             .setOnlyAlertOnce(true)

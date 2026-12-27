@@ -734,6 +734,25 @@ object TraktAuthRepository : TrackingAuthProvider {
             .onFailure { log.w { "Failed to store refreshed Trakt tokens: ${it.message}" } }
     }
 
+    private var rejectedTokenRefreshed = false
+
+    /**
+     * A write came back 401. The first time, force a token refresh so the next sync retries with a new token; a 401 again
+     * right after a good refresh means the grant is dead, so drop it and show the reconnect state.
+     */
+    suspend fun onPushUnauthorized(profileId: Int = currentProfileId) {
+        if (rejectedTokenRefreshed) {
+            rejectedTokenRefreshed = false
+            invalidateCredentials(profileId)
+            return
+        }
+        rejectedTokenRefreshed = refreshTokenIfNeeded(force = true, profileId = profileId)
+    }
+
+    fun onPushAccepted() {
+        rejectedTokenRefreshed = false
+    }
+
     private fun invalidateCredentials(profileId: Int) {
         authState = TraktAuthState()
         persist(profileId)

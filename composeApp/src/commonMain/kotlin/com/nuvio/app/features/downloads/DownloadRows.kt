@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,6 +51,7 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.core.ui.themePalette
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.action_resume
 import nuvio.composeapp.generated.resources.action_play
 import nuvio.composeapp.generated.resources.action_retry
@@ -58,9 +60,11 @@ import nuvio.composeapp.generated.resources.details_actions_menu_label
 import nuvio.composeapp.generated.resources.downloads_downloading_chip
 import nuvio.composeapp.generated.resources.downloads_status_connecting
 import nuvio.composeapp.generated.resources.downloads_status_downloading_plain
+import nuvio.composeapp.generated.resources.downloads_status_folder_unavailable
 import nuvio.composeapp.generated.resources.downloads_status_paused_plain
 import nuvio.composeapp.generated.resources.downloads_episodes
 import nuvio.composeapp.generated.resources.downloads_speed
+import nuvio.composeapp.generated.resources.downloads_status_extracting
 import nuvio.composeapp.generated.resources.downloads_status_failed
 import nuvio.composeapp.generated.resources.downloads_status_queued
 import nuvio.composeapp.generated.resources.downloads_status_waiting_network
@@ -398,9 +402,17 @@ private fun TransferButton(
                     )
                 }
                 Icon(
-                    imageVector = if (isDownloading) Icons.Rounded.Pause else Icons.Rounded.Download,
+                    imageVector = when {
+                        item.extracting -> Icons.Rounded.Close
+                        isDownloading -> Icons.Rounded.Pause
+                        else -> Icons.Rounded.Download
+                    },
                     contentDescription = stringResource(
-                        if (isDownloading) Res.string.compose_action_pause else Res.string.action_resume,
+                        when {
+                            item.extracting -> Res.string.action_cancel
+                            isDownloading -> Res.string.compose_action_pause
+                            else -> Res.string.action_resume
+                        },
                     ),
                     tint = tokens.colors.textPrimary,
                     modifier = Modifier.size(NuvioTokens.Icon.sm),
@@ -448,10 +460,14 @@ private fun activeStateText(item: DownloadItem, fetchingInfo: Boolean): String =
     stringResource(Res.string.downloads_status_fetching_metadata)
 } else when (item.status) {
     DownloadStatus.Queued -> stringResource(Res.string.downloads_status_queued)
-    DownloadStatus.Paused -> stringResource(Res.string.downloads_status_paused_plain)
+    DownloadStatus.Paused -> stringResource(
+        if (item.errorMessage == DOWNLOAD_FOLDER_UNAVAILABLE) Res.string.downloads_status_folder_unavailable
+        else Res.string.downloads_status_paused_plain,
+    )
     DownloadStatus.Failed -> item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
     DownloadStatus.Downloading -> stringResource(
-        if (item.id in DownloadNetworkWait.waiting.collectAsState().value) Res.string.downloads_status_waiting_network
+        if (item.extracting) Res.string.downloads_status_extracting
+        else if (rememberWaitingForNetwork(item.id)) Res.string.downloads_status_waiting_network
         else if (item.downloadedBytes <= 0L) Res.string.downloads_status_connecting else Res.string.downloads_status_downloading_plain,
     )
     DownloadStatus.Completed -> stringResource(Res.string.downloads_status_downloading_plain)

@@ -142,6 +142,12 @@ data class DownloadItem(
      * The platform adopts that file and checks it overlaps the new source before resuming.
      */
     val resumeFromFileName: String? = null,
+    /**
+     * Display only, never stored: the archive of this finished download is being unpacked. The repository shows
+     * such a record as Downloading with the unpacked bytes, so every progress view reads it like a download.
+     */
+    @kotlinx.serialization.Transient
+    val extracting: Boolean = false,
 ) {
     val contentId: String
         get() = parentMetaId.trim().ifBlank { id }

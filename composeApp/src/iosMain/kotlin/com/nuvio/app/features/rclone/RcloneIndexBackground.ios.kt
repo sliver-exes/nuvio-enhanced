@@ -94,6 +94,8 @@ internal actual object RcloneIndexBackground {
             completion.finish(finished == true)
         }
         task.expirationHandler = {
+            // The run lives in RcloneIndexing's own scope: cancelling only the waiter would leave it going (checkpoint kept).
+            RcloneIndexing.stopAll()
             job.cancel()
             completion.finish(false)
         }

@@ -1,5 +1,8 @@
 package com.nuvio.app.features.archive
 
+/** A file next to another: where it is, its name and its size. */
+internal class SiblingFile(val uri: String, val name: String, val size: Long)
+
 /** Progress report for the system notification of an extraction. */
 internal enum class ArchiveNotifyState { Running, Done, Failed, Cancelled }
 
@@ -33,6 +36,12 @@ internal expect object ArchivePlatform {
 
     /** Free bytes on the volume holding [uri], or null when unknown. */
     fun freeBytesNear(uri: String): Long?
+
+    /** URI of the file named [name] in the folder that holds [uri] (the download folder for a content URI), or null. */
+    fun findSibling(uri: String, name: String): String?
+
+    /** The files (not folders) in the folder that holds [uri], listed once; null when the folder cannot be read. */
+    fun listSiblings(uri: String): List<SiblingFile>?
 
     /** Display name of the file at [uri], without folders. */
     fun fileName(uri: String): String

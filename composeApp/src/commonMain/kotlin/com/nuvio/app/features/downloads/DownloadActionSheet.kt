@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
@@ -38,6 +39,7 @@ import com.nuvio.app.features.archive.pick.ArchiveBrowse
 import com.nuvio.app.features.webresolver.probeLandingPage
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.action_delete
 import nuvio.composeapp.generated.resources.archive_browse
 import nuvio.composeapp.generated.resources.action_play
@@ -111,8 +113,8 @@ internal fun DownloadActionSheet(
                     onClick = { dismissAfter(onPlay) },
                 )
                 DownloadStatus.Downloading, DownloadStatus.Queued -> NuvioBottomSheetActionRow(
-                    icon = Icons.Rounded.Pause,
-                    title = stringResource(Res.string.compose_action_pause),
+                    icon = if (item.extracting) Icons.Rounded.Close else Icons.Rounded.Pause,
+                    title = stringResource(if (item.extracting) Res.string.action_cancel else Res.string.compose_action_pause),
                     onClick = { dismissAfter(onToggleTransfer) },
                 )
                 DownloadStatus.Paused -> NuvioBottomSheetActionRow(

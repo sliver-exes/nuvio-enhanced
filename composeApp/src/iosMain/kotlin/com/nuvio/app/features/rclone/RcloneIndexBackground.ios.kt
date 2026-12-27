@@ -16,6 +16,8 @@ import platform.BackgroundTasks.BGTaskScheduler
 import platform.Foundation.NSDate
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.dateWithTimeIntervalSinceNow
+import platform.Foundation.lowPowerModeEnabled
+import platform.Foundation.thermalState
 
 private const val RCLONE_INDEX_TASK_ID = "com.nuvio.app.rclone-index"
 private const val RECHECK_DELAY_SECONDS = 24.0 * 60 * 60

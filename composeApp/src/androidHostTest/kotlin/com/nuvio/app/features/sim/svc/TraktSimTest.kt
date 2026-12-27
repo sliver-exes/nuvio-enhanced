@@ -90,6 +90,10 @@ class TraktSimTest {
     fun tearDown() {
         SimHttp.restore()
         if (::server.isInitialized) server.close()
+        // Leave no signed-in Trakt behind: other host tests in this JVM (ExternalPlaybackProgressTest) would push to it.
+        runCatching { TraktAuthRepository.clearLocalState() }
+        runCatching { TraktProgressRepository.clearLocalState() }
+        runCatching { TraktLibraryRepository.clearLocalState() }
     }
 
     private fun signIn(access: String = "access-1", refresh: String = "refresh-1") {

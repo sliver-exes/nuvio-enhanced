@@ -60,6 +60,7 @@ import nuvio.composeapp.generated.resources.details_actions_menu_label
 import nuvio.composeapp.generated.resources.downloads_downloading_chip
 import nuvio.composeapp.generated.resources.downloads_status_connecting
 import nuvio.composeapp.generated.resources.downloads_status_downloading_plain
+import nuvio.composeapp.generated.resources.downloads_status_folder_unavailable
 import nuvio.composeapp.generated.resources.downloads_status_paused_plain
 import nuvio.composeapp.generated.resources.downloads_episodes
 import nuvio.composeapp.generated.resources.downloads_speed

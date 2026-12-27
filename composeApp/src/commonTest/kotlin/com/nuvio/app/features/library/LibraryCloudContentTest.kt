@@ -107,7 +107,9 @@ class LibraryCloudContentTest {
     fun titleAndReleaseSorts() {
         assertEquals(listOf(alienId, darkId, docsId, heatId), project(sort = LibrarySortOption.TITLE_ASC).ids())
         assertEquals(listOf(heatId, docsId, darkId, alienId), project(sort = LibrarySortOption.TITLE_DESC).ids())
-        assertEquals(listOf(darkId, heatId, alienId, docsId), project(sort = LibrarySortOption.RELEASED_DESC).ids())
+        // Like Downloaded, a local source offers no release-date sort: it falls back to Recently Added.
+        assertTrue(LibrarySortOption.RELEASED_DESC !in availableLibrarySortOptions(LibrarySourceMode.LOCAL))
+        assertEquals(project().ids(), project(sort = LibrarySortOption.RELEASED_DESC).ids())
     }
 
     // Genre and year

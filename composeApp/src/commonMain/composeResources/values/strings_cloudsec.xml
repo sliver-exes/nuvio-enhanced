@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rclone_encrypt_title">Encrypt a config</string>
+    <string name="rclone_encrypt_action">Encrypt a config</string>
+    <string name="rclone_encrypt_message">Paste a config or choose a file, and set a password. You get one encrypted text to import later. The saved config is never exported.</string>
+    <string name="rclone_encrypt_paste_hint">Paste the config here</string>
+    <string name="rclone_encrypt_password">Password</string>
+    <string name="rclone_encrypt_confirm">Repeat password</string>
+    <string name="rclone_encrypt_mismatch">The passwords don't match.</string>
+    <string name="rclone_encrypt_run">Encrypt</string>
+    <string name="rclone_encrypt_done_title">Encrypted config</string>
+    <string name="rclone_encrypt_done_message">Import this text with the same password.</string>
+    <string name="rclone_encrypt_copy">Copy</string>
+    <string name="rclone_encrypt_share">Share</string>
+    <string name="rclone_problem_key_lost">This device can no longer read the saved config. Import it again.</string>
+</resources>

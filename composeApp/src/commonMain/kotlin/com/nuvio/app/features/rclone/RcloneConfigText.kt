@@ -33,6 +33,22 @@ internal object RcloneConfigText {
         }
     }
 
+    /**
+     * What a password format held once opened: a plain conf, or a base64 conf (people run `base64 rclone.conf | openssl
+     * enc ...` too). Null for anything else, an encrypted text included.
+     */
+    fun innerConf(text: String): String? {
+        val direct = text.removePrefix(BOM.toString())
+        if (RcloneConfigCrypto.kind(direct) == RcloneConfigCrypto.Kind.Plain && isConf(direct)) {
+            return direct.takeIf { RcloneRemotes.parse(it).isNotEmpty() }
+        }
+        val decoded = decodeBase64(direct) ?: return null
+        val conf = decoded.removePrefix(BOM.toString())
+        return conf.takeIf {
+            RcloneConfigCrypto.kind(it) == RcloneConfigCrypto.Kind.Plain && isConf(it) && RcloneRemotes.parse(it).isNotEmpty()
+        }
+    }
+
     /** A conf as the file reads: an encrypted one (any version header), or a section line in plain text. */
     private fun isConf(text: String): Boolean = when (RcloneConfigCrypto.kind(text)) {
         RcloneConfigCrypto.Kind.Plain -> text.lineSequence().any { it.trim().let { l -> l.startsWith('[') && l.endsWith(']') } }

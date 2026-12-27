@@ -145,6 +145,25 @@ import nuvio.composeapp.generated.resources.rclone_replace_config
 import nuvio.composeapp.generated.resources.rclone_status_summary
 import nuvio.composeapp.generated.resources.rclone_section_title
 import androidx.compose.ui.platform.LocalUriHandler
+import nuvio.composeapp.generated.resources.rclone_encrypt_action
+import nuvio.composeapp.generated.resources.rclone_encrypt_confirm
+import nuvio.composeapp.generated.resources.rclone_encrypt_copy
+import nuvio.composeapp.generated.resources.rclone_encrypt_done_message
+import nuvio.composeapp.generated.resources.rclone_encrypt_done_title
+import nuvio.composeapp.generated.resources.rclone_encrypt_message
+import nuvio.composeapp.generated.resources.rclone_encrypt_mismatch
+import nuvio.composeapp.generated.resources.rclone_encrypt_password
+import nuvio.composeapp.generated.resources.rclone_encrypt_paste_hint
+import nuvio.composeapp.generated.resources.rclone_encrypt_run
+import nuvio.composeapp.generated.resources.rclone_encrypt_share
+import nuvio.composeapp.generated.resources.rclone_encrypt_title
+import nuvio.composeapp.generated.resources.rclone_problem_key_lost
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
 /** The dialogs opened from the rclone sheet; kept as a name so it survives rotation. */
@@ -278,6 +297,7 @@ internal fun problemText(problem: RcloneProblem): String = stringResource(
         RcloneProblem.UnsupportedEncryption -> Res.string.rclone_problem_unsupported_encryption
         RcloneProblem.NoRemotes -> Res.string.rclone_problem_no_remotes
         RcloneProblem.StartFailed -> Res.string.rclone_problem_start_failed
+        RcloneProblem.KeyLost -> Res.string.rclone_problem_key_lost
     },
 )
 
@@ -302,6 +322,8 @@ internal fun RcloneDialogHost(
 private fun ImportDialog(state: RcloneUiState, onDismiss: () -> Unit) {
     var pasted by rememberSaveable { mutableStateOf("") }
     var readFailed by rememberSaveable { mutableStateOf(false) }
+    var encrypting by remember { mutableStateOf(false) }
+    if (encrypting) EncryptDialog(onDismiss = { encrypting = false })
     val picker = rememberLiveTvPlaylistFilePicker(
         onPlaylistLoaded = { _, content ->
             RcloneLibrary.importConfig(content, remember = state.rememberPassword)
@@ -325,6 +347,11 @@ private fun ImportDialog(state: RcloneUiState, onDismiss: () -> Unit) {
             maxLines = 6,
             placeholder = { Text(stringResource(Res.string.rclone_import_paste_hint)) },
         )
+        DialogButton(
+            text = stringResource(Res.string.rclone_encrypt_action),
+            onClick = { encrypting = true },
+            modifier = Modifier.fillMaxWidth(),
+        )
         if (readFailed) {
             Text(
                 text = stringResource(Res.string.rclone_import_read_failed),
@@ -333,7 +360,7 @@ private fun ImportDialog(state: RcloneUiState, onDismiss: () -> Unit) {
             )
         }
         state.problem?.let {
-            if (it == RcloneProblem.BadConfig) {
+            if (it == RcloneProblem.BadConfig || it == RcloneProblem.KeyLost) {
                 Text(
                     text = problemText(it),
                     style = MaterialTheme.typography.bodySmall,
@@ -358,8 +385,8 @@ private fun ImportDialog(state: RcloneUiState, onDismiss: () -> Unit) {
 
 @Composable
 private fun PasswordDialog(state: RcloneUiState, onDismiss: () -> Unit) {
-    var password by rememberSaveable { mutableStateOf("") }
-    var keep by rememberSaveable { mutableStateOf(state.rememberPassword) }
+    // Not rememberSaveable: a password never goes into the saved instance state.
+    var password by remember { mutableStateOf("") }
     DialogSurface(onDismissRequest = onDismiss, title = stringResource(Res.string.rclone_password_title)) {
         OutlinedTextField(
             value = password,
@@ -377,24 +404,162 @@ private fun PasswordDialog(state: RcloneUiState, onDismiss: () -> Unit) {
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().clickable { keep = !keep },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(checked = keep, onCheckedChange = { keep = it })
-            Text(
-                text = stringResource(Res.string.rclone_password_remember),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
         DialogButtons {
             DialogButton(text = stringResource(Res.string.action_cancel), onClick = onDismiss)
             DialogButton(
                 text = stringResource(Res.string.rclone_password_unlock),
                 // The dialog closes when the library leaves the locked state (see LibraryScreen), and stays open
                 // with the error shown when the password is wrong.
-                onClick = { RcloneLibrary.submitPassword(password, keep) },
+                onClick = { RcloneLibrary.submitPassword(password, false) },
                 enabled = password.isNotEmpty(),
+                style = DialogButtonStyle.Primary,
+            )
+        }
+    }
+}
+
+/**
+ * "Encrypt a config": the text comes from the paste box or a picked file, never from the saved config. The result is one
+ * `NUVIOENC1:` string with Copy and Share. The input and both passwords live in plain `remember` state (never the saved
+ * instance state) and are emptied as soon as the work is done and again when the dialog closes; the text is never logged.
+ */
+@Composable
+private fun EncryptDialog(onDismiss: () -> Unit) {
+    var input by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<String?>(null) }
+    var badConfig by remember { mutableStateOf(false) }
+    var working by remember { mutableStateOf(false) }
+    var readFailed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val share = rememberShareText()
+    val picker = rememberLiveTvPlaylistFilePicker(
+        onPlaylistLoaded = { _, content -> input = content; readFailed = false },
+        onError = { readFailed = true },
+    )
+    fun close() {
+        input = ""
+        password = ""
+        confirm = ""
+        onDismiss()
+    }
+    val finished = result
+    if (finished != null) {
+        DialogSurface(onDismissRequest = { result = null; close() }, title = stringResource(Res.string.rclone_encrypt_done_title)) {
+            Text(
+                text = stringResource(Res.string.rclone_encrypt_done_message),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = finished,
+                onValueChange = {},
+                readOnly = true,
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                maxLines = 6,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                DialogButton(
+                    text = stringResource(Res.string.rclone_encrypt_copy),
+                    onClick = { clipboard.setText(AnnotatedString(finished)) },
+                    modifier = Modifier.weight(1f),
+                )
+                DialogButton(
+                    text = stringResource(Res.string.rclone_encrypt_share),
+                    onClick = { share(finished) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            DialogButtons {
+                DialogButton(
+                    text = stringResource(Res.string.action_done),
+                    onClick = { result = null; close() },
+                    style = DialogButtonStyle.Primary,
+                )
+            }
+        }
+        return
+    }
+    val mismatch = confirm.isNotEmpty() && confirm != password
+    DialogSurface(onDismissRequest = { close() }, title = stringResource(Res.string.rclone_encrypt_title)) {
+        Text(
+            text = stringResource(Res.string.rclone_encrypt_message),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (picker.canPickFiles) {
+            DialogButton(
+                text = stringResource(Res.string.rclone_import_pick_file),
+                onClick = { readFailed = false; picker.launch() },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        OutlinedTextField(
+            value = input,
+            onValueChange = { input = it; badConfig = false },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 3,
+            maxLines = 6,
+            placeholder = { Text(stringResource(Res.string.rclone_encrypt_paste_hint)) },
+        )
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            placeholder = { Text(stringResource(Res.string.rclone_encrypt_password)) },
+        )
+        OutlinedTextField(
+            value = confirm,
+            onValueChange = { confirm = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            isError = mismatch,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            placeholder = { Text(stringResource(Res.string.rclone_encrypt_confirm)) },
+        )
+        val error = when {
+            mismatch -> stringResource(Res.string.rclone_encrypt_mismatch)
+            badConfig -> stringResource(Res.string.rclone_problem_bad_config)
+            readFailed -> stringResource(Res.string.rclone_import_read_failed)
+            else -> null
+        }
+        if (error != null) {
+            Text(text = error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        if (working) LoadingLine(text = null)
+        DialogButtons {
+            DialogButton(text = stringResource(Res.string.action_cancel), onClick = { close() })
+            DialogButton(
+                text = stringResource(Res.string.rclone_encrypt_run),
+                onClick = {
+                    working = true
+                    val text = input
+                    val first = password
+                    val second = confirm
+                    scope.launch {
+                        val outcome = withContext(Dispatchers.Default) { RcloneConfigEncrypt.encrypt(text, first, second) }
+                        working = false
+                        when (outcome) {
+                            is RcloneConfigEncrypt.Result.Ok -> {
+                                // The plaintext and the passwords leave the UI state the moment the text exists.
+                                input = ""
+                                password = ""
+                                confirm = ""
+                                result = outcome.text
+                            }
+                            RcloneConfigEncrypt.Result.BadConfig -> badConfig = true
+                            RcloneConfigEncrypt.Result.BadPassword -> Unit
+                        }
+                    }
+                },
+                enabled = !working && input.isNotBlank() && password.isNotEmpty() && confirm == password,
                 style = DialogButtonStyle.Primary,
             )
         }
@@ -435,6 +600,8 @@ private fun SettingsDialog(state: RcloneUiState, onDismiss: () -> Unit) {
     var wifiOnly by rememberSaveable { mutableStateOf(savedNet.wifiOnly) }
     var onlyCharging by rememberSaveable { mutableStateOf(savedNet.onlyWhileCharging) }
     LaunchedEffect(Unit) { RcloneLibrary.refreshCacheSize() }
+    var encrypting by remember { mutableStateOf(false) }
+    if (encrypting) EncryptDialog(onDismiss = { encrypting = false })
     DialogSurface(onDismissRequest = onDismiss, title = stringResource(Res.string.rclone_settings)) {
         OutlinedTextField(
             value = text,
@@ -516,6 +683,11 @@ private fun SettingsDialog(state: RcloneUiState, onDismiss: () -> Unit) {
         DialogButton(
             text = stringResource(Res.string.rclone_cache_clear),
             onClick = { RcloneLibrary.clearCache() },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        DialogButton(
+            text = stringResource(Res.string.rclone_encrypt_action),
+            onClick = { encrypting = true },
             modifier = Modifier.fillMaxWidth(),
         )
         DialogButtons {

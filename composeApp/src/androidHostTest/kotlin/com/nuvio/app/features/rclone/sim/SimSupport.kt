@@ -35,6 +35,9 @@ internal object SimEnv {
     val configPath: String get() = File(dir, "rclone.conf").path
     val reportFile: File? get() = props?.getProperty("report")?.let { File(it) }
 
+    /** The rclone binary the CI script downloaded (env.properties key `bin`); null in an older env file. */
+    val binary: File? get() = props?.getProperty("bin")?.let { File(it) }?.takeIf { it.isFile }
+
     /** One bridge for all tests, started the way the app starts it: the tpslimit read-back is part of initialize. */
     val bridge: RcloneBridge by lazy {
         RcloneBridge(SimEngine(url), RcloneBridge.DEFAULT_TPS_LIMIT).also { runBlocking { it.initialize(configPath) } }

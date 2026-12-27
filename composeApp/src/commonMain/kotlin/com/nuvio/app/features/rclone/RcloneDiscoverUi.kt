@@ -19,7 +19,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.automirrored.rounded.ViewList
@@ -702,7 +702,7 @@ private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, acti
         if (!state.titlesMode && !state.searching) {
             IconButton(onClick = { actions.onFilterOpen(!state.filterOpen) }, modifier = Modifier.size(32.dp)) {
                 Icon(
-                    imageVector = Icons.Rounded.FilterList,
+                    imageVector = Icons.Rounded.Tune,
                     contentDescription = stringResource(Res.string.rclone_folder_filter_action),
                     modifier = Modifier.size(20.dp),
                     tint = if (state.filterOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,

@@ -83,7 +83,7 @@ class RcloneIndexQueueTest {
         val idle = queue("a", "b")
         assertEquals(listOf("b", "a"), waiting(idle.prioritize("b").queue))
         // "a" runs: it is paused for "x" and goes back right behind it, ahead of what already waited.
-        val paused = IndexQueue(running = IndexEntry("a", IndexMode.Full), waiting = listOf(IndexEntry("b", IndexMode.Due)))
+        val paused = IndexQueue(running = QueueEntry("a", IndexMode.Full), waiting = listOf(QueueEntry("b", IndexMode.Due)))
         val pp = paused.prioritize("x")
         assertTrue(pp.cancelRunning)
         assertNull(pp.queue.running)

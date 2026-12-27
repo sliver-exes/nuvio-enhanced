@@ -3,7 +3,7 @@ package com.nuvio.app.features.rclone
 /** What a queued run lists: everything ("Index now", a remote just switched on) or only what is due (the recheck). */
 internal enum class IndexMode { Full, Due }
 
-internal data class IndexEntry(val remote: String, val mode: IndexMode)
+internal data class QueueEntry(val remote: String, val mode: IndexMode)
 
 /**
  * The order of index runs, as plain data so the rules can be tested without a clock or rclone. One run at a time
@@ -13,8 +13,8 @@ internal data class IndexEntry(val remote: String, val mode: IndexMode)
  * run: its checkpoint stays in the index database, so the same remote continues from there next time.
  */
 internal data class IndexQueue(
-    val running: IndexEntry? = null,
-    val waiting: List<IndexEntry> = emptyList(),
+    val running: QueueEntry? = null,
+    val waiting: List<QueueEntry> = emptyList(),
 ) {
     val isEmpty: Boolean get() = running == null && waiting.isEmpty()
 
@@ -30,9 +30,9 @@ internal data class IndexQueue(
     fun enqueue(remote: String, mode: IndexMode): IndexQueue {
         if (running?.remote == remote) return this
         val at = waiting.indexOfFirst { it.remote == remote }
-        if (at < 0) return copy(waiting = waiting + IndexEntry(remote, mode))
+        if (at < 0) return copy(waiting = waiting + QueueEntry(remote, mode))
         if (mode == IndexMode.Full && waiting[at].mode == IndexMode.Due) {
-            return copy(waiting = waiting.toMutableList().also { it[at] = IndexEntry(remote, IndexMode.Full) })
+            return copy(waiting = waiting.toMutableList().also { it[at] = QueueEntry(remote, IndexMode.Full) })
         }
         return this
     }
@@ -52,7 +52,7 @@ internal data class IndexQueue(
      */
     fun prioritize(remote: String): Prioritized {
         if (running?.remote == remote) return Prioritized(this, cancelRunning = false)
-        val entry = IndexEntry(remote, IndexMode.Full)
+        val entry = QueueEntry(remote, IndexMode.Full)
         val others = waiting.filter { it.remote != remote }
         val paused = running
         return if (paused == null) {
@@ -63,7 +63,7 @@ internal data class IndexQueue(
     }
 
     /** Moves the head of the line into [running]. Null when a run is under way or nothing waits. */
-    fun takeNext(): Pair<IndexEntry?, IndexQueue> {
+    fun takeNext(): Pair<QueueEntry?, IndexQueue> {
         if (running != null || waiting.isEmpty()) return null to this
         val head = waiting.first()
         return head to IndexQueue(running = head, waiting = waiting.drop(1))

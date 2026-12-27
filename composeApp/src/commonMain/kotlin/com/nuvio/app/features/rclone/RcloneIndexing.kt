@@ -200,7 +200,7 @@ internal object RcloneIndexing {
         try {
             while (true) {
                 awaitNetwork()
-                var taken: IndexEntry? = null
+                var taken: QueueEntry? = null
                 queue.update { q ->
                     val (entry, next) = q.takeNext()
                     taken = entry
@@ -228,7 +228,7 @@ internal object RcloneIndexing {
      * Runs one remote. Everything that is not a plain completion (switched off, Stop, preempted) arrives as a
      * cancellation; the status is read again in every case so the row shows what the checkpoint holds.
      */
-    private suspend fun execute(entry: IndexEntry) {
+    private suspend fun execute(entry: QueueEntry) {
         val remote = entry.remote
         // Cancelled between being taken and starting (switched off, Stop): nothing to do.
         if (queue.value.running?.remote != remote) return
@@ -295,8 +295,8 @@ internal object RcloneIndexing {
             wanted.mapNotNull { remote ->
                 val status = db.status(remote)
                 when {
-                    status.state == IndexRunState.None -> IndexEntry(remote, IndexMode.Full)
-                    RcloneIndexPolicy.isDue(status, now) -> IndexEntry(remote, IndexMode.Due)
+                    status.state == IndexRunState.None -> QueueEntry(remote, IndexMode.Full)
+                    RcloneIndexPolicy.isDue(status, now) -> QueueEntry(remote, IndexMode.Due)
                     else -> null
                 }
             }

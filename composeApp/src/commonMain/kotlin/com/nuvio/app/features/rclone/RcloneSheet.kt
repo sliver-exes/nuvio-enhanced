@@ -17,7 +17,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -332,7 +332,7 @@ private fun RemoteRow(
                 )
                 if (RcloneSheetLogic.showsStop(line)) {
                     IconButton(onClick = { RcloneIndexing.stopRemote(remote.name) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Stop, contentDescription = stringResource(Res.string.rclone_index_stop), modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.StopCircle, contentDescription = stringResource(Res.string.rclone_index_stop), modifier = Modifier.size(20.dp))
                     }
                 } else {
                     IconButton(onClick = { RcloneIndexing.indexNow(remote.name) }, modifier = Modifier.size(32.dp)) {

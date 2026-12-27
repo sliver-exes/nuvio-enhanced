@@ -593,7 +593,7 @@ kotlin {
                 implementation(libs.compose.uiToolingPreview)
                 implementation(libs.androidx.appcompat)
                 implementation(libs.androidx.documentfile)
-                // libarchive 3.8.12 with zlib, bzip2, xz, lz4 and zstd, Apache-2.0; rar, 7z and tar readers (archive/formats).
+                // libarchive 3.8.1 with zlib, bzip2, xz, lz4 and zstd, Apache-2.0; rar, 7z and tar readers (archive/formats). 1.1.7 needs compileSdk 37.2 (aar metadata), the app has 37.1.
                 implementation(libs.libarchive.android)
                 implementation(libs.androidx.activity.compose)
                 implementation(libs.androidx.core.splashscreen)

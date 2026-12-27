@@ -10,7 +10,7 @@ import me.zhanghai.android.libarchive.ArchiveException as NativeException
 internal actual fun sleepMillis(millis: Long) = Thread.sleep(millis)
 
 /**
- * libarchive through zhanghai/libarchive-android 1.1.7 (Apache-2.0, libarchive 3.8.12). The Java class
+ * libarchive through zhanghai/libarchive-android 1.1.6 (Apache-2.0, libarchive 3.8.1). The Java class
  * [Archive] loads `libarchive-jni.so` in its static initialiser, so nothing loads until the first [open].
  */
 internal actual object NativeLibArchive {

@@ -86,12 +86,15 @@ build_slice() { # slice sdk target-flags
     echo "libarchive: building libarchive ${libarchive_version} (${slice})"
     (
         cd "${src}/libarchive-${libarchive_version}"
+        # ac_cv_type_uid_t: the iOS 27.1 SDK declares uid_t in sys/_types, which configure's header grep misses; it then
+        # writes `#define uid_t int` and every later check fails (CI 52066884710, config.log: _uid_t.h:31 cannot combine).
         # Only our own libraries are visible to pkg-config, never the host's.
         export PKG_CONFIG_LIBDIR="${prefix}/lib/pkgconfig" PKG_CONFIG_PATH=
         ./configure --host=aarch64-apple-darwin --prefix="${prefix}" --disable-shared --enable-static \
             --disable-bsdtar --disable-bsdcat --disable-bsdcpio --disable-bsdunzip --disable-acl --disable-xattr \
             --without-xml2 --without-expat --without-openssl --without-nettle --without-mbedtls --without-lz4 \
             --without-libb2 --with-zlib --with-bz2lib --with-lzma --with-zstd \
+            ac_cv_type_uid_t=yes \
             CC="${cc}" CFLAGS="${flags}" CPPFLAGS="-I${prefix}/include" LDFLAGS="-L${prefix}/lib" \
             > "${src}/libarchive-configure.log" 2>&1 || { show_configure_failure "${src}/libarchive-${libarchive_version}" "${src}/libarchive-configure.log"; exit 1; }
         # A silently missing codec would only show as "unsupported" on a user's device.

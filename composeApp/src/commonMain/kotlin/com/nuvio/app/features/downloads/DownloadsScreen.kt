@@ -261,7 +261,7 @@ fun DownloadsScreen(
         },
         onOpenWebPage = {
             actionsItem?.let { item ->
-                val request = WebResolverRequest(item.sourceUrl, item.sourceHeaders)
+                val request = WebResolverRequest(item.sourceUrl, item.sourceHeaders, acceptArchives = true)
                 fun retry(capture: WebResolverCapture) = DownloadsRepository.retryWithSource(item.id, capture.url, capture.headers)
                 // Automatic tiers first; the visible browser only when they found nothing.
                 WebResolverHost.resolveAutomatically(request, onResult = { capture ->

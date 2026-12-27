@@ -8,8 +8,8 @@ import kotlinx.coroutines.withTimeout
 
 private const val LOG_TAG = "WebResolver"
 
-private const val HTTP_TIER_TIMEOUT_MS = 5_000L
-private const val HIDDEN_TIER_TIMEOUT_MS = 15_000L
+private const val HTTP_TIER_TIMEOUT_MS = 4_000L
+private const val HIDDEN_TIER_TIMEOUT_MS = 10_000L
 
 /** The page is read up to this many bytes; a media file answers a Range request with a slice of this size. */
 private const val PAGE_READ_BYTES = 512 * 1024
@@ -96,7 +96,7 @@ internal suspend fun resolveOverHttp(
         return WebResolverCapture(page.url, captureHeaders(request.headers, null, null, null, request.url, page.url))
     }
     if (!isLandingPageResponse(page.headers["content-type"], page.body)) return null
-    val candidates = extractCandidateUrls(page.body.decodeToString(), page.url)
+    val candidates = extractCandidateUrls(page.body.decodeToString(), page.url, request.acceptArchives)
     log("tier=http candidates=${candidates.size}")
     return probeCandidates(candidates, request.headers, page.url, cookie = null, http = http, sourceUrl = request.url)
 }
@@ -113,15 +113,16 @@ internal suspend fun probeCandidates(
     cookie: String?,
     http: WebResolverHttp,
     sourceUrl: String = pageUrl,
+    userAgent: String? = null,
 ): WebResolverCapture? {
     for (candidate in candidates) {
-        val headers = captureHeaders(pageHeaders, null, pageUrl, cookie, sourceUrl, candidate)
+        val headers = captureHeaders(pageHeaders, userAgent, pageUrl, cookie, sourceUrl, candidate)
         val reply = http.get(candidate, headers, LANDING_PROBE_BYTES) ?: continue
         if (reply.status !in 200..299) continue
         if (isMediaReply(reply.headers["content-type"], reply.headers["content-disposition"], reply.body)) {
             return WebResolverCapture(
                 reply.url,
-                captureHeaders(pageHeaders, null, pageUrl, cookie, sourceUrl, reply.url),
+                captureHeaders(pageHeaders, userAgent, pageUrl, cookie, sourceUrl, reply.url),
             )
         }
     }

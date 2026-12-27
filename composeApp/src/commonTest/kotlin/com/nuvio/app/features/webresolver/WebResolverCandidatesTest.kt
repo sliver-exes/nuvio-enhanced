@@ -106,4 +106,26 @@ class WebResolverCandidatesTest {
         assertFalse(isMediaReply("application/json", null, "{}".encodeToByteArray()))
         assertFalse(isMediaReply(null, null, null))
     }
+
+    @Test
+    fun domScanReadsOnlyVideoAndLinkLinesAndSpotsChallenges() {
+        val scan = "T\tJust a moment...\nC\t1\nV\thttps://a.example/v.m3u8\nA\thttps://a.example/x.mkv"
+        assertEquals(2, parseDomScan(scan).size)
+        assertTrue(parseDomChallenge(scan))
+        assertFalse(parseDomChallenge("V\thttps://a.example/v.mp4"))
+        assertFalse(parseDomChallenge(null))
+    }
+
+    @Test
+    fun pageRequestedPlaylistsRankAsMedia() {
+        val refs = parseDomScan("A\thttps://a.example/app.js\nA\thttps://cdn.example/hls/index.m3u8?t=1")
+        assertEquals(listOf("https://cdn.example/hls/index.m3u8?t=1"), rankCandidateUrls(refs, "https://a.example/watch"))
+    }
+
+    @Test
+    fun archiveLinksRankOnlyForTheDownloader() {
+        val refs = listOf(CandidateRef("https://cdn.example/pack.zip"))
+        assertTrue(rankCandidateUrls(refs, "https://a.example/p").isEmpty())
+        assertEquals(listOf("https://cdn.example/pack.zip"), rankCandidateUrls(refs, "https://a.example/p", acceptArchives = true))
+    }
 }

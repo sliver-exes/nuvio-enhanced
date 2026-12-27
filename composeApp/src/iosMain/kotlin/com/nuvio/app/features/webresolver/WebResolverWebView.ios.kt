@@ -20,6 +20,7 @@ import platform.Foundation.valueForHTTPHeaderField
 import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
 import platform.WebKit.WKNavigationActionPolicy
+import platform.WebKit.WKNavigationTypeLinkActivated
 import platform.WebKit.WKNavigationDelegateProtocol
 import platform.WebKit.WKNavigationResponse
 import platform.WebKit.WKNavigationResponsePolicy
@@ -50,6 +51,7 @@ internal actual fun WebResolverWebView(
         WebResolverNavigationDelegate(
             pageHeaders = request.headers,
             sourceUrl = request.url,
+            acceptArchives = request.acceptArchives,
             userAgent = userAgent,
             state = state,
             onCapture = { latestOnCapture.value(it) },
@@ -64,6 +66,7 @@ internal actual fun WebResolverWebView(
             },
         ).apply {
             customUserAgent = userAgent
+            state.userAgent = userAgent
             navigationDelegate = delegate
             state.goBackAction = { if (canGoBack) goBack() }
             state.currentUrl = { URL?.absoluteString }
@@ -108,6 +111,7 @@ internal actual fun WebResolverWebView(
 private class WebResolverNavigationDelegate(
     private val pageHeaders: Map<String, String>,
     private val sourceUrl: String,
+    private val acceptArchives: Boolean,
     private val userAgent: String,
     private val state: WebResolverBrowserState,
     private val onCapture: (WebResolverCapture) -> Unit,
@@ -124,9 +128,10 @@ private class WebResolverNavigationDelegate(
             // intent-like schemes (itms-apps:, tel:, custom app links) never leave the page view.
             !isAllowedWebUrl(url) -> decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
             // A link that wants a new window (target=_blank) loads in this view instead.
+            // Only a tap opens it: a window opened by a script is an ad and is dropped.
             decidePolicyForNavigationAction.targetFrame == null -> {
                 decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
-                webView.loadRequest(urlRequest)
+                if (decidePolicyForNavigationAction.navigationType == WKNavigationTypeLinkActivated) webView.loadRequest(urlRequest)
             }
             else -> decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyAllow)
         }
@@ -147,6 +152,7 @@ private class WebResolverNavigationDelegate(
                 contentDisposition = disposition,
                 canRender = decidePolicyForNavigationResponse.canShowMIMEType,
                 isMainFrame = decidePolicyForNavigationResponse.forMainFrame,
+                acceptArchives = acceptArchives,
             ),
         )
         if (!isFile || !isAllowedWebUrl(url)) {

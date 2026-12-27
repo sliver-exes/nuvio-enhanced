@@ -94,6 +94,7 @@ internal fun rankCandidateUrls(
     refs: List<CandidateRef>,
     pageUrl: String,
     limit: Int = MAX_RESOLVER_CANDIDATES,
+    acceptArchives: Boolean = false,
 ): List<String> {
     val seen = LinkedHashSet<String>()
     val ranked = ArrayList<Pair<Int, String>>()
@@ -103,7 +104,7 @@ internal fun rankCandidateUrls(
         val extension = url.pathExtension()
         val rank = when {
             ref.isMediaElement -> 0
-            hasMediaFileName(url) -> 1
+            hasMediaFileName(url) || (acceptArchives && hasArchiveFileName(url)) -> 1
             extension in assetExtensions -> continue
             isDownloadLike(url) -> 2
             else -> continue
@@ -114,26 +115,36 @@ internal fun rankCandidateUrls(
 }
 
 /** Candidate links of an HTML page body, best first; see [rankCandidateUrls]. */
-internal fun extractCandidateUrls(html: String, pageUrl: String): List<String> =
-    rankCandidateUrls(collectPageReferences(html), pageUrl)
+internal fun extractCandidateUrls(html: String, pageUrl: String, acceptArchives: Boolean = false): List<String> =
+    rankCandidateUrls(collectPageReferences(html), pageUrl, acceptArchives = acceptArchives)
 
 /**
- * Script a hidden page view runs every second: video and source addresses (prefixed "V") and link
- * addresses ("A"), one per line, already absolute.
+ * Script a page view runs every second, one line per fact, addresses already absolute: video and
+ * source addresses ("V"), link addresses ("A"), addresses the page already requested such as an
+ * m3u8 or mp4 fetched by its player ("A" too, from the resource timing list), the title ("T"), and
+ * "C" when the page is a bot check (Cloudflare, hCaptcha, reCAPTCHA, Turnstile).
  */
 internal const val DOM_SCAN_SCRIPT =
     "(function(){var o=[];" +
         "document.querySelectorAll('video[src],video source[src],audio source[src]').forEach(function(e){if(e.src)o.push('V\\t'+e.src);});" +
         "document.querySelectorAll('a[href]').forEach(function(e){if(e.href)o.push('A\\t'+e.href);});" +
+        "try{performance.getEntriesByType('resource').slice(-300).forEach(function(e){o.push('A\\t'+e.name);});}catch(x){}" +
+        "o.push('T\\t'+document.title);" +
+        "if(/just a moment|attention required|verify you are human|security check/i.test(document.title)||" +
+        "document.querySelector('#challenge-form,#cf-challenge-running,.cf-turnstile,iframe[src*=\\'hcaptcha\\'],iframe[src*=\\'recaptcha\\'],iframe[src*=\\'challenges.cloudflare\\']'))o.push('C\\t1');" +
         "return o.join('\\n');})()"
 
-/** Reads the text [DOM_SCAN_SCRIPT] returned back into candidate links. */
+/** Reads the text [DOM_SCAN_SCRIPT] returned back into candidate links (video and link lines only). */
 internal fun parseDomScan(result: String?): List<CandidateRef> =
     result.orEmpty().lineSequence().mapNotNull { line ->
         val kind = line.substringBefore('\t', "")
         val value = line.substringAfter('\t', "")
-        if (value.isBlank()) null else CandidateRef(value, isMediaElement = kind == "V")
+        if (value.isBlank() || (kind != "V" && kind != "A")) null else CandidateRef(value, isMediaElement = kind == "V")
     }.toList()
+
+/** True when [result] of [DOM_SCAN_SCRIPT] says the page is a bot check a person has to pass. */
+internal fun parseDomChallenge(result: String?): Boolean =
+    result.orEmpty().lineSequence().any { it.startsWith("C\t") }
 
 /**
  * True when a probe reply is a file and not a page: video or audio, a manifest, a generic binary or

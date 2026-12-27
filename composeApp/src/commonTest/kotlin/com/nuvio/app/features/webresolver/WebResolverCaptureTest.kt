@@ -167,4 +167,24 @@ class WebResolverCaptureTest {
         assertEquals("::1", urlHost("http://[::1]:80/x"))
         assertNull(urlHost("not a url"))
     }
+
+    @Test
+    fun archivesCountOnlyWhenTheDownloaderAsks() {
+        val zip = WebNavigationResponse("https://cdn.example/pack.zip", "application/zip")
+        assertFalse(shouldCaptureResponse(zip.copy(canRender = true)))
+        assertTrue(shouldCaptureResponse(zip.copy(acceptArchives = true)))
+        val named = WebNavigationResponse("https://cdn.example/get?id=1", "application/octet-stream", "inline; filename=\"a.7z\"")
+        assertFalse(shouldCaptureResponse(named))
+        assertTrue(shouldCaptureResponse(named.copy(acceptArchives = true)))
+        assertTrue(hasArchiveFileName("https://h.example/x.RAR?t=1"))
+        assertFalse(hasArchiveFileName("https://h.example/x.mkv"))
+    }
+
+    @Test
+    fun handOffCarriesUserAgentRefererAndCookie() {
+        val headers = captureHeaders(emptyMap(), "UA/2", "https://page.example/w", "sid=9", "https://page.example/w", "https://cdn.example/a.mkv")
+        assertEquals("UA/2", headers["User-Agent"])
+        assertEquals("https://page.example/w", headers["Referer"])
+        assertEquals("sid=9", headers["Cookie"])
+    }
 }

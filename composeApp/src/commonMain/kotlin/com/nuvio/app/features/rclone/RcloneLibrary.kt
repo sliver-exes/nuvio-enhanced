@@ -213,6 +213,13 @@ internal object RcloneLibrary {
                 // A new config can point the same remote names at other storage.
                 RcloneIndexing.wipe()
                 pendingConfig = null
+                // The servers and the fsinfo answers of the running engine belong to the old config.
+                val live = bridge
+                val ids = serverLock.withLock { servers.values.map { it.id }.also { servers.clear() } }
+                if (live != null) {
+                    ids.forEach { runCatching { live.stopServer(it) } }
+                    live.features.clear()
+                }
                 stored = stored.copy(selected = null, generation = LibraryClock.nowEpochMs().toString(), remember = remember)
                 cache = newCache()
                 connect(config, enteredPassword = password, imported = true)

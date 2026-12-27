@@ -1,0 +1,91 @@
+name: rclone simulation
+run-name: "rclone-sim: ${{ github.event.head_commit.message }}"
+
+# Nuvio's real rclone code against a real rclone v1.76.0 rcd with fixture remotes (a combine with hidden upstreams, crypt,
+# alias, an empty folder, archives only, 10 levels, about 5000 files, unicode names), so cloud bugs show up here and not
+# in the app. Scenarios that fail on the current code are KnownBug skips listed in the job summary. One job, under 15 minutes:
+# it restores the Check build state (never saves one) and runs only composeApp's sim tests. See .github/scripts/ci-rclone-sim.sh.
+
+on:
+  push:
+    branches: [main, 'feature/**', 'part/**']
+    paths-ignore:
+      - iosApp/Configuration/Version.xcconfig
+      - docs/**
+      - '**/*.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rclone-sim-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sim:
+    name: "Real rclone 1.76.0, fixture remotes, host tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install the NDK (retry, checksum)
+        run: ./.github/scripts/ci-install-ndk.sh
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      # The build state Check saved for this ref, else main's: the compile starts warm. Restore only, nothing is saved here.
+      - name: Restore build state
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            build
+            androidApp/build
+            composeApp/build
+            baselineprofile/build
+            .gradle
+            .kotlin
+            ~/.gradle/caches/build-cache-1
+          key: rclone-sim-${{ github.sha }}
+          restore-keys: |
+            check-${{ github.ref }}-
+            check-refs/heads/main-
+
+      - name: Cache Robolectric jars
+        uses: actions/cache@v5
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('composeApp/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-
+
+      - name: Real rclone, fixtures, simulation tests
+        run: ./.github/scripts/ci-rclone-sim.sh
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rclone-sim-test-reports
+          path: |
+            composeApp/build/reports/tests
+            composeApp/build/test-results
+          if-no-files-found: ignore
+          retention-days: 7

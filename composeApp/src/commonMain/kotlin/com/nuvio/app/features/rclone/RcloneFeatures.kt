@@ -47,6 +47,9 @@ internal class RemoteFeatureCache(private val fetch: suspend (String) -> String)
         return found
     }
 
+    /** A re-imported config can point a name at other storage: what was read for it is stale. */
+    fun clear() = synchronized(lock) { known.clear() }
+
     companion object {
         fun forBridge(bridge: RcloneBridge, timeoutMs: Long = 30_000L) = RemoteFeatureCache { remote ->
             bridge.rpcWithin(RcloneRpcPolicy.FSINFO, buildJsonObject { put("fs", "$remote:") }.toString(), timeoutMs)

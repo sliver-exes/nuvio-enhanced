@@ -10,7 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 
-/** The slow lane in virtual time: one call at a time, at most two starts per second, a rest after each page, a gate. */
+/** The slow lane in virtual time: one call at a time, no pacing of its own, a gate. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RcloneIndexLaneTest {
     @Test
@@ -23,24 +23,16 @@ class RcloneIndexLaneTest {
     }
 
     @Test
-    fun noWindowOfOneSecondHoldsMoreThanTwoStarts() = runTest {
+    fun theLaneAddsNoPacingOfItsOwn() = runTest {
+        assertEquals(0L, IndexLane.MIN_GAP_MS)
+        assertEquals(0L, IndexLane.PAGE_GAP_MS)
         val lane = IndexLane(now = { currentTime })
         val starts = mutableListOf<Long>()
         (1..40).map { async { lane.slot { starts += currentTime; delay(30) } } }.awaitAll()
         assertEquals(40, starts.size)
-        for (i in starts.indices) {
-            val inWindow = starts.count { it >= starts[i] && it < starts[i] + 1000 }
-            assertTrue(inWindow <= 2, "starts in the second from ${starts[i]}: $inWindow")
-        }
-        // The two rules together: half a second between starts, and a second of rest after each call ends.
-        for (i in 1 until starts.size) assertTrue(starts[i] - starts[i - 1] >= 500 + 0L, "gap ${starts[i] - starts[i - 1]}")
-        for (i in 1 until starts.size) assertTrue(starts[i] - starts[i - 1] >= 30 + IndexLane.PAGE_GAP_MS, "rest after the call")
-    }
-
-    @Test
-    fun theLaneUsesTwoTransactionsPerSecond() {
-        assertEquals(2.0, IndexLane.INDEX_TPS)
-        assertEquals((1000 / IndexLane.INDEX_TPS).toLong(), IndexLane.MIN_GAP_MS)
+        // Back to back: each call starts when the one before it ended, with no gap and no rest.
+        for (i in 1 until starts.size) assertEquals(30L, starts[i] - starts[i - 1], "call $i started after a gap")
+        assertEquals(1, lane.peakInFlight)
     }
 
     @Test

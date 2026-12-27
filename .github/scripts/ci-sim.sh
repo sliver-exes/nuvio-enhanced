@@ -29,9 +29,40 @@ rclone="${rwork}/rclone-v${version}-linux-amd64/rclone"
 
 "${root}/scripts/rclone-sim/fixtures.sh" "${rwork}/fx" "${rclone}"
 
+# A big remote behind a backend that has ListR (the index sim): `rclone serve s3` over 50,000 empty files in 5,050
+# folders (50 top folders, 100 folders each, 10 files each). Its request log is how the sim counts list requests.
+s3dir="${rwork}/s3"
+python3 - "${s3dir}/bkt" <<'PY'
+import os, sys
+root = sys.argv[1]
+for t in range(50):
+    for s in range(100):
+        d = os.path.join(root, "T%03d" % t, "S%04d" % s)
+        os.makedirs(d)
+        for f in range(10):
+            name = ("Movie.%d.%d.%d.mkv" if f % 3 == 0 else "f%d%d%d.srt" if f % 3 == 1 else "x%d%d%d.txt") % (t, s, f)
+            open(os.path.join(d, name), "w").close()
+PY
+cat >> "${rwork}/fx/rclone.conf" <<CONF
+
+[sim-s3raw]
+type = s3
+provider = Other
+access_key_id = SIMKEYID1
+secret_access_key = simsecretkey1
+endpoint = http://127.0.0.1:9001
+force_path_style = true
+
+[sim-s3big]
+type = alias
+remote = sim-s3raw:bkt
+CONF
+"${rclone}" serve s3 "${s3dir}" --addr 127.0.0.1:9001 --auth-key SIMKEYID1,simsecretkey1 -vv --log-file "${rwork}/s3.log" > /dev/null 2>&1 &
+s3_pid=$!
+
 "${rclone}" rcd --rc-addr "127.0.0.1:${port}" --rc-no-auth --tpslimit 12 --config "${rwork}/fx/rclone.conf" > "${rwork}/rcd.log" 2>&1 &
 rcd_pid=$!
-trap 'kill "${rcd_pid}" 2>/dev/null || true' EXIT
+trap 'kill "${rcd_pid}" "${s3_pid}" 2>/dev/null || true' EXIT
 
 ready=0
 for _ in $(seq 1 30); do
@@ -54,6 +85,7 @@ mkdir -p build/rclone-sim
   echo "dir=${rwork}/fx"
   echo "report=${rwork}/report.txt"
   echo "bin=${rclone}"
+  echo "s3log=${rwork}/s3.log"
 } > build/rclone-sim/env.properties
 
 

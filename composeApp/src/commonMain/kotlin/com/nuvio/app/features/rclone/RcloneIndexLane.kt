@@ -10,11 +10,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * The slow lane every index call goes through, so indexing stays invisible: one rc call in flight, at most
- * [INDEX_TPS] calls started per second, a pause after every page, and no call at all while [gate] says the device is
- * busy (a player is open, warm, battery saver, low battery, low storage). The process-wide rclone tpslimit (12) is
- * untouched; this is the index's own, smaller budget on top of it, kept in the app because rclone has one limit per
- * process.
+ * The lane every index call goes through: one rc call in flight, and no call at all while [gate] says the device is
+ * busy (a player is open, warm, battery saver, low battery, low storage). There is no pacing of the app's own: the
+ * index runs as fast as rclone's process-wide tpslimit (12) allows, and the bulk of a remote comes from a handful of
+ * recursive listings, not from one call per folder. [minGapMs] and [pageGapMs] stay as parameters (0 in the app) for tests.
  */
 internal class IndexLane(
     private val now: () -> Long,
@@ -69,14 +68,11 @@ internal class IndexLane(
     }
 
     companion object {
-        /** The index's own transactions-per-second budget. */
-        const val INDEX_TPS = 2.0
+        /** No gap between two list calls of the index: rclone's tpslimit is the only rate. */
+        const val MIN_GAP_MS = 0L
 
-        /** 1000 ms / [INDEX_TPS]: two list calls are never started closer than this. */
-        const val MIN_GAP_MS = 500L
-
-        /** Rest after each page, so the phone sees a trickle: a page is read, written, and then nothing for a while. */
-        const val PAGE_GAP_MS = 1_000L
+        /** No rest after a page either. */
+        const val PAGE_GAP_MS = 0L
 
         /** One thread for the whole index: listing, parsing and the database writes. */
         @OptIn(ExperimentalCoroutinesApi::class)

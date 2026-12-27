@@ -66,6 +66,21 @@ internal class CountingEngine(private val inner: RcloneEngine) : RcloneEngine {
         starts.indices.maxOfOrNull { i -> starts.count { it >= starts[i] && it < starts[i] + windowMs } } ?: 0
 }
 
+/** Adds [delayMs] to every call of [inner], so a small fixture takes long enough to be cut by a short chunk budget. */
+internal class DelayedSource(private val inner: RcloneIndexSource, private val delayMs: Long) : RcloneIndexSource {
+    override suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage {
+        kotlinx.coroutines.delay(delayMs)
+        return inner.list(remote, path, recursive)
+    }
+
+    override suspend fun listSubtree(remote: String, path: String): IndexPage {
+        kotlinx.coroutines.delay(delayMs)
+        return inner.listSubtree(remote, path)
+    }
+
+    override suspend fun supportsListR(remote: String): Boolean = inner.supportsListR(remote)
+}
+
 /** What a real index run through the quiet path leaves behind. */
 internal class QuietRun(
     val outcomes: List<ChunkOutcome>,
@@ -77,21 +92,26 @@ internal class QuietRun(
 internal object QuietSim {
     const val REMOTE = "sim-plain"
 
-    /** Short on purpose: the index of the fixture takes about ten pages at one a second, so it needs several chunks. */
-    const val CHUNK_BUDGET_MS = 2_000L
+    /** Short on purpose: with [CALL_DELAY_MS] on every call, the fixture takes about ten calls of that, so it needs several chunks. */
+    const val CHUNK_BUDGET_MS = 400L
+
+    const val CALL_DELAY_MS = 150L
 
     /**
      * Wires the app's real [RcloneIndexing] to a real rcd (through [CountingEngine]) and an in-memory store, with the
-     * production lane (two starts a second at most, a rest after each page), and runs [block].
+     * production lane (one call at a time, no pacing), and runs [block].
      */
-    fun <T> withRig(remote: String = REMOTE, block: suspend (store: SimIndexStore, engine: CountingEngine, lane: IndexLane) -> T): T = runBlocking {
+    fun <T> withRig(remote: String = REMOTE, callDelayMs: Long = CALL_DELAY_MS, block: suspend (store: SimIndexStore, engine: CountingEngine, lane: IndexLane) -> T): T = runBlocking {
         val engine = CountingEngine(SimEngine(SimEnv.url))
         val bridge = RcloneBridge(engine, RcloneBridge.DEFAULT_TPS_LIMIT)
         bridge.initialize(SimEnv.configPath)
         val store = SimIndexStore()
         val lane = IndexLane(now = { System.currentTimeMillis() })
         RcloneIndexing.storeProvider = { store }
-        RcloneIndexing.sourceProvider = { SlowLaneSource(BridgeIndexSource(bridge, IndexLane.dispatcher), lane) }
+        RcloneIndexing.sourceProvider = {
+            val real = BridgeIndexSource(bridge, IndexLane.dispatcher)
+            SlowLaneSource(if (callDelayMs > 0) DelayedSource(real, callDelayMs) else real, lane)
+        }
         RcloneIndexing.activeRemotes = { listOf(remote) }
         RcloneIndexing.afterRun = {}
         val readBefore = RcloneIndexGate.read
@@ -120,7 +140,7 @@ internal object QuietSim {
 
 /**
  * The quiet index against a real rclone 1.76.0 (SIM): it completes across interrupted chunks, never has more than one
- * list job open, and starts at most two backend calls in any second. One run feeds all three checks.
+ * list job open, and the lane adds no pacing. One run feeds all three checks.
  */
 class RcloneIndexQuietSimTest {
     @Before
@@ -160,12 +180,11 @@ class RcloneIndexQuietSimTest {
     }
 
     @Test
-    fun q3_theBackendRequestRateStaysAtOrBelowTwoPerSecond() {
+    fun q3_theLaneAddsNoPacingSoOnlyRclonesTpslimitSetsTheRate() {
+        assertEquals(0L, IndexLane.MIN_GAP_MS)
+        assertEquals(0L, IndexLane.PAGE_GAP_MS)
         val starts = run.engine.backendStarts()
         assertTrue(starts.size >= 5, "enough calls to measure: ${starts.size}")
-        val busiest = run.engine.busiestWindow(starts)
-        assertTrue(busiest <= 2, "backend calls in the busiest second: $busiest")
-        val all = run.engine.calls.map { it.atMs }.sorted()
-        println("QUIET q3: ${starts.size} backend calls, busiest second $busiest; ${all.size} rc requests in all (job/status polls included), busiest second ${run.engine.busiestWindow(all)}")
+        println("QUIET q3: ${starts.size} backend calls, ${run.engine.calls.size} rc requests in all (job/status polls included)")
     }
 }

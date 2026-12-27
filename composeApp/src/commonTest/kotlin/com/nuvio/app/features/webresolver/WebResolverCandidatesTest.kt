@@ -134,47 +134,47 @@ class WebResolverCandidatesTest {
         assertFalse(isBlockingChallenge(null))
     }
 
-    private val page = "https://host.example/watch"
+    private val watchPage = "https://host.example/watch"
 
     @Test
     fun linksAreNeverTaken() {
-        assertNull(pageLoadedFileUrl("A\thttps://cdn.example/a.mkv", page, waitedMs = 10_000))
+        assertNull(pageLoadedFileUrl("A\thttps://cdn.example/a.mkv", watchPage, waitedMs = 10_000))
     }
 
     @Test
     fun longVideoElementIsTakenShortOneIsAnAd() {
-        assertEquals("https://cdn.example/film.mp4", pageLoadedFileUrl("V\t5400.5\thttps://cdn.example/film.mp4", page))
-        assertNull(pageLoadedFileUrl("V\t15.0\thttps://cdn.example/preroll.mp4", page, waitedMs = 10_000))
+        assertEquals("https://cdn.example/film.mp4", pageLoadedFileUrl("V\t5400.5\thttps://cdn.example/film.mp4", watchPage))
+        assertNull(pageLoadedFileUrl("V\t15.0\thttps://cdn.example/preroll.mp4", watchPage, waitedMs = 10_000))
         assertEquals(
             "https://cdn.example/film.mp4",
-            pageLoadedFileUrl("V\t15\thttps://cdn.example/preroll.mp4\nV\t3000\thttps://cdn.example/film.mp4", page),
+            pageLoadedFileUrl("V\t15\thttps://cdn.example/preroll.mp4\nV\t3000\thttps://cdn.example/film.mp4", watchPage),
         )
     }
 
     @Test
     fun streamingManifestsAreTakenAtOnce() {
-        assertEquals("https://cdn.example/h/i.m3u8?t=1", pageLoadedFileUrl("R\tfetch\t900\thttps://cdn.example/h/i.m3u8?t=1", page))
-        assertEquals("https://cdn.example/d.mpd", pageLoadedFileUrl("V\t-1\thttps://cdn.example/d.mpd", page))
+        assertEquals("https://cdn.example/h/i.m3u8?t=1", pageLoadedFileUrl("R\tfetch\t900\thttps://cdn.example/h/i.m3u8?t=1", watchPage))
+        assertEquals("https://cdn.example/d.mpd", pageLoadedFileUrl("V\t-1\thttps://cdn.example/d.mpd", watchPage))
     }
 
     @Test
     fun unknownDurationWaitsThenTakesTheLargestOnly() {
         val scan = "V\t-1\thttps://cdn.example/a.mp4\nR\tmedia\t2000000\thttps://cdn.example/a.mp4\nR\tmedia\t900000000\thttps://cdn.example/b.mkv"
-        assertNull(pageLoadedFileUrl(scan, page, waitedMs = 1_000))
-        assertEquals("https://cdn.example/b.mkv", pageLoadedFileUrl(scan, page, waitedMs = 3_000))
-        assertNull(pageLoadedFileUrl("R\tmedia\t5\thttps://cdn.example/a.mp4\nR\tmedia\t5\thttps://cdn.example/b.mp4", page, waitedMs = 9_000))
-        assertNull(pageLoadedFileUrl("R\tscript\t900\thttps://cdn.example/a.mp4", page, waitedMs = 9_000))
+        assertNull(pageLoadedFileUrl(scan, watchPage, waitedMs = 1_000))
+        assertEquals("https://cdn.example/b.mkv", pageLoadedFileUrl(scan, watchPage, waitedMs = 3_000))
+        assertNull(pageLoadedFileUrl("R\tmedia\t5\thttps://cdn.example/a.mp4\nR\tmedia\t5\thttps://cdn.example/b.mp4", watchPage, waitedMs = 9_000))
+        assertNull(pageLoadedFileUrl("R\tscript\t900\thttps://cdn.example/a.mp4", watchPage, waitedMs = 9_000))
     }
 
     @Test
     fun adHostsAndBlobsAreSkipped() {
-        assertNull(pageLoadedFileUrl("V\t600\thttps://pubads.g.doubleclick.net/v.mp4", page, waitedMs = 9_000))
-        assertNull(pageLoadedFileUrl("R\tmedia\t999\thttps://imasdk.googleapis.com/a.m3u8", page, waitedMs = 9_000))
-        assertNull(pageLoadedFileUrl("V\t600\tblob:https://host.example/uuid", page, waitedMs = 9_000))
+        assertNull(pageLoadedFileUrl("V\t600\thttps://pubads.g.doubleclick.net/v.mp4", watchPage, waitedMs = 9_000))
+        assertNull(pageLoadedFileUrl("R\tmedia\t999\thttps://imasdk.googleapis.com/a.m3u8", watchPage, waitedMs = 9_000))
+        assertNull(pageLoadedFileUrl("V\t600\tblob:https://host.example/uuid", watchPage, waitedMs = 9_000))
         // the blob's real source is the page's own request
         assertEquals(
             "https://cdn.example/i.m3u8",
-            pageLoadedFileUrl("V\t600\tblob:https://host.example/uuid\nR\tfetch\t10\thttps://cdn.example/i.m3u8", page),
+            pageLoadedFileUrl("V\t600\tblob:https://host.example/uuid\nR\tfetch\t10\thttps://cdn.example/i.m3u8", watchPage),
         )
         assertTrue(isAdHost("https://securepubads.g.doubleclick.net/x"))
         assertFalse(isAdHost("https://cdn.example/x"))
@@ -183,8 +183,8 @@ class WebResolverCandidatesTest {
     @Test
     fun archivesOnlyForDownloads() {
         val scan = "R\tfetch\t100\thttps://cdn.example/pack.zip"
-        assertNull(pageLoadedFileUrl(scan, page, waitedMs = 9_000))
-        assertEquals("https://cdn.example/pack.zip", pageLoadedFileUrl(scan, page, acceptArchives = true))
+        assertNull(pageLoadedFileUrl(scan, watchPage, waitedMs = 9_000))
+        assertEquals("https://cdn.example/pack.zip", pageLoadedFileUrl(scan, watchPage, acceptArchives = true))
     }
 
     @Test

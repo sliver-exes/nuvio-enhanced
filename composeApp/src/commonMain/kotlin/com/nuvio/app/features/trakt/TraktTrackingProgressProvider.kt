@@ -96,15 +96,18 @@ object TraktTrackingProgressProvider : TrackingProgressProvider {
     }
 
     override suspend fun removeProgress(entries: Collection<WatchProgressEntry>) {
-        entries
+        val targets = entries
             .filter { entry -> isTraktCompatibleId(entry.parentMetaId) }
             .distinctBy { entry -> Triple(entry.parentMetaId, entry.seasonNumber, entry.episodeNumber) }
+        if (targets.isEmpty()) return
+        targets
             .forEach { entry ->
                 try {
                     TraktProgressRepository.removeProgress(
                         contentId = entry.parentMetaId,
                         seasonNumber = entry.seasonNumber,
                         episodeNumber = entry.episodeNumber,
+                        refreshAfter = false,
                     )
                 } catch (error: CancellationException) {
                     throw error
@@ -112,6 +115,8 @@ object TraktTrackingProgressProvider : TrackingProgressProvider {
                     log.e(error) { "Failed to remove Trakt progress for ${entry.parentMetaId}" }
                 }
             }
+        // One refresh for the whole batch instead of one per entry.
+        TraktProgressRepository.invalidateAndRefresh()
     }
 
     override fun applyOptimisticRemoval(entries: Collection<WatchProgressEntry>) {

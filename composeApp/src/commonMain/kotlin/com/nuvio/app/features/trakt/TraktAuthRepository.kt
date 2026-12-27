@@ -624,7 +624,8 @@ object TraktAuthRepository : TrackingAuthProvider {
             return
         }
 
-        authState = TraktAuthState()
+        runCatching { TraktPendingSync.clear() }
+                authState = TraktAuthState()
         persist(profileId)
         publish(
             isLoading = false,

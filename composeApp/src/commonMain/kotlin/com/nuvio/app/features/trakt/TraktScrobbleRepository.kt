@@ -4,6 +4,7 @@ import com.nuvio.app.features.cloud.CloudLibraryContentType
 import com.nuvio.app.features.rclone.RcloneTracking
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.build.AppVersionConfig
+import com.nuvio.app.features.addons.RawHttpResponse
 import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tracking.TrackingAnimeIdMapper
@@ -17,6 +18,8 @@ import com.nuvio.app.features.tracking.TrackingScrobbler
 import com.nuvio.app.features.tracking.TrackingSeekScrobblePolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -78,6 +81,18 @@ internal fun TrackingMediaReference.toTraktEpisodeMappingInput(): TraktEpisodeMa
     )
 }
 
+internal enum class TraktStopOutcome { DELIVERED, RETRY_LATER, DROP }
+
+/** 2xx and 409 (already scrobbled) are done; a rate limit or server error is worth replaying; other 4xx never will succeed. */
+internal fun traktStopOutcome(status: Int): TraktStopOutcome = when {
+    status in 200..299 || status == 409 -> TraktStopOutcome.DELIVERED
+    isTransientTraktWatchedStatus(status) -> TraktStopOutcome.RETRY_LATER
+    else -> TraktStopOutcome.DROP
+}
+
+private fun RawHttpResponse.retryAfterHeader(): String? =
+    headers.entries.firstOrNull { (name, _) -> name.equals("retry-after", ignoreCase = true) }?.value
+
 internal object TraktScrobbleRepository : TrackingScrobbler {
     override val providerId: TrackingProviderId = TrackingProviderId.TRAKT
     override val seekScrobblePolicy: TrackingSeekScrobblePolicy =
@@ -99,6 +114,7 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
     }
 
     private var lastScrobbleStamp: ScrobbleStamp? = null
+    private val replayMutex = Mutex()
     private val minSendIntervalMs = 8_000L
     private val progressWindow = 1.5f
     private val maxStopRetries = 2
@@ -281,6 +297,7 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
                     delay(retryDelayMs * attempt)
                     continue
                 }
+                if (action == "stop") queueStop(profileId, item, requestBody)
                 return
             }
 
@@ -311,14 +328,21 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
                 break
             }
 
-            if (response.status in 500..599 && attempt < attempts) {
-                val delayMs = if (response.status in 502..504) serverOverloadedRetryDelayMs else retryDelayMs * attempt
+            if (isTransientTraktWatchedStatus(response.status) && attempt < attempts) {
+                val delayMs = when {
+                    response.status == 429 -> traktWatchedRetryDelayMs(attempt - 1, response.retryAfterHeader())
+                    response.status in 502..504 -> serverOverloadedRetryDelayMs
+                    else -> retryDelayMs * attempt
+                }
                 delay(delayMs)
                 continue
             }
 
             log.w {
                 "Failed Trakt scrobble $action: HTTP ${response.status} ${response.statusText.ifBlank { "<no-status-text>" }}"
+            }
+            if (action == "stop" && traktStopOutcome(response.status) == TraktStopOutcome.RETRY_LATER) {
+                queueStop(profileId, item, requestBody)
             }
             return
         }
@@ -334,11 +358,58 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
         )
 
         if (action == "stop") {
+            // A delivered stop supersedes an older queued one for the same title.
+            TraktPendingSync.update { state ->
+                state.copy(stops = state.stops.filterNot { it.profileId == profileId && it.itemKey == item.itemKey })
+            }
             runCatching { TraktProgressRepository.invalidateAndRefresh() }
                 .onFailure { error ->
                     if (error is CancellationException) throw error
                     log.w { "Failed to refresh Trakt progress after stop: ${error.message}" }
                 }
+        }
+    }
+
+    private suspend fun queueStop(profileId: Int, item: TraktScrobbleItem, requestBody: String) {
+        TraktPendingSync.update { state ->
+            state.withStop(
+                TraktPendingStop(
+                    profileId = profileId,
+                    itemKey = item.itemKey,
+                    body = requestBody,
+                    createdAtMs = TraktPlatformClock.nowEpochMs(),
+                ),
+            )
+        }
+        log.w { "Queued Trakt stop for ${item.itemKey}; it is replayed on the next progress refresh" }
+    }
+
+    /** Sends the stops that failed earlier. Stops at the first transient failure so the order and the rest are kept. */
+    suspend fun replayPendingStops(profileId: Int) {
+        replayMutex.withLock {
+            val pending = TraktPendingSync.snapshot().stops.filter { it.profileId == profileId }
+            if (pending.isEmpty()) return
+            val headers = TraktAuthRepository.authorizedHeaders() ?: return
+            val requestHeaders = mapOf(
+                "Accept" to "application/json",
+                "Content-Type" to "application/json",
+            ) + headers
+            for (stop in pending) {
+                if (ProfileRepository.activeProfileId != profileId) return
+                val response = runCatching {
+                    httpRequestRaw(
+                        method = "POST",
+                        url = "$BASE_URL/scrobble/stop",
+                        body = stop.body,
+                        headers = requestHeaders,
+                    )
+                }.onFailure { error -> if (error is CancellationException) throw error }.getOrNull() ?: return
+                when (traktStopOutcome(response.status)) {
+                    TraktStopOutcome.DELIVERED, TraktStopOutcome.DROP ->
+                        TraktPendingSync.update { it.withoutStop(stop) }
+                    TraktStopOutcome.RETRY_LATER -> return
+                }
+            }
         }
     }
 

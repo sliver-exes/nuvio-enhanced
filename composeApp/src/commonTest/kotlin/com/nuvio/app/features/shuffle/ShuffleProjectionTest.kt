@@ -80,6 +80,13 @@ class ShuffleProjectionTest {
     }
 
     @Test
+    fun homeKeepsCardWhenCatalogueIsNotLoaded() {
+        val items = listOf(item(5, true))
+        val projected = applyHomeShuffle(items, 1, profile, emptyList(), emptySet(), EpisodeShuffle(), 0) { null }
+        assertEquals(items, projected)
+    }
+
+    @Test
     fun watchedShuffleArtworkRemainsVisible() {
         val watchedProfile = profile.copy(shows = mapOf("show" to settings.copy(includeWatched = true)))
         val video = videos.first().copy(thumbnail = "episode.jpg")

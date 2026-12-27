@@ -65,6 +65,23 @@ class AndroidDownloadLifecycleTest {
     }
 
     @Test
+    fun failedStateIsKeptWhenTheRecordCannotBeWritten() {
+        val directory = temporary.newFolder()
+        val store = AndroidDownloadStore(directory)
+        val transfer = store.begin(downloadItem())
+        // A directory that can no longer be written stands in for a full volume.
+        directory.deleteRecursively()
+        assertTrue(directory.createNewFile())
+
+        val failed = store.updateBestEffort(transfer.item.fileName, transfer.generation) {
+            it.copy(item = it.item.copy(status = DownloadStatus.Failed, errorMessage = "No space left"))
+        }
+
+        assertEquals(DownloadStatus.Failed, failed?.item?.status)
+        assertEquals(DownloadStatus.Failed, store.get(transfer.item.fileName)?.item?.status)
+    }
+
+    @Test
     fun missingSystemJobIsRescheduledWhileDownloading() {
         val scheduler = AndroidDownloadScheduler(RuntimeEnvironment.getApplication())
         val transfer = scheduler.store.begin(downloadItem().copy(fileName = "stopped.mkv"))

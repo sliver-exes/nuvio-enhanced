@@ -7,8 +7,8 @@ import com.nuvio.app.features.archive.ArchiveCancel
 import com.nuvio.app.features.archive.ArchiveException
 import com.nuvio.app.features.archive.libarchive.ARCHIVE_EOF
 import com.nuvio.app.features.archive.libarchive.ARCHIVE_OK
-import com.nuvio.app.features.archive.libarchive.archive
-import com.nuvio.app.features.archive.libarchive.archive_entry
+import cnames.structs.archive
+import cnames.structs.archive_entry
 import com.nuvio.app.features.archive.libarchive.archive_entry_filetype
 import com.nuvio.app.features.archive.libarchive.archive_entry_is_encrypted
 import com.nuvio.app.features.archive.libarchive.archive_entry_mtime

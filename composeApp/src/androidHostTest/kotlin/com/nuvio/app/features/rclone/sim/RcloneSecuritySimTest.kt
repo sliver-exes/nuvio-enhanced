@@ -178,7 +178,7 @@ class RcloneSecuritySimTest {
         "rclone",
         pasted = { root ->
             val conf = File(root, "to-encrypt.conf").also { it.writeText(confFor(File(root, "data"))) }
-            run(SimEnv.binary!!.path, "--tpslimit", "12", "--config", conf.path, "--password-command", "echo '$password'", "config", "encryption", "set")
+            run(SimEnv.binary!!.path, "--tpslimit", "12", "--config", conf.path, "--password-command", "echo $password", "config", "encryption", "set")
             val text = conf.readText()
             conf.delete()
             Base64.getEncoder().encodeToString(text.toByteArray())

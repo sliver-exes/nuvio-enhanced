@@ -217,6 +217,8 @@ internal data class FolderDownloadUi(
     val networkWaits: Boolean = false,
     /** Set for a series' title page: the sheet is "Download all" over the index's episodes, not a folder. */
     val series: SeriesDownloadRequest? = null,
+    /** Set by [RcloneFolderDownloads.openSelected]: exactly these files, no folder walk. */
+    val selected: List<IndexHit>? = null,
 )
 
 /**
@@ -243,6 +245,15 @@ internal object RcloneFolderDownloads {
         plan()
     }
 
+    /**
+     * Opens the same sheet for exactly [files] (the ones the user ticked in a folder; they can span several folders of
+     * [remote]). No listing happens: the count and size are those of the files.
+     */
+    fun openSelected(remote: String, files: List<IndexHit>) {
+        _state.value = FolderDownloadUi(remote = remote, folder = "", selected = files)
+        plan()
+    }
+
     fun setIncludeSubfolders(on: Boolean) {
         _state.update { it?.copy(includeSubfolders = on, loading = true, failed = false, plan = null, noSpace = null) }
         plan()
@@ -259,7 +270,10 @@ internal object RcloneFolderDownloads {
         planJob = scope.launch {
             val result = try {
                 val series = start.series
-                if (series != null) {
+                val selected = start.selected
+                if (selected != null) {
+                    RcloneSelectedDownloadLogic.select(selected, blockedIds())
+                } else if (series != null) {
                     val keys = RcloneStreamMatcher.titleKeys(series.title)
                     val remotes = RcloneLibrary.activeRemotes.value
                     val (byId, byTitle) = RcloneIndexing.candidatesFor(keys, series.metaId, remotes, SERIES_CANDIDATES)
@@ -277,7 +291,7 @@ internal object RcloneFolderDownloads {
                 null
             }
             _state.update {
-                if (it?.remote == start.remote && it.folder == start.folder && it.includeSubfolders == start.includeSubfolders && it.series == start.series) {
+                if (it?.remote == start.remote && it.folder == start.folder && it.includeSubfolders == start.includeSubfolders && it.series == start.series && it.selected == start.selected) {
                     it.copy(loading = false, failed = result == null, plan = result, networkWaits = !isDownloadNetworkAllowed())
                 } else {
                     it
@@ -375,7 +389,7 @@ internal fun RcloneFolderDownloadHost(forSeries: Boolean = false) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (current.series == null) {
+            if (current.series == null && current.selected == null) {
                 Row(
                     modifier = Modifier.fillMaxWidth().clickable { RcloneFolderDownloads.setIncludeSubfolders(!current.includeSubfolders) },
                     verticalAlignment = Alignment.CenterVertically,

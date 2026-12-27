@@ -249,6 +249,15 @@ internal interface RcloneIndexStore {
     fun search(query: String, remotes: Collection<String>, limit: Int): List<IndexHit>
 
     /**
+     * [search] limited to the files in [folder] of the remotes or below it ("" is the whole remote). The folder is a path
+     * prefix with a boundary: "Shows" holds "Shows/a.mkv" and not "Shows2/a.mkv". The default filters [search]; a store
+     * with SQL overrides it so the limit applies after the scope.
+     */
+    fun searchUnder(query: String, remotes: Collection<String>, folder: String, limit: Int): List<IndexHit> =
+        if (folder.isEmpty()) search(query, remotes, limit)
+        else search(query, remotes, limit * UNDER_OVERFETCH).filter { it.path.startsWith("$folder/") }.take(limit)
+
+    /**
      * Candidate video rows whose normalised title is one of [titleKeys] (an indexed equality lookup, never a scan),
      * or whose matched id is [matchId]. The caller decides which candidates really fit.
      */
@@ -318,6 +327,9 @@ internal interface RcloneIndexStore {
 
     fun close()
 }
+
+/** The default [RcloneIndexStore.searchUnder] reads this many times the wanted rows before it filters. */
+private const val UNDER_OVERFETCH = 20
 
 /** How long ago an index finished, in the unit the status line shows. */
 internal sealed interface RcloneIndexAge {

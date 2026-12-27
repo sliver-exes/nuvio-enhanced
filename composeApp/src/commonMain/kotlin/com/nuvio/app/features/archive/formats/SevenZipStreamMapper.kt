@@ -328,7 +328,7 @@ internal object SevenZipStreamMapper : StreamMapper {
         for ((i, folder) in folders.withIndex()) {
             val n = counts[i]
             if (n == 0) {
-                sizes += emptyList()
+                sizes.add(emptyList())
                 continue
             }
             val list = ArrayList<Long>()
@@ -341,7 +341,7 @@ internal object SevenZipStreamMapper : StreamMapper {
             } else {
                 fail(NotStreamableReason.Corrupt, "7z sub-stream sizes are missing")
             }
-            sizes += list
+            sizes.add(list)
         }
         if (id == 0x09) id = r.byte()
         // CRCs are listed only for streams whose folder CRC does not already give them.

@@ -58,6 +58,7 @@ import nuvio.composeapp.generated.resources.rclone_connect_message
 import nuvio.composeapp.generated.resources.rclone_hidden_section
 import nuvio.composeapp.generated.resources.rclone_hide
 import nuvio.composeapp.generated.resources.rclone_row_hidden
+import nuvio.composeapp.generated.resources.rclone_index_updated
 import nuvio.composeapp.generated.resources.rclone_unhide
 import nuvio.composeapp.generated.resources.rclone_index_active
 import nuvio.composeapp.generated.resources.rclone_index_also_in

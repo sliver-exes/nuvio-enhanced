@@ -34,7 +34,6 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,8 +56,21 @@ object DownloadsRepository {
     val hasUnseenCompleted: StateFlow<Boolean> = _hasUnseenCompleted.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** App-lifetime scope for work a screen starts but must not lose when the screen closes (the enqueue behind a Download tap). */
+    internal val appScope: CoroutineScope get() = scope
     private val activeHandles = mutableMapOf<String, DownloadsTaskHandle>()
-    private var hasLoaded = false
+    // Loaded only once the stored downloads are parsed and published, so no reader sees an empty list that a save would then write over the file.
+    private val loader = LoadOnce {
+        loadFromDisk()
+        // Subtitle files an earlier run left from playing out of an archive.
+        ArchiveSubtitleTemp.sweep()
+        observeInputs()
+        backfillSkipIntervals()
+        // Extractions that were running when the app closed continue (one stored string read when there are none).
+        ArchiveJobs.resumePending()
+    }
+    private val hasLoaded: Boolean get() = loader.isLoaded
 
     /** The profile whose list is in [_uiState]; a transfer remembers the one it started under. */
     private var loadedProfileId = 0
@@ -76,24 +88,14 @@ object DownloadsRepository {
     /** Queued torrents whose metadata is still being fetched; the rows show "fetching info". */
     val metadataPending: StateFlow<Set<String>> = metadata.pending
 
-    private val loadLock = kotlinx.coroutines.sync.Mutex()
-
     /** [ensureLoaded] with the disk read off the main thread; concurrent callers wait for the one load. */
     suspend fun ensureLoadedOffMain() {
         if (hasLoaded) return
-        loadLock.withLock { withContext(Dispatchers.IO) { ensureLoaded() } }
+        withContext(Dispatchers.IO) { ensureLoaded() }
     }
 
-    fun ensureLoaded() {
-        if (hasLoaded) return
-        loadFromDisk()
-        // Subtitle files an earlier run left from playing out of an archive.
-        ArchiveSubtitleTemp.sweep()
-        observeInputs()
-        backfillSkipIntervals()
-        // Extractions that were running when the app closed continue (one stored string read when there are none).
-        ArchiveJobs.resumePending()
-    }
+    /** One load for every caller on any thread: the others wait and return with the list in place. */
+    fun ensureLoaded() = loader.ensure()
 
     /** Restarts queued downloads when limits or network transport allow them again. */
     private fun observeInputs() {
@@ -152,7 +154,7 @@ object DownloadsRepository {
         activeHandles.values.forEach(DownloadsTaskHandle::cancel)
         activeHandles.clear()
         lastProgressPersistAt.clear()
-        hasLoaded = false
+        loader.reset()
         metadata.clear()
         _hasUnseenCompleted.value = false
         OfflineMetadataRepository.clear()
@@ -231,10 +233,10 @@ object DownloadsRepository {
     internal suspend fun completedItemForLocalUri(uri: String): DownloadItem? {
         ensureLoaded()
         return withContext(Dispatchers.Default) {
-            _uiState.value.items.firstOrNull { item ->
-                item.status == DownloadStatus.Completed &&
-                    (item.localFileUri == uri || DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) == uri)
-            }
+            val done = _uiState.value.items.filter { it.status == DownloadStatus.Completed }
+            // The stored uri first (no file access); resolving each item's uri can be a document-provider query.
+            done.firstOrNull { it.localFileUri == uri }
+                ?: done.firstOrNull { DownloadsPlatformDownloader.resolveLocalFileUri(it.localFileUri, it.fileName) == uri }
         }
     }
 
@@ -753,7 +755,6 @@ object DownloadsRepository {
     private fun loadFromDisk() {
         OfflineMetadataRepository.reload()
         _hasUnseenCompleted.value = false
-        hasLoaded = true
         loadedProfileId = ProfileRepository.activeProfileId
         val payload = DownloadsStorage.loadPayload().orEmpty().trim()
         if (payload.isEmpty()) {

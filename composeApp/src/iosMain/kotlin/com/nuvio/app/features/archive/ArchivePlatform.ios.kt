@@ -280,12 +280,20 @@ private class IosHttpRangeSource private constructor(
     companion object {
         private const val COLD_WINDOW = 1L shl 20
         private const val SEQUENTIAL_WINDOW = 4L shl 20
+        private const val HEAD_BYTES = 8192L
+        private const val OPEN_TIMEOUT_SECONDS = 8.0
 
         fun open(url: String, headers: Map<String, String>): IosHttpRangeSource? {
-            val result = request(url, headers, 0, 0) ?: return null
+            // ONE request for the first bytes: the size (Content-Range) and the head that sniffing needs. Short deadline.
+            val result = request(url, headers, 0, HEAD_BYTES - 1, OPEN_TIMEOUT_SECONDS) ?: return null
             if (result.status != 206) return null
-            val total = RANGE.matchEntire(result.contentRange?.trim().orEmpty())?.groupValues?.get(3)?.toLongOrNull()
-            return if (total != null && total > 0L) IosHttpRangeSource(url, headers, total) else null
+            val match = RANGE.matchEntire(result.contentRange?.trim().orEmpty())?.groupValues
+            val total = match?.get(3)?.toLongOrNull()
+            if (total == null || total <= 0L || match[1].toLongOrNull() != 0L) return null
+            return IosHttpRangeSource(url, headers, total).also { source ->
+                source.window = result.body
+                source.windowStart = 0L
+            }
         }
 
         private val RANGE = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
@@ -299,11 +307,11 @@ private class IosHttpRangeSource private constructor(
             return if (started == start) answer.body else null
         }
 
-        private fun request(url: String, headers: Map<String, String>, start: Long, endInclusive: Long): Answer? {
+        private fun request(url: String, headers: Map<String, String>, start: Long, endInclusive: Long, timeoutSeconds: Double = 60.0): Answer? {
             val nativeRequest = NSMutableURLRequest(
                 uRL = NSURL(string = url),
                 cachePolicy = NSURLRequestReloadIgnoringLocalCacheData,
-                timeoutInterval = 60.0,
+                timeoutInterval = timeoutSeconds,
             )
             nativeRequest.setHTTPMethod("GET")
             headers.forEach { (key, value) ->

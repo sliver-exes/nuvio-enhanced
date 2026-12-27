@@ -16,6 +16,8 @@ internal class HttpRangeSource private constructor(
     private val headers: Map<String, String>,
     override val length: Long,
 ) : ArchiveByteSource {
+    /** The first bytes, fetched by [open] with the size, so sniffing a link that is no archive costs that one request. */
+    private var head: ByteArray = ByteArray(0)
     private var body: InputStream? = null
     private var call: Call? = null
     private var position = -1L
@@ -23,6 +25,11 @@ internal class HttpRangeSource private constructor(
 
     override fun readAt(offset: Long, buffer: ByteArray, bufferOffset: Int, count: Int): Int {
         if (offset >= length) return -1
+        if (offset < head.size) {
+            val n = minOf(count.toLong(), head.size - offset).toInt()
+            head.copyInto(buffer, bufferOffset, offset.toInt(), offset.toInt() + n)
+            return n
+        }
         if (body == null || position != offset) {
             sequentialReads = if (position == offset) sequentialReads + 1 else 0
             openAt(offset, count)
@@ -78,8 +85,16 @@ internal class HttpRangeSource private constructor(
         private const val COLD_CHUNK = 1L shl 20
         private const val SEQUENTIAL_CHUNK = 8L shl 20
 
-        /** Opens [url], learning its size from a one-byte range request; null when ranges are not honoured. */
-        fun open(client: OkHttpClient, url: String, headers: Map<String, String>): HttpRangeSource? = try {
+        private const val HEAD_BYTES = 8192
+        private const val OPEN_TIMEOUT_SECONDS = 8L
+
+        /**
+         * Opens [url] with ONE range request for the first [HEAD_BYTES] bytes: it gives the size (Content-Range) and the head
+         * that sniffing needs. The call has its own deadline ([OPEN_TIMEOUT_SECONDS]) that cancels the connection, so a host
+         * that hangs cannot hold the caller. Null when ranges are not honoured or the host does not answer.
+         */
+        fun open(baseClient: OkHttpClient, url: String, headers: Map<String, String>): HttpRangeSource? = try {
+            val client = baseClient.newBuilder().callTimeout(OPEN_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS).build()
             val request = Request.Builder().url(url).apply {
                 headers.forEach { (key, value) ->
                     if (!key.equals("Range", true) && !key.equals("If-Range", true) && !key.equals("Accept-Encoding", true)) {
@@ -87,12 +102,17 @@ internal class HttpRangeSource private constructor(
                     }
                 }
                 header("Accept-Encoding", "identity")
-                header("Range", "bytes=0-0")
+                header("Range", "bytes=0-${HEAD_BYTES - 1}")
             }.build()
             client.newCall(request).execute().use { response ->
                 val total = parseContentRangeTotal(response.header("Content-Range"))
-                if (response.code == 206 && total != null && total > 0L) {
-                    HttpRangeSource(client, url, headers, total)
+                val first = parseContentRangeStart(response.header("Content-Range"))
+                if (response.code == 206 && total != null && total > 0L && first == 0L) {
+                    // The source keeps the shared client: only this first call has the short deadline.
+                    HttpRangeSource(baseClient, url, headers, total).also { source ->
+                        val bytes = response.body?.bytes() ?: ByteArray(0)
+                        source.head = if (bytes.size > HEAD_BYTES) bytes.copyOf(HEAD_BYTES) else bytes
+                    }
                 } else {
                     null
                 }

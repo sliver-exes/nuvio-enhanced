@@ -277,7 +277,8 @@ fun StreamsScreen(
     val startStreamDownload: (StreamItem) -> Unit = if (pick != null) pickStream else { stream ->
         fun enqueueDownload(downloadStream: StreamItem) {
             // Behind the link an archive is sniffed by its bytes; a season pack asks which episodes to take.
-            downloadScope.launch {
+            // App scope: leaving the screen while the link is probed must not drop the download.
+            DownloadsRepository.appScope.launch {
                 val picks = ArchivePeekFlow.resolve(
                     url = downloadStream.playableDirectUrl,
                     headers = downloadStream.behaviorHints.proxyHeaders?.request.orEmpty(),

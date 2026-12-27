@@ -12,13 +12,14 @@ internal object ArchiveAutoExtract {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * Cheap for ordinary downloads: a file named like a video returns at once, with no read. Only a file whose
+     * Cheap for ordinary downloads: a file named like a video returns after the name check, with no read. Only a file whose
      * name is not a video (an archive saved under its own name) is opened and sniffed.
      */
     fun afterDownload(downloadId: String, title: String, localFileUri: String) {
-        val name = ArchivePlatform.fileName(localFileUri)
-        if (name.isBlank() || isVideoFileName(name)) return
         scope.launch {
+            // fileName can be a ContentResolver query (SAF), so it runs here and not on the caller's (main) thread.
+            val name = ArchivePlatform.fileName(localFileUri)
+            if (name.isBlank() || isVideoFileName(name)) return@launch
             if (!ArchiveSettings.current().autoExtract) return@launch
             val head = ArchivePlatform.readHead(localFileUri, SNIFF_BYTES)
             if (ArchiveExtractors.forHeader(head) == null) return@launch

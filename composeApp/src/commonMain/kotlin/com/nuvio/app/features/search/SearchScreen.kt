@@ -154,6 +154,7 @@ fun SearchScreen(
     val cloudRemotes by RcloneLibrary.activeRemotes.collectAsStateWithLifecycle()
     val cloudState by RcloneDiscover.state.collectAsStateWithLifecycle()
     val cloudIndex by RcloneIndexing.state.collectAsStateWithLifecycle()
+    val cloudRowHits by CloudSearchRow.hits.collectAsStateWithLifecycle()
     // Type "Cloud": the folder view and the search read the local index; no addon request is made for it.
     val cloudMode = discoverUiState.selectedType == RCLONE_DISCOVER_TYPE
     var query by rememberSaveable { mutableStateOf("") }
@@ -211,6 +212,18 @@ fun SearchScreen(
                 addons = addonsUiState.addons,
             )
         }
+    }
+
+    // "In your cloud" row: the local index only, on its own coroutine, so addon results never wait for it.
+    ScreenActivityEffect(query, cloudMode, cloudRemotes) { screenActive ->
+        if (!screenActive) return@ScreenActivityEffect
+        val normalizedQuery = query.trim()
+        if (cloudMode || !CloudSearchRow.shouldSearch(normalizedQuery, cloudRemotes)) {
+            CloudSearchRow.clear()
+            return@ScreenActivityEffect
+        }
+        delay(350)
+        CloudSearchRow.load(normalizedQuery, cloudRemotes)
     }
 
     ScreenActivityEffect(listState, query, discoverUiState.canLoadMore, discoverUiState.isLoading, discoverUiState.emptyStateReason) { screenActive ->
@@ -436,6 +449,11 @@ fun SearchScreen(
                 } else {
                     val normalizedQuery = query.trim()
                     val isWaitingForSearch = normalizedQuery.isNotBlank() && lastRequestedQuery != normalizedQuery
+                    cloudSearchRowItem(
+                        hits = cloudRowHits,
+                        onOpen = { preview -> onPosterClick?.invoke(preview) },
+                        onSeeAll = { SearchRepository.selectDiscoverType(RCLONE_DISCOVER_TYPE) },
+                    )
                     when {
                         isWaitingForSearch -> {
                             items(2) {

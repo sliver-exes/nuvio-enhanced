@@ -36,10 +36,11 @@ fetch() { # url sha256 file
 show_configure_failure() { # directory log
     tail -30 "$2" >&2
     if [[ -f "$1/config.log" ]]; then
-        echo "---- config.log: first compiler errors" >&2
-        grep -n -m6 -B3 -A10 "error:" "$1/config.log" >&2 || true
-        echo "---- config.log: first failed conftest" >&2
-        grep -n -m1 -B2 -A25 "conftest.c" "$1/config.log" >&2 || true
+        echo "---- config.log: first compiler errors in conftest" >&2
+        grep -n -m8 -B4 -A4 "fatal error\|conftest.c:[0-9]*:[0-9]*: error" "$1/config.log" >&2 || true
+        echo "---- config.log: header and type checks" >&2
+        grep -n -m1 -A40 "checking for stdio.h" "$1/config.log" | cut -c1-400 >&2 || true
+        grep -n -m1 -A30 "checking for mode_t" "$1/config.log" | cut -c1-400 >&2 || true
     fi
 }
 

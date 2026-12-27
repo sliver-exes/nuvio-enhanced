@@ -65,7 +65,7 @@ class RcloneIndexListingTest {
     }
 
     @Test
-    fun treeListingKeepsVideosAndSubtitlesWithFullPaths() {
+    fun treeListingKeepsEveryFileWithFullPaths() {
         val output = """{"list":[
             {"Path":"2019/Film.2019.1080p.mkv","Name":"Film.2019.1080p.mkv","Size":4000000000,"ModTime":"2024-03-09T21:14:05.123456789Z","IsDir":false},
             {"Path":"2019/Film.2019.1080p.en.srt","Name":"Film.2019.1080p.en.srt","Size":50000,"ModTime":"2024-03-09T21:14:05Z","IsDir":false},
@@ -74,7 +74,11 @@ class RcloneIndexListingTest {
         ]}"""
         val page = RcloneIndexListing.parse(output, "Movies")
         assertEquals(emptyList(), page.folders)
-        assertEquals(listOf("Movies/2019/Film.2019.1080p.mkv", "Movies/2019/Film.2019.1080p.en.srt"), page.entries.map { it.path })
+        assertEquals(
+            listOf("Movies/2019/Film.2019.1080p.mkv", "Movies/2019/Film.2019.1080p.en.srt", "Movies/2019/poster.jpg", "Movies/readme.txt"),
+            page.entries.map { it.path },
+        )
+        assertEquals(INDEX_KIND_OTHER, page.entries[3].kind)
         val video = page.entries[0]
         assertEquals(INDEX_KIND_VIDEO, video.kind)
         assertEquals("Film", video.title)

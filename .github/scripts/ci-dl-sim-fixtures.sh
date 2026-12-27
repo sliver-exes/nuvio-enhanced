@@ -21,7 +21,7 @@ out="$(cd "${out}" && pwd)"
 libarchive_ref="${LIBARCHIVE_REF:-v3.7.7}"
 
 python3 - "${out}" "${libarchive_ref}" <<'PY'
-import binascii, os, random, struct, sys, urllib.request, zlib
+import binascii, os, random, struct, sys, time, urllib.request, zlib
 
 out, ref = sys.argv[1], sys.argv[2]
 
@@ -101,12 +101,13 @@ write(f"{pack}/__MACOSX/._Show.S01E01.720p.mkv", bytes(120))
 def fetch_uu(name):
     url = f"https://raw.githubusercontent.com/libarchive/libarchive/{ref}/libarchive/test/{name}.uu"
     last = None
-    for _ in range(3):
+    for attempt in range(6):
         try:
             text = urllib.request.urlopen(url, timeout=60).read()
             break
-        except Exception as e:  # network blip: retry, then fail loudly
+        except Exception as e:  # network blip (run 52134061997: HTTP 503 "max_conn reached" on 3 instant tries): back off, retry, then fail loudly
             last = e
+            time.sleep(5 * (attempt + 1))
     else:
         raise SystemExit(f"cannot fetch {url}: {last}")
     data = b""

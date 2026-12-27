@@ -648,10 +648,11 @@ internal class RcloneIndexDb(
         IndexChildren(folders, videos)
     }
 
-    override fun childVideos(remote: String, folder: String, offset: Int, limit: Int): List<IndexHit> = synchronized(readLock) {
+    override fun childVideos(remote: String, folder: String, offset: Int, limit: Int, archives: Boolean): List<IndexHit> = synchronized(readLock) {
+        val kinds = if (archives) RcloneArchiveRows.browseKindSql() else "f.kind = 0"
         read().query(
             "SELECT $HIT_COLUMNS FROM files f JOIN folders d ON d.id = f.folder_id " +
-                "WHERE d.remote = ? AND d.path = ? AND f.kind = 0 ORDER BY f.skey, f.name LIMIT ? OFFSET ?",
+                "WHERE d.remote = ? AND d.path = ? AND $kinds ORDER BY f.skey, f.name LIMIT ? OFFSET ?",
             { it.bindText(1, remote); it.bindText(2, folder); it.bindLong(3, limit.toLong()); it.bindLong(4, offset.toLong()) },
             ::readHit,
         )

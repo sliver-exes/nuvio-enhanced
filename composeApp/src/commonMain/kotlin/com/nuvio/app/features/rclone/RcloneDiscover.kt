@@ -130,6 +130,8 @@ internal class CloudFolderView(
     val liveFrom: String? = null,
     /** The remote's live listing failed and these are the index's (possibly incomplete) rows for the folder; null otherwise. */
     val savedFrom: String? = null,
+    /** Rows left out because their folder is in the Excluded list; the empty state says so instead of "No videos here". */
+    val hiddenExcluded: Int = 0,
 )
 
 internal data class RcloneDiscoverState(
@@ -158,6 +160,8 @@ internal data class RcloneDiscoverState(
     /** (matching, all) entries of the folder for the "N of M" line. */
     val filterCounts: Pair<Int, Int>? = null,
     val filtering: Boolean = false,
+    /** Folders opened by [RcloneLoneChild]: a lone child named like its parent. The breadcrumb shows the pair once; Back skips it. */
+    val merged: Set<String> = emptySet(),
 ) {
     val searching: Boolean get() = query.isNotBlank()
 
@@ -283,7 +287,10 @@ internal object RcloneDiscover {
 
     fun enter(folder: String) = load(if (_state.value.path.isEmpty()) folder else _state.value.path + "/" + folder)
 
-    fun up() = load(parentOf(_state.value.path))
+    fun up() {
+        val path = _state.value.path
+        load(RcloneLoneChild.upFrom(path, _state.value.merged))
+    }
 
     fun refresh() = load(_state.value.path, force = true)
 
@@ -340,6 +347,15 @@ internal object RcloneDiscover {
                 }
             } else {
                 null
+            }
+            val lone = if (failure == null) RcloneLoneChild.of(path, view) else null
+            if (lone != null) {
+                // A folder whose only content is one folder of the same name (a combine's upstream, say): show that
+                // folder's contents directly, with one breadcrumb.
+                val inner = RclonePaths.join(path, lone)
+                _state.update { if (it.path == path) it.copy(merged = it.merged + inner) else it }
+                load(inner, force)
+                return@launch
             }
             _state.update {
                 if (it.path == path) it.copy(view = view, titles = titles ?: it.titles, loading = false, liveError = failure) else it
@@ -413,7 +429,7 @@ internal object RcloneDiscover {
         val excluded = RcloneBrowsePrefs.excluded(remote)
         val folders = RcloneIndexing.childFolders(remote, folder, 0, FILTER_LOAD_LIMIT)
             .filterNot { RcloneExclude.isExcluded(RclonePaths.join(folder, it), excluded) }
-        val videos = RcloneIndexing.childVideos(remote, folder, 0, FILTER_LOAD_LIMIT)
+        val videos = RcloneIndexing.childVideos(remote, folder, 0, FILTER_LOAD_LIMIT, archives = true)
             .filterNot { RcloneExclude.isExcluded(it.path, excluded) }
         return CloudFolderView(folders, videos, hasMore = false, liveFrom = view.liveFrom, savedFrom = view.savedFrom)
             .also { filterBase = current.path to it }
@@ -510,20 +526,29 @@ internal object RcloneDiscover {
                 return liveView(remote, folder, force)
             } catch (e: LiveFailed) {
                 val hasRows = RcloneIndexing.childFolders(remote, folder, 0, 1).isNotEmpty() ||
-                    RcloneIndexing.childVideos(remote, folder, 0, 1).isNotEmpty()
+                    RcloneIndexing.childVideos(remote, folder, 0, 1, archives = true).isNotEmpty()
                 if (!RcloneLiveLogic.fallBackToIndex(hasRows)) throw e
                 val saved = indexView(remote, folder)
                 return CloudFolderView(saved.folders, saved.videos, saved.hasMore, savedFrom = remote)
             }
         }
-        return indexView(remote, folder)
+        val fromIndex = indexView(remote, folder)
+        // The index says this folder is empty. Only a complete listing may say "No videos here": ask the remote once.
+        if (RcloneLiveLogic.retryLive(fromIndex)) {
+            try {
+                return liveView(remote, folder, force)
+            } catch (e: LiveFailed) {
+                // Offline or failing: what the index has is all there is.
+            }
+        }
+        return fromIndex
     }
 
     private suspend fun indexView(remote: String, folder: String): CloudFolderView {
         val fresh = FolderPager(
             pageSize = PAGE_SIZE,
             folders = { offset, limit -> RcloneIndexing.childFolders(remote, folder, offset, limit) },
-            videos = { offset, limit -> RcloneIndexing.childVideos(remote, folder, offset, limit) },
+            videos = { offset, limit -> RcloneIndexing.childVideos(remote, folder, offset, limit, archives = true) },
         )
         pager = fresh
         return nextView(CloudFolderView(emptyList(), emptyList()), remote, folder, fresh)
@@ -549,12 +574,16 @@ internal object RcloneDiscover {
         val excluded = RcloneBrowsePrefs.excluded(remote)
         var folders = old.folders
         var videos = old.videos
+        var hidden = old.hiddenExcluded
         do {
             val page = p.next()
-            folders = folders + page.folders.filterNot { RcloneExclude.isExcluded(RclonePaths.join(folder, it), excluded) }
-            videos = videos + page.videos.filterNot { RcloneExclude.isExcluded(it.path, excluded) }
+            val shownFolders = page.folders.filterNot { RcloneExclude.isExcluded(RclonePaths.join(folder, it), excluded) }
+            val shownVideos = page.videos.filterNot { RcloneExclude.isExcluded(it.path, excluded) }
+            hidden += (page.folders.size - shownFolders.size) + (page.videos.size - shownVideos.size)
+            folders = folders + shownFolders
+            videos = videos + shownVideos
         } while (!p.done && folders.size == old.folders.size && videos.size == old.videos.size)
-        return CloudFolderView(folders, videos, hasMore = !p.done, liveFrom = old.liveFrom, savedFrom = old.savedFrom)
+        return CloudFolderView(folders, videos, hasMore = !p.done, liveFrom = old.liveFrom, savedFrom = old.savedFrom, hiddenExcluded = hidden)
     }
 
     /** The folder list scrolled to its end: reads the next page of the open folder. */
@@ -576,5 +605,21 @@ internal object RcloneDiscover {
             }
             _state.update { if (it.path == path && pager === p) it.copy(view = view, loadingMore = false) else it }
         }
+    }
+}
+
+/** A folder that holds nothing but one folder with its own name is shown as that inner folder (one level, one breadcrumb). */
+internal object RcloneLoneChild {
+    /** The name of the lone child to open instead of [path], or null. The remote list (empty path) is never merged. */
+    fun of(path: String, view: CloudFolderView): String? {
+        if (path.isEmpty() || view.videos.isNotEmpty() || view.hasMore || view.folders.size != 1) return null
+        val child = view.folders[0]
+        return child.takeIf { it == path.substringAfterLast('/') }
+    }
+
+    /** Where Back goes from [path]: the parent, and one more up when [path] was opened by merging into its parent. */
+    fun upFrom(path: String, merged: Set<String>): String {
+        val parent = path.substringBeforeLast('/', "")
+        return if (path in merged) parent.substringBeforeLast('/', "") else parent
     }
 }

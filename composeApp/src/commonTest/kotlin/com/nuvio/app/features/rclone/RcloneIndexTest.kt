@@ -451,7 +451,7 @@ class RcloneIndexerTest {
         val source = FakeIndexSource(tree, failPaths = mapOf("A" to "googleapi: Error 403: The user does not have permission"), failStatus = 403)
         val result = RcloneIndexer(store, source) { 5L }.run("r")
         // The slice fails, the one-level retry fails too, B is untouched.
-        assertEquals(listOf("L:", "S:A", "S:B", "L:A"), source.calls)
+        assertEquals(listOf("L:", "S:A", "L:A", "S:B"), source.calls)
         assertEquals(IndexRunState.Idle, store.status("r").state)
         assertEquals(listOf("B/b1.mkv", "root.mkv"), store.paths("r"))
         assertEquals(1, result.failedFolders)

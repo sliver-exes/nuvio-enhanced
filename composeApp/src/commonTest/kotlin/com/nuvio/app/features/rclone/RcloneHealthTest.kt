@@ -70,7 +70,9 @@ class RcloneHealthTest {
     @Test
     fun status_codes_only_count_as_whole_numbers() {
         assertEquals(RemoteHealthKind.Error, RcloneHealthLogic.classify("directory not found: Show.S01/E4010.mkv geofence 5030"))
-        assertEquals(RemoteHealthKind.AuthExpired, RcloneHealthLogic.classify("rclone x failed (403): forbidden"))
+        assertEquals(RemoteHealthKind.AuthExpired, RcloneHealthLogic.classify("rclone x failed (401): forbidden"))
+        // A 403 alone is a folder or account that may not read, not a dead sign-in.
+        assertEquals(RemoteHealthKind.Error, RcloneHealthLogic.classify("rclone x failed (403): forbidden"))
     }
 
     @Test

@@ -19,6 +19,7 @@ on:
       - ci/swift-stubs/**
       - scripts/ci-swift-preflight.sh
       - scripts/prepare-ios-dependencies.sh
+      - scripts/build-ios-libarchive.sh
       - .github/workflows/ios-compile.yml
   push:
     branches: ['feature/**']
@@ -34,6 +35,7 @@ on:
       - ci/swift-stubs/**
       - scripts/ci-swift-preflight.sh
       - scripts/prepare-ios-dependencies.sh
+      - scripts/build-ios-libarchive.sh
       - .github/workflows/ios-compile.yml
   workflow_dispatch:
 

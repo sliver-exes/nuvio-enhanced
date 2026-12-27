@@ -253,12 +253,7 @@ class DlSimArchiveTest {
             locked.close()
         }
         val lockedResult = assertIs<StreamMapResult.Refused>(encrypted)
-        DlKnownBug.expect(
-            "A-ENC-ZIP",
-            "a password zip is refused as Corrupt(\"No single video\") not Encrypted: singleVideoEntry drops encrypted entries " +
-                "(ContentSniffer.kt:76), so peek.video is null and ZipStreamMapper.map returns at VirtualFile.kt:289 before the " +
-                "isEncrypted check at :294 that only runs for an explicit entryIndex",
-        ) { assertIs<NotStreamable.Encrypted>(lockedResult.reason) }
+        assertIs<NotStreamable.Encrypted>(lockedResult.reason)
     }
 
     @Test
@@ -388,15 +383,8 @@ class DlSimArchiveTest {
                 }
             }
             assertTrue(read.isNotEmpty(), "the set has a file that spans volumes")
-            DlKnownBug.expect(
-                "A-RAR-SPLIT-CRC",
-                "the crc32 listed for a rar4 file that spans volumes (RarStreamMapper.kt:90) is not the crc of the bytes the mapper " +
-                    "assembles (observed 3268696310 vs 1577428579 for testdir/LibarchiveAddingTest2.html, run 52109438793); the mapped " +
-                    "file itself drops the crc for several fragments (:111)",
-            ) {
-                for ((entry, bytes) in read) {
-                    entry.crc32?.let { assertEquals(it, crcOf(bytes), "${entry.path} crc across volumes") }
-                }
+            for ((entry, bytes) in read) {
+                entry.crc32?.let { assertEquals(it, crcOf(bytes), "${entry.path} crc across volumes") }
             }
         } finally {
             sources.forEach { it.close() }

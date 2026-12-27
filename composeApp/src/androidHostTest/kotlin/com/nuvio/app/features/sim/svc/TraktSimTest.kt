@@ -189,26 +189,16 @@ class TraktSimTest {
             "tt9000003",
         )
         assertTrue(failed.isNotEmpty(), "the stop never reached the server")
-        KnownBug.expect(
-            "TRAKT-STOP-QUEUE-429",
-            "fixed in fix412-cw: a 429 on stop is only logged and dropped (TraktScrobbleRepository.kt:314-323, no retry and no queue); the stop is lost",
-        ) {
-            assertEquals(1, replayed.size, "stop replays after recovery")
-            assertEquals(failed.first().body, replayed.single().body)
-        }
+        assertEquals(1, replayed.size, "stop replays after recovery")
+        assertEquals(failed.first().body, replayed.single().body)
     }
 
     @Test
     fun stop_lost_to_a_dropped_connection_is_queued_and_replayed_on_the_next_refresh() {
         val (failed, replayed) = failStopThenRecover(SimReply.drop(), "tt9000004")
         assertTrue(failed.isNotEmpty(), "the stop never reached the server")
-        KnownBug.expect(
-            "TRAKT-STOP-QUEUE-OFFLINE",
-            "fixed in fix412-cw: after the last transport failure the stop is dropped (TraktScrobbleRepository.kt:279-286, return without queueing)",
-        ) {
-            assertEquals(1, replayed.size, "stop replays after recovery")
-            assertEquals(failed.first().body, replayed.first().body)
-        }
+        assertEquals(1, replayed.size, "stop replays after recovery")
+        assertEquals(failed.first().body, replayed.first().body)
     }
 
     @Test
@@ -381,13 +371,8 @@ class TraktSimTest {
             }
         }
         assertEquals(1, server.count("DELETE", "/sync/playback/77"), "the remote delete was sent")
-        KnownBug.expect(
-            "TRAKT-REMOVE-TOMBSTONE",
-            "fixed in fix412-cw: removeProgress ends in refreshNow() (TraktProgressRepository.kt:669), which joins the refresh already in flight (:194); that refresh read the playback list before the DELETE and brings the card back",
-        ) {
-            val back = TraktProgressRepository.uiState.value.entries.any { it.parentMetaId == imdb }
-            assertFalse(back, "the removed card came back after the stale refresh")
-        }
+        val back = TraktProgressRepository.uiState.value.entries.any { it.parentMetaId == imdb }
+        assertFalse(back, "the removed card came back after the stale refresh")
     }
 
     // 6. library: a failing list does not take the others down ---------------------------------------------------

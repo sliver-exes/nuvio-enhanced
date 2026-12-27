@@ -1,12 +1,10 @@
-name: downloads and archives simulation
-run-name: "dl-sim: ${{ github.event.head_commit.message }}"
+name: simulation
+run-name: "sim: ${{ github.event.head_commit.message }}"
 
-# Nuvio's real download and archive code against a local HTTP test server (Range and no-Range, throttle, mid-transfer drop,
-# wrong Content-Length, 403/404/5xx, redirects, required cookies) and archives made in CI by zip, 7z, tar and Python (stored,
-# deflate, the stored-block layout of the Hope file, zip64, tar, tar.gz, 7z copy and LZMA, split volumes, password zip, a season
-# pack) plus libarchive's own stored RAR fixtures. Scenarios that fail on the current code are KnownBug skips listed in the
-# job summary. One job, under 15 minutes: it restores the Check build state (never saves one) and runs only the sim tests.
-# See .github/scripts/ci-dl-sim.sh.
+# Nuvio's real code against real or local servers, in one job: rclone (a real rclone v1.76.0 rcd with fixture remotes),
+# downloads and archives (a local HTTP test server and archives made in CI), and Trakt, addons, search and the web resolver
+# (mock servers the tests start). The log and the job summary list every test with pass, skip or fail. Under 15 minutes:
+# it restores the Check build state (never saves one) and runs only the sim tests. See .github/scripts/ci-sim.sh.
 
 on:
   push:
@@ -20,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: dl-sim-${{ github.ref }}
+  group: sim-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -29,7 +27,7 @@ defaults:
 
 jobs:
   sim:
-    name: "Local HTTP server, generated archives, host tests"
+    name: "rclone, downloads and archives, Trakt and services: host tests"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -65,7 +63,7 @@ jobs:
             .gradle
             .kotlin
             ~/.gradle/caches/build-cache-1
-          key: dl-sim-${{ github.sha }}
+          key: sim-${{ github.sha }}
           restore-keys: |
             check-${{ github.ref }}-
             check-refs/heads/main-
@@ -78,14 +76,14 @@ jobs:
           restore-keys: |
             robolectric-
 
-      - name: Fixtures, simulation tests
-        run: ./.github/scripts/ci-dl-sim.sh
+      - name: Fixtures, servers, simulation tests
+        run: ./.github/scripts/ci-sim.sh
 
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: dl-sim-test-reports
+          name: sim-test-reports
           path: |
             composeApp/build/reports/tests
             composeApp/build/test-results

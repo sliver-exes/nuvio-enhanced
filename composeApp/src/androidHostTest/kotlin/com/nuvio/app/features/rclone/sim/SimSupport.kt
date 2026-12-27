@@ -10,7 +10,7 @@ import kotlinx.coroutines.runBlocking
 /*
  * The rclone simulation harness: Nuvio's real rclone code (RcloneBridge, RcloneIndexer, BridgeIndexSource, the listing
  * parsers and the pure browse, search, download and queue logic) against a real rclone v1.76.0 `rcd` with fixture
- * remotes. CI starts the rcd (.github/scripts/ci-rclone-sim.sh) and writes build/rclone-sim/env.properties; without
+ * remotes. CI starts the rcd (.github/scripts/ci-sim.sh) and writes build/rclone-sim/env.properties; without
  * that file every sim test is skipped, so the normal Check run is not affected.
  *
  * What is real: everything that talks to rclone and parses its answers. What is not: the SQLite store (the bundled

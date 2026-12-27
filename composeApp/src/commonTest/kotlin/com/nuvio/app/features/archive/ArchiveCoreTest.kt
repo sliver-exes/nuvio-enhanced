@@ -1,5 +1,6 @@
 package com.nuvio.app.features.archive
 
+import com.nuvio.app.features.archive.zip.ZipArchiveExtractor
 import com.nuvio.app.features.archive.zip.ZipDirectory
 import com.nuvio.app.features.archive.zip.ZipEntryMapping
 import com.nuvio.app.features.archive.zip.archiveOffsetOf

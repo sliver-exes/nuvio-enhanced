@@ -734,7 +734,11 @@ object DownloadsRepository {
         val current = _uiState.value.items
         val targets = current.filter { it.id in ids }
         if (targets.isEmpty()) return
-        targets.forEach { item -> dropHandle(item.id)?.cancel() }
+        targets.forEach { item ->
+            dropHandle(item.id)?.cancel()
+            ArchiveJobs.cancel(item.id)
+            ArchiveEntrySubtitles.discard(item.id)
+        }
         // A cancelled re-download gives its old, still playable file back.
         val restored = targets.mapNotNull { it.replaces }
             .filter { old -> current.none { it.id == old.id } }
@@ -1029,14 +1033,25 @@ object DownloadsRepository {
     /**
      * Points a finished download at the video unpacked from its archive. Called from the extraction worker
      * thread, and returns only once the record is updated, because the archive is deleted right after.
-     * The record's file name stays: it keys the platform's own bookkeeping.
+     * The record takes the video's file name, so a moved app container (iOS) still resolves it by name. The platform
+     * keys its transfer records by file name (Android: AndroidDownloadStore), so the archive's record is dropped
+     * here instead of staying behind under a name no download owns (what 67d74d270 kept the old name to avoid).
+     * A record deleted while the unpack ran gets no video: the file is removed.
      */
     internal fun repointToExtractedVideo(downloadId: String, video: ExtractedVideo) {
+        val archiveName = downloadById(downloadId)?.fileName
+        if (archiveName == null) {
+            ArchivePlatform.deleteFile(video.uri)
+            return
+        }
         // The archive is deleted right after this returns: its subtitles are read now.
         downloadById(downloadId)?.localFileUri?.let { archiveUri -> ArchiveEntrySubtitles.saveFromLocalArchive(archiveUri, video.uri) }
         runBlocking {
             withContext(Dispatchers.Main.immediate) {
                 mutateItem(downloadId) { current -> current.repointedTo(video, DownloadsClock.nowEpochMs()) }
+                if (archiveName != video.fileName) {
+                    scope.launch(Dispatchers.Default) { DownloadsPlatformDownloader.removePartialFile(archiveName) }
+                }
                 val updated = downloadById(downloadId)
                 if (updated != null) {
                     scope.launch {

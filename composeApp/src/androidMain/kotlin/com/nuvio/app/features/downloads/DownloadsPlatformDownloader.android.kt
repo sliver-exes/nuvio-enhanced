@@ -63,7 +63,10 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun clearUnfinishedTransfers() { downloadScheduler?.clearUnfinishedTransfers() }
 
-    actual fun discardStaleTransferFiles(items: List<DownloadItem>) = Unit
+    actual fun discardStaleTransferFiles(items: List<DownloadItem>) {
+        val scheduler = downloadScheduler ?: return
+        observerScope.launch(Dispatchers.IO) { runCatching { scheduler.sweepOrphans(items) } }
+    }
 
     actual fun start(
         request: DownloadPlatformRequest,
@@ -281,7 +284,7 @@ private fun shareMimeType(uris: List<Uri>, context: Context): String {
     }
 }
 
-private fun String.toLocalFileOrNull(): File? {
+internal fun String.toLocalFileOrNull(): File? {
     return runCatching {
         if (startsWith("file:")) {
             File(URI(this))

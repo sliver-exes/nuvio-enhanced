@@ -95,8 +95,16 @@ internal actual object ArchivePlatform {
             NSFileManager.defaultManager.removeItemAtPath(path, null)
     }
 
-    // The stale-record bug this serves is Android's (a transfer record that outlives the unpack); nothing to relink here.
-    actual fun findSibling(uri: String, name: String): String? = null
+    // Used to pick a free name for an unpacked video and to relink one whose record lost its file.
+    actual fun findSibling(uri: String, name: String): String? = withDownloadsDirectory {
+        val directory = uri.toIosPath().substringBeforeLast('/', "")
+        val path = "$directory/$name"
+        if (directory.isNotEmpty() && NSFileManager.defaultManager.fileExistsAtPath(path)) {
+            NSURL.fileURLWithPath(path).absoluteString ?: "file://$path"
+        } else {
+            null
+        }
+    }
 
     actual fun freeBytesNear(uri: String): Long? {
         val stats = DownloadsStoragePlatform.getDeviceStorageStats()
@@ -177,7 +185,11 @@ private class PosixArchiveSource private constructor(
 
 private typealias CPointerFile = kotlinx.cinterop.CPointer<FILE>
 
-/** Writes "name.part" next to the archive and renames it on commit. */
+/**
+ * Writes "name.part" next to the archive and renames it on commit. A folder picked in Files is readable only inside
+ * its security scope, so every file operation by path (size, truncate, read, rename, delete) runs in
+ * [withDownloadsDirectory]; the open write descriptor stays valid after the scope ends.
+ */
 private class PosixArchiveOutput(
     private val partPath: String,
     private val finalPath: String,
@@ -186,7 +198,9 @@ private class PosixArchiveOutput(
 
     private fun sizeOnDisk(): Long {
         handle?.let { fflush(it) }
-        val value = NSFileManager.defaultManager.attributesOfItemAtPath(partPath, error = null)?.get("NSFileSize")
+        val value = withDownloadsDirectory {
+            NSFileManager.defaultManager.attributesOfItemAtPath(partPath, error = null)?.get("NSFileSize")
+        }
         return (value as? Number)?.toLong() ?: 0L
     }
 
@@ -204,18 +218,29 @@ private class PosixArchiveOutput(
 
     override fun truncate(size: Long) {
         closeHandle()
-        if (NSFileManager.defaultManager.fileExistsAtPath(partPath)) truncate(partPath, size)
+        withDownloadsDirectory {
+            if (NSFileManager.defaultManager.fileExistsAtPath(partPath)) truncate(partPath, size)
+        }
     }
 
     override fun readAt(offset: Long, buffer: ByteArray, bufferOffset: Int, count: Int): Int {
         handle?.let { fflush(it) }
-        val file = fopen(partPath, "rb") ?: return -1
-        try {
-            if (fseek(file, offset, SEEK_SET) != 0) return -1
-            val read = buffer.usePinned { fread(it.addressOf(bufferOffset), 1.convert(), count.convert(), file).toInt() }
-            return if (read > 0) read else -1
-        } finally {
-            fclose(file)
+        return withDownloadsDirectory {
+            val file = fopen(partPath, "rb")
+            if (file == null) {
+                -1
+            } else {
+                try {
+                    if (fseek(file, offset, SEEK_SET) != 0) {
+                        -1
+                    } else {
+                        val read = buffer.usePinned { fread(it.addressOf(bufferOffset), 1.convert(), count.convert(), file).toInt() }
+                        if (read > 0) read else -1
+                    }
+                } finally {
+                    fclose(file)
+                }
+            }
         }
     }
 
@@ -225,9 +250,12 @@ private class PosixArchiveOutput(
             fsync(fileno(it))
         }
         closeHandle()
-        val manager = NSFileManager.defaultManager
-        if (manager.fileExistsAtPath(finalPath)) manager.removeItemAtPath(finalPath, null)
-        check(manager.moveItemAtPath(partPath, finalPath, null)) { "Could not finalize the extracted video" }
+        val moved = withDownloadsDirectory {
+            val manager = NSFileManager.defaultManager
+            if (manager.fileExistsAtPath(finalPath)) manager.removeItemAtPath(finalPath, null)
+            manager.moveItemAtPath(partPath, finalPath, null)
+        }
+        check(moved) { "Could not finalize the extracted video" }
         return NSURL.fileURLWithPath(finalPath).absoluteString ?: "file://$finalPath"
     }
 
@@ -235,7 +263,7 @@ private class PosixArchiveOutput(
 
     override fun abort() {
         closeHandle()
-        NSFileManager.defaultManager.removeItemAtPath(partPath, null)
+        withDownloadsDirectory { NSFileManager.defaultManager.removeItemAtPath(partPath, null) }
     }
 
     private fun closeHandle() {

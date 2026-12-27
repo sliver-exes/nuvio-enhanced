@@ -193,6 +193,23 @@ internal suspend fun downloadSegments(
     return SegmentedOutcome(prefix, failure)
 }
 
+/** Shows a download as waiting for the network while a segment's connection is down, and clears it with the next byte. */
+internal class DropWaitMark(private val id: String, private val onDrop: () -> Unit = {}) {
+    private var marked = false
+
+    fun dropped() {
+        marked = true
+        DownloadNetworkWait.set(id, true)
+        onDrop()
+    }
+
+    fun progressed() {
+        if (!marked) return
+        marked = false
+        DownloadNetworkWait.set(id, false)
+    }
+}
+
 private suspend fun fetchSegment(
     item: DownloadItem,
     sink: DownloadSink,
@@ -207,6 +224,7 @@ private suspend fun fetchSegment(
         var failures = 0
         var drops = 0
         val dropBudget = DropRetryBudget()
+        val waitMark = DropWaitMark(item.id) { DownloadPowerLocks.release(item.fileName) }
         val buffer = ByteArray(64 * 1024)
         while (done.get(index) < segment.length) {
             currentCoroutineContext().ensureActive()
@@ -244,6 +262,7 @@ private suspend fun fetchSegment(
                         done.addAndGet(index, size.toLong())
                         drops = 0
                         dropBudget.reset()
+                        waitMark.progressed()
                     }
                 }
                 failures = 0
@@ -256,6 +275,7 @@ private suspend fun fetchSegment(
                     // Online with no byte for 10 minutes is not waited out (see DropRetryBudget); it fails as before.
                     if (dropBudget.keepWaiting(android.os.SystemClock.elapsedRealtime(), PlaybackNetworkState.isOnline())) {
                         drops++
+                        waitMark.dropped()
                         if (!PlaybackNetworkState.isOnline()) PlaybackNetworkState.online.first { it }
                         delay(downloadNetworkRetryDelayMillis(drops))
                         continue

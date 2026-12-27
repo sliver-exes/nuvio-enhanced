@@ -65,7 +65,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
             downloadLocationUri.value
         }?.takeIf { it.isNotBlank() }
         val adoptedFrom = item.resumeFromFileName?.takeIf { it != item.fileName }?.let(store::get)
-        val transfer = store.begin(item, exportTreeUri, adoptedFrom)
+        val transfer = store.begin(item, exportTreeUri, adoptedFrom, ::completedFileExists)
+        if (transfer.item.status == DownloadStatus.Completed) return transfer
         adoptedFrom?.let { old ->
             // Only the record goes; its partial file is renamed for the new transfer when that starts.
             cancelScheduled(old)
@@ -112,6 +113,29 @@ internal class AndroidDownloadScheduler(val context: Context) {
             }
         }
         return store.get(item.fileName) ?: transfer
+    }
+
+    private fun completedFileExists(uri: String): Boolean =
+        if (AndroidDownloadExport.isContentUri(uri)) AndroidDownloadExport.exists(uri)
+        else uri.toLocalFileOrNull()?.isFile == true
+
+    /**
+     * Removes what no download owns: transfer records of items that are gone and ".part" files named after no item.
+     * Only the files this app writes for a transfer are touched; finished downloads never are. [items] are the
+     * items of every profile.
+     */
+    fun sweepOrphans(items: List<DownloadItem>) {
+        val ids = items.mapTo(HashSet()) { it.id }
+        val names = items.flatMapTo(HashSet()) { listOfNotNull(it.fileName, it.resumeFromFileName) }
+        store.transfers.value.values.filter { it.item.id !in ids }.forEach { orphan ->
+            File(directory, "${orphan.item.fileName}.part").delete()
+            orphan.partialDocumentUri?.let(AndroidDownloadExport::delete)
+            remove(orphan.item.fileName)
+        }
+        directory.listFiles().orEmpty()
+            .filter { it.isFile && it.name.endsWith(".part") }
+            .filter { it.name.removeSuffix(".part").let { base -> base !in names && store.get(base) == null } }
+            .forEach { it.delete() }
     }
 
     @RequiresApi(34)
@@ -256,9 +280,14 @@ internal class AndroidDownloadScheduler(val context: Context) {
             }
 
             val exportFolder = transfer.exportTreeUri?.let { treeUri ->
-                AndroidDownloadExport.writableFolder(treeUri).also {
-                    if (it == null) Log.w(TAG, "Download location unavailable, keeping $fileName in app storage")
-                }
+                AndroidDownloadExport.writableFolder(treeUri)
+            }
+            if (transfer.exportTreeUri != null && exportFolder == null) {
+                // Moving on to app storage would restart from 0 and strand the partial file in the lost folder.
+                Log.w(TAG, "Download location unavailable, stopping $fileName")
+                fail(transfer, IOException(FOLDER_ACCESS_LOST))
+                notifyCurrent(fileName)
+                return@withLock false
             }
             transfer.item.resumeFromFileName?.let { adoptPartialFile(it, fileName) }
             val partialDocument = if (exportFolder != null && !destination.isFile) {
@@ -623,6 +652,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
         const val GENERATION = "download_generation"
         const val JOB_NAMESPACE = "nuvio-downloads"
         private const val TAG = "NuvioDownloads"
+        internal const val FOLDER_ACCESS_LOST =
+            "The download folder is not accessible. Allow access to it again in Settings, then retry; the download continues where it stopped."
     }
 }
 

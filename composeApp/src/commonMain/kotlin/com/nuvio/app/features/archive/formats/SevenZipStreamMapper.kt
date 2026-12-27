@@ -355,7 +355,7 @@ internal object SevenZipStreamMapper : StreamMapper {
         }
         var cursor = 0
         for ((i, folder) in folders.withIndex()) {
-            crcs += if (known[i]) listOf(folder.crc) else List(counts[i]) { listed.getOrNull(cursor++) }
+            crcs.add(if (known[i]) listOf(folder.crc) else List(counts[i]) { listed.getOrNull(cursor++) })
         }
         return sizes to crcs
     }

@@ -23,8 +23,17 @@ internal object IndexGateLogic {
     /** android.os.PowerManager.THERMAL_STATUS_MODERATE: light is still fine, moderate and above stop the index. */
     const val ANDROID_THERMAL_MODERATE = 2
 
-    /** NSProcessInfoThermalStateFair: nominal (0) is fine; fair (1), serious (2) and critical (3) stop the index. */
-    const val IOS_THERMAL_FAIR = 1L
+    /**
+     * NSProcessInfoThermalState on iPhone: nominal is fine; fair, serious and critical stop the index. The platform
+     * hands over the state as text because Kotlin/Native imports the type differently across SDKs (a number, or an
+     * enum whose entries are named NSProcessInfoThermalStateNominal, Fair, Serious, Critical): both spellings are read.
+     * Anything not recognised counts as not hot, so a surprise never switches indexing off for good.
+     */
+    fun iosThermalHot(state: String): Boolean {
+        val text = state.trim()
+        return text in setOf("1", "2", "3") ||
+            text.endsWith("Fair") || text.endsWith("Serious") || text.endsWith("Critical")
+    }
 
     /** Android's own "battery low" level, in percent (Intent.ACTION_BATTERY_LOW). */
     const val BATTERY_LOW_PERCENT = 15
@@ -32,8 +41,6 @@ internal object IndexGateLogic {
     private const val MB = 1024L * 1024L
 
     fun androidThermalHot(status: Int): Boolean = status >= ANDROID_THERMAL_MODERATE
-
-    fun iosThermalHot(state: Long): Boolean = state >= IOS_THERMAL_FAIR
 
     fun batteryLow(levelPercent: Int, charging: Boolean): Boolean = !charging && levelPercent in 0..BATTERY_LOW_PERCENT
 

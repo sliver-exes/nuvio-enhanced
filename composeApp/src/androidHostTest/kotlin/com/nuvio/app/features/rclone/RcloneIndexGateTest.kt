@@ -18,9 +18,14 @@ class RcloneIndexGateTest {
 
     @Test
     fun iosThermalStopsAtFairAndAbove() {
-        // NSProcessInfoThermalState: nominal 0, fair 1, serious 2, critical 3.
-        assertFalse(IndexGateLogic.iosThermalHot(0))
-        for (state in 1L..3L) assertTrue(IndexGateLogic.iosThermalHot(state), "state $state")
+        // NSProcessInfoThermalState: nominal 0, fair 1, serious 2, critical 3, as a number or as the entry name.
+        assertFalse(IndexGateLogic.iosThermalHot("0"))
+        assertFalse(IndexGateLogic.iosThermalHot("NSProcessInfoThermalStateNominal"))
+        for (state in listOf("1", "2", "3", "NSProcessInfoThermalStateFair", "NSProcessInfoThermalStateSerious", "NSProcessInfoThermalStateCritical")) {
+            assertTrue(IndexGateLogic.iosThermalHot(state), "state $state")
+        }
+        // Not recognised: not hot.
+        assertFalse(IndexGateLogic.iosThermalHot("what"))
     }
 
     @Test

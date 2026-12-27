@@ -15,9 +15,6 @@ import platform.BackgroundTasks.BGProcessingTaskRequest
 import platform.BackgroundTasks.BGTaskScheduler
 import platform.Foundation.NSDate
 import platform.Foundation.NSProcessInfo
-import platform.Foundation.NSProcessInfoThermalStateFair
-import platform.Foundation.NSProcessInfoThermalStateNominal
-import platform.Foundation.NSProcessInfoThermalStateSerious
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.lowPowerModeEnabled
 import platform.Foundation.thermalState
@@ -138,16 +135,9 @@ internal actual object RcloneIndexBackground {
 internal actual object RcloneIndexEnvironment {
     actual fun read(): IndexConditions {
         val info = NSProcessInfo.processInfo
-        // The state is its own type on iOS; the gate rule works on the numbers of NSProcessInfoThermalState.
-        val thermalLevel = when (info.thermalState) {
-            NSProcessInfoThermalStateNominal -> 0L
-            NSProcessInfoThermalStateFair -> 1L
-            NSProcessInfoThermalStateSerious -> 2L
-            else -> 3L
-        }
         val stats = runCatching { DownloadsStoragePlatform.internalVolumeStats() }.getOrNull()
         return IndexConditions(
-            thermalHot = IndexGateLogic.iosThermalHot(thermalLevel),
+            thermalHot = IndexGateLogic.iosThermalHot(info.thermalState.toString()),
             batterySaver = info.lowPowerModeEnabled,
             batteryLow = false,
             storageLow = stats?.let { IndexGateLogic.storageLow(it.freeBytes, it.totalBytes) } == true,

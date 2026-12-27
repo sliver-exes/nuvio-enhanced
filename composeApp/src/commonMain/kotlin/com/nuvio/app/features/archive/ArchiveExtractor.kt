@@ -1,5 +1,6 @@
 package com.nuvio.app.features.archive
 
+import com.nuvio.app.features.archive.zip.ZipArchiveExtractor
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 
@@ -42,7 +43,7 @@ internal interface ArchiveSession {
 /** Registry: first extractor whose [ArchiveExtractor.canRead] accepts the header wins. */
 internal object ArchiveExtractors {
     private val lock = SynchronizedObject()
-    private val extractors = ArrayList<ArchiveExtractor>()
+    private val extractors = ArrayList<ArchiveExtractor>().apply { add(ZipArchiveExtractor()) }
 
     fun register(extractor: ArchiveExtractor) {
         synchronized(lock) {

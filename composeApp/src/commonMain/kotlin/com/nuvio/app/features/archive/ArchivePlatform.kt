@@ -1,0 +1,43 @@
+package com.nuvio.app.features.archive
+
+/** Progress report for the system notification of an extraction. */
+internal enum class ArchiveNotifyState { Running, Done, Failed, Cancelled }
+
+/** What each platform provides to the archive code: files, HTTP Range reads, space, notifications. */
+internal expect object ArchivePlatform {
+    /** Opens a local archive (file:// path, content:// document) for random-access reads; null when unreadable. */
+    fun openLocalSource(uri: String): ArchiveByteSource?
+
+    /**
+     * Opens a remote archive for Range reads. Blocks while it asks the server for the size. Null when the
+     * server does not honour Range (the archive cannot be read by parts).
+     */
+    fun openRemoteSource(url: String, headers: Map<String, String>): ArchiveByteSource?
+
+    /**
+     * A new output file named [fileName] next to the archive at [archiveUri]. Written as "name.part" and
+     * renamed by [ArchiveOutput.commit]. Null when the folder cannot be written.
+     */
+    fun createOutput(archiveUri: String, fileName: String): ArchiveOutput?
+
+    fun deleteFile(uri: String): Boolean
+
+    /** Free bytes on the volume holding [uri], or null when unknown. */
+    fun freeBytesNear(uri: String): Long?
+
+    /** Display name of the file at [uri], without folders. */
+    fun fileName(uri: String): String
+
+    /** Up to [maxBytes] from the start of the local file; empty when unreadable. */
+    fun readHead(uri: String, maxBytes: Int): ByteArray
+
+    /** Shows, updates or clears the notification of an extraction. */
+    fun notifyProgress(
+        downloadId: String,
+        title: String,
+        bytesDone: Long,
+        bytesTotal: Long,
+        speedBytesPerSecond: Long,
+        state: ArchiveNotifyState,
+    )
+}

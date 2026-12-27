@@ -13,6 +13,8 @@ import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.features.archive.ArchiveAutoExtract
+import com.nuvio.app.features.archive.ExtractedVideo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -922,6 +924,8 @@ object DownloadsRepository {
                     replacedOld?.let { deleteReplacedFile(it, keepUri = localFileUri) }
                     advanceDownloadQueue()
                     saveSkipIntervals(item.id)
+                    // A finished download that turns out to be a zip of one video is unpacked (setting).
+                    ArchiveAutoExtract.afterDownload(item.id, item.title, localFileUri)
                 }
             },
             onFailure = { message ->
@@ -965,6 +969,36 @@ object DownloadsRepository {
         )
 
         activeHandles[item.id] = handle
+    }
+
+    /** The record with [downloadId], or null. */
+    internal fun downloadById(downloadId: String): DownloadItem? =
+        _uiState.value.items.firstOrNull { it.id == downloadId }
+
+    /**
+     * Points a finished download at the video unpacked from its archive. Called from the extraction worker
+     * thread, and returns only once the record is updated, because the archive is deleted right after.
+     * The record's file name stays: it keys the platform's own bookkeeping.
+     */
+    internal fun repointToExtractedVideo(downloadId: String, video: ExtractedVideo) {
+        runBlocking {
+            withContext(Dispatchers.Main.immediate) {
+                mutateItem(downloadId) { current ->
+                    current.copy(
+                        localFileUri = video.uri,
+                        downloadedBytes = video.bytes,
+                        totalBytes = video.bytes,
+                        updatedAtEpochMs = DownloadsClock.nowEpochMs(),
+                    )
+                }
+                val updated = downloadById(downloadId)
+                if (updated != null) {
+                    scope.launch {
+                        runCatching { DownloadSubtitles.prepare(updated, video.uri) }
+                    }
+                }
+            }
+        }
     }
 
     private var skipBackfillJob: Job? = null

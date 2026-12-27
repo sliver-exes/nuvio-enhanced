@@ -3600,4 +3600,23 @@
     <string name="archive_extract">Extract</string>
     <string name="archive_encrypted">Password</string>
     <string name="archive_size_unknown">Size unknown</string>
+    <string name="archive_settings_auto_extract_title">Extract archives automatically</string>
+    <string name="archive_settings_auto_extract_description">When a download turns out to be an archive, unpack its video as soon as it finishes.</string>
+    <string name="archive_settings_delete_title">Delete archive after extracting</string>
+    <string name="archive_settings_delete_description">Remove the archive once its video is unpacked and checked.</string>
+    <string name="archive_settings_keep_under_title">Keep small archives</string>
+    <string name="archive_settings_keep_under_off">Off: delete every archive</string>
+    <string name="archive_settings_keep_under_value">Keep archives under %1$d MB</string>
+    <string name="archive_prompt_title">This is an archive</string>
+    <string name="archive_prompt_message">%1$s is a %2$s archive of %3$s. Unpack it to play.</string>
+    <string name="archive_prompt_extract">Extract to play</string>
+    <string name="archive_prompt_play_direct">Play without extracting</string>
+    <string name="archive_prompt_cancel">Cancel</string>
+    <string name="archive_prompt_no_space">Needs %1$s free, only %2$s available. Free some space first.</string>
+    <string name="archive_prompt_no_space_direct">Needs %1$s free, only %2$s available. Free some space or play without extracting.</string>
+    <string name="archive_extract_failed">Could not unpack the archive: %1$s</string>
+    <string name="archive_extract_crc_failed">The unpacked video did not match its checksum. The archive was kept.</string>
+    <string name="archive_extract_done">Unpacked %1$s</string>
+    <string name="archive_extract_notification_title">Extracting %1$s</string>
+    <string name="archive_extract_cancel">Cancel</string>
 </resources>

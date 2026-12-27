@@ -81,6 +81,9 @@ internal class RcloneBridge(
      * thread blocked inside rclone until the backend answers. So the call runs in a scope of its own and the caller
      * only waits for it, which frees the caller (and any lock it holds) at the deadline. The late answer is dropped.
      */
+    /** What each remote's backend can do (ListR, SlowModTime), read once. */
+    val features: RemoteFeatureCache = RemoteFeatureCache.forBridge(this)
+
     suspend fun rpcWithin(method: String, json: String, timeoutMs: Long): String {
         val call = detached.async { rpcBlocking(method, json) }
         return withTimeoutOrNull(timeoutMs) { call.await() } ?: run {

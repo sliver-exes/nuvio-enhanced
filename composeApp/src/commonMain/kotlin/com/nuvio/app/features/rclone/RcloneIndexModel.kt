@@ -139,7 +139,8 @@ internal object RcloneIndexDiff {
     fun classify(existing: IndexEntry?, incoming: IndexEntry): IndexChange = when {
         existing == null -> IndexChange.Added
         existing.size != incoming.size ||
-            existing.modTimeMs != incoming.modTimeMs ||
+            // A time of 0 is "not read" (a backend where reading it is slow, see RcloneFeatures.skipModTime), not a change.
+            (incoming.modTimeMs != 0L && existing.modTimeMs != incoming.modTimeMs) ||
             existing.parserVersion != incoming.parserVersion ||
             existing.kind != incoming.kind -> IndexChange.Changed
         else -> IndexChange.Unchanged

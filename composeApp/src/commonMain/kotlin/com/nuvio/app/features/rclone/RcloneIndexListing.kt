@@ -27,11 +27,12 @@ internal object RcloneIndexListing {
     /**
      * One folder, one level, with modification times: files and the folders to visit next. [path] is inside [remote].
      */
-    fun levelRequest(remote: String, path: String): String = buildJsonObject {
+    fun levelRequest(remote: String, path: String, noModTime: Boolean = false): String = buildJsonObject {
         put("fs", "$remote:")
         put("remote", path)
         putJsonObject("opt") {
             put("recurse", false)
+            if (noModTime) put("noModTime", true)
             put("noMimeType", true)
         }
         putJsonObject("_config") { putBackendLimits() }
@@ -44,11 +45,12 @@ internal object RcloneIndexListing {
      * Note rclone drops ListR for a bounded walk (fs/walk/walk.go:157, "maxLevel >= 0"), so a slice costs one
      * backend list per folder, the same as the breadth-first walk, but in one bridge call.
      */
-    fun sliceRequest(remote: String, path: String, depth: Int): String = buildJsonObject {
+    fun sliceRequest(remote: String, path: String, depth: Int, noModTime: Boolean = false): String = buildJsonObject {
         put("fs", "$remote:")
         put("remote", path)
         putJsonObject("opt") {
             put("recurse", true)
+            if (noModTime) put("noModTime", true)
             put("noMimeType", true)
         }
         putJsonObject("_config") {
@@ -84,11 +86,12 @@ internal object RcloneIndexListing {
      * `--fast-list` (UseListR) only matters to walk.Walk (walk.go:73), so it is not sent. Backends without ListR
      * would walk folder by folder inside the one call, so the indexer uses this only where operations/fsinfo says ListR.
      */
-    fun subtreeRequest(remote: String, path: String): String = buildJsonObject {
+    fun subtreeRequest(remote: String, path: String, noModTime: Boolean = false): String = buildJsonObject {
         put("fs", "$remote:")
         put("remote", path)
         putJsonObject("opt") {
             put("recurse", true)
+            if (noModTime) put("noModTime", true)
             put("noMimeType", true)
         }
         putJsonObject("_config") { putBackendLimits() }

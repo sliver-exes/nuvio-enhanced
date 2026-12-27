@@ -333,7 +333,7 @@ internal object RcloneLibrary {
             // answer holds nothing for longer than LIST_TIMEOUT_MS.
             val output = withTimeoutOrNull(LIST_TIMEOUT_MS) {
                 listLockFor(remote).withLock {
-                    live.rpcWithin(RcloneRpcPolicy.LIST, RcloneListing.request(remote, path), LIST_TIMEOUT_MS)
+                    live.rpcWithin(RcloneRpcPolicy.LIST, RcloneListing.request(remote, path, RcloneFeatures.skipModTime(live.features.of(remote))), LIST_TIMEOUT_MS)
                 }
             } ?: throw RcloneTimeoutException(RcloneRpcPolicy.LIST, LIST_TIMEOUT_MS)
             val folder = withContext(Dispatchers.Default) { RcloneListing.parse(output) }

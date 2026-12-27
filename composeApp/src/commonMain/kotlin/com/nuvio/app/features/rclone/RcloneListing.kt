@@ -52,13 +52,14 @@ internal object RcloneListing {
 
     /**
      * `operations/list` for one folder, never recursive, without MIME types (they cost the backend extra work and
-     * are not shown). Modification times are asked for: the write-through stores them as the index run would. The remote part is the folder path inside [remote].
+     * are not shown). Modification times are asked for, as the index run does, unless [noModTime] (a backend where reading them costs a call per file, see [RcloneFeatures.skipModTime]). The remote part is the folder path inside [remote].
      */
-    fun request(remote: String, path: String): String = buildJsonObject {
+    fun request(remote: String, path: String, noModTime: Boolean = false): String = buildJsonObject {
         put("fs", "$remote:")
         put("remote", path)
         putJsonObject("opt") {
             put("recurse", false)
+            if (noModTime) put("noModTime", true)
             put("noMimeType", true)
         }
         // A backend that does not answer ends the call by itself (the UI also gives up, see RcloneLibrary.LIST_TIMEOUT_MS).

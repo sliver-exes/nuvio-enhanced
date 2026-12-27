@@ -356,7 +356,8 @@ internal class RcloneIndexer(
 internal class BridgeIndexSource(private val bridge: RcloneBridge) : RcloneIndexSource {
     override suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage {
         val depth = if (recursive) RcloneIndexListing.SLICE_DEPTH else 1
-        val request = if (recursive) RcloneIndexListing.sliceRequest(remote, path, depth) else RcloneIndexListing.levelRequest(remote, path)
+        val noModTime = RcloneFeatures.skipModTime(bridge.features.of(remote))
+        val request = if (recursive) RcloneIndexListing.sliceRequest(remote, path, depth, noModTime) else RcloneIndexListing.levelRequest(remote, path, noModTime)
         // An rclone job, so the 120 s deadline and a cancelled run stop the listing in rclone too (RcloneBridge.jobWithin).
         val output = bridge.jobWithin(RcloneRpcPolicy.LIST, request, RcloneIndexListing.CALL_TIMEOUT_MS, RcloneIndexListing.MAX_JSON_CHARS)
         if (output.length > RcloneIndexListing.MAX_JSON_CHARS) return IndexPage(emptyList(), emptyList(), 0, output.length)
@@ -365,25 +366,12 @@ internal class BridgeIndexSource(private val bridge: RcloneBridge) : RcloneIndex
 
     override suspend fun listSubtree(remote: String, path: String): IndexPage {
         val output = bridge.jobWithin(
-            RcloneRpcPolicy.LIST, RcloneIndexListing.subtreeRequest(remote, path), RcloneIndexListing.SUBTREE_TIMEOUT_MS, RcloneIndexListing.MAX_JSON_CHARS,
+            RcloneRpcPolicy.LIST, RcloneIndexListing.subtreeRequest(remote, path, RcloneFeatures.skipModTime(bridge.features.of(remote))), RcloneIndexListing.SUBTREE_TIMEOUT_MS, RcloneIndexListing.MAX_JSON_CHARS,
         )
         if (output.length > RcloneIndexListing.MAX_JSON_CHARS) return IndexPage(emptyList(), emptyList(), 0, output.length)
         return withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, path, RcloneIndexListing.SUBTREE_DEPTH) }
     }
 
-    private val listR = HashMap<String, Boolean>()
-
-    /** operations/fsinfo: `Features.ListR` is true when the backend has a recursive listing (fs/features.go Enabled; fs/operations/rc.go fsinfo). */
-    override suspend fun supportsListR(remote: String): Boolean {
-        listR[remote]?.let { return it }
-        val request = buildJsonObject { put("fs", "$remote:") }.toString()
-        val reply = Json.parseToJsonElement(bridge.rpcWithin(RcloneRpcPolicy.FSINFO, request, FSINFO_TIMEOUT_MS)).jsonObject
-        val has = reply["Features"]?.jsonObject?.get("ListR")?.jsonPrimitive?.booleanOrNull == true
-        listR[remote] = has
-        return has
-    }
-
-    private companion object {
-        const val FSINFO_TIMEOUT_MS = 30_000L
-    }
+    /** operations/fsinfo: `Features.ListR` is true when the backend has a recursive listing (fs/features.go Enabled; fs/operations/rc.go fsinfo). Read once per remote. */
+    override suspend fun supportsListR(remote: String): Boolean = bridge.features.of(remote)?.listR == true
 }

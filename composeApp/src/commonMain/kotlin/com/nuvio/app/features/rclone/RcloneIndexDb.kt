@@ -933,7 +933,8 @@ internal class RcloneIndexDb(
 
         const val UPSERT = "INSERT INTO files(folder_id, name, size, mod_time, kind, title, year, season, episode, badges, grp, norm_title, pv, seen, skey) " +
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-            "ON CONFLICT(folder_id, name) DO UPDATE SET size = excluded.size, mod_time = excluded.mod_time, kind = excluded.kind, " +
+            "ON CONFLICT(folder_id, name) DO UPDATE SET size = excluded.size, kind = excluded.kind, " +
+            "mod_time = CASE WHEN excluded.mod_time > 0 THEN excluded.mod_time ELSE files.mod_time END, " +
             "title = excluded.title, year = excluded.year, season = excluded.season, episode = excluded.episode, " +
             "badges = excluded.badges, grp = excluded.grp, norm_title = excluded.norm_title, pv = excluded.pv, seen = excluded.seen, skey = excluded.skey"
 

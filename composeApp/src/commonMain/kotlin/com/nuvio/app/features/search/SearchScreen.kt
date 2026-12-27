@@ -58,7 +58,9 @@ import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioNetworkOfflineCard
+import com.nuvio.app.core.ui.LocalScreenActive
 import com.nuvio.app.core.ui.NuvioScreenHeader
+import com.nuvio.app.core.ui.PlatformBackHandler
 import com.nuvio.app.core.ui.nuvioConsumePointerEvents
 import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
 import com.nuvio.app.core.ui.ScreenActivityEffect
@@ -158,6 +160,9 @@ fun SearchScreen(
     // Type "Cloud": the folder view and the search read the local index; no addon request is made for it.
     val cloudMode = discoverUiState.selectedType == RCLONE_DISCOVER_TYPE
     if (cloudMode) com.nuvio.app.features.rclone.RcloneFolderDownloadHost()
+    // Cloud: Back leaves selection first, then goes up one folder; at the top it is not taken (the tab handles it).
+    val cloudCanGoBack = cloudMode && cloudState.canGoBack
+    PlatformBackHandler(enabled = LocalScreenActive.current && cloudCanGoBack, onBack = RcloneDiscover::back)
     var query by rememberSaveable { mutableStateOf("") }
     var lastRequestedQuery by rememberSaveable { mutableStateOf<String?>(null) }
     var observedOfflineState by remember { mutableStateOf(false) }
@@ -315,6 +320,7 @@ fun SearchScreen(
                     NuvioScreenHeader(
                         title = headerTitle,
                         modifier = Modifier.padding(horizontal = 16.dp),
+                        onBack = RcloneDiscover::back.takeIf { cloudCanGoBack },
                         actions = {
                             NuvioIconActionButton(
                                 icon = if (searchShown) Icons.Rounded.Close else Icons.Rounded.Search,

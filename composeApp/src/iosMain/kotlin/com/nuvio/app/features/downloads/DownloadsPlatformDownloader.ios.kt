@@ -424,6 +424,9 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun clearUnfinishedTransfers() = Unit
 
+    // A lost folder is reported through the access-lost row (isFolderAccessLost); transfers here do not pause for it.
+    actual fun downloadFolderAvailable(): Boolean = true
+
     actual fun discardStaleTransferFiles(items: List<DownloadItem>) {
         val liveIds = items.filter { it.status == DownloadStatus.Queued || it.status == DownloadStatus.Downloading }
             .mapTo(mutableSetOf()) { it.id }

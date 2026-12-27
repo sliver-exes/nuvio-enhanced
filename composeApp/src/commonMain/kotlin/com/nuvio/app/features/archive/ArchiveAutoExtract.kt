@@ -1,6 +1,7 @@
 package com.nuvio.app.features.archive
 
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.profiles.ProfileRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -30,12 +31,14 @@ internal object ArchiveAutoExtract {
                 source.close()
             }
             if (!hasVideo) return@launch
+            val owner = ProfileRepository.activeProfileId
             ArchiveJobs.start(
                 ArchiveExtractRequest(
                     downloadId = downloadId,
                     title = title,
                     archiveUri = localFileUri,
-                    onExtracted = { video -> DownloadsRepository.repointToExtractedVideo(downloadId, video) },
+                    profileId = owner,
+                    onExtracted = { video -> DownloadsRepository.repointToExtractedVideo(downloadId, video, owner) },
                 ),
             )
         }

@@ -65,4 +65,27 @@ class DownloadRelinkTest {
         val local = item("l", "file:///data/l.mkv")
         assertFalse(folderAccessLost(local, listOf(local)) { false })
     }
+
+    private fun sibling(name: String, size: Long, folder: String = "file:///a/") = com.nuvio.app.features.archive.SiblingFile(folder + name, name, size)
+
+    @Test
+    fun relinkNeedsTheRecordsSizeAndAFileNoOneOwns() {
+        val siblings = listOf(sibling("Show.mkv", 500L), sibling("Show.mp4", 999L))
+        // The size matches and nobody owns it.
+        assertEquals("Show.mkv", pickRelink("Show.zip", 500L, siblings, emptySet(), emptySet())?.name)
+        // Another record owns that file (by uri, or by name): no link.
+        assertEquals(null, pickRelink("Show.zip", 500L, siblings, setOf("file:///a/Show.mkv"), emptySet()))
+        assertEquals(null, pickRelink("Show.zip", 500L, siblings, emptySet(), setOf("Show.mkv")))
+        // A different size, or no known size: left unlinked.
+        assertEquals(null, pickRelink("Show.zip", 501L, siblings, emptySet(), emptySet()))
+        assertEquals(null, pickRelink("Show.zip", null, siblings, emptySet(), emptySet()))
+    }
+
+    @Test
+    fun foldersPausedForAccessStartAgainOnlyWhenItIsBack() {
+        val paused = item("p", null, status = DownloadStatus.Paused).copy(errorMessage = DOWNLOAD_FOLDER_UNAVAILABLE)
+        val plain = item("q", null, status = DownloadStatus.Paused)
+        assertEquals(listOf("p"), folderPausedToResume(listOf(paused, plain), folderAvailable = true))
+        assertEquals(emptyList(), folderPausedToResume(listOf(paused, plain), folderAvailable = false))
+    }
 }

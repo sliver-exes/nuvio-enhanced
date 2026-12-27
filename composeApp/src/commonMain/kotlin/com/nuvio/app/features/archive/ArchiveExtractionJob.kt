@@ -2,6 +2,7 @@ package com.nuvio.app.features.archive
 
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.DownloadsSettingsStorage
+import com.nuvio.app.features.profiles.ProfileRepository
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -49,6 +50,10 @@ internal class ExtractProgressThrottle(private val intervalMs: Long = 1_000L) {
     }
 }
 
+/** The archive goes only after the record was repointed (adopted) at a video that is not the archive itself. */
+internal fun shouldDeleteArchive(adopted: Boolean, videoUri: String, archiveUri: String, deleteSetting: Boolean): Boolean =
+    adopted && videoUri != archiveUri && deleteSetting
+
 /** A video found under the chosen name is the finished one only when it has the entry's full size. */
 internal fun isCommittedVideo(foundLength: Long?, entrySize: Long): Boolean = foundLength != null && foundLength == entrySize
 
@@ -61,8 +66,10 @@ internal class ArchiveExtractRequest(
     val archiveUri: String,
     /** Entry to unpack; null = the archive's single video. */
     val entryIndex: Int? = null,
-    /** Called with the verified video before the archive is deleted: repoint the download record here. */
-    val onExtracted: (ExtractedVideo) -> Unit,
+    /** Called with the verified video before the archive is deleted: repoint the download record here; false when no record took it. */
+    val onExtracted: (ExtractedVideo) -> Boolean,
+    /** The profile that owns the download record. */
+    val profileId: Int = 0,
     /** Name chosen for the video by an earlier run of this job (a resume reuses it); null = choose one. */
     val outName: String? = null,
     /** True when the download record no longer points at the archive: the unpack finished before the app was killed. */
@@ -80,6 +87,8 @@ internal data class PersistedArchiveJob(
     val entryIndex: Int? = null,
     /** The video's file name, once chosen: a resumed job finds a video it already committed by it. */
     val outName: String? = null,
+    /** The profile whose list holds the download record. */
+    val profileId: Int? = null,
 )
 
 /** Pending extractions, one JSON list under one settings key. Written at start, removed at any final state. */
@@ -148,13 +157,15 @@ internal object ArchiveJobs {
     fun resumePending() {
         for (job in ArchiveJobStore.all()) {
             if (isRunning(job.downloadId)) continue
+            val owner = job.profileId ?: ProfileRepository.activeProfileId
             start(
                 ArchiveExtractRequest(
                     downloadId = job.downloadId,
                     title = job.title,
                     archiveUri = job.archiveUri,
                     entryIndex = job.entryIndex,
-                    onExtracted = { video -> DownloadsRepository.repointToExtractedVideo(job.downloadId, video) },
+                    profileId = owner,
+                    onExtracted = { video -> DownloadsRepository.repointToExtractedVideo(job.downloadId, video, owner) },
                     outName = job.outName,
                     alreadyExtracted = {
                         DownloadsRepository.downloadById(job.downloadId)?.localFileUri
@@ -167,6 +178,8 @@ internal object ArchiveJobs {
 
     fun cancel(downloadId: String) {
         synchronized(lock) { flags[downloadId] }?.cancelled = true
+        // A job that waits for its record (nothing running) is dropped too.
+        if (!isRunning(downloadId)) ArchiveJobStore.remove(downloadId)
     }
 
     /** Stops every running job but keeps what is stored, so [resumePending] continues them later. */
@@ -189,7 +202,7 @@ internal object ArchiveJobs {
             if (flags.containsKey(request.downloadId)) return false
             flags[request.downloadId] = flag
         }
-        ArchiveJobStore.add(PersistedArchiveJob(request.downloadId, request.title, request.archiveUri, request.entryIndex))
+        ArchiveJobStore.add(PersistedArchiveJob(request.downloadId, request.title, request.archiveUri, request.entryIndex, profileId = request.profileId))
         ArchiveBackground.schedule()
         publish(ArchiveJobState(request.downloadId, request.title, ArchiveJobPhase.Preparing))
         scope.launch {
@@ -236,11 +249,15 @@ internal object ArchiveJobs {
         ArchivePlatform.openLocalSource(uri)?.let { file -> try { file.length } finally { file.close() } }
 
     /** Repoints the record at [video], then deletes the archive (only the archive, and only when it is not the video). */
-    private fun finish(request: ArchiveExtractRequest, source: ArchiveByteSource, video: ExtractedVideo) {
-        request.onExtracted(video)
-        if (video.uri != request.archiveUri && ArchiveSettings.current().shouldDelete(source.length)) {
+    private fun finish(request: ArchiveExtractRequest, source: ArchiveByteSource, video: ExtractedVideo, flag: CancelFlag): Boolean {
+        val adopted = request.onExtracted(video)
+        if (!adopted) {
+            // No record took the video: both files stay and the job stays stored, to finish when its record is found.
+            flag.keepForResume = true
+        } else if (shouldDeleteArchive(true, video.uri, request.archiveUri, ArchiveSettings.current().shouldDelete(source.length))) {
             ArchivePlatform.deleteFile(request.archiveUri)
         }
+        return adopted
     }
 
     private fun run(request: ArchiveExtractRequest, flag: CancelFlag): ArchiveJobState {
@@ -279,7 +296,7 @@ internal object ArchiveJobs {
                 // Killed between the commit and the repoint: that video is complete, so finish instead of unpacking again.
                 val done = ArchivePlatform.findSibling(request.archiveUri, outName)
                 if (done != null && isCommittedVideo(localLength(done), videoSize)) {
-                    finish(request, source, ExtractedVideo(done, ArchivePlatform.fileName(done).ifBlank { outName }, videoSize))
+                    finish(request, source, ExtractedVideo(done, ArchivePlatform.fileName(done).ifBlank { outName }, videoSize), flag)
                     return ArchiveJobState(id, request.title, ArchiveJobPhase.Done, videoSize, videoSize)
                 }
             }
@@ -302,7 +319,7 @@ internal object ArchiveJobs {
                 is ExtractResult.Success -> {
                     val uri = output.commit()
                     output = null
-                    finish(request, source, ExtractedVideo(uri, ArchivePlatform.fileName(uri).ifBlank { outName }, result.bytesWritten))
+                    finish(request, source, ExtractedVideo(uri, ArchivePlatform.fileName(uri).ifBlank { outName }, result.bytesWritten), flag)
                     ArchiveJobState(id, request.title, ArchiveJobPhase.Done, result.bytesWritten, videoSize)
                 }
                 is ExtractResult.CrcMismatch -> failed("Checksum mismatch", crc = true)

@@ -11,6 +11,7 @@ import com.nuvio.app.core.ui.DialogSurface
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.downloads.formatBytes
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -53,13 +54,15 @@ internal object ArchivePrompts {
     }
 
     /** Starts the job for [info]'s download; [onDone] runs after a successful extraction with the updated record. */
-    fun startExtraction(info: ArchiveGateInfo, onDone: (DownloadItem) -> Unit): Boolean =
-        ArchiveJobs.start(
+    fun startExtraction(info: ArchiveGateInfo, onDone: (DownloadItem) -> Unit): Boolean {
+        val owner = ProfileRepository.activeProfileId
+        return ArchiveJobs.start(
             ArchiveExtractRequest(
                 downloadId = info.item.id,
                 title = info.item.title,
                 archiveUri = info.uri,
-                onExtracted = { video -> DownloadsRepository.repointToExtractedVideo(info.item.id, video) },
+                profileId = owner,
+                onExtracted = { video -> DownloadsRepository.repointToExtractedVideo(info.item.id, video, owner) },
                 onFinished = { state ->
                     when {
                         state.phase == ArchiveJobPhase.Done ->
@@ -77,6 +80,7 @@ internal object ArchivePrompts {
                 },
             ),
         )
+    }
 }
 
 @Composable

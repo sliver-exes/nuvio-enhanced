@@ -156,8 +156,8 @@ class AndroidDownloadLifecycleTest {
         runBlocking { scheduler.execute(transfer) { } }
 
         val stopped = assertNotNull(scheduler.store.get("lost.mkv"))
-        assertEquals(DownloadStatus.Failed, stopped.item.status)
-        assertEquals(AndroidDownloadScheduler.FOLDER_ACCESS_LOST, stopped.item.errorMessage)
+        assertEquals(DownloadStatus.Paused, stopped.item.status)
+        assertTrue(stopped.item.id in DownloadFolderWait.waiting.value)
         assertFalse(File(scheduler.directory, "lost.mkv.part").exists())
     }
 
@@ -172,7 +172,8 @@ class AndroidDownloadLifecycleTest {
         val finished = File(scheduler.directory, "done.mkv").apply { writeText("video") }
         val files = listOf("gone.mkv.part", "orphan.mkv.part", "kept.mkv.part").map { File(scheduler.directory, it).apply { writeText("x") } }
 
-        scheduler.sweepOrphans(listOf(kept))
+        val anHourLater = System.currentTimeMillis() + 3_600_000L
+        scheduler.sweepOrphans(listOf(kept), nowMs = anHourLater)
 
         assertEquals(null, scheduler.store.get("gone.mkv"))
         assertNotNull(scheduler.store.get("kept.mkv"))
@@ -180,6 +181,32 @@ class AndroidDownloadLifecycleTest {
         assertFalse(files[1].exists())
         assertTrue(files[2].exists())
         assertTrue(finished.exists())
+    }
+
+    @Test
+    fun sweepKeepsNewFilesAndTheFileAReDownloadReplaces() {
+        val scheduler = AndroidDownloadScheduler(RuntimeEnvironment.getApplication())
+        scheduler.directory.mkdirs()
+        val old = downloadItem(id = "old").copy(fileName = "old.mkv")
+        val fresh = downloadItem(id = "fresh").copy(fileName = "fresh.mkv", updatedAtEpochMs = System.currentTimeMillis())
+        val replacing = downloadItem(id = "new").copy(fileName = "new.mkv", replaces = old)
+        scheduler.store.begin(old)
+        scheduler.store.begin(fresh)
+        val freshPart = File(scheduler.directory, "fresh.mkv.part").apply { writeText("x") }
+        val oldPart = File(scheduler.directory, "old.mkv.part").apply { writeText("x") }
+        val anHourLater = System.currentTimeMillis() + 3_600_000L
+
+        // Created just now: inside the grace period, nothing goes.
+        scheduler.sweepOrphans(listOf(replacing), nowMs = System.currentTimeMillis())
+        assertNotNull(scheduler.store.get("fresh.mkv"))
+        assertTrue(freshPart.exists())
+
+        // Long after: the record of the replaced download is still owned (by `replaces`), the unowned one goes.
+        scheduler.sweepOrphans(listOf(replacing), nowMs = anHourLater)
+        assertNotNull(scheduler.store.get("old.mkv"))
+        assertTrue(oldPart.exists())
+        assertEquals(null, scheduler.store.get("fresh.mkv"))
+        assertFalse(freshPart.exists())
     }
 
     @Test

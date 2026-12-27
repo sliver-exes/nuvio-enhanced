@@ -459,7 +459,10 @@ private fun activeStateText(item: DownloadItem, fetchingInfo: Boolean): String =
     stringResource(Res.string.downloads_status_fetching_metadata)
 } else when (item.status) {
     DownloadStatus.Queued -> stringResource(Res.string.downloads_status_queued)
-    DownloadStatus.Paused -> stringResource(Res.string.downloads_status_paused_plain)
+    DownloadStatus.Paused -> stringResource(
+        if (item.errorMessage == DOWNLOAD_FOLDER_UNAVAILABLE) Res.string.downloads_status_folder_unavailable
+        else Res.string.downloads_status_paused_plain,
+    )
     DownloadStatus.Failed -> item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
     DownloadStatus.Downloading -> stringResource(
         if (item.extracting) Res.string.downloads_status_extracting

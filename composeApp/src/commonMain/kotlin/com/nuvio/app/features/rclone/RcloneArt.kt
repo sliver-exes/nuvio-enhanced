@@ -66,6 +66,11 @@ internal object RcloneArt {
 
     private val lookupLock = Mutex()
 
+    /** Test seam: where lookups are cached instead of [RcloneDiskCache]. Null in the app. */
+    internal var testStore: RcloneTextStore? = null
+
+    private val store: RcloneTextStore get() = testStore ?: RcloneDiskCache.store
+
     /** Null when the name is no title, the service knows nothing, or it cannot be reached in time. */
     suspend fun lookup(remote: String, path: String, name: String): RcloneMatchInfo? {
         val parsed = RcloneNameParser.parse(name)
@@ -151,11 +156,11 @@ internal object RcloneArt {
     private fun fileFor(query: ArtQuery): String = "rclone/meta/${RcloneListCache.fnv1a64(query.key)}.json"
 
     private suspend fun readStored(file: String): StoredLookup? = withContext(Dispatchers.Default) {
-        RcloneDiskCache.store.read(file)?.let { runCatching { json.decodeFromString<StoredLookup>(it) }.getOrNull() }
+        store.read(file)?.let { runCatching { json.decodeFromString<StoredLookup>(it) }.getOrNull() }
     }
 
     private suspend fun write(file: String, value: StoredLookup) = withContext(Dispatchers.Default) {
-        RcloneDiskCache.store.write(file, json.encodeToString(StoredLookup.serializer(), value))
+        store.write(file, json.encodeToString(StoredLookup.serializer(), value))
     }
 
     /** Hands the matched id to the index so the title-page streams can use it. */

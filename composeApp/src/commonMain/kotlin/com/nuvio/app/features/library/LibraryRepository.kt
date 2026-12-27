@@ -689,9 +689,9 @@ object LibraryRepository {
                     }
                     val upsertItems = snapshot.pendingUpsertKeys.mapNotNull { key ->
                         itemsByKey[libraryItemKey(key.contentId, key.contentType)]
-                    }.filterNot { ServerItemRef.isServerId(it.id) }
+                    }.syncableToServer()
                     syncAdapter.pushItems(profileId, upsertItems)
-                    syncAdapter.deleteItems(profileId, snapshot.pendingDeleteKeys.filterNot { ServerItemRef.isServerId(it.contentId) })
+                    syncAdapter.deleteItems(profileId, snapshot.pendingDeleteKeys.syncableKeysToServer())
                     localState.markPushCompleted(snapshot)?.let(::persist)
                     log.i {
                         "Library delta push completed profile=$profileId " +
@@ -827,6 +827,18 @@ object LibraryRepository {
 }
 
 internal const val LOCAL_LIBRARY_LIST_KEY = "local"
+
+/**
+ * Ids that never leave the device: a media-server title, and a cloud (rclone) card, which would show as a dead card on
+ * a device without that remote. A cloud title saved under its catalogue id (a matched title) is not local-only.
+ */
+internal fun isLocalOnlyLibraryId(id: String): Boolean =
+    ServerItemRef.isServerId(id) || com.nuvio.app.features.rclone.RcloneItemRef.isRcloneId(id)
+
+internal fun List<LibraryItem>.syncableToServer(): List<LibraryItem> = filterNot { isLocalOnlyLibraryId(it.id) }
+
+internal fun List<com.nuvio.app.features.library.sync.LibrarySyncKey>.syncableKeysToServer():
+    List<com.nuvio.app.features.library.sync.LibrarySyncKey> = filterNot { isLocalOnlyLibraryId(it.contentId) }
 
 internal val LibraryItem.isServerItem: Boolean
     get() = ServerItemRef.isServerId(id)

@@ -128,6 +128,22 @@ internal object RcloneIndexDedupe {
     }
 }
 
+/** Dedupe for the cloud library: the same name and size on two remotes is one file, but two folders of one remote keep both ("Episode 01.mkv" in each season). */
+internal fun RcloneIndexDedupe.acrossRemotes(hits: List<IndexHit>, order: List<String>): List<IndexHit> {
+    if (hits.size < 2) return hits
+    val rank = HashMap<String, Int>()
+    order.forEachIndexed { i, remote -> rank.getOrPut(remote) { i } }
+    fun rankOf(hit: IndexHit) = rank[hit.remote] ?: Int.MAX_VALUE
+    val best = HashMap<Pair<String, Long>, Int>()
+    for (hit in hits) {
+        val key = hit.name to hit.size
+        val r = rankOf(hit)
+        val kept = best[key]
+        if (kept == null || r < kept) best[key] = r
+    }
+    return hits.filter { rankOf(it) <= best.getValue(it.name to it.size) }
+}
+
 /** The direct contents of one indexed folder: sub-folders that hold videos (names only) and the videos right in it. */
 internal class IndexChildren(val folders: List<String>, val videos: List<IndexHit>)
 
@@ -249,6 +265,15 @@ internal interface RcloneIndexStore {
     fun search(query: String, remotes: Collection<String>, limit: Int): List<IndexHit>
 
     /**
+     * [search] limited to the files in [folder] of the remotes or below it ("" is the whole remote). The folder is a path
+     * prefix with a boundary: "Shows" holds "Shows/a.mkv" and not "Shows2/a.mkv". The default filters [search]; a store
+     * with SQL overrides it so the limit applies after the scope.
+     */
+    fun searchUnder(query: String, remotes: Collection<String>, folder: String, limit: Int): List<IndexHit> =
+        if (folder.isEmpty()) search(query, remotes, limit)
+        else search(query, remotes, limit * UNDER_OVERFETCH).filter { it.path.startsWith("$folder/") }.take(limit)
+
+    /**
      * Candidate video rows whose normalised title is one of [titleKeys] (an indexed equality lookup, never a scan),
      * or whose matched id is [matchId]. The caller decides which candidates really fit.
      */
@@ -318,6 +343,9 @@ internal interface RcloneIndexStore {
 
     fun close()
 }
+
+/** The default [RcloneIndexStore.searchUnder] reads this many times the wanted rows before it filters. */
+private const val UNDER_OVERFETCH = 20
 
 /** How long ago an index finished, in the unit the status line shows. */
 internal sealed interface RcloneIndexAge {

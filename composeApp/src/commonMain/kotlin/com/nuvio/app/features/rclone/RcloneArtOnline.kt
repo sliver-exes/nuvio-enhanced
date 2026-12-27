@@ -56,7 +56,22 @@ private data class AniListCover(val large: String? = null, val extraLarge: Strin
  * and settings) and AniList for anime. Both are metadata services, never rclone, so they do not count against
  * the cloud rate limit. Failures throw; "no result" is an empty list.
  */
+/** Test seam: replaces the HTTP calls, the TMDB key and the TMDB-to-IMDb step of [RcloneArtOnline]. Null in the app. */
+internal class ArtOnlineTestHooks(
+    val get: suspend (url: String) -> String,
+    val post: suspend (url: String, body: String) -> String,
+    val tmdbKey: String,
+    val imdbFor: suspend (ArtCandidate) -> String?,
+)
+
 internal object RcloneArtOnline {
+    /** Set by tests only; the app never sets it. */
+    internal var testHooks: ArtOnlineTestHooks? = null
+
+    private suspend fun fetchText(url: String): String = testHooks?.get?.invoke(url) ?: httpGetText(url)
+
+    private suspend fun postText(url: String, body: String): String = testHooks?.post?.invoke(url, body) ?: httpPostJson(url, body)
+
     private val json = Json { ignoreUnknownKeys = true }
     private const val TMDB_POSTER = "https://image.tmdb.org/t/p/w342"
     private const val ANILIST = "https://graphql.anilist.co"
@@ -65,13 +80,13 @@ internal object RcloneArtOnline {
             "{ id title { romaji english native } seasonYear coverImage { large extraLarge } } } }"
 
     suspend fun searchTmdb(title: String): List<ArtCandidate> {
-        val key = TmdbSettingsRepository.effectiveApiKey().takeIf { it.isNotBlank() } ?: return emptyList()
+        val key = (testHooks?.tmdbKey ?: TmdbSettingsRepository.effectiveApiKey()).takeIf { it.isNotBlank() } ?: return emptyList()
         val url = buildTmdbUrl(
             endpoint = "search/multi",
             apiKey = key,
             query = mapOf("query" to title, "include_adult" to "false", "language" to "en-US", "page" to "1"),
         )
-        val page = json.decodeFromString<TmdbSearchPage>(httpGetText(url))
+        val page = json.decodeFromString<TmdbSearchPage>(fetchText(url))
         return page.results.mapNotNull { hit ->
             val media = when (hit.mediaType) {
                 "movie" -> ArtMedia.Movie
@@ -98,7 +113,7 @@ internal object RcloneArtOnline {
             put("query", ANILIST_QUERY)
             putJsonObject("variables") { put("s", title) }
         }.toString()
-        val reply = json.decodeFromString<AniListReply>(httpPostJson(ANILIST, body))
+        val reply = json.decodeFromString<AniListReply>(postText(ANILIST, body))
         return reply.data?.page?.media.orEmpty().mapNotNull { hit ->
             val names = listOfNotNull(hit.title?.english, hit.title?.romaji, hit.title?.native).distinct()
             val main = names.firstOrNull() ?: return@mapNotNull null
@@ -139,6 +154,7 @@ internal object RcloneArtOnline {
 
     /** The IMDb id of a TMDB title, for the stream matching; null when TMDB does not know it. */
     suspend fun imdbIdFor(candidate: ArtCandidate): String? {
+        testHooks?.let { return it.imdbFor(candidate) }
         if (candidate.source != "tmdb") return null
         val id = candidate.id.toIntOrNull() ?: return null
         return runCatching {

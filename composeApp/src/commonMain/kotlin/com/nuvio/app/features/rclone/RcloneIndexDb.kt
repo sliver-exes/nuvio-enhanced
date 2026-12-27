@@ -594,6 +594,48 @@ internal class RcloneIndexDb(
         }
     }
 
+    /**
+     * [search] inside [folder] and below it: the folder's own files (`d.path = ?`) and its sub-folders (`d.path LIKE 'folder/%'`),
+     * so "Shows" never reaches "Shows2". The scope is in the same query, so the limit applies to rows inside it.
+     */
+    override fun searchUnder(query: String, remotes: Collection<String>, folder: String, limit: Int): List<IndexHit> {
+        if (folder.isEmpty()) return search(query, remotes, limit)
+        val words = RcloneNameParser.normalizeTitle(query).split(' ').filter { it.isNotEmpty() }
+        if (words.isEmpty() || remotes.isEmpty()) return emptyList()
+        val scope = "(d.path = ? OR d.path LIKE ? ESCAPE '\\')"
+        val below = folder.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+        return synchronized(readLock) {
+            val db = read()
+            val marks = remotes.joinToString(",") { "?" }
+            val sql: String
+            val bind: (SQLiteStatement) -> Unit
+            if (fts) {
+                sql = "SELECT $HIT_COLUMNS " +
+                    "FROM files_fts JOIN files f ON f.id = files_fts.rowid JOIN folders d ON d.id = f.folder_id " +
+                    "WHERE files_fts MATCH ? AND f.kind = 0 AND d.remote IN ($marks) AND $scope ORDER BY rank LIMIT ?"
+                bind = { st ->
+                    st.bindText(1, words.joinToString(" ") { "\"$it\"*" })
+                    remotes.forEachIndexed { i, r -> st.bindText(2 + i, r) }
+                    st.bindText(2 + remotes.size, folder)
+                    st.bindText(3 + remotes.size, below)
+                    st.bindLong(4 + remotes.size, limit.toLong())
+                }
+            } else {
+                val likes = words.joinToString(" AND ") { "lower(f.name || ' ' || d.path) LIKE ? ESCAPE '\\'" }
+                sql = "SELECT $HIT_COLUMNS " +
+                    "FROM files f JOIN folders d ON d.id = f.folder_id WHERE f.kind = 0 AND d.remote IN ($marks) AND $scope AND $likes ORDER BY f.name LIMIT ?"
+                bind = { st ->
+                    remotes.forEachIndexed { i, r -> st.bindText(1 + i, r) }
+                    st.bindText(1 + remotes.size, folder)
+                    st.bindText(2 + remotes.size, below)
+                    words.forEachIndexed { i, w -> st.bindText(3 + remotes.size + i, "%" + w + "%") }
+                    st.bindLong(3 + remotes.size + words.size, limit.toLong())
+                }
+            }
+            db.query(sql, bind, ::readHit)
+        }
+    }
+
     private fun readHit(it: SQLiteStatement) = IndexHit(
         remote = it.getText(0),
         path = it.getText(1),

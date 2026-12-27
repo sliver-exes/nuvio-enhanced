@@ -53,6 +53,7 @@ mkdir -p build/rclone-sim
   echo "url=http://127.0.0.1:${port}"
   echo "dir=${rwork}/fx"
   echo "report=${rwork}/report.txt"
+  echo "bin=${rclone}"
 } > build/rclone-sim/env.properties
 
 

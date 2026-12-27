@@ -24,13 +24,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** One entry chosen for download: the plan to fetch just its bytes, its episode slot and its matched subtitles. */
-internal class ArchivePick(
+class ArchivePick internal constructor(
     /** Null when the archive is not a zip: Part A's entry download maps zip entries only. */
-    val plan: ArchiveVideoPlan?,
-    val entry: ArchiveEntry,
+    internal val plan: ArchiveVideoPlan?,
+    internal val entry: ArchiveEntry,
     val season: Int?,
     val episode: Int?,
-    val subtitles: List<ArchiveSubtitleText>,
+    internal val subtitles: List<ArchiveSubtitleText>,
 ) {
     fun videoId(parentMetaId: String, fallback: String): String =
         if (season != null && episode != null && parentMetaId.isNotBlank()) "$parentMetaId:$season:$episode" else fallback

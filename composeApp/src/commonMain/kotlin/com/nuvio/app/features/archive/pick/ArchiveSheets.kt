@@ -10,12 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,8 +60,8 @@ import org.jetbrains.compose.resources.stringResource
 
 private fun ArchiveEntryKind.icon(): ImageVector = when (this) {
     ArchiveEntryKind.Video -> Icons.Rounded.Movie
-    ArchiveEntryKind.Subtitle -> Icons.Rounded.ClosedCaption
-    else -> Icons.Rounded.InsertDriveFile
+    ArchiveEntryKind.Subtitle -> Icons.Filled.Subtitles
+    else -> Icons.Filled.Description
 }
 
 /**
@@ -194,7 +193,7 @@ internal fun ArchiveBrowserSheet(
                                 }
                             }
                             IconButton(onClick = { close { onExtract(row.entry) } }) {
-                                Icon(Icons.Rounded.Unarchive, stringResource(Res.string.archive_extract), tint = tokens.colors.accent)
+                                Icon(Icons.Rounded.Download, stringResource(Res.string.archive_extract), tint = tokens.colors.accent)
                             }
                         },
                     )

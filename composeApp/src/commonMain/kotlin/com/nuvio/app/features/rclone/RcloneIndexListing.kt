@@ -113,7 +113,15 @@ internal object RcloneIndexListing {
     const val WIDE_PAGE = 2000
 
     /**
-     * [base] is the folder that was listed; rclone reports names relative to it. Every file is kept: videos and
+     * operations/list reports Path from the root of the fs, not from the listed folder: listing remote "pb-drop" of
+     * fs "Nuvio:" answers "pb-drop/Movies", not "Movies" (measured on rclone v1.76.0, local, memory and combine
+     * remotes alike). Below the root the folder's own path is cut off so everything else sees names inside it.
+     */
+    internal fun relativeTo(base: String, path: String): String =
+        if (base.isNotEmpty() && path.startsWith("$base/")) path.substring(base.length + 1) else path
+
+    /**
+     * [base] is the folder that was listed; [item]s are named from it (see [relativeTo]). Every file is kept: videos and
      * subtitles with what their name says, any other file as [INDEX_KIND_OTHER] (name, size, time). [folders] are
      * returned as full paths. For a slice of [depth] levels only the folders at the cut (exactly [depth] levels down)
      * come back: the ones above it are already inside the answer, and are returned as [IndexPage.listed]. A whole
@@ -125,7 +133,7 @@ internal object RcloneIndexListing {
         val folders = ArrayList<String>()
         val listed = ArrayList<String>()
         for (item in raw) {
-            val relative = item.path.ifEmpty { item.name }
+            val relative = relativeTo(base, item.path.ifEmpty { item.name })
             if (relative.isEmpty()) continue
             val full = RclonePaths.join(base, relative)
             if (item.isDir) {

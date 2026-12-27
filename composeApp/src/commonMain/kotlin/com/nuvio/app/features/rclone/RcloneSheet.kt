@@ -70,7 +70,6 @@ import nuvio.composeapp.generated.resources.rclone_index_queued
 import nuvio.composeapp.generated.resources.rclone_index_running
 import nuvio.composeapp.generated.resources.rclone_index_stop
 import nuvio.composeapp.generated.resources.rclone_index_stop_all
-import nuvio.composeapp.generated.resources.rclone_index_updated
 import nuvio.composeapp.generated.resources.rclone_index_wifi_wait
 import nuvio.composeapp.generated.resources.rclone_locked_action
 import nuvio.composeapp.generated.resources.rclone_locked_message
@@ -89,6 +88,7 @@ import nuvio.composeapp.generated.resources.rclone_starting
 import nuvio.composeapp.generated.resources.rclone_status_summary
 import nuvio.composeapp.generated.resources.rclone_unavailable_message
 import nuvio.composeapp.generated.resources.compose_search_clear
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** More remotes than this and the sheet offers a filter field. */
@@ -427,7 +427,7 @@ private fun lineText(remote: String, line: RemoteLine): String = when (line) {
     RemoteLine.WaitingForWifi -> stringResource(Res.string.rclone_index_wifi_wait)
     RemoteLine.NotIndexed -> stringResource(Res.string.rclone_index_none)
     RemoteLine.Off -> stringResource(Res.string.compose_action_off)
-    is RemoteLine.Indexed -> stringResource(Res.string.rclone_index_updated, ageText(line.lastCompleteMs), formatCount(line.files))
+    is RemoteLine.Indexed -> pluralStringResource(Res.plurals.rclone_index_updated, line.files.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), ageText(line.lastCompleteMs), formatCount(line.files))
     is RemoteLine.Partial ->
         if (line.leftFolders > 0) stringResource(Res.string.rclone_index_left_folders, line.leftFolders.toInt())
         else stringResource(Res.string.rclone_index_partial, formatCount(line.files))

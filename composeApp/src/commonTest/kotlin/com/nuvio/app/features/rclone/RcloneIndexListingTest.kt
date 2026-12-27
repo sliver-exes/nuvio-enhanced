@@ -164,4 +164,28 @@ class RcloneIndexListingTest {
         assertFalse("MaxDepth" in request.getValue("_config").jsonObject)
         RcloneRpcPolicy.validate(RcloneRpcPolicy.LIST, request)
     }
+
+    // Real answers of rclone v1.76.0 for fs "Nuvio:" (combine), remote "pb-drop": Path starts at the fs root.
+    @Test
+    fun pathsFromTheFsRootAreCutToTheListedFolder() {
+        val level = """{"list":[
+            {"Path":"pb-drop/Movies","Name":"Movies","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"pb-drop/a.mkv","Name":"a.mkv","Size":5,"ModTime":"2024-01-01T00:00:00Z","IsDir":false}
+        ]}"""
+        val page = RcloneIndexListing.parse(level, "pb-drop")
+        assertEquals(listOf("pb-drop/Movies"), page.folders)
+        assertEquals(listOf("pb-drop/a.mkv"), page.entries.map { it.path })
+        val slice = """{"list":[
+            {"Path":"pb-drop/Movies","Name":"Movies","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"pb-drop/Movies/G1","Name":"G1","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"pb-drop/Movies/f.mkv","Name":"f.mkv","Size":5,"ModTime":"2024-01-01T00:00:00Z","IsDir":false}
+        ]}"""
+        val cut = RcloneIndexListing.parse(slice, "pb-drop", depth = 2)
+        assertEquals(listOf("pb-drop/Movies/G1"), cut.folders)
+        assertEquals(listOf("pb-drop/Movies"), cut.listed)
+        assertEquals(listOf("pb-drop/Movies/f.mkv"), cut.entries.map { it.path })
+        // A child named like its parent is not mistaken for the prefix.
+        val same = """{"list":[{"Path":"pb-drop/pb-drop","Name":"pb-drop","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true}]}"""
+        assertEquals(listOf("pb-drop/pb-drop"), RcloneIndexListing.parse(same, "pb-drop").folders)
+    }
 }

@@ -193,7 +193,7 @@ class RcloneSimTest {
 
     @Test
     fun s3_searchReturnsVideosOnlyDedupedByNameAndSize() {
-        KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) {
+        run {
             val store = SimIndexStore()
             SimIndex.run("sim-plain", store)
             SimIndex.run("sim-alias", store)

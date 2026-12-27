@@ -50,6 +50,7 @@ mkdir -p build/rclone-sim
   echo "url=http://127.0.0.1:${port}"
   echo "dir=${work}/fx"
   echo "report=${work}/report.txt"
+  echo "unskip=${RCLONE_SIM_UNSKIP:-}"
 } > build/rclone-sim/env.properties
 
 mkdir -p ~/.gradle

@@ -33,6 +33,8 @@ internal object SimEnv {
     val dir: File get() = File(props!!.getProperty("dir"))
     val data: File get() = File(dir, "data")
     val configPath: String get() = File(dir, "rclone.conf").path
+    /** Ids of KnownBug scenarios to run as plain tests (a branch that carries the fix): unskip=ID,ID in env.properties. */
+    val unskip: Set<String> get() = props?.getProperty("unskip").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     val reportFile: File? get() = props?.getProperty("report")?.let { File(it) }
 
     /** One bridge for all tests, started the way the app starts it: the tpslimit read-back is part of initialize. */
@@ -72,6 +74,10 @@ internal class SimEngine(private val baseUrl: String) : RcloneEngine {
  */
 internal object KnownBug {
     fun expect(id: String, cause: String, body: () -> Unit) {
+        if (id in SimEnv.unskip) {
+            body()
+            return
+        }
         val failure = try {
             body()
             null

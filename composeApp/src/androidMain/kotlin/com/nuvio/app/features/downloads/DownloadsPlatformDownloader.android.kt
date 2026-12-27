@@ -34,6 +34,9 @@ internal actual object DownloadsPlatformDownloader {
         scheduler(context)
     }
 
+    /** The application context once downloads were initialised; null before. */
+    internal fun applicationContext(): Context? = appContext
+
     @Synchronized
     internal fun scheduler(context: Context): AndroidDownloadScheduler {
         appContext = context.applicationContext

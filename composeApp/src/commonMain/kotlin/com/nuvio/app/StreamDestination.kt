@@ -21,6 +21,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
+import com.nuvio.app.features.archive.ArchiveStreamGate
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.nuvio
@@ -704,7 +705,8 @@ internal fun StreamDestination(
         val playerLaunch = PlayerLaunch(
             profileId = launch.profileId,
             title = launch.title,
-            sourceUrl = sourceUrl,
+            // A .zip link of one video plays in place through a loopback server over Range requests.
+            sourceUrl = ArchiveStreamGate.proxied(sourceUrl, sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request)) ?: sourceUrl,
             sourceHeaders = sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request),
             sourceResponseHeaders = sanitizePlaybackResponseHeaders(stream.behaviorHints.proxyHeaders?.response),
             externalSubtitles = stream.externalSubtitles,
@@ -776,7 +778,24 @@ internal fun StreamDestination(
         forceExternal: Boolean,
         forceInternal: Boolean,
         saveForReuse: Boolean = true,
+        archiveProbed: Boolean = false,
     ) {
+        val zipUrl = stream.playableDirectUrl
+        if (!archiveProbed && ArchiveStreamGate.worthProbing(zipUrl)) {
+            streamRouteScope.launch {
+                val proxy = ArchiveStreamGate.proxied(zipUrl.orEmpty(), sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request))
+                openSelectedStream(
+                    stream = if (proxy != null) stream.copy(url = proxy) else stream,
+                    resolvedResumePositionMs = resolvedResumePositionMs,
+                    resolvedResumeProgressFraction = resolvedResumeProgressFraction,
+                    forceExternal = forceExternal,
+                    forceInternal = forceInternal,
+                    saveForReuse = saveForReuse && proxy == null,
+                    archiveProbed = true,
+                )
+            }
+            return
+        }
         if (stream.needsUsenetPreparation) {
             if (preparingServerStream) return
             streamRouteScope.launch {

@@ -126,6 +126,10 @@ import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsPlatformDownloader
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.GrowingLocalFiles
+import com.nuvio.app.features.archive.ArchivePlayGate
+import com.nuvio.app.features.archive.ArchivePrompt
+import com.nuvio.app.features.archive.ArchivePromptHost
+import com.nuvio.app.features.archive.ArchivePrompts
 import com.nuvio.app.features.downloads.StreamingPriority
 import com.nuvio.app.features.downloads.findPartialPlayableDownload
 import com.nuvio.app.features.downloads.localPartialSource
@@ -898,7 +902,7 @@ internal fun MainAppContent(
             }
         }
 
-        suspend fun openDownloadedItemResolved(item: DownloadItem) {
+        suspend fun openDownloadedItemResolved(item: DownloadItem, sourceUrlOverride: String? = null) {
             val partial = item.takeIf { it.status != DownloadStatus.Completed }?.let { running ->
                 // Read before the switch: afterwards the download is no longer in the background session.
                 val inBackgroundSession = running.status == DownloadStatus.Downloading &&
@@ -913,10 +917,24 @@ internal fun MainAppContent(
                     awaitingTransfer = inBackgroundSession,
                 )?.also { local -> local.growing?.let { GrowingLocalFiles.put(local.url, it) } }
             }
-            val sourceUrl = partial?.url ?: DownloadsRepository.resolvePlayableUri(item)
+            val sourceUrl = sourceUrlOverride ?: partial?.url ?: DownloadsRepository.resolvePlayableUri(item)
             if (sourceUrl == null) {
                 if (DownloadsRepository.isFolderAccessLost(item)) folderAccessPromptVisible = true
                 return
+            }
+            // A download that is really a zip of one video asks first: extract it, or play it in place.
+            if (sourceUrlOverride == null && partial == null) {
+                val archive = ArchivePlayGate.inspect(item, sourceUrl)
+                if (archive != null) {
+                    ArchivePrompts.show(
+                        ArchivePrompt(
+                            info = archive,
+                            onPlayDirect = { url -> coroutineScope.launch { openDownloadedItemResolved(item, url) } },
+                            onExtracted = { updated -> coroutineScope.launch { openDownloadedItemResolved(updated) } },
+                        ),
+                    )
+                    return
+                }
             }
             // The running download keeps its bandwidth while its own source plays.
             if (partial != null) StreamingPriority.watch(item.id)
@@ -1164,6 +1182,17 @@ internal fun MainAppContent(
                     val downloadedItem = local?.item
                     val localSourceUrl = local?.uri
                     if (downloadedItem != null && !localSourceUrl.isNullOrBlank()) {
+                        val archive = ArchivePlayGate.inspect(downloadedItem, localSourceUrl)
+                        if (archive != null) {
+                            ArchivePrompts.show(
+                                ArchivePrompt(
+                                    info = archive,
+                                    onPlayDirect = { url -> coroutineScope.launch { openDownloadedItemResolved(downloadedItem, url) } },
+                                    onExtracted = { updated -> coroutineScope.launch { openDownloadedItemResolved(updated) } },
+                                ),
+                            )
+                            return@launch
+                        }
                         val playerLaunch = PlayerLaunch(
                             profileId = activePlaybackProfileId,
                             title = title,
@@ -2507,6 +2536,7 @@ internal fun MainAppContent(
                     }
                 }
             }
+            ArchivePromptHost()
             if (folderPickerVisible) {
                 DownloadLocationPicker(
                     onLocationSelected = DownloadsSettingsRepository::setDownloadLocationUri,

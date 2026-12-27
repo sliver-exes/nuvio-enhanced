@@ -1,5 +1,7 @@
 package com.nuvio.app.features.trakt
 
+import com.nuvio.app.features.cloud.CloudLibraryContentType
+import com.nuvio.app.features.rclone.RcloneTracking
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.build.AppVersionConfig
 import com.nuvio.app.features.addons.httpRequestRaw
@@ -60,15 +62,16 @@ internal data class TraktEpisodeMappingInput(
 internal fun TrackingMediaReference.toTraktEpisodeMappingInput(): TraktEpisodeMappingInput? {
     val episodeReference = episode ?: return null
     val season = episodeReference.season ?: return null
-    val contentId = catalog?.contentId?.takeIf(String::isNotBlank)
+    // A cloud file's catalog id is its file key; the matched title's ids are what the mapping can use.
+    val contentId = catalog?.contentId?.takeIf { it.isNotBlank() && RcloneTracking.fileKey(it) == null }
         ?: ids.imdb?.takeIf(String::isNotBlank)
         ?: ids.tmdb?.let { value -> "tmdb:$value" }
         ?: ids.trakt?.let { value -> "trakt:$value" }
         ?: return null
     return TraktEpisodeMappingInput(
         contentId = contentId,
-        contentType = catalog?.contentType?.takeIf(String::isNotBlank) ?: "series",
-        videoId = catalog?.videoId?.takeIf(String::isNotBlank),
+        contentType = catalog?.contentType?.takeIf { it.isNotBlank() && !it.equals(CloudLibraryContentType, ignoreCase = true) } ?: "series",
+        videoId = catalog?.videoId?.takeIf { it.isNotBlank() && RcloneTracking.fileKey(it) == null },
         season = season,
         episode = episodeReference.number,
         episodeTitle = episodeReference.title,

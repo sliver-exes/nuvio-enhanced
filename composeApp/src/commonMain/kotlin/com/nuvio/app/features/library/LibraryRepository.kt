@@ -69,6 +69,7 @@ object LibraryRepository {
     private val nuvioSyncMutex = Mutex()
     private val persistenceLock = SynchronizedObject()
     private val lastPersistedRevisionByProfile = mutableMapOf<Int, Long>()
+    private val unreadableProfiles = mutableSetOf<Int>()
     internal var syncAdapter: LibrarySyncAdapter = SupabaseLibrarySyncAdapter
 
     init {
@@ -220,10 +221,19 @@ object LibraryRepository {
 
     private fun completeLoadFromDisk(token: LibraryProfileToken): Boolean {
         val payload = LibraryStorage.loadPayload(token.profileId).orEmpty().trim()
-        val storedPayload = if (payload.isNotEmpty()) {
-            LibraryStoragePayloadCodec.decode(payload)
+        val decoded = if (payload.isNotEmpty()) {
+            LibraryStoragePayloadCodec.decodeChecked(payload)
         } else {
-            StoredLibraryPayload()
+            LibraryPayloadDecode(StoredLibraryPayload(), skipped = 0, unreadable = false)
+        }
+        val storedPayload = decoded.payload
+        // Never write an empty library over a file that could not be read: the next save would destroy what is there.
+        synchronized(persistenceLock) {
+            if (decoded.unreadable) {
+                unreadableProfiles.add(token.profileId)
+            } else {
+                unreadableProfiles.remove(token.profileId)
+            }
         }
 
         return localState.completeProfileLoad(
@@ -761,6 +771,10 @@ object LibraryRepository {
         val payload = LibraryStoragePayloadCodec.encode(snapshot)
         synchronized(persistenceLock) {
             val profileId = snapshot.token.profileId
+            if (profileId in unreadableProfiles) {
+                log.w { "Not saving the library for profile $profileId: the stored copy could not be read" }
+                return@synchronized
+            }
             val lastPersistedRevision = lastPersistedRevisionByProfile[profileId] ?: Long.MIN_VALUE
             if (snapshot.revision <= lastPersistedRevision) return@synchronized
             localState.runIfCurrent(snapshot) {

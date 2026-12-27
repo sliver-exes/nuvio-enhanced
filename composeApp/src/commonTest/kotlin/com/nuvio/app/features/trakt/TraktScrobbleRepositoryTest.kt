@@ -25,4 +25,21 @@ class TraktScrobbleRepositoryTest {
         assertEquals(1, input?.season)
         assertEquals(3, input?.episode)
     }
+
+    @Test
+    fun episodeMappingInput_forCloudFileUsesMatchedImdbNotFileKey() {
+        val cloudId = com.nuvio.app.features.rclone.RcloneItemRef("remote", "Show/S01E03.mkv").encode()
+        val media = com.nuvio.app.features.tracking.TrackingMediaReference(
+            kind = com.nuvio.app.features.tracking.TrackingMediaKind.SHOW,
+            ids = com.nuvio.app.features.tracking.TrackingExternalIds(imdb = "tt33307200"),
+            episode = com.nuvio.app.features.tracking.TrackingEpisode(season = 1, number = 3),
+            catalog = com.nuvio.app.features.tracking.TrackingCatalogReference(contentId = cloudId, contentType = "cloud", videoId = cloudId),
+        )
+
+        val input = media.toTraktEpisodeMappingInput()
+
+        assertEquals("tt33307200", input?.contentId)
+        assertEquals("series", input?.contentType)
+        assertEquals(null, input?.videoId)
+    }
 }

@@ -10,6 +10,7 @@ import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.debrid.DebridStreamPresentation
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.toLocalStream
 import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.displayTitle
 import com.nuvio.app.features.player.PlayerSettingsRepository
@@ -900,22 +901,10 @@ object StreamsRepository {
         ) ?: return null
         val localUri = DownloadsRepository.playableLocalFileUri(downloadedItem) ?: return null
 
-        val streamTitle = downloadedItem.streamTitle.ifBlank { downloadedItem.displayTitle() }
-        val streamSubtitle = downloadedItem.streamSubtitle
-            ?: downloadedItem.providerName.takeIf { it.isNotBlank() }
-        val streamItem = StreamItem(
-            name = streamTitle,
-            title = downloadedItem.episodeTitle ?: downloadedItem.title,
-            description = streamSubtitle,
-            url = localUri,
-            // StreamDestination forwards this name to the player as its provider label.
-            addonName = runBlocking { getString(Res.string.provider_downloaded) },
-            addonId = DOWNLOADED_ADDON_ID,
-            streamType = type,
-            behaviorHints = StreamBehaviorHints(
-                videoSize = downloadedItem.totalBytes?.takeIf { it > 0L } ?: downloadedItem.downloadedBytes,
-            ),
-            externalSubtitles = DownloadSubtitles.localSubtitles(localUri),
+        val streamItem = downloadedItem.toLocalStream(
+            localUri = localUri,
+            type = type,
+            providerLabel = runBlocking { getString(Res.string.provider_downloaded) },
         )
         return AddonStreamGroup(
             addonName = DOWNLOADED_ADDON_ID,

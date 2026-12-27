@@ -1209,14 +1209,16 @@ private fun LazyListScope.streamSection(
         ) { _, stream ->
             // The user's own rclone files look like the downloaded copy: same outline and badge.
             val isDownloaded = stream.isLocalDownload || stream.isRcloneSource
+            val downloadedCopy = LocalDownloadedStream.current
             val isSelectable = stream.isSelectableForPlayback(debridEnabled)
             val isUnsupportedTorrentStream =
                 stream.needsLocalDebridResolve &&
                     !AppFeaturePolicy.p2pEnabled &&
                     !(debridEnabled && stream.isAddonDebridCandidate)
+            val localCopy = if (isDownloaded) null else downloadedCopy(stream)
             StreamCard(
                 stream = stream,
-                enabled = isSelectable || isUnsupportedTorrentStream || isDownloaded,
+                enabled = isSelectable || isUnsupportedTorrentStream || isDownloaded || localCopy != null,
                 appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
                 showFileSizeBadges = showFileSizeBadges,
                 showAddonLogo = showAddonLogo,
@@ -1229,7 +1231,9 @@ private fun LazyListScope.streamSection(
                 },
                 outlined = isDownloaded,
                 onClick = {
-                    if (isSelectable || isDownloaded) {
+                    if (localCopy != null) {
+                        onStreamSelected(localCopy, resumePositionMs, resumeProgressFraction)
+                    } else if (isSelectable || isDownloaded) {
                         onStreamSelected(stream, resumePositionMs, resumeProgressFraction)
                     } else if (isUnsupportedTorrentStream) {
                         NuvioToastController.show(torrentNotSupportedText)

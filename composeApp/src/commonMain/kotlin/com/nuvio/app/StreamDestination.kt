@@ -68,7 +68,10 @@ import com.nuvio.app.features.party.matches
 import com.nuvio.app.features.party.partyMediaKey
 import com.nuvio.app.features.streams.LocalSharedStream
 import com.nuvio.app.features.streams.LocalStreamHighlight
+import com.nuvio.app.features.streams.LocalDownloadedStream
 import com.nuvio.app.features.streams.LocalLastUsedStream
+import com.nuvio.app.features.downloads.DownloadedStreamIndex
+import com.nuvio.app.features.downloads.downloadedStreamIndexFlow
 import com.nuvio.app.features.streams.matches
 import com.nuvio.app.features.streams.SharedStream
 
@@ -1030,6 +1033,20 @@ internal fun StreamDestination(
     val lastUsedMatcher: (StreamItem) -> Boolean = remember(lastUsedLink) {
         { stream -> lastUsedLink?.matches(stream) == true }
     }
+    val downloadedLabel = stringResource(Res.string.provider_downloaded)
+    val downloadedIndex by remember(effectiveVideoId, launch.parentMetaId, launch.seasonNumber, launch.episodeNumber, launch.type) {
+        downloadedStreamIndexFlow(
+            parentMetaId = launch.parentMetaId ?: effectiveVideoId,
+            seasonNumber = launch.seasonNumber,
+            episodeNumber = launch.episodeNumber,
+            videoId = effectiveVideoId,
+            type = launch.type,
+            providerLabel = downloadedLabel,
+        )
+    }.collectAsStateWithLifecycle(DownloadedStreamIndex.Empty)
+    val downloadedMatcher: (StreamItem) -> StreamItem? = remember(downloadedIndex) {
+        { stream -> downloadedIndex.match(stream)?.localStream }
+    }
     val streamHighlight: (StreamItem) -> String? = remember(partySource, partySourceLabel) {
         { stream -> if (partySource?.matches(stream) == true) partySourceLabel else null }
     }
@@ -1045,6 +1062,7 @@ internal fun StreamDestination(
         CompositionLocalProvider(
             LocalStreamHighlight provides streamHighlight,
             LocalLastUsedStream provides lastUsedMatcher,
+            LocalDownloadedStream provides downloadedMatcher,
             LocalSharedStream provides sharedStream,
         ) {
             StreamsScreen(

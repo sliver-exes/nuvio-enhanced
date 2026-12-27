@@ -424,6 +424,8 @@ private fun PathBar(state: RcloneDiscoverState, actions: RcloneDiscoverActions) 
             Crumb(state.scope ?: stringResource(Res.string.rclone_discover_root)) { actions.onGoTo("") }
             val parts = state.path.split('/').filter { it.isNotEmpty() }
             parts.forEachIndexed { position, part ->
+                // A folder merged into its same-named parent shows as one crumb (the parent's).
+                if (parts.take(position + 1).joinToString("/") in state.merged) return@forEachIndexed
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,

@@ -158,6 +158,8 @@ internal data class RcloneDiscoverState(
     /** (matching, all) entries of the folder for the "N of M" line. */
     val filterCounts: Pair<Int, Int>? = null,
     val filtering: Boolean = false,
+    /** Folders opened by [RcloneLoneChild]: a lone child named like its parent. The breadcrumb shows the pair once; Back skips it. */
+    val merged: Set<String> = emptySet(),
 ) {
     val searching: Boolean get() = query.isNotBlank()
 
@@ -283,7 +285,10 @@ internal object RcloneDiscover {
 
     fun enter(folder: String) = load(if (_state.value.path.isEmpty()) folder else _state.value.path + "/" + folder)
 
-    fun up() = load(parentOf(_state.value.path))
+    fun up() {
+        val path = _state.value.path
+        load(RcloneLoneChild.upFrom(path, _state.value.merged))
+    }
 
     fun refresh() = load(_state.value.path, force = true)
 
@@ -340,6 +345,15 @@ internal object RcloneDiscover {
                 }
             } else {
                 null
+            }
+            val lone = if (failure == null) RcloneLoneChild.of(path, view) else null
+            if (lone != null) {
+                // A folder whose only content is one folder of the same name (a combine's upstream, say): show that
+                // folder's contents directly, with one breadcrumb.
+                val inner = RclonePaths.join(path, lone)
+                _state.update { if (it.path == path) it.copy(merged = it.merged + inner) else it }
+                load(inner, force)
+                return@launch
             }
             _state.update {
                 if (it.path == path) it.copy(view = view, titles = titles ?: it.titles, loading = false, liveError = failure) else it
@@ -576,5 +590,21 @@ internal object RcloneDiscover {
             }
             _state.update { if (it.path == path && pager === p) it.copy(view = view, loadingMore = false) else it }
         }
+    }
+}
+
+/** A folder that holds nothing but one folder with its own name is shown as that inner folder (one level, one breadcrumb). */
+internal object RcloneLoneChild {
+    /** The name of the lone child to open instead of [path], or null. The remote list (empty path) is never merged. */
+    fun of(path: String, view: CloudFolderView): String? {
+        if (path.isEmpty() || view.videos.isNotEmpty() || view.hasMore || view.folders.size != 1) return null
+        val child = view.folders[0]
+        return child.takeIf { it == path.substringAfterLast('/') }
+    }
+
+    /** Where Back goes from [path]: the parent, and one more up when [path] was opened by merging into its parent. */
+    fun upFrom(path: String, merged: Set<String>): String {
+        val parent = path.substringBeforeLast('/', "")
+        return if (path in merged) parent.substringBeforeLast('/', "") else parent
     }
 }

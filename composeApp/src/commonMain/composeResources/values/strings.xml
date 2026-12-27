@@ -3597,7 +3597,7 @@
     <string name="archive_why_compressed">Compressed: play while extracting</string>
     <string name="archive_why_solid">Solid archive: play while extracting</string>
     <string name="archive_why_encrypted">Password needed to play</string>
-    <string name="archive_why_missing_part">Part %1$d missing</string>
+    <string name="archive_why_missing_part">Part %1$s missing</string>
     <string name="archive_why_corrupt">Damaged archive</string>
     <string name="archive_extracted">Extracted %1$s</string>
     <string name="archive_browse">Browse archive</string>

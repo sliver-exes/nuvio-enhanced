@@ -12,9 +12,13 @@ import com.nuvio.app.features.archive.ArchiveByteSource
 import com.nuvio.app.features.archive.ArchiveCancel
 import com.nuvio.app.features.archive.ArchiveEntry
 import com.nuvio.app.features.archive.ArchiveFormat
+import com.nuvio.app.features.archive.NotStreamable
 import com.nuvio.app.features.archive.ArchiveOutput
 import com.nuvio.app.features.archive.ArchivePlatform
 import com.nuvio.app.features.archive.ArchiveServers
+import com.nuvio.app.features.archive.ArchivePlayWhileExtracting
+import com.nuvio.app.features.archive.SegmentSource
+import com.nuvio.app.features.archive.toVirtualFile
 import com.nuvio.app.features.archive.ExtractResult
 import com.nuvio.app.features.archive.SNIFF_BYTES
 import com.nuvio.app.features.archive.sniffContent
@@ -50,6 +54,8 @@ internal class ArchiveBrowseData(
     val reasons: Map<Int, NotStreamable>,
 ) {
     fun canPlay(entry: ArchiveEntry): Boolean = entry.index in mappings && entry.index !in reasons
+    /** Every readable video can play: in place, or while extracting when it is compressed. */
+    fun canPlayAtAll(entry: ArchiveEntry): Boolean = entry.index in mappings || entry.index in reasons
 }
 
 /** Grows in memory; for small entries (subtitles). */
@@ -99,7 +105,7 @@ internal object ArchiveBrowse {
                 val record = directory.entries[row.entry.index]
                 val mapping = runCatching { detectEntryMapping(source, record) }.getOrNull()
                 if (mapping == null) {
-                    reasons[row.entry.index] = NotStreamable.Corrupt
+                    reasons[row.entry.index] = NotStreamable.Corrupt("Unreadable entry")
                     continue
                 }
                 mappings[row.entry.index] = mapping
@@ -111,16 +117,45 @@ internal object ArchiveBrowse {
         }
     }
 
-    /** Loopback URL plus matched subtitle tracks for playing [entry] in place; null when it cannot stream. */
+    /** What is playing from a local archive, by loopback URL: lets "next episode" stay inside the archive. */
+    private class PlayContext(val data: ArchiveBrowseData, val entry: ArchiveEntry)
+    private val playing = HashMap<String, PlayContext>()
+
+    /**
+     * Loopback URL plus matched subtitle tracks for playing [entry]: in place when its bytes are readable by
+     * offset, otherwise decoded into a scratch file while it plays (Part A). Null when neither works.
+     */
     suspend fun prepareDirectPlay(data: ArchiveBrowseData, entry: ArchiveEntry): Pair<String, List<StreamSubtitle>>? =
         withContext(Dispatchers.IO) {
-            if (!data.canPlay(entry)) return@withContext null
-            val mapping = data.mappings.getValue(entry.index)
-            val url = ArchiveServers.serve(mapping, entry.name) { ArchivePlatform.openLocalSource(data.uri) } ?: return@withContext null
             val subs = subtitleTracks(data, entry)
+            val tempUris = subs.map { it.url }
+            ArchiveSubtitleTemp.track(tempUris)
+            val mapping = data.mappings[entry.index]
+            val file = if (data.canPlay(entry) && mapping != null) mapping.toVirtualFile(SegmentSource.Saf(data.uri), entry.name) else null
+            val urlRef = arrayOfNulls<String>(1)
+            val url = if (file != null) {
+                ArchiveServers.serve(file, onClose = { urlRef[0]?.let(::onPlaybackEnded) })
+            } else {
+                ArchivePlayWhileExtracting.start(data.uri, entry.index, { ArchivePlatform.openLocalSource(data.uri) })
+            }
+            if (url == null) {
+                ArchiveSubtitleTemp.release(tempUris)
+                return@withContext null
+            }
+            urlRef[0] = url
             synchronized(subtitleCache) { subtitleCache[url] = subs }
+            synchronized(playing) { playing[url] = PlayContext(data, entry); tempByUrl[url] = tempUris }
             url to subs
         }
+
+    private val tempByUrl = HashMap<String, List<String>>()
+
+    /** The player stopped using [url] (it was closed or switched): its subtitle temp files go. Safe for any URL. */
+    fun onPlaybackEnded(url: String) {
+        synchronized(subtitleCache) { subtitleCache.remove(url) }
+        val temps = synchronized(playing) { playing.remove(url); tempByUrl.remove(url) } ?: return
+        ArchiveSubtitleTemp.release(temps)
+    }
 
     fun rememberSubtitles(url: String, subs: List<StreamSubtitle>) {
         synchronized(subtitleCache) { subtitleCache[url] = subs }
@@ -130,13 +165,21 @@ internal object ArchiveBrowse {
     fun subtitlesFor(url: String?): List<StreamSubtitle> =
         if (url == null) emptyList() else synchronized(subtitleCache) { subtitleCache[url] }.orEmpty()
 
+    /** The entry after the one playing at [url] inside the same archive, with its data; null when not a pack episode. */
+    fun nextInArchive(url: String?): Pair<ArchiveBrowseData, ArchiveEntry>? {
+        if (url == null) return null
+        val context = synchronized(playing) { playing[url] } ?: return null
+        val next = context.data.state.nextEpisodeAfter(context.entry.index) ?: return null
+        return context.data to next
+    }
+
     private fun subtitleTracks(data: ArchiveBrowseData, video: ArchiveEntry): List<StreamSubtitle> {
         val matches = ArchiveSubtitleMatcher.match(video, data.state.rows.map { it.entry })
         if (matches.isEmpty()) return emptyList()
         val source = ArchivePlatform.openLocalSource(data.uri) ?: return emptyList()
         try {
             val session = ZipSession(source, data.directory)
-            val base = ArchivePlatform.fileName(data.uri).substringBeforeLast('.')
+            val base = ".nuvio-sub-" + ArchivePlatform.fileName(data.uri).substringBeforeLast('.')
             return matches.mapNotNull { match ->
                 val out = ArchivePlatform.createOutput(data.uri, "$base.${match.entry.index}.${match.entry.name}") ?: return@mapNotNull null
                 val result = session.extract(match.entry, out)
@@ -212,7 +255,7 @@ internal fun ArchiveBrowseHost(onPlay: (item: DownloadItem, url: String, subtitl
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     ArchiveBrowserSheet(
         state = loaded.state,
-        canPlay = loaded::canPlay,
+        canPlay = loaded::canPlayAtAll,
         reasons = loaded.reasons,
         onDismiss = ArchiveBrowseRequests::close,
         onPlay = { entry ->

@@ -90,6 +90,7 @@ import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
 import com.nuvio.app.features.archive.pick.ArchivePeekFlow
+import com.nuvio.app.features.downloads.DownloadEnqueueResult
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.isTorrentDownloadCandidate
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
@@ -277,25 +278,37 @@ fun StreamsScreen(
 
     val startStreamDownload: (StreamItem) -> Unit = if (pick != null) pickStream else { stream ->
         fun enqueueDownload(downloadStream: StreamItem) {
-            // A season-pack zip asks which episodes to keep first; every other link goes straight through.
-            ArchivePeekFlow.intercept(downloadStream.playableDirectUrl, downloadStream.behaviorHints.proxyHeaders?.request.orEmpty(), downloadScope) {
-                val result = DownloadsRepository.enqueueFromStream(
-                    contentType = type,
-                    videoId = videoId,
-                    parentMetaId = parentMetaId,
-                    parentMetaType = parentMetaType,
-                    title = title,
-                    logo = logo,
-                    poster = poster,
-                    background = background,
-                    seasonNumber = seasonNumber,
-                    episodeNumber = episodeNumber,
-                    episodeTitle = episodeTitle,
-                    episodeThumbnail = episodeThumbnail,
-                    stream = downloadStream,
-                    episodeOverview = episodeOverview,
+            // Behind the link an archive is sniffed by its bytes; a season pack asks which episodes to take.
+            downloadScope.launch {
+                val picks = ArchivePeekFlow.resolve(
+                    url = downloadStream.playableDirectUrl,
+                    headers = downloadStream.behaviorHints.proxyHeaders?.request.orEmpty(),
+                    wantedSeason = seasonNumber,
+                    wantedEpisode = episodeNumber,
+                    interactive = true,
                 )
-                NuvioToastController.show(result.toastMessage())
+                if (picks != null && picks.isEmpty()) return@launch
+                var last: DownloadEnqueueResult? = null
+                for (pick in picks ?: listOf(null)) {
+                    last = DownloadsRepository.enqueueFromStream(
+                        contentType = type,
+                        videoId = pick?.videoId(parentMetaId, videoId) ?: videoId,
+                        parentMetaId = parentMetaId,
+                        parentMetaType = parentMetaType,
+                        title = title,
+                        logo = logo,
+                        poster = poster,
+                        background = background,
+                        seasonNumber = pick?.season ?: seasonNumber,
+                        episodeNumber = pick?.episode ?: episodeNumber,
+                        episodeTitle = if (pick?.season != null) null else episodeTitle,
+                        episodeThumbnail = if (pick?.season != null) null else episodeThumbnail,
+                        stream = downloadStream,
+                        episodeOverview = if (pick?.season != null) null else episodeOverview,
+                        archivePick = pick,
+                    )
+                }
+                last?.let { NuvioToastController.show(it.toastMessage()) }
             }
         }
         if (stream.needsServerPreparation) {

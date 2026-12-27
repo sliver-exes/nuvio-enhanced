@@ -1,6 +1,7 @@
 package com.nuvio.app.features.archive.pick
 
 import com.nuvio.app.features.archive.ArchiveEntry
+import com.nuvio.app.features.archive.NotStreamable
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -186,8 +187,24 @@ class ArchiveSubtitleAndNextTest {
     fun reasons() {
         val c = com.nuvio.app.features.archive.zip.ZipEntryMapping.Compressed(0, 1, 2)
         assertEquals(NotStreamable.Compressed, ArchiveStreamability.reasonFor(c))
-        assertEquals(NotStreamable.Encrypted(), ArchiveStreamability.reasonFor(com.nuvio.app.features.archive.zip.ZipEntryMapping.Plain(0, 1), encrypted = true))
+        assertEquals(NotStreamable.Encrypted(true), ArchiveStreamability.reasonFor(com.nuvio.app.features.archive.zip.ZipEntryMapping.Plain(0, 1), encrypted = true))
         assertNull(ArchiveStreamability.reasonFor(com.nuvio.app.features.archive.zip.ZipEntryMapping.Plain(0, 1)))
-        assertEquals(3, ArchiveStreamability.firstMissing(NotStreamable.MissingParts(listOf(5, 3))))
+        assertEquals("a.part3.rar", ArchiveStreamability.firstMissing(NotStreamable.MissingParts(listOf("b.part5.rar", "a.part3.rar"))))
+    }
+}
+
+class ArchiveChooseTest {
+    @Test
+    fun wantedEpisodeIsChosenElseLargestVideo() {
+        val s = ArchivePickerState.from(listOf(e(0, "S01E01.mkv", 10), e(1, "S01E02.mkv", 20), e(2, "S01E03.mkv", 15)))
+        assertEquals(listOf(2), chooseArchiveEntries(s, 1, 3).map { it.index })
+        assertEquals(listOf(1), chooseArchiveEntries(s, 2, 9).map { it.index })
+        assertEquals(listOf(1), chooseArchiveEntries(s, null, null).map { it.index })
+    }
+
+    @Test
+    fun singleVideoIsChosenAndNoVideoIsEmpty() {
+        assertEquals(listOf(0), chooseArchiveEntries(ArchivePickerState.from(listOf(e(0, "a.mkv"), e(1, "a.srt"))), null, null).map { it.index })
+        assertTrue(chooseArchiveEntries(ArchivePickerState.from(listOf(e(0, "a.txt"))), null, null).isEmpty())
     }
 }

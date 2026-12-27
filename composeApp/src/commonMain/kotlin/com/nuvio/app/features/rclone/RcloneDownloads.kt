@@ -1,5 +1,6 @@
 package com.nuvio.app.features.rclone
 
+import com.nuvio.app.features.archive.pick.ArchivePeekFlow
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.downloads.DownloadEnqueueResult
 import com.nuvio.app.features.downloads.DownloadItem
@@ -122,6 +123,14 @@ internal object RcloneDownloads {
             ?.streams?.firstOrNull() ?: return null
         val target = targetFor(hit)
         val poster = RcloneArt.cached(hit.path, hit.name)?.posterUrl
+        // A cloud file that is an archive is read by its bytes; only the wanted entry is fetched.
+        val archivePick = ArchivePeekFlow.resolve(
+            url = stream.playableDirectUrl,
+            headers = stream.behaviorHints.proxyHeaders?.request.orEmpty(),
+            wantedSeason = target.season,
+            wantedEpisode = target.episode,
+            interactive = false,
+        )?.firstOrNull()
         return DownloadsRepository.enqueueFromStream(
             contentType = target.contentType,
             videoId = target.videoId,
@@ -136,6 +145,7 @@ internal object RcloneDownloads {
             episodeTitle = null,
             episodeThumbnail = null,
             stream = stream,
+            archivePick = archivePick,
         )
     }
 

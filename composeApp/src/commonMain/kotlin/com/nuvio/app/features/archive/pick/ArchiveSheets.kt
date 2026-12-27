@@ -42,6 +42,7 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.features.archive.ArchiveEntry
+import com.nuvio.app.features.archive.NotStreamable
 import com.nuvio.app.features.downloads.formatBytes
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res

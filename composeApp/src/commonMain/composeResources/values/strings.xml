@@ -3480,6 +3480,10 @@
     <string name="rclone_row_summary">%1$d of %2$d remotes active</string>
     <string name="rclone_row_indexing">Indexing %1$s · %2$s files</string>
     <string name="rclone_sheet_use">Use</string>
+    <string name="rclone_hide">Hide</string>
+    <string name="rclone_unhide">Unhide</string>
+    <string name="rclone_hidden_section">Hidden · %1$d</string>
+    <string name="rclone_row_hidden">%1$d hidden</string>
     <string name="rclone_sheet_filter">Filter remotes</string>
     <string name="rclone_sheet_options">Options</string>
     <string name="rclone_remove_config">Remove config</string>

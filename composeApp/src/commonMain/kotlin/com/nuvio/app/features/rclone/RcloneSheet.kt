@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
@@ -53,6 +54,10 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.rclone_badge_crypt
 import nuvio.composeapp.generated.resources.rclone_connect_action
 import nuvio.composeapp.generated.resources.rclone_connect_message
+import nuvio.composeapp.generated.resources.rclone_hidden_section
+import nuvio.composeapp.generated.resources.rclone_hide
+import nuvio.composeapp.generated.resources.rclone_row_hidden
+import nuvio.composeapp.generated.resources.rclone_unhide
 import nuvio.composeapp.generated.resources.rclone_index_active
 import nuvio.composeapp.generated.resources.rclone_index_also_in
 import nuvio.composeapp.generated.resources.rclone_index_age_days
@@ -155,8 +160,12 @@ internal fun RcloneSheet(onDismiss: () -> Unit) {
                     if (state.remotes.size >= RCLONE_SHEET_FILTER_FROM) {
                         FilterField(filter) { filter = it }
                     }
-                    val shown = remember(state.remotes, filter) {
-                        state.remotes.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
+                    var hiddenOpen by rememberSaveable { mutableStateOf(false) }
+                    // The filter searches every name, hidden ones included.
+                    val (shown, hiddenShown) = remember(state.remotes, state.selected, state.hidden, filter) {
+                        val (on, hid) = orderRemotesForSheet(state.remotes, state.selected, state.hidden)
+                        val keep = { r: RcloneRemote -> filter.isBlank() || r.name.contains(filter.trim(), ignoreCase = true) }
+                        on.filter(keep) to hid.filter(keep)
                     }
                     LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
                         items(shown, key = { it.name }) { remote ->
@@ -166,7 +175,33 @@ internal fun RcloneSheet(onDismiss: () -> Unit) {
                                 alsoIn = RcloneRemotes.alsoIn(remote.name, state.remotes, state.selected),
                                 index = index,
                                 health = health[remote.name],
+                                hidden = false,
                             )
+                        }
+                        if (hiddenShown.isNotEmpty()) {
+                            item(key = "hidden-header") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { hiddenOpen = !hiddenOpen }.padding(horizontal = 20.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.rclone_hidden_section, hiddenShown.size),
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Icon(
+                                        if (hiddenOpen || filter.isNotBlank()) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (hiddenOpen || filter.isNotBlank()) {
+                                items(hiddenShown, key = { "h-" + it.name }) { remote ->
+                                    RemoteRow(remote = remote, active = false, alsoIn = emptyList(), index = index, health = null, hidden = true)
+                                }
+                            }
                         }
                     }
                     NuvioBottomSheetDivider()
@@ -209,7 +244,8 @@ private fun SheetHeader(
             )
             if (state.phase == RclonePhase.Ready) {
                 Text(
-                    text = stringResource(Res.string.rclone_status_summary, state.remotes.size, state.selectedRemotes.size),
+                    text = stringResource(Res.string.rclone_status_summary, state.remotes.size - state.hidden.size, state.selectedRemotes.size) +
+                        hiddenSuffix(state.hidden.size),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -266,7 +302,9 @@ private fun RemoteRow(
     alsoIn: List<String>,
     index: RcloneIndexState,
     health: RemoteHealth?,
+    hidden: Boolean,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     val alpha = if (remote.supported) 1f else 0.38f
     val on = active && remote.supported
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
@@ -305,14 +343,29 @@ private fun RemoteRow(
                     )
                 }
             }
-            Switch(
-                checked = on,
-                enabled = remote.supported,
-                onCheckedChange = { checked ->
-                    val current = RcloneLibrary.state.value.selected
-                    RcloneLibrary.setSelected(if (checked) current + remote.name else current - remote.name)
-                },
-            )
+            if (hidden) {
+                TextButton(onClick = { RcloneLibrary.setHidden(remote.name, false) }) { Text(stringResource(Res.string.rclone_unhide)) }
+            } else {
+                Switch(
+                    checked = on,
+                    enabled = remote.supported,
+                    onCheckedChange = { checked ->
+                        val current = RcloneLibrary.state.value.selected
+                        RcloneLibrary.setSelected(if (checked) current + remote.name else current - remote.name)
+                    },
+                )
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.rclone_hide)) },
+                            onClick = { menuOpen = false; RcloneLibrary.setHidden(remote.name, true) },
+                        )
+                    }
+                }
+            }
         }
         if (on) {
             val line = RcloneSheetLogic.remoteLine(remote.name, index)
@@ -354,6 +407,9 @@ private fun RemoteRow(
 }
 
 @Composable
+private fun hiddenSuffix(count: Int): String = if (count > 0) " · " + stringResource(Res.string.rclone_row_hidden, count) else ""
+
+@Composable
 private fun lineText(remote: String, line: RemoteLine): String = when (line) {
     is RemoteLine.Running -> stringResource(Res.string.rclone_index_running, remote, formatCount(line.files))
     is RemoteLine.Queued -> stringResource(Res.string.rclone_index_queued, line.position)
@@ -388,7 +444,7 @@ private fun rcloneRowStatus(state: RcloneUiState, index: RcloneIndexState): Stri
             else -> stringResource(Res.string.rclone_row_not_connected)
         }
     }
-    val summary = stringResource(Res.string.rclone_row_summary, state.selectedRemotes.size, state.remotes.count { it.supported })
+    val summary = stringResource(Res.string.rclone_row_summary, state.selectedRemotes.size, state.shownSupportedCount) + hiddenSuffix(state.hidden.size)
     val running = index.running ?: return summary
     return summary + " · " + stringResource(Res.string.rclone_row_indexing, running, formatCount(index.runningFiles))
 }

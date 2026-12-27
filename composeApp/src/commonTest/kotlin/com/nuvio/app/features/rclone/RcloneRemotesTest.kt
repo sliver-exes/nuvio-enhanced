@@ -130,3 +130,43 @@ class RcloneRemoteSelectionTest {
         assertEquals(emptyList(), RcloneRemotes.alsoIn("Nuvio", all, setOf("pb", "Nuvio")))
     }
 }
+
+class RcloneHideTest {
+    private val remotes = listOf("a", "b", "c", "d").map { RcloneRemote(it, "drive", true, null, emptyList()) }
+
+    @Test
+    fun hidingTurnsARemoteOffAndUnhidingLeavesItOff() {
+        val hid = applyHide(emptySet(), setOf("a", "b"), "a", hide = true)
+        assertEquals(setOf("a"), hid.hidden)
+        assertEquals(setOf("b"), hid.selected)
+        val back = applyHide(hid.hidden, hid.selected, "a", hide = false)
+        assertEquals(emptySet(), back.hidden)
+        assertEquals(setOf("b"), back.selected)
+    }
+
+    @Test
+    fun hidingAnActiveRemoteIsASwitchOffForTheQueue() {
+        val hid = applyHide(emptySet(), setOf("a", "b"), "a", hide = true)
+        val (on, off) = selectionChange(setOf("a", "b"), hid.selected)
+        assertEquals(emptyList(), on)
+        assertEquals(listOf("a"), off)
+    }
+
+    @Test
+    fun aHiddenRemoteNeverComesBackOnFromASavedSelection() {
+        assertEquals(setOf("b"), resolveRcloneSelection(listOf("a", "b"), remotes, hidden = setOf("a")))
+    }
+
+    @Test
+    fun hiddenNamesSurviveAReplacedConfigWhenTheyStillExist() {
+        val replaced = remotes.filter { it.name != "d" }
+        assertEquals(setOf("a"), resolveRcloneHidden(listOf("a", "d", "zzz"), replaced))
+    }
+
+    @Test
+    fun sheetOrderIsActiveThenOthersThenHidden() {
+        val (shown, hid) = orderRemotesForSheet(remotes, selected = setOf("c", "b"), hidden = setOf("a"))
+        assertEquals(listOf("b", "c", "d"), shown.map { it.name })
+        assertEquals(listOf("a"), hid.map { it.name })
+    }
+}

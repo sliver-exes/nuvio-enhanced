@@ -53,6 +53,8 @@ internal data class RcloneUiState(
     val problem: RcloneProblem? = null,
     val remotes: List<RcloneRemote> = emptyList(),
     val selected: Set<String> = emptySet(),
+    /** Remotes the user hid: always off, and out of every list but the sheet's "Hidden" section. */
+    val hidden: Set<String> = emptySet(),
     val tpsLimit: Double = RcloneBridge.DEFAULT_TPS_LIMIT,
     /** The limit rclone started with; a changed [tpsLimit] applies from the next start. */
     val runningTpsLimit: Double? = null,
@@ -65,11 +67,15 @@ internal data class RcloneUiState(
     val showInStreams: Boolean = true,
 ) {
     val selectedRemotes: List<RcloneRemote> get() = remotes.filter { it.name in selected && it.supported }
+
+    /** The usable remotes that are not hidden: what the "x of y active" counts speak of. */
+    val shownSupportedCount: Int get() = remotes.count { it.supported && it.name !in hidden }
 }
 
 @Serializable
 private data class RcloneStoredState(
     val selected: List<String>? = null,
+    val hidden: List<String> = emptyList(),
     val tpsLimit: Double = RcloneBridge.DEFAULT_TPS_LIMIT,
     val remember: Boolean = false,
     val generation: String = "0",
@@ -81,9 +87,28 @@ private data class RcloneStoredState(
  * Which remotes are switched on after a config is (re)loaded: the saved choice if it still fits. A config with no saved
  * choice (a fresh import) has every remote off; the user switches on the ones to use.
  */
-internal fun resolveRcloneSelection(saved: List<String>?, remotes: List<RcloneRemote>): Set<String> {
+internal fun resolveRcloneSelection(saved: List<String>?, remotes: List<RcloneRemote>, hidden: Set<String> = emptySet()): Set<String> {
     val usable = remotes.filter { it.supported }.map { it.name }.toSet()
-    return saved?.filter { it in usable }?.toSet().orEmpty()
+    return saved?.filter { it in usable && it !in hidden }?.toSet().orEmpty()
+}
+
+/** The saved hidden names that the (new) config still has: they survive a replaced config. */
+internal fun resolveRcloneHidden(saved: List<String>, remotes: List<RcloneRemote>): Set<String> {
+    val names = remotes.map { it.name }.toSet()
+    return saved.filter { it in names }.toSet()
+}
+
+/** What hiding or unhiding [name] does: the new hidden set and the new selection (a hidden remote is always off). */
+internal data class HideResult(val hidden: Set<String>, val selected: Set<String>)
+
+internal fun applyHide(hidden: Set<String>, selected: Set<String>, name: String, hide: Boolean): HideResult =
+    if (hide) HideResult(hidden + name, selected - name) else HideResult(hidden - name, selected)
+
+/** The sheet's order: the active remotes first, then the rest, each in config order; hidden ones apart. */
+internal fun orderRemotesForSheet(remotes: List<RcloneRemote>, selected: Set<String>, hidden: Set<String>): Pair<List<RcloneRemote>, List<RcloneRemote>> {
+    val (hid, shown) = remotes.partition { it.name in hidden }
+    val (on, off) = shown.partition { it.name in selected && it.supported }
+    return (on + off) to hid
 }
 
 /**
@@ -217,9 +242,19 @@ internal object RcloneLibrary {
         }
     }
 
+    /** Hides or unhides one remote. Hiding an active one switches it off through the queue rules (run cancelled, dequeued). */
+    fun setHidden(name: String, hide: Boolean) {
+        val current = _state.value
+        if (current.remotes.none { it.name == name }) return
+        val next = applyHide(current.hidden, current.selected, name, hide)
+        stored = stored.copy(hidden = next.hidden.toList())
+        _state.update { it.copy(hidden = next.hidden) }
+        if (next.selected != current.selected) setSelected(next.selected) else persist()
+    }
+
     fun setSelected(names: Set<String>) {
         val current = _state.value
-        val valid = names.filter { name -> current.remotes.any { it.name == name && it.supported } }.toSet()
+        val valid = names.filter { name -> current.remotes.any { it.name == name && it.supported } && name !in current.hidden }.toSet()
         val (switchedOn, switchedOff) = selectionChange(current.selected, valid)
         stored = stored.copy(selected = valid.toList())
         persist()
@@ -581,8 +616,9 @@ internal object RcloneLibrary {
             }
             runCatching { LiveTvSecretStorage.write(PASSWORD_KEY, if (stored.remember) unlockedWith else null) }
         }
-        val selected = resolveRcloneSelection(stored.selected, remotes)
-        stored = stored.copy(selected = selected.toList())
+        val hidden = resolveRcloneHidden(stored.hidden, remotes)
+        val selected = resolveRcloneSelection(stored.selected, remotes, hidden)
+        stored = stored.copy(selected = selected.toList(), hidden = hidden.toList())
         persist()
         _activeRemotes.value = remotes.filter { it.name in selected }.map { it.name }
         _state.update {
@@ -591,6 +627,7 @@ internal object RcloneLibrary {
                 problem = null,
                 remotes = remotes,
                 selected = selected,
+                hidden = hidden,
                 runningTpsLimit = stored.tpsLimit,
             )
         }

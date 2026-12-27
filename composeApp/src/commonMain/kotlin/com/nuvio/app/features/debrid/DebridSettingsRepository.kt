@@ -198,8 +198,23 @@ object DebridSettingsRepository {
         val normalized = value.normalized()
         val nextSortMode = legacyModeForSortCriteria(normalized.sortCriteria)
         val sortModeChanged = streamSortMode != nextSortMode
-        if (streamPreferences == normalized && !sortModeChanged) return
+        // The new editor owns every filter now; old single-value filters must not come back when it is cleared.
+        val legacyFiltersSet = streamMinimumQuality != DebridStreamMinimumQuality.ANY ||
+            streamDolbyVisionFilter != DebridStreamFeatureFilter.ANY ||
+            streamHdrFilter != DebridStreamFeatureFilter.ANY ||
+            streamCodecFilter != DebridStreamCodecFilter.ANY
+        if (streamPreferences == normalized && !sortModeChanged && !legacyFiltersSet) return
         streamPreferences = normalized
+        if (legacyFiltersSet) {
+            streamMinimumQuality = DebridStreamMinimumQuality.ANY
+            streamDolbyVisionFilter = DebridStreamFeatureFilter.ANY
+            streamHdrFilter = DebridStreamFeatureFilter.ANY
+            streamCodecFilter = DebridStreamCodecFilter.ANY
+            DebridSettingsStorage.saveStreamMinimumQuality(streamMinimumQuality.name)
+            DebridSettingsStorage.saveStreamDolbyVisionFilter(streamDolbyVisionFilter.name)
+            DebridSettingsStorage.saveStreamHdrFilter(streamHdrFilter.name)
+            DebridSettingsStorage.saveStreamCodecFilter(streamCodecFilter.name)
+        }
         streamMaxResults = normalized.maxResults
         streamSortMode = nextSortMode
         publish()

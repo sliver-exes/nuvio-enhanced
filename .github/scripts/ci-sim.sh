@@ -31,8 +31,7 @@ rclone="${rwork}/rclone-v${version}-linux-amd64/rclone"
 
 "${rclone}" rcd --rc-addr "127.0.0.1:${port}" --rc-no-auth --tpslimit 12 --config "${rwork}/fx/rclone.conf" > "${rwork}/rcd.log" 2>&1 &
 rcd_pid=$!
-stop_rcd() { kill "${rcd_pid}" 2>/dev/null || true; }
-trap stop_rcd EXIT
+trap 'kill "${rcd_pid}" 2>/dev/null || true' EXIT
 
 ready=0
 for _ in $(seq 1 30); do

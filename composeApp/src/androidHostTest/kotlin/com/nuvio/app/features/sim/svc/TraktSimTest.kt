@@ -26,6 +26,7 @@ import com.nuvio.app.features.watching.sync.TraktWatchedSyncAdapter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.decodeFromString
@@ -367,7 +368,13 @@ class TraktSimTest {
                 // wait until the slow GET has reached the server (it read the list before the delete), then remove
                 while (server.count("GET", "/sync/playback/episodes") < 2) delay(20)
                 TraktProgressRepository.removeProgress(imdb, 1, 2)
-                stale.await()
+                // removeProgress invalidates the in-flight refresh (TraktProgressRepository.invalidateInFlightRefreshes), so the
+                // stale refresh ends cancelled: that is the fix, not a failure. Our own job stays active.
+                try {
+                    stale.await()
+                } catch (_: kotlinx.coroutines.CancellationException) {
+                    check(isActive) { "the test's own job was cancelled" }
+                }
             }
         }
         assertEquals(1, server.count("DELETE", "/sync/playback/77"), "the remote delete was sent")

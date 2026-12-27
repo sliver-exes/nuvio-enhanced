@@ -158,7 +158,12 @@ fun SearchScreen(
     val networkStatusUiState by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
     val cloudRemotes by RcloneLibrary.activeRemotes.collectAsStateWithLifecycle()
     val cloudState by RcloneDiscover.state.collectAsStateWithLifecycle()
-    val cloudIndex by RcloneIndexing.state.collectAsStateWithLifecycle()
+    // Only which remotes have an index (changes rarely): the running state ticks per page and must not recompose Search.
+    val cloudIndexRuns by remember {
+        RcloneIndexing.state
+            .map { state -> state.status.mapValues { it.value.state } }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = emptyMap<String, com.nuvio.app.features.rclone.IndexRunState>())
     val cloudRowHits by CloudSearchRow.hits.collectAsStateWithLifecycle()
     // Type "Cloud": the folder view and the search read the local index; no addon request is made for it.
     val cloudMode = discoverUiState.selectedType == RCLONE_DISCOVER_TYPE
@@ -405,13 +410,12 @@ fun SearchScreen(
                 if (cloudMode) {
                     rcloneDiscoverContent(
                         state = cloudState,
-                        index = cloudIndex,
+                        indexRuns = cloudIndexRuns,
                         gridColumns = cloudGridColumns,
                         actions = RcloneDiscoverActions(
                             onGoTo = RcloneDiscover::goTo,
                             onEnter = RcloneDiscover::enter,
                             onUp = RcloneDiscover::up,
-                            onIndexNow = { remotes -> RcloneIndexing.start(remotes) },
                             onVideo = { preview -> onPosterClick?.invoke(preview) },
                             onTitles = RcloneDiscover::setTitlesMode,
                             onGridView = RcloneDiscover::setGridView,

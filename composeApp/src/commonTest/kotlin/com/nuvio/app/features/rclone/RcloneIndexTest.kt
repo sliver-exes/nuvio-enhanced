@@ -628,12 +628,19 @@ class RcloneIndexerTest {
             }
         })
         val store = MemoryIndexStore()
-        val result = RcloneIndexer(store, source) { 5L }.run("r")
+        // The indexer still lists several folders at once when asked to; the app's default is one (next test).
+        val result = RcloneIndexer(store, source) { 5L }.also { it.concurrency = 4 }.run("r")
         assertEquals(4, peak)
         assertEquals(20, store.paths("r").size)
         assertEquals(21, result.folders)
         assertEquals(IndexRunState.Idle, store.status("r").state)
         assertEquals(20, store.status("r").files)
+    }
+
+    @Test
+    fun theAppDefaultIsOneFolderAtATime() {
+        assertEquals(1, RcloneIndexListing.CONCURRENCY)
+        assertEquals(1, RcloneIndexer(MemoryIndexStore(), FakeIndexSource(emptyMap())) { 5L }.concurrency)
     }
 
     @Test

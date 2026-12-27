@@ -67,7 +67,6 @@ import nuvio.composeapp.generated.resources.rclone_download_action
 import nuvio.composeapp.generated.resources.rclone_discover_empty
 import nuvio.composeapp.generated.resources.rclone_discover_empty_hidden
 import nuvio.composeapp.generated.resources.rclone_live_failed
-import nuvio.composeapp.generated.resources.rclone_live_hint
 import nuvio.composeapp.generated.resources.rclone_live_saved_hint
 import nuvio.composeapp.generated.resources.rclone_live_timeout
 import nuvio.composeapp.generated.resources.action_retry
@@ -96,9 +95,7 @@ import nuvio.composeapp.generated.resources.rclone_view_titles
 import nuvio.composeapp.generated.resources.rclone_connect_button
 import nuvio.composeapp.generated.resources.rclone_discover_no_remotes
 import nuvio.composeapp.generated.resources.rclone_discover_no_results
-import nuvio.composeapp.generated.resources.rclone_discover_not_indexed
 import nuvio.composeapp.generated.resources.rclone_discover_root
-import nuvio.composeapp.generated.resources.rclone_index_now
 import nuvio.composeapp.generated.resources.rclone_downloaded_copy
 import nuvio.composeapp.generated.resources.rclone_episode_count
 import nuvio.composeapp.generated.resources.rclone_folder_count
@@ -123,7 +120,6 @@ internal class RcloneDiscoverActions(
     val onGoTo: (path: String) -> Unit,
     val onEnter: (folder: String) -> Unit,
     val onUp: () -> Unit,
-    val onIndexNow: (remotes: List<String>) -> Unit,
     /** A video was tapped: its title page opens, and that is where its metadata is looked up. */
     val onVideo: (MetaPreview) -> Unit,
     /** The download icon of a video row: the file and its subtitles go to Downloaded. */
@@ -177,7 +173,8 @@ internal class CloudMenuExtra(
 /** The content under Discover's filter row while Type is Cloud: a search result list, or the folder view. */
 internal fun LazyListScope.rcloneDiscoverContent(
     state: RcloneDiscoverState,
-    index: RcloneIndexState,
+    /** The index state per remote, only to know which remotes have an index: nothing about indexing is shown here. */
+    indexRuns: Map<String, IndexRunState>,
     actions: RcloneDiscoverActions,
     /** Tiles per row of the folder grid, from the width of the screen ([rcloneGridColumns]). */
     gridColumns: Int = 2,
@@ -194,28 +191,12 @@ internal fun LazyListScope.rcloneDiscoverContent(
         }
         return
     }
+    // The Titles view is read from the index, so a remote without one has none: the chip is hidden and the browser shows
+    // the live folder listing only (index progress lives in the rclone config section).
     val scopeRemotes = state.scope?.let { listOf(it) } ?: state.activeRemotes
-    val unindexed = scopeRemotes.all { (index.status[it]?.state ?: IndexRunState.None) == IndexRunState.None }
-    // Folders of a remote without an index are listed live; only the Titles view, which is index-only, has nothing to show.
-    if (unindexed && !state.searching && state.titlesMode) {
-        item(key = "cloud-not-indexed") {
-            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                HomeEmptyStateCard(
-                    title = stringResource(Res.string.rclone_discover_not_indexed),
-                    message = "",
-                    actionLabel = stringResource(Res.string.rclone_index_now),
-                    onActionClick = { actions.onIndexNow(scopeRemotes) },
-                )
-                if (index.busy) {
-                    Row(modifier = Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    }
-                }
-            }
-        }
-        return
-    }
-    item(key = "cloud-modes") { ModeBar(state, scopeRemotes, actions) }
+    val titlesOffered = RcloneTitlesAvailability.offered(scopeRemotes, indexRuns)
+    val titlesMode = state.titlesMode && titlesOffered
+    item(key = "cloud-modes") { ModeBar(if (titlesMode == state.titlesMode) state else state.copy(titlesMode = titlesMode), scopeRemotes, titlesOffered, actions) }
     if (state.searching) {
         searchRows(state, actions)
         return
@@ -223,7 +204,7 @@ internal fun LazyListScope.rcloneDiscoverContent(
     if (state.selecting) {
         stickyHeader(key = "cloud-select-bar") { SelectionBar(state, actions) }
     }
-    if (state.titlesMode) {
+    if (titlesMode) {
         titleRows(state.titles, actions)
         return
     }
@@ -269,15 +250,9 @@ internal fun LazyListScope.rcloneDiscoverContent(
         }
 
         else -> {
-            (view.liveFrom ?: view.savedFrom)?.let { remote ->
-                item(key = "cloud-live-hint") {
-                    LiveHint(
-                        remote = remote,
-                        saved = view.savedFrom != null,
-                        canIndex = index.running != remote && remote !in index.queued,
-                        onIndexNow = { actions.onIndexNow(listOf(remote)) },
-                    )
-                }
+            // Only the "could not reach, showing the saved index" notice stays; "not indexed yet" is index status.
+            view.savedFrom?.let { remote ->
+                item(key = "cloud-live-hint") { LiveHint(remote) }
             }
             item(key = "cloud-summary") {
                 Text(
@@ -632,24 +607,19 @@ internal fun hitSubtitle(hit: IndexHit): String? =
         .joinToString(" · ")
         .ifEmpty { null }
 
-/** "Live from <remote> · not indexed yet" (or the saved-rows variant), with a compact Index now while no run is under way. */
+/** "Could not reach <remote> · showing the saved index". */
 @Composable
-private fun LiveHint(remote: String, saved: Boolean, canIndex: Boolean, onIndexNow: () -> Unit) {
+private fun LiveHint(remote: String) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = stringResource(if (saved) Res.string.rclone_live_saved_hint else Res.string.rclone_live_hint, remote),
+            text = stringResource(Res.string.rclone_live_saved_hint, remote),
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (canIndex) {
-            TextButton(onClick = onIndexNow, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                Text(text = stringResource(Res.string.rclone_index_now), style = MaterialTheme.typography.labelMedium)
-            }
-        }
     }
 }
 
@@ -916,7 +886,7 @@ private fun FolderFilterBox(state: RcloneDiscoverState, actions: RcloneDiscoverA
 
 /** Folders / Titles, and the excluded folders of what is on screen (a list to restore them from). */
 @Composable
-private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, actions: RcloneDiscoverActions) {
+private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, titlesOffered: Boolean, actions: RcloneDiscoverActions) {
     var showExcluded by remember { mutableStateOf(false) }
     val excluded = scopeRemotes.flatMap { remote -> state.prefs.excluded(remote).map { remote to it } }
     Row(
@@ -925,7 +895,7 @@ private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, acti
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ChipPill(stringResource(Res.string.rclone_view_folders), selected = !state.titlesMode) { actions.onTitles(false) }
-        ChipPill(stringResource(Res.string.rclone_view_titles), selected = state.titlesMode) { actions.onTitles(true) }
+        if (titlesOffered) ChipPill(stringResource(Res.string.rclone_view_titles), selected = state.titlesMode) { actions.onTitles(true) }
         if (!state.titlesMode) {
             val grid = state.prefs.gridView
             IconButton(onClick = { actions.onGridView(!grid) }, modifier = Modifier.size(32.dp)) {
@@ -1039,4 +1009,10 @@ private fun LazyListScope.titleRows(titles: TitlesView, actions: RcloneDiscoverA
             onClick = { actions.onVideo(hit.toMetaPreview()) },
         )
     }
+}
+
+/** Whether the Titles view is offered: only when at least one remote in scope has an index (the view reads nothing else). */
+internal object RcloneTitlesAvailability {
+    fun offered(scopeRemotes: List<String>, indexRuns: Map<String, IndexRunState>): Boolean =
+        scopeRemotes.any { (indexRuns[it] ?: IndexRunState.None) != IndexRunState.None }
 }

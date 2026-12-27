@@ -70,8 +70,12 @@ internal object RcloneIndexListing {
     /** One list call of the index gives up after this; the run of that remote stops and the next remote goes on. */
     const val CALL_TIMEOUT_MS = 120_000L
 
-    /** List calls of one run in flight at once; the global tpslimit (12) still caps their total rate. */
-    const val CONCURRENCY = 4
+    /** job/status poll gaps of an index list call (a browse uses 20 to 200 ms): the index polls a little slower. job/status is a bookkeeping call, not a backend transaction. */
+    const val POLL_MIN_MS = 100L
+    const val POLL_MAX_MS = 500L
+
+    /** List calls of one run in flight at once: one, so the index is a trickle (see [IndexLane]). */
+    const val CONCURRENCY = 1
 
     /** Depth of a whole-subtree listing: no level is a cut. */
     const val SUBTREE_DEPTH = Int.MAX_VALUE

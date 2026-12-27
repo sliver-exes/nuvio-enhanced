@@ -79,8 +79,7 @@ internal object RcloneIndexWarnings {
  * folders that were still queued. Below the root the tree is cut into slices of a few levels, one call each, so no
  * answer ever holds more than a slice. A listing that comes back too wide ([RcloneIndexListing.WIDE_PAGE]) sends
  * its folders down one level at a time instead, and they go back to slices as soon as a listing is narrow again.
- * Up to [concurrency] list calls are in flight at once; the rclone transactions-per-second limit applies to all of
- * them together, as everywhere else. Only this coroutine writes to the store, one finished listing at a time, so a
+ * Up to [concurrency] list calls are in flight at once (one in the app: see [IndexLane]). Only this coroutine writes to the store, one finished listing at a time, so a
  * folder is checkpointed only after its answer was committed.
  *
  * One folder that cannot be listed does not end the run: it is recorded as a warning and skipped (its old rows
@@ -353,23 +352,28 @@ internal class RcloneIndexer(
 }
 
 /** [RcloneIndexSource] over the bridge: operations/list, on the read-only allowlist. */
-internal class BridgeIndexSource(private val bridge: RcloneBridge) : RcloneIndexSource {
+internal class BridgeIndexSource(
+    private val bridge: RcloneBridge,
+    /** Where the answers are parsed; the app passes the index's one-thread lane. */
+    private val parseOn: kotlin.coroutines.CoroutineContext = Dispatchers.Default,
+) : RcloneIndexSource {
     override suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage {
         val depth = if (recursive) RcloneIndexListing.SLICE_DEPTH else 1
         val noModTime = RcloneFeatures.skipModTime(bridge.features.of(remote))
         val request = if (recursive) RcloneIndexListing.sliceRequest(remote, path, depth, noModTime) else RcloneIndexListing.levelRequest(remote, path, noModTime)
         // An rclone job, so the 120 s deadline and a cancelled run stop the listing in rclone too (RcloneBridge.jobWithin).
-        val output = bridge.jobWithin(RcloneRpcPolicy.LIST, request, RcloneIndexListing.CALL_TIMEOUT_MS, RcloneIndexListing.MAX_JSON_CHARS)
+        val output = bridge.jobWithin(RcloneRpcPolicy.LIST, request, RcloneIndexListing.CALL_TIMEOUT_MS, RcloneIndexListing.MAX_JSON_CHARS, RcloneIndexListing.POLL_MIN_MS, RcloneIndexListing.POLL_MAX_MS)
         if (output.length > RcloneIndexListing.MAX_JSON_CHARS) return IndexPage(emptyList(), emptyList(), 0, output.length)
-        return withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, path, depth) }
+        return withContext(parseOn) { RcloneIndexListing.parse(output, path, depth) }
     }
 
     override suspend fun listSubtree(remote: String, path: String): IndexPage {
         val output = bridge.jobWithin(
             RcloneRpcPolicy.LIST, RcloneIndexListing.subtreeRequest(remote, path, RcloneFeatures.skipModTime(bridge.features.of(remote))), RcloneIndexListing.SUBTREE_TIMEOUT_MS, RcloneIndexListing.MAX_JSON_CHARS,
+            RcloneIndexListing.POLL_MIN_MS, RcloneIndexListing.POLL_MAX_MS,
         )
         if (output.length > RcloneIndexListing.MAX_JSON_CHARS) return IndexPage(emptyList(), emptyList(), 0, output.length)
-        return withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, path, RcloneIndexListing.SUBTREE_DEPTH) }
+        return withContext(parseOn) { RcloneIndexListing.parse(output, path, RcloneIndexListing.SUBTREE_DEPTH) }
     }
 
     /** operations/fsinfo: `Features.ListR` is true when the backend has a recursive listing (fs/features.go Enabled; fs/operations/rc.go fsinfo). Read once per remote. */

@@ -105,10 +105,20 @@ internal class RcloneBridge(
      * [method] must be on the read-only allowlist and passes [RcloneRpcPolicy.validate] as usual; `_async` is added
      * by the bridge after that check and cannot be sent through [rpc].
      */
-    suspend fun jobWithin(method: String, json: String, timeoutMs: Long, maxChars: Int = Int.MAX_VALUE): String {
-        val id = withContext(Dispatchers.IO) { startJob(method, json) }
+    suspend fun jobWithin(
+        method: String,
+        json: String,
+        timeoutMs: Long,
+        maxChars: Int = Int.MAX_VALUE,
+        /** Poll gap of job/status: starts at [pollMinMs] and doubles up to [pollMaxMs]. The quiet index polls slower than a browse. */
+        pollMinMs: Long = POLL_MIN_MS,
+        pollMaxMs: Long = POLL_MAX_MS,
+    ): String {
+        // Not cancellable: a cancel that lands right after rclone accepted the job must still reach the stop below, or the
+        // listing keeps running in rclone with nobody waiting for it (sim run 52159512995: two list jobs open at once).
+        val id = withContext(NonCancellable + Dispatchers.IO) { startJob(method, json) }
         try {
-            return withTimeoutOrNull(timeoutMs) { awaitJob(method, id, maxChars) } ?: run {
+            return withTimeoutOrNull(timeoutMs) { awaitJob(method, id, maxChars, pollMinMs, pollMaxMs) } ?: run {
                 stopJob(id)
                 throw RcloneTimeoutException(method, timeoutMs)
             }
@@ -127,9 +137,9 @@ internal class RcloneBridge(
         return reply["jobid"]?.jsonPrimitive?.longOrNull ?: error("rclone did not report a job id")
     }
 
-    private suspend fun awaitJob(method: String, id: Long, maxChars: Int): String {
+    private suspend fun awaitJob(method: String, id: Long, maxChars: Int, pollMinMs: Long, pollMaxMs: Long): String {
         val request = buildJsonObject { put("jobid", id) }
-        var wait = POLL_MIN_MS
+        var wait = pollMinMs
         while (true) {
             val text = withContext(Dispatchers.IO) { call(JOB_STATUS, request) }
             // A running job has no output yet, so its answer is small: a huge one is a finished job with a huge output.
@@ -144,7 +154,7 @@ internal class RcloneBridge(
                 throw RcloneRpcException(method, code, RcloneRedact.redact(message.ifEmpty { "no error text" }).take(300))
             }
             delay(wait)
-            wait = minOf(wait * 2, POLL_MAX_MS)
+            wait = minOf(wait * 2, pollMaxMs)
         }
     }
 

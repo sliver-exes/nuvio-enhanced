@@ -33,6 +33,8 @@ internal object SimEnv {
     val dir: File get() = File(props!!.getProperty("dir"))
     val data: File get() = File(dir, "data")
     val configPath: String get() = File(dir, "rclone.conf").path
+    /** Request log of the `rclone serve s3` behind sim-s3big (50,000 files in 5,050 folders, a backend with ListR); null without it. */
+    val s3Log: File? get() = props?.getProperty("s3log")?.let { File(it) }?.takeIf { it.isFile }
     val reportFile: File? get() = props?.getProperty("report")?.let { File(it) }
 
     /** The rclone binary the CI script downloaded (env.properties key `bin`); null in an older env file. */

@@ -7,14 +7,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import com.nuvio.app.features.downloads.DownloadNetworkGuard
+import com.nuvio.app.features.downloads.DownloadsStoragePlatform
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import platform.BackgroundTasks.BGProcessingTask
 import platform.BackgroundTasks.BGProcessingTaskRequest
 import platform.BackgroundTasks.BGTaskScheduler
 import platform.Foundation.NSDate
+import platform.Foundation.NSProcessInfo
 import platform.Foundation.dateWithTimeIntervalSinceNow
+import platform.Foundation.lowPowerModeEnabled
+import platform.Foundation.thermalState
 
 private const val RCLONE_INDEX_TASK_ID = "com.nuvio.app.rclone-index"
 private const val RECHECK_DELAY_SECONDS = 24.0 * 60 * 60
@@ -36,32 +39,33 @@ internal actual object RcloneIndexBackground {
             if (processing == null) {
                 task?.setTaskCompletedWithSuccess(false)
             } else {
-                runCheck(processing)
+                runChunk(processing)
             }
         }
     }
 
-    // iOS keeps one pending request per identifier, so this replaces the earlier one. It is the same for every remote.
-    actual fun schedule(remote: String) {
+    private fun request(afterSeconds: Double?): BGProcessingTaskRequest {
         val request = BGProcessingTaskRequest(identifier = RCLONE_INDEX_TASK_ID)
         request.requiresNetworkConnectivity = true
         request.requiresExternalPower = RcloneIndexSettingsStore.current().onlyWhileCharging
-        request.earliestBeginDate = NSDate.dateWithTimeIntervalSinceNow(RECHECK_DELAY_SECONDS)
-        BGTaskScheduler.sharedScheduler.submitTaskRequest(request, null)
+        request.earliestBeginDate = afterSeconds?.let { NSDate.dateWithTimeIntervalSinceNow(it) }
+        return request
+    }
+
+    // iOS keeps one pending request per identifier, so this replaces the earlier one. It is the same for every remote.
+    actual fun schedule(remote: String) {
+        BGTaskScheduler.sharedScheduler.submitTaskRequest(request(RECHECK_DELAY_SECONDS), null)
     }
 
     actual fun cancelAll() {
         BGTaskScheduler.sharedScheduler.cancelTaskRequestWithIdentifier(RCLONE_INDEX_TASK_ID)
     }
 
-    // The queue runs while the app is open. When the user leaves, iOS may give a processing task: ask for one now
-    // (the 24-hour request is replaced; runCheck books the next day again). Without one the queue waits for the app.
+    // The queue runs while the app is open, on the slow lane. When the user leaves, iOS may give a processing task:
+    // ask for one now (the 24-hour request is replaced; the chunk books what comes next). Without one the queue
+    // waits for the app.
     actual fun ensureRunning() {
-        val request = BGProcessingTaskRequest(identifier = RCLONE_INDEX_TASK_ID)
-        request.requiresNetworkConnectivity = true
-        request.requiresExternalPower = false
-        request.earliestBeginDate = null
-        BGTaskScheduler.sharedScheduler.submitTaskRequest(request, null)
+        BGTaskScheduler.sharedScheduler.submitTaskRequest(request(null), null)
     }
 
     actual fun stopRunning() {
@@ -69,13 +73,9 @@ internal actual object RcloneIndexBackground {
         schedule("")
     }
 
-    private fun runCheck(task: BGProcessingTask) {
-        // The next day is booked first, so a run that is cut short still has a successor.
-        val next = BGProcessingTaskRequest(identifier = RCLONE_INDEX_TASK_ID)
-        next.requiresNetworkConnectivity = true
-        next.requiresExternalPower = RcloneIndexSettingsStore.current().onlyWhileCharging
-        next.earliestBeginDate = NSDate.dateWithTimeIntervalSinceNow(RECHECK_DELAY_SECONDS)
-        BGTaskScheduler.sharedScheduler.submitTaskRequest(next, null)
+    private fun runChunk(task: BGProcessingTask) {
+        // The next day is booked first, so a chunk that is cut short still has a successor.
+        BGTaskScheduler.sharedScheduler.submitTaskRequest(request(RECHECK_DELAY_SECONDS), null)
 
         val completion = Completion(task)
         val job = scope.launch {
@@ -90,13 +90,27 @@ internal actual object RcloneIndexBackground {
                 }
             }
             val remotes = RcloneLibrary.selectedRemotesForIndex()
-            val finished = withTimeoutOrNull(RCLONE_INDEX_BACKGROUND_BUDGET_MS * 3) { RcloneIndexing.recheckDue(remotes) }
-            completion.finish(finished == true)
+            if (remotes.isEmpty()) {
+                completion.finish(true)
+                return@launch
+            }
+            when (RcloneIndexing.runChunk(remotes, RCLONE_INDEX_CHUNK_MS)) {
+                ChunkOutcome.Done -> completion.finish(true)
+                ChunkOutcome.More -> {
+                    BGTaskScheduler.sharedScheduler.submitTaskRequest(request(RCLONE_INDEX_NEXT_CHUNK_MS / 1000.0), null)
+                    completion.finish(true)
+                }
+                ChunkOutcome.Paused, ChunkOutcome.Failed -> {
+                    BGTaskScheduler.sharedScheduler.submitTaskRequest(request(RCLONE_INDEX_RETRY_MS / 1000.0), null)
+                    completion.finish(false)
+                }
+            }
         }
         task.expirationHandler = {
             // The run lives in RcloneIndexing's own scope: cancelling only the waiter would leave it going (checkpoint kept).
-            RcloneIndexing.stopAll()
+            RcloneIndexing.pauseQuiet()
             job.cancel()
+            BGTaskScheduler.sharedScheduler.submitTaskRequest(request(RCLONE_INDEX_NEXT_CHUNK_MS / 1000.0), null)
             completion.finish(false)
         }
     }
@@ -114,5 +128,19 @@ internal actual object RcloneIndexBackground {
             }
             if (first) task.setTaskCompletedWithSuccess(success)
         }
+    }
+}
+
+/** The device half of the index gate on iPhone: thermal state, Low Power Mode (iOS's battery-low gate) and free storage. */
+internal actual object RcloneIndexEnvironment {
+    actual fun read(): IndexConditions {
+        val info = NSProcessInfo.processInfo
+        val stats = runCatching { DownloadsStoragePlatform.internalVolumeStats() }.getOrNull()
+        return IndexConditions(
+            thermalHot = IndexGateLogic.iosThermalHot(info.thermalState.toString()),
+            batterySaver = info.lowPowerModeEnabled,
+            batteryLow = false,
+            storageLow = stats?.let { IndexGateLogic.storageLow(it.freeBytes, it.totalBytes) } == true,
+        )
     }
 }

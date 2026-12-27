@@ -164,8 +164,8 @@ class AniListTrackingWrites internal constructor(
             val saved = api.saveEntry(
                 scope,
                 mediaId,
-                status = if (current == null) AniListListStatus.COMPLETED else null,
-                progress = if (current == null && media.totalEpisodeCount() > 0) media.totalEpisodeCount() else null,
+                status = if (current == null) scoreOnlyEntryStatus(media) else null,
+                progress = if (current == null && media.isMovie && media.totalEpisodeCount() > 0) media.totalEpisodeCount() else null,
                 scoreRaw = scoreRaw,
             )
             sync.applyEntry(scope, saved, media)
@@ -210,3 +210,10 @@ class AniListTrackingWrites internal constructor(
         const val COMPLETION_THRESHOLD_PERCENT = 80.0
     }
 }
+
+/**
+ * Rating a title that is not on the list must not claim it was watched: only a movie is
+ * created as COMPLETED, everything else is PLANNING with no progress.
+ */
+internal fun scoreOnlyEntryStatus(media: AniListMedia): String =
+    if (media.isMovie) AniListListStatus.COMPLETED else AniListListStatus.PLANNING

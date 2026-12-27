@@ -156,17 +156,7 @@ object TraktCommentsRepository {
         return null
     }
 
-    private fun resolveTmdbCandidate(meta: MetaDetails): Int? {
-        val id = meta.id.trim()
-        val parts = id.split(":")
-        for (part in parts) {
-            val trimmed = part.trim()
-            if (!trimmed.startsWith("tt") && trimmed.all { it.isDigit() } && trimmed.isNotEmpty()) {
-                return trimmed.toIntOrNull()
-            }
-        }
-        return null
-    }
+    private fun resolveTmdbCandidate(meta: MetaDetails): Int? = tmdbIdFromContentId(meta.id)
 
     private suspend fun resolveViaTraktSearch(
         type: TraktCommentsType,
@@ -246,3 +236,6 @@ private fun toReviewModel(dto: TraktCommentDto): TraktCommentReview {
 }
 
 private fun currentTimeMillis(): Long = TraktPlatformClock.nowEpochMs()
+
+/** Only an explicit "tmdb:" id is a TMDB id; kitsu:/mal:/tvdb: numbers are not. */
+internal fun tmdbIdFromContentId(contentId: String): Int? = parseTraktContentIds(contentId).tmdb

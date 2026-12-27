@@ -32,6 +32,8 @@ class WeTrakrTrackingProgressProvider internal constructor(
 
     override suspend fun refresh(force: Boolean, sourceChanged: Boolean) {
         ensureAccountLoaded()
+        runCatching { flushPendingCancels(sync.currentScope()) }
+            .onFailure { if (it is CancellationException) throw it }
         sync.refresh(if (force || sourceChanged) TrackingRefreshIntent.USER_INITIATED else TrackingRefreshIntent.AUTOMATIC)
     }
 
@@ -48,15 +50,23 @@ class WeTrakrTrackingProgressProvider internal constructor(
     override suspend fun removeProgress(entries: Collection<WatchProgressEntry>) {
         if (entries.isEmpty()) return
         val scope = sync.currentScope()
-        val playback = removeLocally(scope, entries)
-        playback.forEach { item ->
+        // Queue first (idempotent with the optimistic path), then deliver: the cancel always
+        // reaches the server, or stays queued and is retried on the next refresh.
+        removeLocally(scope, entries)
+        flushPendingCancels(scope)
+    }
+
+    private suspend fun flushPendingCancels(scope: WeTrakrAuthScope) {
+        sync.pendingCancels(scope).forEach { item ->
             try {
                 api.delete(scope, "/scrobble/playing", cancelBody(item))
+                sync.cancelDelivered(scope, item)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: WeTrakrAuthException) {
                 throw error
             } catch (_: Exception) {
+                // Stays queued.
             }
         }
     }
@@ -94,16 +104,12 @@ class WeTrakrTrackingProgressProvider internal constructor(
         sync.refresh(if (forceRefresh) TrackingRefreshIntent.USER_INITIATED else TrackingRefreshIntent.AUTOMATIC)
     }
 
-    private suspend fun removeLocally(scope: WeTrakrAuthScope, entries: Collection<WatchProgressEntry>): List<WeTrakrPlayback> {
+    private suspend fun removeLocally(scope: WeTrakrAuthScope, entries: Collection<WatchProgressEntry>) {
         sync.removeLocalPlayback(scope, entries)
-        val projection = sync.currentProjection()
-        val playback = entries.mapNotNull(projection::playbackFor).distinct()
-        sync.removePlayback(scope, playback)
         val dismissed = entries
             .filter { it.source == WETRAKR_SOURCE_PROGRESS }
             .associate { weTrakrShowKey(it.parentMetaId) to it.lastUpdatedEpochMs }
-        sync.dismiss(scope, dismissed)
-        return playback
+        sync.queueCancels(scope, entries, dismissed)
     }
 
     private fun cancelBody(playback: WeTrakrPlayback) = buildJsonObject {

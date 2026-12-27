@@ -115,7 +115,9 @@ internal object RcloneTracking {
      * reference as for any title). A cloud file that was never matched gets [unresolved].
      */
     fun mediaFor(parentMetaId: String, videoId: String?, contentType: String): TrackingMediaReference? {
-        val key = fileKey(parentMetaId) ?: fileKey(videoId) ?: return null
+        // A download of a matched file is stored under the real catalogue id (parentMetaId) with the cloud id only as its
+        // video id: it is scrobbled as that title through the normal path, not taken over as a cloud file.
+        val key = fileKey(parentMetaId) ?: fileKey(videoId)?.takeIf { RcloneItemRef.isRcloneId(parentMetaId) } ?: return null
         val file = knownFile(key) ?: return unresolved(parentMetaId, videoId, contentType)
         return reference(file, parentMetaId, videoId, contentType)
     }

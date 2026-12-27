@@ -211,6 +211,14 @@ class RcloneTrackingTest {
     }
 
     @Test
+    fun aDownloadUnderTheRealCatalogueIdScrobblesThroughTheNormalPath() {
+        val file = hit("Movies/A.mkv", matchId = "tmdb:movie:603|imdb:tt0133093")
+        RcloneTracking.remember(file)
+        val video = RclonePaths.videoId("gd", file.path)
+        assertNull(RcloneTracking.mediaFor("tt0133093", video, "movie"))
+    }
+
+    @Test
     fun otherIdsAreLeftToTheNormalPath() {
         assertNull(RcloneTracking.mediaFor("tt0133093", "tt0133093", "movie"))
     }

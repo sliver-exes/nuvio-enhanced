@@ -768,7 +768,7 @@ internal object SearchFailures {
      * ([NoSearchResults]) never counts as failed, so a query that finds nothing shows "No results", and a real failure
      * next to an empty catalog is still reported. The search is "failed" only when nothing answered and something broke.
      */
-    fun summarize(errors: List<Throwable?>): Summary {
+    suspend fun summarize(errors: List<Throwable?>): Summary {
         val real = errors.filter { it != null && it !is NoSearchResults }
         val allFailed = real.isNotEmpty() && errors.none { it == null }
         val first = real.firstNotNullOfOrNull { it?.let { e -> e.serverMessage() ?: e.message } }

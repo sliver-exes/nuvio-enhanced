@@ -51,6 +51,7 @@ import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.compose_action_off
 import nuvio.composeapp.generated.resources.rclone_badge_crypt
 import nuvio.composeapp.generated.resources.rclone_connect_action
 import nuvio.composeapp.generated.resources.rclone_connect_message
@@ -368,7 +369,14 @@ private fun RemoteRow(
                 }
             }
         }
-        if (on) {
+        if (!on) {
+            Text(
+                text = stringResource(Res.string.compose_action_off),
+                modifier = Modifier.padding(start = 34.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
             val line = RcloneSheetLogic.remoteLine(remote.name, index)
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 34.dp),
@@ -416,6 +424,7 @@ private fun lineText(remote: String, line: RemoteLine): String = when (line) {
     is RemoteLine.Queued -> stringResource(Res.string.rclone_index_queued, line.position)
     RemoteLine.WaitingForWifi -> stringResource(Res.string.rclone_index_wifi_wait)
     RemoteLine.NotIndexed -> stringResource(Res.string.rclone_index_none)
+    RemoteLine.Off -> stringResource(Res.string.compose_action_off)
     is RemoteLine.Indexed -> stringResource(Res.string.rclone_index_updated, ageText(line.lastCompleteMs), formatCount(line.files))
     is RemoteLine.Partial ->
         if (line.leftFolders > 0) stringResource(Res.string.rclone_index_left_folders, line.leftFolders.toInt())

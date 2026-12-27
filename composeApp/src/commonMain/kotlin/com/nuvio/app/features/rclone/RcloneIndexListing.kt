@@ -34,6 +34,7 @@ internal object RcloneIndexListing {
             put("recurse", false)
             put("noMimeType", true)
         }
+        putJsonObject("_config") { putBackendLimits() }
     }.toString()
 
     /**
@@ -50,11 +51,25 @@ internal object RcloneIndexListing {
             put("recurse", true)
             put("noMimeType", true)
         }
-        putJsonObject("_config") { put("MaxDepth", depth) }
+        putJsonObject("_config") {
+            put("MaxDepth", depth)
+            putBackendLimits()
+        }
     }.toString()
+
+    // The same limits as RcloneListing.request: a backend that does not answer ends the call itself, with few retries,
+    // instead of working through rclone's own (longer) defaults inside the CALL_TIMEOUT_MS window.
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putBackendLimits() {
+        put("ConnectTimeout", "15s")
+        put("Timeout", "30s")
+        put("LowLevelRetries", 1)
+    }
 
     /** One list call of the index gives up after this; the run of that remote stops and the next remote goes on. */
     const val CALL_TIMEOUT_MS = 120_000L
+
+    /** List calls of one run in flight at once; the global tpslimit (12) still caps their total rate. */
+    const val CONCURRENCY = 4
 
     /** Levels one slice call reaches below its folder. */
     const val SLICE_DEPTH = 2

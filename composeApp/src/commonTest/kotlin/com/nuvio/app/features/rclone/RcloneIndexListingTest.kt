@@ -30,8 +30,17 @@ class RcloneIndexListingTest {
         val opt = request.getValue("opt").jsonObject
         assertTrue(opt.getValue("recurse").jsonPrimitive.boolean)
         assertFalse("filesOnly" in opt)
-        assertEquals(setOf("MaxDepth"), request.getValue("_config").jsonObject.keys)
+        assertEquals(setOf("MaxDepth", "ConnectTimeout", "Timeout", "LowLevelRetries"), request.getValue("_config").jsonObject.keys)
         assertEquals(2, request.getValue("_config").jsonObject.getValue("MaxDepth").jsonPrimitive.int)
+    }
+
+    @Test
+    fun bothRequestsCarryTheSameBackendLimitsAsALiveListing() {
+        val live = obj(RcloneListing.request("dropbox", "A")).getValue("_config").jsonObject
+        for (request in listOf(RcloneIndexListing.levelRequest("dropbox", "A"), RcloneIndexListing.sliceRequest("dropbox", "A", 2))) {
+            val config = obj(request).getValue("_config").jsonObject
+            for (key in listOf("ConnectTimeout", "Timeout", "LowLevelRetries")) assertEquals(live.getValue(key), config.getValue(key), key)
+        }
     }
 
     @Test

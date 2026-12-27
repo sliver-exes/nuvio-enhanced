@@ -6,6 +6,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 
 private const val DAY = RcloneIndexPolicy.RECHECK_INTERVAL_MS
@@ -96,6 +97,23 @@ internal open class MemoryIndexStore : RcloneIndexStore {
     override fun nextTask(remote: String, run: Long): CrawlTask? =
         tasks.firstOrNull { it.first !in done }?.let { CrawlTask(it.first, it.second, it.third) }
 
+    override fun nextTasks(remote: String, run: Long, limit: Int): List<CrawlTask> =
+        tasks.filter { it.first !in done }.take(limit).map { CrawlTask(it.first, it.second, it.third) }
+
+    /** Warnings as recorded: path, code or chars, retryLater. */
+    val recorded = ArrayList<Triple<String, Long, Boolean>>()
+
+    override fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long, retryLater: Boolean) {
+        recorded += Triple(path, chars, retryLater)
+    }
+
+    override fun skip(remote: String, run: Long, task: CrawlTask, path: String) {
+        // Keeps the rows below the folder alive for this run and closes the task, like the real store.
+        files.filter { it.key.startsWith("$remote\u0000") && (path.isEmpty() || it.value.entry.path.startsWith("$path/")) }.values.forEach { it.seen = run }
+        done += task.id
+        runs.getValue(remote).pending -= 1
+    }
+
     override fun commit(
         remote: String,
         run: Long,
@@ -167,6 +185,11 @@ internal class FakeIndexSource(
     private val timeoutSlices: Set<String> = emptySet(),
     private val timeoutLevels: Boolean = false,
     private val failText: String = "internal error",
+    /** Paths that always fail (every call, slice or level) with this text and HTTP status. */
+    private val failPaths: Map<String, String> = emptyMap(),
+    private val failStatus: Int = 500,
+    /** Called at the start of every list call; a test hook (a delay, a counter). */
+    private val onCall: suspend (String) -> Unit = {},
 ) : RcloneIndexSource {
     val calls = ArrayList<String>()
     var failOnce = failOn != null
@@ -174,6 +197,8 @@ internal class FakeIndexSource(
 
     override suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage {
         calls += (if (recursive) "S:" else "L:") + path
+        onCall(path)
+        failPaths[path]?.let { throw RcloneRpcException("operations/list", failStatus, it) }
         if (failOnce && path == failOn) {
             failOnce = false
             throw RcloneRpcException("operations/list", 500, failText)
@@ -323,7 +348,8 @@ class RcloneIndexerTest {
     @Test
     fun aFailedRunResumesFromItsCheckpointWithoutRelisting() = runTest {
         val store = MemoryIndexStore()
-        val first = FakeIndexSource(tree, failOn = "B")
+        // A dead sign-in ends the run: every other folder would fail the same way.
+        val first = FakeIndexSource(tree, failPaths = mapOf("B" to "401 Unauthorized"))
         assertFailsWith<RcloneRpcException> { RcloneIndexer(store, first) { 5L }.run("r") }
         // Root and A's slice were committed; B is still queued, the run is open.
         assertEquals(listOf("L:", "S:A", "S:B"), first.calls)
@@ -407,21 +433,263 @@ class RcloneIndexerTest {
     }
 
     @Test
-    fun aSliceAndItsOneLevelRetryBothTimingOutAbortTheRun() = runTest {
+    fun aSliceAndItsOneLevelRetryBothTimingOutSkipOnlyThatFolder() = runTest {
         val store = MemoryIndexStore()
         val source = FakeIndexSource(tree, timeoutSlices = setOf("B"), timeoutLevels = true)
-        assertFailsWith<RcloneTimeoutException> { RcloneIndexer(store, source) { 5L }.run("r") }
+        val result = RcloneIndexer(store, source) { 5L }.run("r")
         assertEquals(listOf("L:", "S:A", "S:B", "L:B"), source.calls)
+        assertEquals(IndexRunState.Idle, store.status("r").state)
+        assertEquals(listOf("A/S/deep.mkv", "A/a1.mkv", "A/a2.mkv", "root.mkv"), store.paths("r"))
+        assertEquals(1, result.failedFolders)
+        // A timeout may pass: the folder is due again at the next recheck.
+        assertEquals(listOf(Triple("B", RcloneIndexWarnings.RETRY_LATER, true)), store.recorded)
+    }
+
+    @Test
+    fun aForbiddenFolderIsSkippedWithAWarningAndTheRunCompletes() = runTest {
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(tree, failPaths = mapOf("A" to "googleapi: Error 403: The user does not have permission"), failStatus = 403)
+        val result = RcloneIndexer(store, source) { 5L }.run("r")
+        // The slice fails, the one-level retry fails too, B is untouched.
+        assertEquals(listOf("L:", "S:A", "S:B", "L:A"), source.calls)
+        assertEquals(IndexRunState.Idle, store.status("r").state)
+        assertEquals(listOf("B/b1.mkv", "root.mkv"), store.paths("r"))
+        assertEquals(1, result.failedFolders)
+        assertEquals(listOf(Triple("A", RcloneIndexWarnings.UNREADABLE, false)), store.recorded)
+    }
+
+    @Test
+    fun aSkippedFolderKeepsItsOldRows() = runTest {
+        val store = MemoryIndexStore()
+        RcloneIndexer(store, FakeIndexSource(tree)) { 1L }.run("r")
+        val denied = FakeIndexSource(tree, failPaths = mapOf("A" to "permission denied"))
+        RcloneIndexer(store, denied) { 2L }.run("r")
+        assertEquals(listOf("A/S/deep.mkv", "A/a1.mkv", "A/a2.mkv", "B/b1.mkv", "root.mkv"), store.paths("r"))
+    }
+
+    @Test
+    fun aBadFolderInsideASliceDoesNotCostTheSiblingsTheirListing() = runTest {
+        val store = MemoryIndexStore()
+        // The slice of A fails because of A/S; one level of A works and A/S is then skipped on its own.
+        val source = FakeIndexSource(tree, failPaths = mapOf("A/S" to "permission denied"))
+        val inner = object : RcloneIndexSource {
+            override suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage {
+                if (path == "A" && recursive) throw RcloneRpcException("operations/list", 403, "permission denied")
+                return source.list(remote, path, recursive)
+            }
+        }
+        val result = RcloneIndexer(store, inner) { 5L }.run("r")
+        assertEquals(listOf("A/a1.mkv", "A/a2.mkv", "B/b1.mkv", "root.mkv"), store.paths("r"))
+        assertEquals(1, result.failedFolders)
+        assertEquals(listOf("A/S"), store.recorded.map { it.first })
+    }
+
+    @Test
+    fun theRootFailingStillAbortsTheRun() = runTest {
+        val denied = FakeIndexSource(tree, failPaths = mapOf("" to "permission denied"))
+        assertFailsWith<RcloneRpcException> { RcloneIndexer(MemoryIndexStore(), denied) { 5L }.run("r") }
+        val timeout = FakeIndexSource(tree, timeoutSlices = setOf(""), timeoutLevels = true)
+        assertFailsWith<RcloneTimeoutException> { RcloneIndexer(MemoryIndexStore(), timeout) { 5L }.run("r") }
+        assertEquals(listOf("L:"), timeout.calls)
+    }
+
+    @Test
+    fun aDeadSignInOrNoNetworkAbortsInsteadOfSkippingEveryFolder() = runTest {
+        for (text in listOf("401 Unauthorized", "oauth2: invalid_grant", "dial tcp: lookup api.dropbox.com: no such host")) {
+            val store = MemoryIndexStore()
+            val source = FakeIndexSource(tree, failPaths = mapOf("B" to text))
+            assertFailsWith<RcloneRpcException> { RcloneIndexer(store, source) { 5L }.run("r") }
+            assertEquals(IndexRunState.Running, store.status("r").state)
+            assertTrue(store.recorded.isEmpty())
+        }
+    }
+
+    @Test
+    fun manyTimeoutsInARowLookLikeADeadRemoteAndEndTheRun() = runTest {
+        val big = HashMap<String, List<String>>()
+        big[""] = (0 until 9).map { "F$it/" }
+        for (i in 0 until 9) big["F$i"] = listOf("f.mkv")
+        val store = MemoryIndexStore()
+        val everyFolder = (0 until 9).map { "F$it" }.toSet()
+        val source = FakeIndexSource(big, timeoutSlices = everyFolder, timeoutLevels = true)
+        assertFailsWith<RcloneTimeoutException> { RcloneIndexer(store, source) { 5L }.run("r") }
+        assertEquals(RcloneIndexer.MAX_CONSECUTIVE_RETRYABLE, store.recorded.size)
         assertEquals(IndexRunState.Running, store.status("r").state)
     }
 
     @Test
-    fun aRootTimeoutAndANonTimeoutErrorStillThrowWithoutRetry() = runTest {
-        val rootSource = FakeIndexSource(tree, timeoutSlices = setOf(""), timeoutLevels = true)
-        assertFailsWith<RcloneTimeoutException> { RcloneIndexer(MemoryIndexStore(), rootSource) { 5L }.run("r") }
-        assertEquals(listOf("L:"), rootSource.calls)
-        val other = FakeIndexSource(tree, failOn = "B")
-        assertFailsWith<RcloneRpcException> { RcloneIndexer(MemoryIndexStore(), other) { 5L }.run("r") }
-        assertEquals(listOf("L:", "S:A", "S:B"), other.calls)
+    fun aListingThatWorksBreaksTheStreakOfTimeouts() = runTest {
+        val big = HashMap<String, List<String>>()
+        big[""] = (0 until 12).map { "F$it/" }
+        for (i in 0 until 12) big["F$i"] = listOf("f.mkv")
+        // Every third folder times out: never five in a row.
+        val slow = (0 until 12 step 3).map { "F$it" }.toSet()
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(big, timeoutSlices = slow, timeoutLevels = true)
+        val result = RcloneIndexer(store, source) { 5L }.run("r")
+        assertEquals(4, result.failedFolders)
+        assertEquals(IndexRunState.Idle, store.status("r").state)
+    }
+
+    @Test
+    fun onlyRclonesDirectoryNotFoundEmptiesAFolder() = runTest {
+        // fs.ErrorDirNotFound text (fs/fs.go:36): the folder is gone, its rows go.
+        val gone = MemoryIndexStore()
+        RcloneIndexer(gone, FakeIndexSource(tree)) { 1L }.run("r")
+        RcloneIndexer(gone, FakeIndexSource(tree, failPaths = mapOf("B" to "directory not found"))) { 2L }.run("r")
+        assertEquals(listOf("A/S/deep.mkv", "A/a1.mkv", "A/a2.mkv", "root.mkv"), gone.paths("r"))
+        // The same through HTTP 404, rc's status for it (fs/rc/params.go:316).
+        val http = MemoryIndexStore()
+        RcloneIndexer(http, FakeIndexSource(tree)) { 1L }.run("r")
+        RcloneIndexer(http, FakeIndexSource(tree, failPaths = mapOf("B" to "gone"), failStatus = 404)) { 2L }.run("r")
+        assertEquals(4, http.paths("r").size)
+        // Any other "not found" keeps the rows and is a warning.
+        for (text in listOf("path/not_found/", "couldn't find folder: not found", "something not found upstream")) {
+            val kept = MemoryIndexStore()
+            RcloneIndexer(kept, FakeIndexSource(tree)) { 1L }.run("r")
+            RcloneIndexer(kept, FakeIndexSource(tree, failPaths = mapOf("B" to text))) { 2L }.run("r")
+            assertEquals(5, kept.paths("r").size, text)
+            assertEquals(listOf("B"), kept.recorded.map { it.first })
+        }
+    }
+
+    @Test
+    fun foldersAreListedFourAtATimeAndEveryOneIsCommitted() = runTest {
+        val big = HashMap<String, List<String>>()
+        big[""] = (0 until 20).map { "F$it/" }
+        for (i in 0 until 20) big["F$i"] = listOf("f$i.mkv")
+        var active = 0
+        var peak = 0
+        val source = FakeIndexSource(big, onCall = { path ->
+            if (path.isNotEmpty()) {
+                active++
+                peak = maxOf(peak, active)
+                delay(10)
+                active--
+            }
+        })
+        val store = MemoryIndexStore()
+        val result = RcloneIndexer(store, source) { 5L }.run("r")
+        assertEquals(4, peak)
+        assertEquals(20, store.paths("r").size)
+        assertEquals(21, result.folders)
+        assertEquals(IndexRunState.Idle, store.status("r").state)
+        assertEquals(20, store.status("r").files)
+    }
+
+    @Test
+    fun concurrencyOfOneListsOneFolderAtATime() = runTest {
+        val big = HashMap<String, List<String>>()
+        big[""] = (0 until 6).map { "F$it/" }
+        for (i in 0 until 6) big["F$i"] = listOf("f.mkv")
+        var active = 0
+        var peak = 0
+        val source = FakeIndexSource(big, onCall = { path ->
+            if (path.isNotEmpty()) {
+                active++
+                peak = maxOf(peak, active)
+                delay(10)
+                active--
+            }
+        })
+        val indexer = RcloneIndexer(MemoryIndexStore(), source) { 5L }
+        indexer.concurrency = 1
+        indexer.run("r")
+        assertEquals(1, peak)
+    }
+
+    @Test
+    fun aCancelledRunLeavesOnlyUncommittedFoldersQueued() = runTest {
+        val big = HashMap<String, List<String>>()
+        big[""] = (0 until 8).map { "F$it/" }
+        for (i in 0 until 8) big["F$i"] = listOf("f$i.mkv")
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(big, onCall = { path -> if (path == "F5") throw kotlinx.coroutines.CancellationException("stop") })
+        assertFailsWith<kotlinx.coroutines.CancellationException> { RcloneIndexer(store, source) { 5L }.run("r") }
+        assertEquals(IndexRunState.Running, store.status("r").state)
+        // Resuming lists what is still queued and ends with all eight folders.
+        val again = FakeIndexSource(big)
+        RcloneIndexer(store, again) { 6L }.run("r")
+        assertEquals(IndexRunState.Idle, store.status("r").state)
+        assertTrue(again.calls.size < 8, "committed folders are not listed again: ${again.calls}")
+        assertEquals(8, store.paths("r").size)
+    }
+
+    @Test
+    fun aFolderCoveredByAnotherRemoteIsNotListed() = runTest {
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(tree)
+        val indexer = RcloneIndexer(store, source) { 5L }
+        indexer.covered = { listOf("A") }
+        indexer.run("r")
+        assertEquals(listOf("L:", "S:B"), source.calls)
+        assertEquals(listOf("B/b1.mkv", "root.mkv"), store.paths("r"))
+    }
+
+    @Test
+    fun aRemoteCoveredAsAWholeListsNothingAndIsNotFlaggedEmpty() = runTest {
+        val store = MemoryIndexStore()
+        val source = FakeIndexSource(tree)
+        val indexer = RcloneIndexer(store, source) { 5L }
+        indexer.covered = { listOf("") }
+        val result = indexer.run("r")
+        assertTrue(store.paths("r").isEmpty())
+        assertEquals(IndexRunState.Idle, store.status("r").state)
+        assertTrue(result.completed)
+        assertFalse(result.rootEmpty)
+    }
+}
+
+class RcloneUpstreamsTest {
+    private val config = """
+        [pb-drop]
+        type = dropbox
+
+        [gd]
+        type = drive
+
+        [Nuvio]
+        type = combine
+        upstreams = movies=pb-drop:Movies "my shows=gd:TV Shows" misc=other:x
+
+        [view]
+        type = alias
+        remote = pb-drop:Movies
+
+        [merged]
+        type = union
+        upstreams = pb-drop:a gd:b:ro
+
+        [partial]
+        type = union
+        upstreams = pb-drop:a nope:b
+    """.trimIndent()
+
+    @Test
+    fun aCombineDirIsCoveredWhenItsUpstreamIsActive() {
+        assertEquals(listOf("movies", "my shows"), RcloneUpstreams.covered(config, "Nuvio", listOf("Nuvio", "pb-drop", "gd")))
+        assertEquals(listOf("movies"), RcloneUpstreams.covered(config, "Nuvio", listOf("Nuvio", "pb-drop")))
+        assertTrue(RcloneUpstreams.covered(config, "Nuvio", listOf("Nuvio")).isEmpty())
+    }
+
+    @Test
+    fun anUpstreamThatIsNotActiveIsNotCoveredAndARemoteDoesNotCoverItself() {
+        assertTrue(RcloneUpstreams.covered(config, "Nuvio", listOf("misc")).isEmpty())
+        assertTrue(RcloneUpstreams.covered(config, "pb-drop", listOf("pb-drop", "gd")).isEmpty())
+    }
+
+    @Test
+    fun anAliasOrUnionIsCoveredAsAWholeOnlyWhenAllItsUpstreamsAre() {
+        assertEquals(listOf(""), RcloneUpstreams.covered(config, "view", listOf("pb-drop")))
+        assertTrue(RcloneUpstreams.covered(config, "view", listOf("gd")).isEmpty())
+        assertEquals(listOf(""), RcloneUpstreams.covered(config, "merged", listOf("pb-drop", "gd")))
+        assertTrue(RcloneUpstreams.covered(config, "merged", listOf("pb-drop")).isEmpty())
+        assertTrue(RcloneUpstreams.covered(config, "partial", listOf("pb-drop", "gd")).isEmpty())
+    }
+
+    @Test
+    fun aMissingRemoteOrAnotherTypeCoversNothing() {
+        assertTrue(RcloneUpstreams.covered(config, "ghost", listOf("pb-drop")).isEmpty())
+        assertTrue(RcloneUpstreams.covered(config, "gd", listOf("pb-drop")).isEmpty())
     }
 }

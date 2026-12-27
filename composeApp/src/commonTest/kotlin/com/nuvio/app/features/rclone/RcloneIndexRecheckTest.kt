@@ -59,7 +59,7 @@ private class RecheckStore(private val quiet: Set<String>) : MemoryIndexStore() 
         commit(remote, run, task, emptyList(), emptyList())
     }
 
-    override fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long) {
+    override fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long, retryLater: Boolean) {
         warned += path
     }
 }

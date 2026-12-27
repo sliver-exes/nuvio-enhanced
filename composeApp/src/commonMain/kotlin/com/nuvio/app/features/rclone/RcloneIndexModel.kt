@@ -124,6 +124,9 @@ internal interface RcloneIndexStore {
 
     fun nextTask(remote: String, run: Long): CrawlTask?
 
+    /** Up to [limit] open tasks, oldest first (the first is [nextTask]). A store without a queue of its own answers with one. */
+    fun nextTasks(remote: String, run: Long, limit: Int): List<CrawlTask> = listOfNotNull(nextTask(remote, run)).take(limit)
+
     /** Deletes the rows no listing of [run] reached and marks the run complete. Returns how many went. */
     fun finish(remote: String, run: Long, nowMs: Long): Int
 
@@ -181,8 +184,12 @@ internal interface RcloneIndexStore {
     /** Keeps the rows below [path] alive for [run] without listing them, and closes [task]. */
     fun skip(remote: String, run: Long, task: CrawlTask, path: String) = Unit
 
-    /** Remembers that the listing of [path] was too large to read (see [IndexWarning]). */
-    fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long) = Unit
+    /**
+     * Remembers that [path] was left out of the run (see [IndexWarning]): [chars] is the size of an answer that was too
+     * large to read, or one of the negative [RcloneIndexWarnings] codes for a folder that could not be listed. With
+     * [retryLater] the folder is due again at the next recheck instead of after its usual interval.
+     */
+    fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long, retryLater: Boolean = false) = Unit
 
     fun warnings(remote: String): List<IndexWarning> = emptyList()
 

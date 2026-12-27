@@ -199,6 +199,13 @@ internal class RcloneIndexDb(
         ) { CrawlTask(it.getLong(0), it.getText(1), it.getLong(2) != 0L) }.firstOrNull()
     }
 
+    override fun nextTasks(remote: String, run: Long, limit: Int): List<CrawlTask> = synchronized(writeLock) {
+        write().query(
+            "SELECT id, path, recursive FROM tasks WHERE remote = ? AND run = ? AND done = 0 ORDER BY id LIMIT ?",
+            { it.bindText(1, remote); it.bindLong(2, run); it.bindLong(3, limit.toLong()) },
+        ) { CrawlTask(it.getLong(0), it.getText(1), it.getLong(2) != 0L) }
+    }
+
     override fun commit(
         remote: String,
         run: Long,
@@ -679,7 +686,7 @@ internal class RcloneIndexDb(
         }
     }
 
-    override fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long): Unit = synchronized(writeLock) {
+    override fun recordWarning(remote: String, path: String, chars: Long, nowMs: Long, retryLater: Boolean): Unit = synchronized(writeLock) {
         val db = write()
         transaction(db) {
             db.execute("INSERT OR REPLACE INTO warnings(remote, path, chars, at) VALUES (?, ?, ?, ?)") {
@@ -688,7 +695,8 @@ internal class RcloneIndexDb(
                 it.bindLong(3, chars)
                 it.bindLong(4, nowMs)
             }
-            // A row for the folder, checked now and never "recent", so a recheck tries it again only once a week.
+            // A row for the folder, checked now and never "recent", so a recheck tries it again only once a week;
+            // with retryLater it counts as never checked, so the next recheck lists it again.
             val run = db.query("SELECT run FROM runs WHERE remote = ?", { it.bindText(1, remote) }) { it.getLong(0) }.firstOrNull() ?: 0L
             db.execute(
                 "INSERT INTO folders(remote, path, kpath, changed, checked, seen) VALUES (?, ?, ?, 0, ?, ?) " +
@@ -697,7 +705,7 @@ internal class RcloneIndexDb(
                 it.bindText(1, remote)
                 it.bindText(2, path)
                 it.bindText(3, RcloneSortKey.of(path))
-                it.bindLong(4, nowMs)
+                it.bindLong(4, if (retryLater) 0L else nowMs)
                 it.bindLong(5, run)
             }
         }

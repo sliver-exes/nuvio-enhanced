@@ -17,6 +17,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +33,7 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_back
 import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.web_resolver_loading
+import nuvio.composeapp.generated.resources.web_resolver_waiting
 import org.jetbrains.compose.resources.stringResource
 
 /** What the platform web view reports to the screen around it. */
@@ -44,6 +47,9 @@ internal class WebResolverBrowserState {
 
     /** Set by the platform web view; runs a script in the page and reports its string result (null on failure). */
     var evaluateScript: ((String, (String?) -> Unit) -> Unit)? = null
+
+    /** Set by the platform web view; the User-Agent it sends, handed on with a file found in the page. */
+    var userAgent: String? = null
 
     /** Set by the platform web view; the address of the page it shows now. */
     var currentUrl: (() -> String?)? = null
@@ -82,6 +88,20 @@ internal fun WebResolverScreen(
     val tokens = MaterialTheme.nuvio
     val state = remember(request) { WebResolverBrowserState() }
     var captured by remember(request) { mutableStateOf(false) }
+
+    // The page may play its video inline without ever navigating to it: look in the page like the hidden tier does.
+    LaunchedEffect(request) {
+        val probed = HashSet<String>()
+        while (!captured) {
+            delay(1_000L)
+            state.pollPage(request, platformWebResolverHttp, probed).capture?.let { capture ->
+                if (!captured) {
+                    captured = true
+                    onCaptured(capture)
+                }
+            }
+        }
+    }
 
     PlatformBackHandler(enabled = true) {
         if (state.canGoBack) state.goBack() else onClose()
@@ -127,6 +147,12 @@ internal fun WebResolverScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = tokens.colors.accent)
             }
         }
+        Text(
+            text = stringResource(Res.string.web_resolver_waiting),
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.colors.textSecondary,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = NuvioTokens.Space.s8, vertical = NuvioTokens.Space.s4),
+        )
         WebResolverWebView(
             request = request,
             state = state,

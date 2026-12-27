@@ -4,6 +4,8 @@ package com.nuvio.app.features.webresolver
 internal data class WebResolverRequest(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
+    /** True for the downloader: .zip/.rar/.7z files count as the file too (the player cannot play them). */
+    val acceptArchives: Boolean = false,
 )
 
 /** A failed source that turned out to be a web page: [message] is the error to show if the person declines. */
@@ -30,6 +32,8 @@ internal data class WebNavigationResponse(
     val isMainFrame: Boolean = true,
     /** True when the platform already treats the response as a download (Android DownloadListener). */
     val isDownload: Boolean = false,
+    /** See [WebResolverRequest.acceptArchives]. */
+    val acceptArchives: Boolean = false,
 )
 
 internal fun isHttpUrl(url: String): Boolean {
@@ -51,8 +55,21 @@ private val mediaExtensions = setOf(
     "mp4", "mkv", "webm", "avi", "mov", "m4v", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "3gp", "ogv", "m3u8", "mpd",
 )
 
+private val archiveExtensions = setOf("zip", "rar", "7z")
+
+/** True when [nameOrUrl] ends in an archive extension (zip, rar, 7z). */
+internal fun hasArchiveFileName(nameOrUrl: String?): Boolean {
+    val name = nameOrUrl?.substringBefore('#')?.substringBefore('?')?.trimEnd('/', '"', ' ').orEmpty()
+    return name.substringAfterLast('.', "").lowercase() in archiveExtensions
+}
+
 internal val mediaMimeTypes = setOf(
     "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml", "application/x-matroska",
+)
+
+private val archiveMimeTypes = setOf(
+    "application/zip", "application/x-zip-compressed", "application/x-rar-compressed", "application/vnd.rar",
+    "application/x-7z-compressed",
 )
 
 internal val genericBinaryMimeTypes = setOf("application/octet-stream", "binary/octet-stream", "application/force-download")
@@ -90,9 +107,11 @@ internal fun shouldCaptureResponse(response: WebNavigationResponse): Boolean {
     if (!response.isMainFrame) return isAttachment
     if (type.startsWith("video/") || type.startsWith("audio/") || type in mediaMimeTypes) return true
     if (isAttachment) return true
+    if (response.acceptArchives && type in archiveMimeTypes) return true
     if (type in genericBinaryMimeTypes || type.isEmpty()) {
-        return hasMediaFileName(contentDispositionFileName(response.contentDisposition)) ||
-            hasMediaFileName(response.url) || !response.canRender
+        val fileName = contentDispositionFileName(response.contentDisposition)
+        return hasMediaFileName(fileName) || hasMediaFileName(response.url) || !response.canRender ||
+            (response.acceptArchives && (hasArchiveFileName(fileName) || hasArchiveFileName(response.url)))
     }
     return !response.canRender
 }

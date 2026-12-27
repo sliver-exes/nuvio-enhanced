@@ -11,6 +11,7 @@ import com.nuvio.app.features.rclone.RcloneDownloads
 import com.nuvio.app.features.profiles.MAX_PROFILES
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.webresolver.hasArchiveFileName
 import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
 import kotlinx.coroutines.CoroutineScope
@@ -647,7 +648,7 @@ object DownloadsRepository {
         val item = _uiState.value.items.firstOrNull { it.id == downloadId && it.status == DownloadStatus.Failed } ?: return
         if (!url.isSupportedDownloadUrl()) return
         DownloadsPlatformDownloader.removePartialFile(item.fileName)
-        val extension = url.fileExtensionFromUrl()?.takeIf { hasMediaFileName("file.$it") } ?: "mp4"
+        val extension = url.fileExtensionFromUrl()?.takeIf { hasMediaFileName("file.$it") || hasArchiveFileName("file.$it") } ?: "mp4"
         replaceItem(
             item.copy(
                 sourceUrl = url,

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.MoreVert
@@ -244,7 +245,9 @@ internal fun LazyListScope.rcloneDiscoverContent(
                 Text(
                     text = listOfNotNull(
                         pluralStringResource(Res.plurals.rclone_folder_count, view.folders.size, view.folders.size).takeIf { view.folders.isNotEmpty() },
-                        pluralStringResource(Res.plurals.rclone_video_count, view.videos.size, view.videos.size).takeIf { view.videos.isNotEmpty() },
+                        view.videos.count { !RcloneArchiveRows.isArchive(it.name) }.let { videoCount ->
+                            pluralStringResource(Res.plurals.rclone_video_count, videoCount, videoCount).takeIf { videoCount > 0 }
+                        },
                     ).joinToString(" · "),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.labelSmall,
@@ -309,7 +312,7 @@ internal fun LazyListScope.rcloneDiscoverContent(
                 val mark = rememberOfflineMarks().of(hit)
                 val subtitle = offlineSubtitle(remember(hit) { hitSubtitle(hit) }, mark)
                 CloudRow(
-                    icon = Icons.Rounded.Movie,
+                    icon = if (RcloneArchiveRows.isArchive(hit.name)) Icons.Rounded.FolderZip else Icons.Rounded.Movie,
                     title = hit.name,
                     subtitle = subtitle,
                     dimmed = mark == OfflineMark.Unavailable,

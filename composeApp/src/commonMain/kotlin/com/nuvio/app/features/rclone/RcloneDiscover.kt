@@ -429,7 +429,7 @@ internal object RcloneDiscover {
         val excluded = RcloneBrowsePrefs.excluded(remote)
         val folders = RcloneIndexing.childFolders(remote, folder, 0, FILTER_LOAD_LIMIT)
             .filterNot { RcloneExclude.isExcluded(RclonePaths.join(folder, it), excluded) }
-        val videos = RcloneIndexing.childVideos(remote, folder, 0, FILTER_LOAD_LIMIT)
+        val videos = RcloneIndexing.childVideos(remote, folder, 0, FILTER_LOAD_LIMIT, archives = true)
             .filterNot { RcloneExclude.isExcluded(it.path, excluded) }
         return CloudFolderView(folders, videos, hasMore = false, liveFrom = view.liveFrom, savedFrom = view.savedFrom)
             .also { filterBase = current.path to it }
@@ -526,7 +526,7 @@ internal object RcloneDiscover {
                 return liveView(remote, folder, force)
             } catch (e: LiveFailed) {
                 val hasRows = RcloneIndexing.childFolders(remote, folder, 0, 1).isNotEmpty() ||
-                    RcloneIndexing.childVideos(remote, folder, 0, 1).isNotEmpty()
+                    RcloneIndexing.childVideos(remote, folder, 0, 1, archives = true).isNotEmpty()
                 if (!RcloneLiveLogic.fallBackToIndex(hasRows)) throw e
                 val saved = indexView(remote, folder)
                 return CloudFolderView(saved.folders, saved.videos, saved.hasMore, savedFrom = remote)
@@ -548,7 +548,7 @@ internal object RcloneDiscover {
         val fresh = FolderPager(
             pageSize = PAGE_SIZE,
             folders = { offset, limit -> RcloneIndexing.childFolders(remote, folder, offset, limit) },
-            videos = { offset, limit -> RcloneIndexing.childVideos(remote, folder, offset, limit) },
+            videos = { offset, limit -> RcloneIndexing.childVideos(remote, folder, offset, limit, archives = true) },
         )
         pager = fresh
         return nextView(CloudFolderView(emptyList(), emptyList()), remote, folder, fresh)

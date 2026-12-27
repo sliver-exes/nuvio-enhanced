@@ -270,7 +270,7 @@ internal interface RcloneIndexStore {
     fun children(remote: String, folder: String, limit: Int): IndexChildren = IndexChildren(emptyList(), emptyList())
 
     /** One page of the videos right in [folder], ordered by path: [limit] rows from [offset]. */
-    fun childVideos(remote: String, folder: String, offset: Int, limit: Int): List<IndexHit> =
+    fun childVideos(remote: String, folder: String, offset: Int, limit: Int, archives: Boolean = false): List<IndexHit> =
         children(remote, folder, offset + limit).videos.sortedBy { it.path }.drop(offset).take(limit)
 
     /** One page of the names of the sub-folders of [folder] that hold a video, ordered by name. */

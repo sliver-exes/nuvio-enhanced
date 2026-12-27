@@ -349,9 +349,9 @@ internal object RcloneIndexing {
         return withContext(Dispatchers.Default) { db.children(remote, folder, limit) }
     }
 
-    suspend fun childVideos(remote: String, folder: String, offset: Int, limit: Int): List<IndexHit> {
+    suspend fun childVideos(remote: String, folder: String, offset: Int, limit: Int, archives: Boolean = false): List<IndexHit> {
         val db = openStore() ?: return emptyList()
-        return withContext(Dispatchers.Default) { db.childVideos(remote, folder, offset, limit) }
+        return withContext(Dispatchers.Default) { db.childVideos(remote, folder, offset, limit, archives) }
     }
 
     suspend fun childFolders(remote: String, folder: String, offset: Int, limit: Int): List<String> {

@@ -69,8 +69,14 @@ internal object RcloneLiveLogic {
         val folders = allFolders
             .filterNot { RcloneExclude.isExcluded(RclonePaths.join(folder, it), excluded) }
             .sortedWith(byName)
-        val allVideos = listing.videos.distinctBy { it.name }
+        val videoRows = listing.videos.distinctBy { it.name }
             .map { hitFor(remote, RclonePaths.join(folder, it.name), it.size) }
+        // The archives of the folder, from the listing's every-file list (absent in an older cache file).
+        val archiveRows = listing.files.orEmpty()
+            .filter { RcloneArchiveRows.isArchive(it.name) }
+            .distinctBy { it.name }
+            .map { hitFor(remote, RclonePaths.join(folder, it.name), it.size) }
+        val allVideos = videoRows + archiveRows
         val videos = allVideos
             .filterNot { RcloneExclude.isExcluded(it.path, excluded) }
             .sortedWith(compareBy<IndexHit> { RcloneSortKey.of(it.name) }.thenBy { it.name })

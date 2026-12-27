@@ -129,6 +129,9 @@ import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.archive.ArchivePlayGate
 import com.nuvio.app.features.archive.ArchivePrompt
 import com.nuvio.app.features.archive.ArchivePromptHost
+import com.nuvio.app.features.archive.pick.ArchiveBrowse
+import com.nuvio.app.features.archive.pick.ArchiveBrowseHost
+import com.nuvio.app.features.archive.pick.ArchivePeekHost
 import com.nuvio.app.features.archive.ArchivePrompts
 import com.nuvio.app.features.downloads.StreamingPriority
 import com.nuvio.app.features.downloads.findPartialPlayableDownload
@@ -949,7 +952,7 @@ internal fun MainAppContent(
                 sourceUrl = sourceUrl,
                 sourceHeaders = emptyMap(),
                 sourceResponseHeaders = emptyMap(),
-                externalSubtitles = DownloadSubtitles.localSubtitles(sourceUrl),
+                externalSubtitles = DownloadSubtitles.localSubtitles(sourceUrl) + ArchiveBrowse.subtitlesFor(sourceUrl),
                 streamType = null,
                 logo = item.logo,
                 poster = item.poster,
@@ -2537,6 +2540,11 @@ internal fun MainAppContent(
                 }
             }
             ArchivePromptHost()
+            ArchivePeekHost()
+            ArchiveBrowseHost(onPlay = { item, url, subtitles ->
+                ArchiveBrowse.rememberSubtitles(url, subtitles)
+                coroutineScope.launch { openDownloadedItemResolved(item, url) }
+            })
             if (folderPickerVisible) {
                 DownloadLocationPicker(
                     onLocationSelected = DownloadsSettingsRepository::setDownloadLocationUri,

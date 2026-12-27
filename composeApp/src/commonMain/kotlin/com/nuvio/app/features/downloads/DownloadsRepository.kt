@@ -16,6 +16,10 @@ import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.archive.ArchiveJobs
 import com.nuvio.app.features.archive.ArchiveAutoExtract
+import com.nuvio.app.features.archive.pick.ArchiveEntryPlans
+import com.nuvio.app.features.archive.pick.ArchiveEntrySubtitles
+import com.nuvio.app.features.archive.pick.ArchivePick
+import com.nuvio.app.features.archive.pick.ArchiveSubtitleTemp
 import com.nuvio.app.features.archive.ExtractedVideo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -73,6 +77,8 @@ object DownloadsRepository {
     fun ensureLoaded() {
         if (hasLoaded) return
         loadFromDisk()
+        // Subtitle files an earlier run left from playing out of an archive.
+        ArchiveSubtitleTemp.sweep()
         observeInputs()
         backfillSkipIntervals()
         // Extractions that were running when the app closed continue (one stored string read when there are none).
@@ -287,6 +293,8 @@ object DownloadsRepository {
         stream: StreamItem,
         episodeOverview: String? = null,
         showMeta: MetaDetails? = null,
+        /** One video of an archive link: only its bytes are fetched, and the file is named after it. */
+        archivePick: ArchivePick? = null,
     ): DownloadEnqueueResult {
         ensureLoaded()
 
@@ -351,7 +359,7 @@ object DownloadsRepository {
             episodeNumber = episodeNumber,
             episodeTitle = episodeTitle,
             fallbackTitle = stream.streamLabel,
-            sourceUrl = torrent?.let { it.filename ?: "video.mkv" } ?: sourceUrl,
+            sourceUrl = torrent?.let { it.filename ?: "video.mkv" } ?: archivePick?.entry?.path ?: sourceUrl,
             sourceFileName = stream.behaviorHints.filename,
             downloadId = downloadId,
         )
@@ -410,6 +418,11 @@ object DownloadsRepository {
             replaces = if (replacementKind == ReplacementKind.KeepOldUntilDone) existing else existing?.replaces,
             resumeFromFileName = if (replacementKind == ReplacementKind.AdoptPartial) existing?.fileName else null,
         )
+        // Stored before the queue can start it: the transfer reads the plan when it begins.
+        if (archivePick != null) {
+            archivePick.plan?.let { ArchiveEntryPlans.put(downloadId, it) }
+            ArchiveEntrySubtitles.stash(downloadId, archivePick.subtitles)
+        }
         currentItems.add(0, queuedItem)
         publish(currentItems)
         persist()
@@ -930,6 +943,8 @@ object DownloadsRepository {
                     saveSkipIntervals(item.id)
                     // A finished download that turns out to be a zip of one video is unpacked (setting).
                     ArchiveAutoExtract.afterDownload(item.id, item.title, localFileUri)
+                    // An entry downloaded out of an archive brings the subtitles it came with.
+                    ArchiveEntrySubtitles.afterDownload(item.id, localFileUri)
                 }
             },
             onFailure = { message ->
@@ -985,6 +1000,8 @@ object DownloadsRepository {
      * The record's file name stays: it keys the platform's own bookkeeping.
      */
     internal fun repointToExtractedVideo(downloadId: String, video: ExtractedVideo) {
+        // The archive is deleted right after this returns: its subtitles are read now.
+        downloadById(downloadId)?.localFileUri?.let { archiveUri -> ArchiveEntrySubtitles.saveFromLocalArchive(archiveUri, video.uri) }
         runBlocking {
             withContext(Dispatchers.Main.immediate) {
                 mutateItem(downloadId) { current ->
@@ -1066,6 +1083,51 @@ object DownloadsRepository {
                 skipIntervals = intervals.map { DownloadSkipInterval(it.startTime, it.endTime, it.type, it.provider) },
             )
         }
+    }
+
+    /**
+     * Files an episode unpacked from a season-pack archive as a finished download of [template]'s series.
+     * False when that episode already has a playable file.
+     */
+    internal fun addExtractedEpisode(
+        template: DownloadItem,
+        season: Int,
+        episode: Int,
+        fileName: String,
+        uri: String,
+        bytes: Long,
+    ): Boolean {
+        ensureLoaded()
+        val key = buildLogicalKey(parentMetaId = template.parentMetaId, seasonNumber = season, episodeNumber = episode)
+        if (_uiState.value.items.any { it.logicalContentKey == key && it.id != template.id && it.hasPlayableLocalFile() }) return false
+        val now = DownloadsClock.nowEpochMs()
+        val id = nextDownloadId(now)
+        val parent = template.parentMetaId.trim()
+        val item = template.copy(
+            id = id,
+            videoId = if (parent.isNotEmpty()) "$parent:$season:$episode" else id,
+            seasonNumber = season,
+            episodeNumber = episode,
+            episodeTitle = null,
+            episodeThumbnail = null,
+            torrent = null,
+            subtitleRequests = emptyList(),
+            sourceSubtitles = emptyList(),
+            skipIntervals = emptyList(),
+            localFileUri = uri,
+            fileName = fileName,
+            status = DownloadStatus.Completed,
+            downloadedBytes = bytes,
+            totalBytes = bytes,
+            errorMessage = null,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+            replaces = null,
+            resumeFromFileName = null,
+        )
+        publish(listOf(item) + _uiState.value.items)
+        persist()
+        return true
     }
 
     private fun mutateItem(downloadId: String, transform: (DownloadItem) -> DownloadItem) {

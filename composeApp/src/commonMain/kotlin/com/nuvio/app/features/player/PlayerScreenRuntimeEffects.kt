@@ -29,6 +29,7 @@ import com.nuvio.app.features.downloads.OfflineMetadataRepository
 import com.nuvio.app.features.downloads.SmartDownloadsManager
 import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.archive.ArchiveServers
+import com.nuvio.app.features.archive.pick.ArchiveBrowse
 import com.nuvio.app.features.downloads.isLocalPlaybackSource
 import com.nuvio.app.features.downloads.SeekCaches
 import com.nuvio.app.features.downloads.StreamingPriority
@@ -553,6 +554,8 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
             GrowingLocalFiles.release(effectSourceUrl)
             // The loopback server of a zip played without extracting goes with its player.
             ArchiveServers.release(effectSourceUrl)
+            // Subtitle files written for that playback are removed with it.
+            ArchiveBrowse.onPlaybackEnded(effectSourceUrl)
             // A seek cache lives as long as its player; a download that took it over keeps the file.
             SeekCaches.release(effectSourceUrl)
         }

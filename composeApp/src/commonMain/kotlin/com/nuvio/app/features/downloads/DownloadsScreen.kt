@@ -1,5 +1,6 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.archive.pick.ArchiveBrowseRequests
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -270,6 +271,7 @@ fun DownloadsScreen(
             }
         },
         onDelete = { deleteItemId = actionsItem?.id },
+        onBrowseArchive = { actionsItem?.let(ArchiveBrowseRequests::open) },
     )
 
     val deleteItem = deleteItemId?.let { id -> uiState.items.firstOrNull { it.id == id } }

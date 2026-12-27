@@ -4,6 +4,7 @@ import android.util.AtomicFile
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import com.nuvio.app.features.archive.ArchiveVideoPlan
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
@@ -24,6 +25,8 @@ internal data class AndroidDownloadTransfer(
     val safeOffset: Long? = null,
     /** Per-segment progress of a stopped segmented run; null when the file's length (or [safeOffset]) is the resume point. */
     val segmentState: SegmentState? = null,
+    /** Set when this download unpacks one video from a zip while downloading; null for ordinary files. */
+    val archive: ArchiveVideoPlan? = null,
 )
 
 internal class AndroidDownloadStore(private val directory: File) {
@@ -50,6 +53,7 @@ internal class AndroidDownloadStore(private val directory: File) {
             safeOffset = (previous ?: adoptedFrom)?.safeOffset,
             // An adopted file comes from another source, so only its contiguous prefix is trusted.
             segmentState = previous?.segmentState,
+            archive = previous?.archive,
             exportTreeUri = exportTreeUri,
             partialDocumentUri = (previous ?: adoptedFrom)?.takeIf { it.exportTreeUri == exportTreeUri }?.partialDocumentUri,
             directWrite = (previous ?: adoptedFrom)?.takeIf { it.exportTreeUri == exportTreeUri }?.directWrite ?: true,

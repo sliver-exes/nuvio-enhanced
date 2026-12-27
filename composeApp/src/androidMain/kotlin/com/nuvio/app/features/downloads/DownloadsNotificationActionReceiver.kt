@@ -11,6 +11,10 @@ class DownloadsNotificationActionReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         val downloadId = intent.getStringExtra(extraDownloadId)?.trim().orEmpty()
         if (downloadId.isBlank()) return
+        if (action == actionCancelExtract) {
+            com.nuvio.app.features.archive.ArchiveJobs.cancel(downloadId)
+            return
+        }
 
         val scheduler = DownloadsPlatformDownloader.scheduler(context)
         DownloadsLiveStatusPlatform.initialize(context.applicationContext)
@@ -46,6 +50,7 @@ class DownloadsNotificationActionReceiver : BroadcastReceiver() {
         const val actionPause = "com.nuvio.app.downloads.action.PAUSE"
         const val actionResume = "com.nuvio.app.downloads.action.RESUME"
         const val actionCancel = "com.nuvio.app.downloads.action.CANCEL"
+        const val actionCancelExtract = "com.nuvio.app.downloads.action.CANCEL_EXTRACT"
         const val extraDownloadId = "download_id"
     }
 }

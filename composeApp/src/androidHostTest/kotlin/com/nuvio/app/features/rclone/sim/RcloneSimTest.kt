@@ -57,6 +57,26 @@ class RcloneSimTest {
         }
     }
 
+    @Test
+    fun s0b_aBase64ConfImportsAndRcdListsItsRemotes() {
+        val conf = File(SimEnv.configPath).readText()
+        val encoded = kotlin.io.encoding.Base64.Default.encode(conf.toByteArray(Charsets.UTF_8))
+        // A paste box wraps long lines; the wrapped text must read the same.
+        val wrapped = encoded.chunked(76).joinToString("\n")
+        val expected = RcloneRemotes.parse(conf).map { it.name }.toSet()
+        assertTrue(expected.isNotEmpty(), "the sim conf has remotes")
+        for ((label, input) in listOf("base64" to encoded, "wrapped base64" to wrapped)) {
+            val resolved = RcloneConfigText.resolve(input)
+            assertNotNull(resolved, "$label decodes to a conf")
+            assertEquals(conf, resolved, "$label decodes to the same conf text")
+            assertEquals(expected, RcloneRemotes.parse(resolved).map { it.name }.toSet(), "$label remotes")
+        }
+        // What rcd reads from the conf on disk is the same set the app takes from the decoded text.
+        runBlocking {
+            assertEquals(expected, SimEnv.bridge.remoteNames().toSet(), "remotes rcd lists for the config")
+        }
+    }
+
     // ---- 1. every remote type indexes every file and folder -------------------------------------------------------
 
     private fun checkIndex(remote: String, oracle: SimFixtures.Oracle) {

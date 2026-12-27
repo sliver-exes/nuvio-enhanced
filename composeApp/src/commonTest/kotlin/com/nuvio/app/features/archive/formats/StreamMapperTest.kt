@@ -232,6 +232,22 @@ class StreamMapperTest {
     }
 
     @Test
+    fun rar4CrcOfASplitFileIsTheWholeFilesFromTheLastVolume() {
+        // RAR4: a volume that continues holds the CRC of its own data; the last volume's header holds the whole file's
+        // (libarchive's test_rar_multivolume_uncompressed_files set: the last header's CRC is crc32 of all fragments).
+        val a = video.copyOfRange(0, 90)
+        val b = video.copyOfRange(90, 150)
+        val p1 = Rar4.marker + Rar4.main(volume = true) + Rar4.file("movie.mkv", 150, a, crc = Crc32.of(a), splitAfter = true) + Rar4.end(true)
+        val p2 = Rar4.marker + Rar4.main(volume = true) + Rar4.file("movie.mkv", 150, b, crc = Crc32.of(video), splitBefore = true) + Rar4.end(false)
+        val mapping = assertIs<ArchiveMapping.Entries>(StreamMappers.map(listOf(part("m.rar", p1), part("m.r00", p2))))
+        assertEquals(Crc32.of(video), mapping.entries.single().entry.crc32)
+        // A file that does not continue keeps the CRC of its only header.
+        val whole = Rar4.marker + Rar4.main() + Rar4.file("movie.mkv", 150, video, crc = Crc32.of(video)) + Rar4.end(false)
+        val single = assertIs<ArchiveMapping.Entries>(StreamMappers.map(listOf(part("s.rar", whole))))
+        assertEquals(Crc32.of(video), single.entries.single().entry.crc32)
+    }
+
+    @Test
     fun rar4CompressedAndMissingNextPart() {
         val compressed = Rar4.marker + Rar4.main() + Rar4.file("movie.mkv", 150, video.copyOf(30), method = 0x33) + Rar4.end(false)
         notStreamable(StreamMappers.resolveVideo(listOf(part("c.rar", compressed))), NotStreamableReason.Compressed)

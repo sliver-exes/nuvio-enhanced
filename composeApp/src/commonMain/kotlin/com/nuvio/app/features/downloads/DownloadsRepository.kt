@@ -273,7 +273,7 @@ object DownloadsRepository {
         return resolvedUri
     }
 
-    fun enqueueFromStream(
+    internal fun enqueueFromStream(
         contentType: String,
         videoId: String,
         parentMetaId: String,

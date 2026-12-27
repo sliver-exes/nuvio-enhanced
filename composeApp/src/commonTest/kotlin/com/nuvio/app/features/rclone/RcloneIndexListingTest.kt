@@ -113,4 +113,51 @@ class RcloneIndexListingTest {
         assertEquals(0L, RcloneIndexListing.parseModTime(""))
         assertEquals(0L, RcloneIndexListing.parseModTime("yesterday at noon"))
     }
+
+    @Test
+    fun everyFileIsKeptAndOtherFilesAreOtherKind() {
+        val output = """{"list":[
+            {"Path":"a.mkv","Name":"a.mkv","Size":5,"ModTime":"2024-01-01T00:00:00Z","IsDir":false},
+            {"Path":"a.en.srt","Name":"a.en.srt","Size":2,"ModTime":"2024-01-01T00:00:00Z","IsDir":false},
+            {"Path":"poster.jpg","Name":"poster.jpg","Size":9,"ModTime":"2024-01-01T00:00:00Z","IsDir":false},
+            {"Path":"readme","Name":"readme","Size":1,"ModTime":"2024-01-01T00:00:00Z","IsDir":false}
+        ]}"""
+        val page = RcloneIndexListing.parse(output, "Show")
+        assertEquals(listOf(INDEX_KIND_VIDEO, INDEX_KIND_SUBTITLE, INDEX_KIND_OTHER, INDEX_KIND_OTHER), page.entries.map { it.kind })
+        assertEquals(listOf("Show/a.mkv", "Show/a.en.srt", "Show/poster.jpg", "Show/readme"), page.entries.map { it.path })
+        assertEquals(9L, page.entries[2].size)
+    }
+
+    @Test
+    fun aSliceListsTheFoldersAboveItsCutAndCutsAtTheDepth() {
+        val output = """{"list":[
+            {"Path":"S1","Name":"S1","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"S1/Extras","Name":"Extras","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true}
+        ]}"""
+        val page = RcloneIndexListing.parse(output, "Show", depth = 2)
+        assertEquals(listOf("Show/S1"), page.listed)
+        assertEquals(listOf("Show/S1/Extras"), page.folders)
+    }
+
+    @Test
+    fun aWholeSubtreeHasNoCutAndEveryFolderInItIsListed() {
+        val output = """{"list":[
+            {"Path":"A","Name":"A","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"A/B","Name":"B","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"A/B/C","Name":"C","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"A/B/C/x.mkv","Name":"x.mkv","Size":1,"ModTime":"2024-01-01T00:00:00Z","IsDir":false}
+        ]}"""
+        val page = RcloneIndexListing.parse(output, "Top", RcloneIndexListing.SUBTREE_DEPTH)
+        assertEquals(listOf("Top/A", "Top/A/B", "Top/A/B/C"), page.listed)
+        assertTrue(page.folders.isEmpty())
+        assertEquals(listOf("Top/A/B/C/x.mkv"), page.entries.map { it.path })
+    }
+
+    @Test
+    fun theSubtreeRequestIsRecursiveWithoutADepthLimitAndPassesThePolicy() {
+        val request = obj(RcloneIndexListing.subtreeRequest("drive", "Movies"))
+        assertTrue(request.getValue("opt").jsonObject.getValue("recurse").jsonPrimitive.boolean)
+        assertFalse("MaxDepth" in request.getValue("_config").jsonObject)
+        RcloneRpcPolicy.validate(RcloneRpcPolicy.LIST, request)
+    }
 }

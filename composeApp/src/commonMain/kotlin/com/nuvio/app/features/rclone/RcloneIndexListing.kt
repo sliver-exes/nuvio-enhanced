@@ -71,6 +71,29 @@ internal object RcloneIndexListing {
     /** List calls of one run in flight at once; the global tpslimit (12) still caps their total rate. */
     const val CONCURRENCY = 4
 
+    /** Depth of a whole-subtree listing: no level is a cut. */
+    const val SUBTREE_DEPTH = Int.MAX_VALUE
+
+    /** A whole subtree is a bigger answer than a slice and takes longer; its deadline is longer too. */
+    const val SUBTREE_TIMEOUT_MS = 300_000L
+
+    /**
+     * A recursive listing of [path] with no depth limit. rclone then lists it with the backend's own recursive call when
+     * it has one (ListR): ListJSON walks with walk.ListR and ConfigMaxDepth -1 (fs/operations/lsjson.go:249), and
+     * walk.ListR uses the backend's ListR whenever it exists and the depth is unbounded (fs/walk/walk.go:149-163);
+     * `--fast-list` (UseListR) only matters to walk.Walk (walk.go:73), so it is not sent. Backends without ListR
+     * would walk folder by folder inside the one call, so the indexer uses this only where operations/fsinfo says ListR.
+     */
+    fun subtreeRequest(remote: String, path: String): String = buildJsonObject {
+        put("fs", "$remote:")
+        put("remote", path)
+        putJsonObject("opt") {
+            put("recurse", true)
+            put("noMimeType", true)
+        }
+        putJsonObject("_config") { putBackendLimits() }
+    }.toString()
+
     /** Levels one slice call reaches below its folder. */
     const val SLICE_DEPTH = 2
 
@@ -87,21 +110,24 @@ internal object RcloneIndexListing {
     const val WIDE_PAGE = 2000
 
     /**
-     * [base] is the folder that was listed; rclone reports names relative to it. Files that are neither video nor
-     * subtitle are dropped here, so they never reach the database. [folders] are returned as full paths. For a slice
-     * of [depth] levels only the folders at the cut (exactly [depth] levels down) come back: the ones above it are
-     * already inside the answer.
+     * [base] is the folder that was listed; rclone reports names relative to it. Every file is kept: videos and
+     * subtitles with what their name says, any other file as [INDEX_KIND_OTHER] (name, size, time). [folders] are
+     * returned as full paths. For a slice of [depth] levels only the folders at the cut (exactly [depth] levels down)
+     * come back: the ones above it are already inside the answer, and are returned as [IndexPage.listed]. A whole
+     * subtree ([SUBTREE_DEPTH]) has no cut: every folder in it is listed.
      */
     fun parse(output: String, base: String, depth: Int = 1): IndexPage {
         val raw = json.decodeFromString<IndexRawList>(output).list
         val entries = ArrayList<IndexEntry>()
         val folders = ArrayList<String>()
+        val listed = ArrayList<String>()
         for (item in raw) {
             val relative = item.path.ifEmpty { item.name }
             if (relative.isEmpty()) continue
             val full = RclonePaths.join(base, relative)
             if (item.isDir) {
-                if (relative.count { it == '/' } + 1 == depth) folders += full
+                val level = relative.count { it == '/' } + 1
+                if (level == depth) folders += full else if (level < depth) listed += full
                 continue
             }
             val name = item.name.ifEmpty { RclonePaths.name(relative) }
@@ -126,9 +152,10 @@ internal object RcloneIndexListing {
                 }
                 in RcloneListing.SUBTITLE_EXTENSIONS ->
                     entries += IndexEntry(full, name, item.size, modified, INDEX_KIND_SUBTITLE)
+                else -> entries += IndexEntry(full, name, item.size, modified, INDEX_KIND_OTHER)
             }
         }
-        return IndexPage(entries, folders.distinct(), raw.size)
+        return IndexPage(entries, folders.distinct(), raw.size, listed = listed.distinct())
     }
 
     /** "2024-03-09T21:14:05.123456789Z" or with a "+05:30" offset to epoch milliseconds; 0 when unreadable. */

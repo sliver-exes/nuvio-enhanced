@@ -8,11 +8,23 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /** The only remote calls the indexer makes. The real one goes through [RcloneBridge], so the allowlist applies. */
 internal interface RcloneIndexSource {
     /** One folder: one level ([recursive] false) or a slice of [RcloneIndexListing.SLICE_DEPTH] levels below it. */
     suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage
+
+    /** Everything below [path] in one call. Only asked when [supportsListR] is true. */
+    suspend fun listSubtree(remote: String, path: String): IndexPage = throw UnsupportedOperationException("no subtree listing")
+
+    /** The backend of [remote] lists recursively in one go (rclone's ListR feature). */
+    suspend fun supportsListR(remote: String): Boolean = false
 }
 
 internal class IndexProgress(val remote: String, val files: Long, val pendingFolders: Long)
@@ -32,7 +44,26 @@ internal class IndexRunResult(
     val rootEmpty: Boolean = false,
     /** Folders left out because they could not be listed (access denied, timeouts); each has a warning. */
     val failedFolders: Int = 0,
-)
+    /** Of [failedFolders]: for good (access denied, not found) and ones that may pass (timeouts, server errors). */
+    val errorFolders: Int = 0,
+    val timeoutFolders: Int = 0,
+    /** Folders not listed because of the Exclude setting or because another remote covers them. */
+    val excludedFolders: Int = 0,
+    /** Files this run saw, by kind. */
+    val videoFiles: Int = 0,
+    val subtitleFiles: Int = 0,
+    val otherFiles: Int = 0,
+    /** Folders the run listed answered from a live write-through instead of the remote. */
+    val freshFolders: Int = 0,
+    /** Nothing was left out: no skipped, failed or oversize folder, none pending. Only then is the index complete. */
+    val complete: Boolean = true,
+) {
+    /** One line for the log: folders by outcome and files by kind. */
+    fun summary(): String =
+        "${if (complete) "complete" else "INCOMPLETE"}: $folders folders listed, $errorFolders skipped (error), " +
+            "$timeoutFolders skipped (timeout), $oversizeFolders skipped (too large), $excludedFolders excluded, " +
+            "$skippedSubtrees left alone, $freshFolders already fresh; files $videoFiles video, $subtitleFiles subtitle, $otherFiles other"
+}
 
 /** Codes of [IndexWarning.chars] below zero: the folder could not be listed (above zero it is the size of an answer too big to read). */
 internal object RcloneIndexWarnings {
@@ -76,10 +107,11 @@ internal class RcloneIndexer(
     var concurrency: Int = RcloneIndexListing.CONCURRENCY
 
     private sealed interface Outcome {
-        class Listed(val task: CrawlTask, val page: IndexPage) : Outcome
+        /** [childSubtree]: the folders of [page] go on as whole-subtree tasks. */
+        class Listed(val task: CrawlTask, val page: IndexPage, val childSubtree: Boolean = false) : Outcome
 
         /** The folder could not be listed; the run goes on without it. [permanent] is for good (access denied), else it may pass. */
-        class GaveUp(val task: CrawlTask, val error: Exception, val permanent: Boolean) : Outcome
+        class GaveUp(val task: CrawlTask, val error: Exception, val permanent: Boolean, val timeout: Boolean) : Outcome
 
         /** The run ends with [error]. */
         class Abort(val error: Throwable) : Outcome
@@ -96,17 +128,42 @@ internal class RcloneIndexer(
         var skipped = 0
         var warned = 0
         var failed = 0
+        var errors = 0
+        var timeouts = 0
+        var excludedCount = 0
+        var freshCount = 0
+        var videos = 0
+        var subtitles = 0
+        var others = 0
         var rootEmpty = false
         var retryable = 0
         val coveredPaths = covered(remote)
         val wholeRemoteCovered = "" in coveredPaths
         val skip = excluded(remote) + coveredPaths
         fun isSkipped(path: String) = wholeRemoteCovered || RcloneExclude.isExcluded(path, skip)
+        // A backend with ListR lists a whole subtree in one call; anything else is walked in slices.
+        val listR = try {
+            source.supportsListR(remote)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+
+        fun filtered(it: IndexPage) =
+            IndexPage(RcloneExclude.filterEntries(it.entries, skip), RcloneExclude.filterFolders(it.folders, skip), it.rawCount, it.oversizeChars, RcloneExclude.filterFolders(it.listed, skip))
 
         suspend fun listOnce(task: CrawlTask, recursive: Boolean): IndexPage = try {
-            source.list(remote, task.path, recursive).let {
-                IndexPage(RcloneExclude.filterEntries(it.entries, skip), RcloneExclude.filterFolders(it.folders, skip), it.rawCount, it.oversizeChars)
-            }
+            filtered(source.list(remote, task.path, recursive))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (task.path.isEmpty() || !isMissingFolder(e)) throw e
+            IndexPage(emptyList(), emptyList())
+        }
+
+        suspend fun listSubtree(task: CrawlTask): IndexPage = try {
+            filtered(source.listSubtree(remote, task.path))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -119,31 +176,54 @@ internal class RcloneIndexer(
             if (isSkipped(task.path)) return Outcome.Listed(task, IndexPage(emptyList(), emptyList()))
             var task2 = task
             var page = IndexPage(emptyList(), emptyList())
+            // The folders of a one-level answer go on as whole subtrees when the backend has ListR.
+            var childSubtree = listR && !task.recursive
             try {
-                page = try {
-                    listOnce(task, task.recursive)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (task.path.isEmpty() || isFatal(e)) return Outcome.Abort(e)
-                    if (!task.recursive) return Outcome.GaveUp(task, e, isPermanent(e))
-                    // A slice that failed (a timeout, or one folder inside it that rclone cannot read) is tried once
-                    // more one level deep, like an oversize one: the folders below it then go on as tasks of their own.
-                    log.i { "slice of '${task.path}' on $remote failed (${e.message}); listing one level instead" }
-                    task2 = CrawlTask(task.id, task.path, false)
-                    listOnce(task2, false)
+                var needLevel = true
+                if (task.subtree) {
+                    // The whole subtree in one call. Too big, or failed: this folder is listed one level and its
+                    // sub-folders become subtrees of their own, which is how a big remote is cut into answers that fit.
+                    try {
+                        page = listSubtree(task)
+                        needLevel = page.oversize
+                        childSubtree = false
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (task.path.isEmpty() || isFatal(e)) return Outcome.Abort(e)
+                        log.i { "subtree of '${task.path}' on $remote failed (${e.message}); listing one level instead" }
+                    }
+                    if (needLevel) {
+                        task2 = CrawlTask(task.id, task.path, false, subtree = false)
+                        childSubtree = true
+                    }
                 }
-                if (page.oversize && task.recursive && task2 === task) {
-                    // The slice is too big to read: its top folder alone, one level, may still fit.
-                    task2 = CrawlTask(task.id, task.path, false)
-                    page = listOnce(task2, false)
+                if (needLevel) {
+                    page = try {
+                        listOnce(task2, task2.recursive)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (task.path.isEmpty() || isFatal(e)) return Outcome.Abort(e)
+                        if (!task2.recursive) return gaveUp(task2, e)
+                        // A slice that failed (a timeout, or one folder inside it that rclone cannot read) is tried once
+                        // more one level deep, like an oversize one: the folders below it then go on as tasks of their own.
+                        log.i { "slice of '${task.path}' on $remote failed (${e.message}); listing one level instead" }
+                        task2 = CrawlTask(task.id, task.path, false)
+                        listOnce(task2, false)
+                    }
+                    if (page.oversize && task2.recursive && task2 === task) {
+                        // The slice is too big to read: its top folder alone, one level, may still fit.
+                        task2 = CrawlTask(task.id, task.path, false)
+                        page = listOnce(task2, false)
+                    }
                 }
             } catch (e: CancellationException) {
                 return Outcome.Abort(e)
             } catch (e: Exception) {
-                return if (isFatal(e)) Outcome.Abort(e) else Outcome.GaveUp(task2, e, isPermanent(e))
+                return if (isFatal(e)) Outcome.Abort(e) else gaveUp(task2, e)
             }
-            return Outcome.Listed(task2, page)
+            return Outcome.Listed(task2, page, childSubtree)
         }
 
         coroutineScope {
@@ -162,6 +242,17 @@ internal class RcloneIndexer(
                         if (!full && !store.subtreeDue(remote, task.path, startedMs)) {
                             store.skip(remote, run, task, task.path)
                             skipped++
+                            fresh = true
+                            continue
+                        }
+                        // A folder a live listing has just filled in (write-through) needs no listing: its children go on.
+                        if (!isSkipped(task.path) && store.folderFresh(remote, task.path, now(), now() - startedMs)) {
+                            val kids = RcloneExclude.filterFolders(
+                                store.childFolders(remote, task.path, 0, Int.MAX_VALUE).map { RclonePaths.join(task.path, it) },
+                                skip,
+                            )
+                            store.commit(remote, run, task, emptyList(), kids.map { it to !listR }, emptyList(), subtree = listR)
+                            freshCount++
                             fresh = true
                             continue
                         }
@@ -189,6 +280,7 @@ internal class RcloneIndexer(
                         )
                         store.skip(remote, run, task, task.path)
                         failed++
+                        if (outcome.permanent) errors++ else timeouts++
                         // Several in a row that may pass (timeouts, server errors) look like a dead remote, not bad folders.
                         if (!outcome.permanent && ++retryable >= MAX_CONSECUTIVE_RETRYABLE) throw outcome.error
                     }
@@ -196,6 +288,7 @@ internal class RcloneIndexer(
                         retryable = 0
                         val task2 = outcome.task
                         val page = outcome.page
+                        if (isSkipped(task2.path)) excludedCount++
                         if (page.oversize) {
                             store.recordWarning(remote, task2.path, page.oversizeChars.toLong(), now())
                             store.skip(remote, run, task2, task2.path)
@@ -207,7 +300,12 @@ internal class RcloneIndexer(
                         if (task2.path.isEmpty() && page.rawCount == 0 && !wholeRemoteCovered) rootEmpty = true
                         val sliceNext = page.rawCount <= RcloneIndexListing.WIDE_PAGE
                         val next = page.folders.map { it to sliceNext }
-                        val commit = store.commit(remote, run, task2, page.entries, next)
+                        for (entry in page.entries) when (entry.kind) {
+                            INDEX_KIND_VIDEO -> videos++
+                            INDEX_KIND_SUBTITLE -> subtitles++
+                            else -> others++
+                        }
+                        val commit = store.commit(remote, run, task2, page.entries, next, page.listed, subtree = outcome.childSubtree)
                         added += commit.added
                         changed += commit.changed
                         folderCount++
@@ -217,11 +315,19 @@ internal class RcloneIndexer(
                 }
             }
         }
-        val removed = store.finish(remote, run, now())
+        // Complete only when nothing was left out: no failed or oversize folder in this run, and none still skipped or pending.
+        val complete = failed == 0 && warned == 0 && store.leftFolders(remote) == 0L
+        val removed = store.finish(remote, run, now(), complete)
         val done = store.status(remote)
         onProgress(IndexProgress(remote, done.files, 0))
-        return IndexRunResult(true, added, changed, removed, folderCount, now() - startedMs, skipped, warned, rootEmpty, failed)
+        return IndexRunResult(
+            complete, added, changed, removed, folderCount, now() - startedMs, skipped, warned, rootEmpty, failed,
+            errors, timeouts, excludedCount, videos, subtitles, others, freshCount, complete,
+        )
     }
+
+    private fun gaveUp(task: CrawlTask, e: Exception): Outcome.GaveUp =
+        Outcome.GaveUp(task, e, isPermanent(e), e is RcloneTimeoutException || e.message.orEmpty().contains("timeout", ignoreCase = true))
 
     // The whole remote is down or its sign-in is dead: every other folder would fail the same way, so the run stops
     // (and resumes where it was). The root is not here: it is handled by its caller (it cannot be skipped).
@@ -334,5 +440,29 @@ internal class BridgeIndexSource(private val bridge: RcloneBridge) : RcloneIndex
         val output = bridge.jobWithin(RcloneRpcPolicy.LIST, request, RcloneIndexListing.CALL_TIMEOUT_MS, RcloneIndexListing.MAX_JSON_CHARS)
         if (output.length > RcloneIndexListing.MAX_JSON_CHARS) return IndexPage(emptyList(), emptyList(), 0, output.length)
         return withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, path, depth) }
+    }
+
+    override suspend fun listSubtree(remote: String, path: String): IndexPage {
+        val output = bridge.jobWithin(
+            RcloneRpcPolicy.LIST, RcloneIndexListing.subtreeRequest(remote, path), RcloneIndexListing.SUBTREE_TIMEOUT_MS, RcloneIndexListing.MAX_JSON_CHARS,
+        )
+        if (output.length > RcloneIndexListing.MAX_JSON_CHARS) return IndexPage(emptyList(), emptyList(), 0, output.length)
+        return withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, path, RcloneIndexListing.SUBTREE_DEPTH) }
+    }
+
+    private val listR = HashMap<String, Boolean>()
+
+    /** operations/fsinfo: `Features.ListR` is true when the backend has a recursive listing (fs/features.go Enabled; fs/operations/rc.go fsinfo). */
+    override suspend fun supportsListR(remote: String): Boolean {
+        listR[remote]?.let { return it }
+        val request = buildJsonObject { put("fs", "$remote:") }.toString()
+        val reply = Json.parseToJsonElement(bridge.rpcWithin(RcloneRpcPolicy.FSINFO, request, FSINFO_TIMEOUT_MS)).jsonObject
+        val has = reply["Features"]?.jsonObject?.get("ListR")?.jsonPrimitive?.booleanOrNull == true
+        listR[remote] = has
+        return has
+    }
+
+    private companion object {
+        const val FSINFO_TIMEOUT_MS = 30_000L
     }
 }

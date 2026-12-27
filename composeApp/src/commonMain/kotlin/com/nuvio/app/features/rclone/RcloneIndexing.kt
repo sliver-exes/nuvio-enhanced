@@ -186,6 +186,26 @@ internal object RcloneIndexing {
         return withContext(Dispatchers.Default) { db.childFolders(remote, folder, offset, limit) }
     }
 
+    /** True when [folder] of [remote] was listed OK by a run or a live listing, so the index holds all of it. */
+    suspend fun folderListed(remote: String, folder: String): Boolean {
+        val db = openStore() ?: return false
+        return withContext(Dispatchers.Default) { db.folderListed(remote, folder) }
+    }
+
+    /** Write-through of a live listing into the index. Never throws: browsing must not fail because of it. */
+    suspend fun recordLive(remote: String, folder: String, entries: List<IndexEntry>, subfolders: List<String>) {
+        val db = openStore() ?: return
+        withContext(Dispatchers.Default) {
+            try {
+                db.recordLive(remote, folder, entries, subfolders, LibraryClock.nowEpochMs())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.w { "could not record the live listing of $remote:$folder: ${e.message?.take(200)}" }
+            }
+        }
+    }
+
     suspend fun video(remote: String, path: String): IndexHit? {
         val db = openStore() ?: return null
         return withContext(Dispatchers.Default) { db.video(remote, path) }

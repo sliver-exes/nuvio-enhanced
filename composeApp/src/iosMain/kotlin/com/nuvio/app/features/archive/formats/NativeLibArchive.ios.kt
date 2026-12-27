@@ -304,7 +304,7 @@ private class IosNativeArchive(
     }
 
     private fun check(h: CPointer<archive>, code: Int) {
-        if (code >= ARCHIVE_OK) return
+        if (code >= -20) return // ARCHIVE_OK, ARCHIVE_RETRY and ARCHIVE_WARN are not failures here
         state.error?.let { throw wrapped(it) }
         throw ArchiveException(archive_error_string(h)?.toKString() ?: "libarchive error $code")
     }

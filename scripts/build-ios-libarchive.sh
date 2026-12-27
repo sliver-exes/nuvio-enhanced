@@ -32,6 +32,17 @@ fetch() { # url sha256 file
     fi
 }
 
+# Prints what a failed configure says: the last lines, then the first compiler errors of config.log.
+show_configure_failure() { # directory log
+    tail -30 "$2" >&2
+    if [[ -f "$1/config.log" ]]; then
+        echo "---- config.log: first compiler errors" >&2
+        grep -n -m6 -B3 -A10 "error:" "$1/config.log" >&2 || true
+        echo "---- config.log: first failed conftest" >&2
+        grep -n -m1 -B2 -A25 "conftest.c" "$1/config.log" >&2 || true
+    fi
+}
+
 slice_is_built() { # slice
     [[ -f "${output_root}/$1/lib/libarchive.a" && "$(cat "${output_root}/$1/stamp" 2>/dev/null || true)" == "${stamp}" ]]
 }
@@ -60,7 +71,7 @@ build_slice() { # slice sdk target-flags
         ./configure --host=aarch64-apple-darwin --prefix="${prefix}" --disable-shared --enable-static \
             --disable-xz --disable-xzdec --disable-lzmadec --disable-lzmainfo --disable-lzma-links \
             --disable-scripts --disable-doc --disable-nls \
-            CC="${cc}" CFLAGS="${flags}" > "${src}/xz-configure.log" 2>&1 || { tail -40 "${src}/xz-configure.log" >&2; exit 1; }
+            CC="${cc}" CFLAGS="${flags}" > "${src}/xz-configure.log" 2>&1 || { show_configure_failure "${src}/xz-${xz_version}" "${src}/xz-configure.log"; exit 1; }
         make -j"${jobs}" install > "${src}/xz-make.log" 2>&1 || { tail -40 "${src}/xz-make.log" >&2; exit 1; }
     )
 
@@ -81,7 +92,7 @@ build_slice() { # slice sdk target-flags
             --without-xml2 --without-expat --without-openssl --without-nettle --without-mbedtls --without-lz4 \
             --without-libb2 --with-zlib --with-bz2lib --with-lzma --with-zstd \
             CC="${cc}" CFLAGS="${flags}" CPPFLAGS="-I${prefix}/include" LDFLAGS="-L${prefix}/lib" \
-            > "${src}/libarchive-configure.log" 2>&1 || { tail -40 "${src}/libarchive-configure.log" >&2; exit 1; }
+            > "${src}/libarchive-configure.log" 2>&1 || { show_configure_failure "${src}/libarchive-${libarchive_version}" "${src}/libarchive-configure.log"; exit 1; }
         # A silently missing codec would only show as "unsupported" on a user's device.
         for macro in HAVE_ZLIB_H HAVE_BZLIB_H HAVE_LZMA_H HAVE_ZSTD_H; do
             grep -q "#define ${macro} 1" config.h || { echo "libarchive: ${macro} missing from config.h (${slice})" >&2; exit 1; }

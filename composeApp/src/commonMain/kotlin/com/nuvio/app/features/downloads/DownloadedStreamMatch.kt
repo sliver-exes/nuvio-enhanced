@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 
 /** A stream on the sources list that was downloaded, and the stream that plays its local file instead. */
 internal class DownloadedStreamHit(val download: DownloadItem, val localStream: StreamItem)
@@ -106,8 +107,8 @@ internal fun downloadedStreamIndexFlow(
     type: String,
     providerLabel: String,
 ): Flow<DownloadedStreamIndex> {
-    DownloadsRepository.ensureLoaded()
     return DownloadsRepository.uiState
+        .onStart { DownloadsRepository.ensureLoadedOffMain() }
         .map { state ->
             state.items.forSlot(parentMetaId, seasonNumber, episodeNumber, videoId)
                 .filter { it.status == DownloadStatus.Completed }
@@ -130,5 +131,5 @@ internal fun downloadedStreamIndexFlow(
                 )
             }
         }
-        .flowOn(Dispatchers.Default)
+        .flowOn(Dispatchers.IO)
 }

@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,6 +74,14 @@ object DownloadsRepository {
 
     /** Queued torrents whose metadata is still being fetched; the rows show "fetching info". */
     val metadataPending: StateFlow<Set<String>> = metadata.pending
+
+    private val loadLock = kotlinx.coroutines.sync.Mutex()
+
+    /** [ensureLoaded] with the disk read off the main thread; concurrent callers wait for the one load. */
+    suspend fun ensureLoadedOffMain() {
+        if (hasLoaded) return
+        loadLock.withLock { withContext(Dispatchers.IO) { ensureLoaded() } }
+    }
 
     fun ensureLoaded() {
         if (hasLoaded) return

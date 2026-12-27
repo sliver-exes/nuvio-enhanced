@@ -34,6 +34,9 @@ internal expect object ArchivePlatform {
     /** Free bytes on the volume holding [uri], or null when unknown. */
     fun freeBytesNear(uri: String): Long?
 
+    /** URI of the file named [name] in the folder that holds [uri] (the download folder for a content URI), or null. */
+    fun findSibling(uri: String, name: String): String?
+
     /** Display name of the file at [uri], without folders. */
     fun fileName(uri: String): String
 

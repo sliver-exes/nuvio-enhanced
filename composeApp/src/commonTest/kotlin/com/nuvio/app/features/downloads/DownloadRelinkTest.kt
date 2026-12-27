@@ -1,0 +1,67 @@
+package com.nuvio.app.features.downloads
+
+import com.nuvio.app.features.archive.ExtractedVideo
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class DownloadRelinkTest {
+    private fun item(id: String, uri: String?, fileName: String = "$id.mkv", status: DownloadStatus = DownloadStatus.Completed) =
+        DownloadItem(
+            id = id, contentType = "movie", parentMetaId = id, parentMetaType = "movie", videoId = id,
+            title = id, streamTitle = "", providerName = "", sourceUrl = "https://e.com/$id",
+            fileName = fileName, status = status, localFileUri = uri, downloadedBytes = 10L, totalBytes = 10L,
+            createdAtEpochMs = 0L, updatedAtEpochMs = 0L,
+        )
+
+    private val tree = "content://com.android.externalstorage.documents/tree/primary%3AMovies/document/primary%3AMovies%2F"
+
+    @Test
+    fun repointedRecordMatchesANormalFinishedOneInShape() {
+        val normal = item("n", tree + "n.mkv", "n.mkv")
+        val archived = item("h", tree + "Hope.zip", "Hope.zip")
+        val video = ExtractedVideo(tree + "Hope.mkv", "Hope.mkv", 14_300L)
+        val repointed = archived.repointedTo(video, 99L)
+        assertEquals(DownloadStatus.Completed, repointed.status)
+        // Same kind of uri as a normal download: a document uri inside the same tree.
+        assertEquals(normal.localFileUri!!.substringBefore("Movies%2F"), repointed.localFileUri!!.substringBefore("Movies%2F"))
+        assertEquals(video.uri, repointed.localFileUri)
+        assertEquals(14_300L, repointed.downloadedBytes)
+        assertEquals(14_300L, repointed.totalBytes)
+        assertEquals(archived.fileName, repointed.fileName)
+        assertFalse(repointed.extracting)
+    }
+
+    @Test
+    fun candidatesFollowTheArchiveName() {
+        val names = extractedVideoNameCandidates("Hope.zip")
+        assertTrue("Hope.mkv" in names && "Hope.mp4" in names)
+        assertTrue(names.all { it.startsWith("Hope.") && !it.endsWith(".zip") })
+        assertEquals(emptyList(), extractedVideoNameCandidates("Hope.mkv"))
+        assertEquals(emptyList(), extractedVideoNameCandidates("Hope"))
+    }
+
+    @Test
+    fun oneMissingFileIsNotALostFolder() {
+        val good = item("a", tree + "a.mkv")
+        val broken = item("b", tree + "B.zip", "B.zip")
+        val all = listOf(good, broken)
+        val resolves = { i: DownloadItem -> i.id == "a" }
+        assertFalse(folderAccessLost(broken, all, resolves))
+        assertFalse(folderAccessLost(good, all, resolves))
+    }
+
+    @Test
+    fun noRecordReadableMeansLostFolder() {
+        val a = item("a", tree + "a.mkv")
+        val b = item("b", tree + "b.mkv")
+        assertTrue(folderAccessLost(a, listOf(a, b)) { false })
+    }
+
+    @Test
+    fun privateFilesAreNeverAFolderProblem() {
+        val local = item("l", "file:///data/l.mkv")
+        assertFalse(folderAccessLost(local, listOf(local)) { false })
+    }
+}

@@ -109,6 +109,16 @@ internal actual object ArchivePlatform {
             runCatching { uri.toFile().delete() }.getOrDefault(false)
         }
 
+    actual fun findSibling(uri: String, name: String): String? = runCatching {
+        if (AndroidDownloadExport.isContentUri(uri)) {
+            val tree = DownloadsSettingsRepository.downloadLocationUri.value ?: return@runCatching null
+            val folder = AndroidDownloadExport.writableFolder(tree) ?: return@runCatching null
+            folder.findFile(name)?.takeIf { it.isFile }?.uri?.toString()
+        } else {
+            File(uri.toFile().parentFile, name).takeIf { it.isFile }?.toURI()?.toString()
+        }
+    }.getOrNull()
+
     actual fun freeBytesNear(uri: String): Long? =
         if (AndroidDownloadExport.isContentUri(uri)) {
             DownloadsSettingsRepository.downloadLocationUri.value?.let(DownloadsStoragePlatform::freeBytesAt)

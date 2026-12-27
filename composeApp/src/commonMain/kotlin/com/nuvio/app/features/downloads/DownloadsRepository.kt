@@ -15,6 +15,7 @@ import com.nuvio.app.features.webresolver.hasArchiveFileName
 import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.archive.ArchiveJobs
+import com.nuvio.app.features.archive.ArchivePlatform
 import com.nuvio.app.features.archive.ArchivePlanHandoff
 import com.nuvio.app.features.archive.ArchiveAutoExtract
 import com.nuvio.app.features.archive.pick.ArchiveEntrySubtitles
@@ -267,9 +268,9 @@ object DownloadsRepository {
 
     /** A finished download in a picked folder whose access grant is gone. */
     fun isFolderAccessLost(item: DownloadItem): Boolean =
-        item.status == DownloadStatus.Completed &&
-            item.localFileUri?.startsWith("content:", ignoreCase = true) == true &&
-            playableLocalFileUri(item) == null
+        folderAccessLost(item, _uiState.value.items) { other ->
+            DownloadsPlatformDownloader.resolveLocalFileUri(other.localFileUri, other.fileName) != null
+        }
 
     fun findFolderAccessLostDownload(
         parentMetaId: String,
@@ -1035,14 +1036,7 @@ object DownloadsRepository {
         downloadById(downloadId)?.localFileUri?.let { archiveUri -> ArchiveEntrySubtitles.saveFromLocalArchive(archiveUri, video.uri) }
         runBlocking {
             withContext(Dispatchers.Main.immediate) {
-                mutateItem(downloadId) { current ->
-                    current.copy(
-                        localFileUri = video.uri,
-                        downloadedBytes = video.bytes,
-                        totalBytes = video.bytes,
-                        updatedAtEpochMs = DownloadsClock.nowEpochMs(),
-                    )
-                }
+                mutateItem(downloadId) { current -> current.repointedTo(video, DownloadsClock.nowEpochMs()) }
                 val updated = downloadById(downloadId)
                 if (updated != null) {
                     scope.launch {
@@ -1245,12 +1239,27 @@ object DownloadsRepository {
         }
     }
 
+    /**
+     * Records written by earlier versions after an unpack lost their link (the platform handed back the archive's
+     * old transfer record, whose file was deleted). The video is still next to where the archive was, named after it.
+     */
+    private fun relinkExtractedVideo(item: DownloadItem): DownloadItem {
+        val archiveUri = item.localFileUri ?: return item
+        val candidates = extractedVideoNameCandidates(ArchivePlatform.fileName(archiveUri).ifBlank { item.fileName })
+            .ifEmpty { extractedVideoNameCandidates(item.fileName) }
+        for (name in candidates) {
+            val found = ArchivePlatform.findSibling(archiveUri, name) ?: continue
+            return item.copy(localFileUri = found)
+        }
+        return item
+    }
+
     private fun normalizeCompletedLocalFileUri(item: DownloadItem): DownloadItem {
         if (item.status != DownloadStatus.Completed) return item
         val resolvedUri = DownloadsPlatformDownloader.resolveLocalFileUri(
             localFileUri = item.localFileUri,
             destinationFileName = item.fileName,
-        ) ?: return item
+        ) ?: return relinkExtractedVideo(item)
         return if (resolvedUri != item.localFileUri) {
             item.copy(localFileUri = resolvedUri)
         } else {

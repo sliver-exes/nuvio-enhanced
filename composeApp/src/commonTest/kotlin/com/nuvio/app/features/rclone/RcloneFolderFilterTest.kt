@@ -36,37 +36,8 @@ class RcloneFolderFilterTest {
         assertFalse(out.hasMore)
         assertEquals("r", out.liveFrom)
         assertEquals(listOf("Show S02E01.mkv"), RcloneFolderFilter.apply(view, "s02e01").videos.map { it.name })
-        assertEquals(3, RcloneFolderFilter.size(view.copyFolders()))
+        assertEquals(4, RcloneFolderFilter.size(view.copyFolders()))
     }
 
     private fun CloudFolderView.copyFolders() = CloudFolderView(folders, videos.take(1))
-
-    @Test
-    fun likeEscapingMakesPercentUnderscoreAndBackslashLiteral() {
-        assertEquals("%100\\% a\\_b\\\\c%", RcloneFolderFilter.likePattern("100% a_b\\c"))
-        assertEquals("\\%\\_\\\\", RcloneFolderFilter.escapeLike("%_\\"))
-        assertEquals("plain", RcloneFolderFilter.escapeLike("plain"))
-    }
-
-    @Test
-    fun theSqlKeyDropsSeparatorsAndLowerCases() {
-        assertEquals("acod2013", RcloneFolderFilter.sqlKey("A.C.O.D. 2013"))
-        assertEquals("dontstop", RcloneFolderFilter.sqlKey("Don't-Stop"))
-        assertEquals("ab", RcloneFolderFilter.sqlKey("a_b"))
-    }
-
-    @Test
-    fun sqlMatchesAgreesWithTheSqlExpressionOnNames() {
-        assertTrue(RcloneFolderFilter.sqlMatches("The.Big_Show-1080p", RcloneFolderFilter.sqlKey("big show")))
-        assertFalse(RcloneFolderFilter.sqlMatches("The.Big.Show", RcloneFolderFilter.sqlKey("bigger")))
-        assertTrue(RcloneFolderFilter.sqlMatches("whatever", ""))
-    }
-
-    @Test
-    fun theSqlNameExpressionStripsEachSeparatorOnce() {
-        assertEquals(
-            "replace(replace(replace(replace(replace(lower(f.name),'.',''),' ',''),'_',''),'-',''),'''','')",
-            RcloneFolderFilter.sqlName("f.name"),
-        )
-    }
 }

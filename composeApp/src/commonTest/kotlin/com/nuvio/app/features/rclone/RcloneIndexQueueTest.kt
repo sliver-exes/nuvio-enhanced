@@ -68,12 +68,12 @@ class RcloneIndexQueueTest {
     }
 
     @Test
-    fun indexNowOnAWaitingRemoteMovesItToTheFrontWithoutTouchingTheRun() {
+    fun indexNowOnAWaitingRemoteMovesItToTheFrontAndPausesTheRunBehindIt() {
         val (_, running) = queue("a", "b", "c").takeNext()
         val p = running.prioritize("c")
-        assertFalse(p.cancelRunning)
-        assertEquals("a", p.queue.running?.remote)
-        assertEquals(listOf("c", "b"), waiting(p.queue))
+        assertTrue(p.cancelRunning)
+        assertNull(p.queue.running)
+        assertEquals(listOf("c", "a", "b"), waiting(p.queue))
     }
 
     @Test

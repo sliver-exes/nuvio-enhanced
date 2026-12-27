@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -73,7 +72,6 @@ import nuvio.composeapp.generated.resources.rclone_folder_filter_action
 import nuvio.composeapp.generated.resources.rclone_folder_filter_count
 import nuvio.composeapp.generated.resources.rclone_folder_filter_hint
 import nuvio.composeapp.generated.resources.rclone_folder_filter_none
-import nuvio.composeapp.generated.resources.rclone_folder_filter_sub
 import nuvio.composeapp.generated.resources.rclone_excluded_title
 import nuvio.composeapp.generated.resources.rclone_hint_anime
 import nuvio.composeapp.generated.resources.rclone_hint_movies
@@ -136,7 +134,6 @@ internal class RcloneDiscoverActions(
     val onDownloadFolder: (remote: String, folder: String) -> Unit = RcloneFolderDownloads::open,
     val onFilterOpen: (Boolean) -> Unit = RcloneDiscover::setFilterOpen,
     val onFilter: (String) -> Unit = RcloneDiscover::setFilter,
-    val onSubfolders: (Boolean) -> Unit = RcloneDiscover::setIncludeSubfolders,
 )
 
 /** The content under Discover's filter row while Type is Cloud: a search result list, or the folder view. */
@@ -278,7 +275,7 @@ internal fun LazyListScope.rcloneDiscoverContent(
                                     modifier = Modifier.weight(1f),
                                     menu = {
                                         if (here != null && menuPath != null) {
-                                            FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions, playable = view.liveFrom == null)
+                                            FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions)
                                         }
                                     },
                                 )
@@ -300,7 +297,7 @@ internal fun LazyListScope.rcloneDiscoverContent(
                         onClick = { actions.onEnter(name) },
                         extra = {
                             if (here != null && menuPath != null) {
-                                FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions, playable = view.liveFrom == null)
+                                FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions)
                             }
                         },
                     )
@@ -633,7 +630,6 @@ private fun ChipPill(label: String, selected: Boolean, onClick: () -> Unit) {
 /** The "Filter this folder" field with its clear button, the "N of M" count and, for indexed folders, Include subfolders. */
 @Composable
 private fun FolderFilterBox(state: RcloneDiscoverState, actions: RcloneDiscoverActions) {
-    val canSub = state.view.liveFrom == null && RcloneDiscover.resolve(state.scope, state.path) != null
     // The text is held here so typing is never behind the state flow; the library gets every change.
     var text by remember { mutableStateOf(state.filterText) }
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
@@ -651,26 +647,12 @@ private fun FolderFilterBox(state: RcloneDiscoverState, actions: RcloneDiscoverA
         )
         val counts = state.filterCounts
         if (counts != null && state.filterText.isNotBlank()) {
-            val all = counts.second
             Text(
-                text = if (all != null) {
-                    stringResource(Res.string.rclone_folder_filter_count, counts.first, all)
-                } else {
-                    formatCount(counts.first.toLong())
-                },
+                text = stringResource(Res.string.rclone_folder_filter_count, counts.first, counts.second),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
             )
-        }
-        if (canSub) {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { actions.onSubfolders(!state.includeSubfolders) },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(checked = state.includeSubfolders, onCheckedChange = actions.onSubfolders)
-                Text(text = stringResource(Res.string.rclone_folder_filter_sub), style = MaterialTheme.typography.bodyMedium)
-            }
         }
     }
 }

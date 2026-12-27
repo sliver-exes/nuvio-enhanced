@@ -566,68 +566,6 @@ internal class RcloneIndexDb(
         ) { it.getText(0) }
     }
 
-    override fun filteredChildVideos(remote: String, folder: String, key: String, offset: Int, limit: Int): List<IndexHit> = synchronized(readLock) {
-        read().query(
-            "SELECT $HIT_COLUMNS FROM files f JOIN folders d ON d.id = f.folder_id " +
-                "WHERE d.remote = ? AND d.path = ? AND f.kind = 0 AND ${RcloneFolderFilter.sqlName("f.name")} LIKE ? ESCAPE '\\' " +
-                "ORDER BY f.skey, f.name LIMIT ? OFFSET ?",
-            {
-                it.bindText(1, remote); it.bindText(2, folder); it.bindText(3, RcloneFolderFilter.likePattern(key))
-                it.bindLong(4, limit.toLong()); it.bindLong(5, offset.toLong())
-            },
-            ::readHit,
-        )
-    }
-
-    // The child-folder query of [childFolders], with the name filter applied before the grouping and paging.
-    private fun childFolderNames(remote: String, folder: String, key: String, tail: String, bindTail: (SQLiteStatement, Int) -> Unit): List<String> {
-        val prefix = if (folder.isEmpty()) "" else "$folder/"
-        val like = RcloneFolderFilter.sqlName("c")
-        return read().query(
-            "SELECT c FROM (SELECT CASE WHEN instr(r, '/') > 0 THEN substr(r, 1, instr(r, '/') - 1) ELSE r END AS c, " +
-                "CASE WHEN instr(k, '/') > 0 THEN substr(k, 1, instr(k, '/') - 1) ELSE k END AS ck FROM " +
-                "(SELECT substr(d.path, length(?) + 1) AS r, substr(d.kpath, length(?) + 1) AS k FROM folders d " +
-                "WHERE d.remote = ? AND d.path >= ? AND d.path < ? " +
-                "AND EXISTS (SELECT 1 FROM files f WHERE f.folder_id = d.id AND f.kind = 0)) WHERE r <> '') " +
-                "WHERE $like LIKE ? ESCAPE '\\' GROUP BY c ORDER BY MIN(ck), c $tail",
-            {
-                it.bindText(1, prefix); it.bindText(2, RcloneSortKey.of(prefix)); it.bindText(3, remote)
-                it.bindText(4, prefix); it.bindText(5, prefix + PATH_RANGE_END)
-                it.bindText(6, RcloneFolderFilter.likePattern(key))
-                bindTail(it, 7)
-            },
-        ) { it.getText(0) }
-    }
-
-    override fun filteredChildFolders(remote: String, folder: String, key: String, offset: Int, limit: Int): List<String> = synchronized(readLock) {
-        childFolderNames(remote, folder, key, "LIMIT ? OFFSET ?") { st, at -> st.bindLong(at, limit.toLong()); st.bindLong(at + 1, offset.toLong()) }
-    }
-
-    override fun countChildren(remote: String, folder: String, key: String): Pair<Int, Int> = synchronized(readLock) {
-        val folders = childFolderNames(remote, folder, key, "") { _, _ -> }.size
-        val videos = read().query(
-            "SELECT COUNT(*) FROM files f JOIN folders d ON d.id = f.folder_id " +
-                "WHERE d.remote = ? AND d.path = ? AND f.kind = 0 AND ${RcloneFolderFilter.sqlName("f.name")} LIKE ? ESCAPE '\\'",
-            { it.bindText(1, remote); it.bindText(2, folder); it.bindText(3, RcloneFolderFilter.likePattern(key)) },
-        ) { it.getLong(0).toInt() }.firstOrNull() ?: 0
-        folders to videos
-    }
-
-    override fun videosUnder(remote: String, folder: String, key: String, limit: Int): List<IndexHit> = synchronized(readLock) {
-        val prefix = if (folder.isEmpty()) "" else "$folder/"
-        read().query(
-            "SELECT $HIT_COLUMNS FROM files f JOIN folders d ON d.id = f.folder_id " +
-                "WHERE d.remote = ? AND (d.path = ? OR (d.path >= ? AND d.path < ?)) AND f.kind = 0 " +
-                "AND ${RcloneFolderFilter.sqlName("f.name")} LIKE ? ESCAPE '\\' " +
-                "ORDER BY d.kpath, f.skey, f.name LIMIT ?",
-            {
-                it.bindText(1, remote); it.bindText(2, folder); it.bindText(3, prefix); it.bindText(4, prefix + PATH_RANGE_END)
-                it.bindText(5, RcloneFolderFilter.likePattern(key)); it.bindLong(6, limit.toLong())
-            },
-            ::readHit,
-        )
-    }
-
     override fun video(remote: String, path: String): IndexHit? = synchronized(readLock) {
         read().query(
             "SELECT $HIT_COLUMNS FROM files f JOIN folders d ON d.id = f.folder_id " +

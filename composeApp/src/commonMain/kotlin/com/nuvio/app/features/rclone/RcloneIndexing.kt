@@ -359,29 +359,6 @@ internal object RcloneIndexing {
         return withContext(Dispatchers.Default) { db.childFolders(remote, folder, offset, limit) }
     }
 
-    /** One page of the videos of [folder] whose name matches [key], same order as [childVideos]. See [RcloneFolderFilter]. */
-    suspend fun filteredChildVideos(remote: String, folder: String, key: String, offset: Int, limit: Int): List<IndexHit> {
-        val db = openStore() ?: return emptyList()
-        return withContext(Dispatchers.Default) { db.filteredChildVideos(remote, folder, key, offset, limit) }
-    }
-
-    suspend fun filteredChildFolders(remote: String, folder: String, key: String, offset: Int, limit: Int): List<String> {
-        val db = openStore() ?: return emptyList()
-        return withContext(Dispatchers.Default) { db.filteredChildFolders(remote, folder, key, offset, limit) }
-    }
-
-    /** (sub-folders, videos) of [folder] matching [key]; an empty key counts everything. */
-    suspend fun countChildren(remote: String, folder: String, key: String): Pair<Int, Int> {
-        val db = openStore() ?: return 0 to 0
-        return withContext(Dispatchers.Default) { db.countChildren(remote, folder, key) }
-    }
-
-    /** Videos in [folder] and below it whose name matches [key]. The index only, never rclone. */
-    suspend fun videosUnder(remote: String, folder: String, key: String, limit: Int): List<IndexHit> {
-        val db = openStore() ?: return emptyList()
-        return withContext(Dispatchers.Default) { db.videosUnder(remote, folder, key, limit) }
-    }
-
     suspend fun video(remote: String, path: String): IndexHit? {
         val db = openStore() ?: return null
         return withContext(Dispatchers.Default) { db.video(remote, path) }

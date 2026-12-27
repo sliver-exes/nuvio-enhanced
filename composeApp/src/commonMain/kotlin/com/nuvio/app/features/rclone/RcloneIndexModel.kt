@@ -158,24 +158,6 @@ internal interface RcloneIndexStore {
     fun childFolders(remote: String, folder: String, offset: Int, limit: Int): List<String> =
         children(remote, folder, offset + limit).folders.sorted().drop(offset).take(limit)
 
-    /**
-     * [childFolders] and [childVideos] narrowed to the names that contain [key] (see [RcloneFolderFilter.sqlKey]),
-     * in the same order, so paging stays right while a filter is on.
-     */
-    fun filteredChildFolders(remote: String, folder: String, key: String, offset: Int, limit: Int): List<String> =
-        childFolders(remote, folder, 0, FILTER_SCAN_LIMIT).filter { RcloneFolderFilter.sqlMatches(it, key) }.drop(offset).take(limit)
-
-    fun filteredChildVideos(remote: String, folder: String, key: String, offset: Int, limit: Int): List<IndexHit> =
-        childVideos(remote, folder, 0, FILTER_SCAN_LIMIT).filter { RcloneFolderFilter.sqlMatches(it.name, key) }.drop(offset).take(limit)
-
-    /** How many sub-folders and videos of [folder] match [key] (an empty key counts all of them). */
-    fun countChildren(remote: String, folder: String, key: String): Pair<Int, Int> =
-        filteredChildFolders(remote, folder, key, 0, FILTER_SCAN_LIMIT).size to
-            filteredChildVideos(remote, folder, key, 0, FILTER_SCAN_LIMIT).size
-
-    /** Videos in [folder] or anywhere below it whose name contains [key], in folder then natural order. Index only. */
-    fun videosUnder(remote: String, folder: String, key: String, limit: Int): List<IndexHit> = emptyList()
-
     /** The indexed video at [path] of [remote], or null. */
     fun video(remote: String, path: String): IndexHit? = null
 
@@ -236,6 +218,3 @@ internal sealed interface RcloneIndexAge {
         }
     }
 }
-
-/** The most rows the default in-memory filter looks through. */
-internal const val FILTER_SCAN_LIMIT = 1_000_000

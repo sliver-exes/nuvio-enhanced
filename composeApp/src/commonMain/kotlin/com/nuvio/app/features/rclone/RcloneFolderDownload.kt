@@ -60,6 +60,26 @@ import nuvio.composeapp.generated.resources.rclone_folder_filter_sub
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
+/**
+ * One folder's contents for the actions that walk folders (Play all, Shuffle): the index, or, for a remote whose
+ * index is not complete (the same test the folder view uses, [RcloneLiveLogic.useLive]), the live listing. A failed
+ * live call falls back to what the index has.
+ */
+internal object RcloneFolderSource {
+    suspend fun children(remote: String, folder: String): IndexChildren {
+        val status = RcloneIndexing.state.value.status[remote]
+        if (RcloneLiveLogic.useLive(status?.state ?: IndexRunState.None, status?.lastCompleteMs ?: 0L)) {
+            val live = RcloneLibrary.listLive(remote, folder) as? RcloneListState.Ready
+            if (live != null) {
+                val excluded = RcloneBrowsePrefs.excluded(remote)
+                val view = RcloneLiveLogic.view(remote, folder, live.folder, excluded)
+                return IndexChildren(view.folders, view.videos)
+            }
+        }
+        return RcloneIndexing.children(remote, folder)
+    }
+}
+
 /** What "Download folder" would queue, worked out before anything is. */
 internal class FolderDownloadPlan(
     /** The videos to queue, in natural order (Season 1 before Season 2 before Season 10, S01E01 first). */
@@ -182,9 +202,9 @@ internal object RcloneFolderDownloads {
         val live = RcloneLiveLogic.useLive(status?.state ?: IndexRunState.None, status?.lastCompleteMs ?: 0L)
         if (!live) {
             return if (includeSubfolders) {
-                RcloneIndexing.videosUnder(remote, folder, "", INDEX_LIMIT)
+                RclonePlaylists.collect(folder, INDEX_LIMIT) { RcloneIndexing.children(remote, it) }
             } else {
-                RcloneIndexing.filteredChildVideos(remote, folder, "", 0, INDEX_LIMIT)
+                RcloneIndexing.childVideos(remote, folder, 0, INDEX_LIMIT)
             }
         }
         return RcloneLibrary.listForDownload(remote, folder, includeSubfolders)

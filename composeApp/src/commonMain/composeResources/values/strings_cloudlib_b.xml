@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cloudlib_b_add_library">Add to library</string>
+    <string name="cloudlib_b_remove_library">Remove from library</string>
+    <string name="cloudlib_b_download">Download</string>
+    <string name="cloudlib_b_debrid_header">Debrid</string>
+    <string name="cloudlib_b_search_empty_title">No cloud matches</string>
+    <string name="cloudlib_b_search_empty_message">Nothing in your cloud matches this search.</string>
+</resources>

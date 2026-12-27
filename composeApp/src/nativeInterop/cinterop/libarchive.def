@@ -1,0 +1,4 @@
+headers = archive.h archive_entry.h
+package = com.nuvio.app.features.archive.libarchive
+staticLibraries = libarchive.a liblzma.a libzstd.a
+linkerOpts = -lz -lbz2 -liconv

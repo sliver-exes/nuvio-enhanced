@@ -42,6 +42,14 @@ internal object ArchivePlayGate {
         }
     }
 
+    /** True when the local file at [uri] is an archive by its bytes (any registered format); a file named like a video is not read. */
+    suspend fun isArchive(item: DownloadItem, uri: String): Boolean = withContext(Dispatchers.IO) {
+        if (isVideoFileName(item.fileName) && isVideoFileName(uri.substringBefore('?'))) return@withContext false
+        val name = ArchivePlatform.fileName(uri).ifBlank { item.fileName }
+        if (isVideoFileName(name)) return@withContext false
+        ArchiveExtractors.forHeader(ArchivePlatform.readHead(uri, SNIFF_BYTES)) != null
+    }
+
     /** Loopback URL that plays the video inside the local zip at [info]'s uri without extracting. */
     fun playDirect(info: ArchiveGateInfo): String? =
         info.plan.mapping.toVirtualFile(SegmentSource.Saf(info.uri), info.plan.entryName.substringAfterLast('/'))

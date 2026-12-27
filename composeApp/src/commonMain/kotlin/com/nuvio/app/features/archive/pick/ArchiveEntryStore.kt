@@ -1,5 +1,6 @@
 package com.nuvio.app.features.archive.pick
 
+import com.nuvio.app.features.archive.ArchivePlanHandoff
 import com.nuvio.app.features.archive.ArchivePlatform
 import com.nuvio.app.features.archive.ArchiveExtractors
 import com.nuvio.app.features.archive.ArchiveVideoPlan
@@ -11,25 +12,6 @@ import com.nuvio.app.features.downloads.DownloadsSettingsStorage
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-
-/**
- * The entry plan of a download that fetches one video out of an archive. Part A's scheduler reads it with
- * [ArchiveEntryPlans.get] at the start of a transfer (see PART-C.md, Requests).
- */
-internal object ArchiveEntryPlans {
-    private val json = Json { ignoreUnknownKeys = true }
-    private fun key(id: String) = "archive_entry_plan_$id"
-
-    fun put(downloadId: String, plan: ArchiveVideoPlan) {
-        DownloadsSettingsStorage.saveString(key(downloadId), json.encodeToString(plan))
-    }
-
-    fun get(downloadId: String): ArchiveVideoPlan? =
-        DownloadsSettingsStorage.loadString(key(downloadId))?.takeIf { it.isNotEmpty() }
-            ?.let { runCatching { json.decodeFromString<ArchiveVideoPlan>(it) }.getOrNull() }
-
-    fun clear(downloadId: String) = DownloadsSettingsStorage.saveString(key(downloadId), "")
-}
 
 @Serializable
 private class StoredSubtitle(val name: String, val extension: String, val language: String, val text: String)
@@ -49,7 +31,7 @@ internal object ArchiveEntrySubtitles {
     fun afterDownload(downloadId: String, videoUri: String) {
         val raw = DownloadsSettingsStorage.loadString(key(downloadId))?.takeIf { it.isNotEmpty() }
         DownloadsSettingsStorage.saveString(key(downloadId), "")
-        ArchiveEntryPlans.clear(downloadId)
+        ArchivePlanHandoff.clear(downloadId)
         if (raw == null) return
         val stored = runCatching { json.decodeFromString<List<StoredSubtitle>>(raw) }.getOrNull() ?: return
         DownloadSubtitles.saveArchiveTracks(videoUri, stored.map { ArchiveSubtitleText(it.name, it.extension, it.language, it.text) })

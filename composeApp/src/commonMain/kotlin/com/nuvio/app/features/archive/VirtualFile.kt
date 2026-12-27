@@ -229,7 +229,10 @@ internal interface PartLocator {
 /** Registry of mappers; first whose [StreamMapper.canMap] accepts the header wins. Part B registers more. */
 internal object StreamMappers {
     private val lock = kotlinx.atomicfu.locks.SynchronizedObject()
-    private val mappers = ArrayList<StreamMapper>().apply { add(ZipStreamMapper) }
+    private val mappers = ArrayList<StreamMapper>().apply {
+        add(ZipStreamMapper)
+        addAll(com.nuvio.app.features.archive.formats.libArchiveStreamMappers())
+    }
 
     fun register(mapper: StreamMapper) {
         kotlinx.atomicfu.locks.synchronized(lock) {

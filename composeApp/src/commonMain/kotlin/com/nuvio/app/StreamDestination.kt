@@ -21,7 +21,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
+import com.nuvio.app.features.archive.ArchivePlayGate
+import com.nuvio.app.features.archive.ArchivePrompt
+import com.nuvio.app.features.archive.ArchivePrompts
 import com.nuvio.app.features.archive.ArchiveStreamGate
+import com.nuvio.app.features.archive.pick.ArchiveBrowseRequests
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.nuvio
@@ -784,6 +788,38 @@ internal fun StreamDestination(
         archiveProbed: Boolean = false,
     ) {
         val zipUrl = stream.playableDirectUrl
+        // A downloaded copy (the Downloaded badge or row) that is really an archive never plays as the raw file: it goes
+        // to Extract-to-play or direct play (single video), or to the archive browser (several files).
+        if (!archiveProbed && stream.isLocalDownload && zipUrl != null) {
+            streamRouteScope.launch {
+                val item = DownloadsRepository.completedItemForLocalUri(zipUrl)
+                val gate = item?.let { ArchivePlayGate.inspect(it, zipUrl) }
+                fun play(url: String) = openSelectedStream(
+                    stream = stream.copy(url = url),
+                    resolvedResumePositionMs = resolvedResumePositionMs,
+                    resolvedResumeProgressFraction = resolvedResumeProgressFraction,
+                    forceExternal = forceExternal,
+                    forceInternal = forceInternal,
+                    saveForReuse = saveForReuse,
+                    archiveProbed = true,
+                )
+                when {
+                    item == null -> play(zipUrl)
+                    gate != null -> ArchivePrompts.show(
+                        ArchivePrompt(
+                            info = gate,
+                            onPlayDirect = { url -> play(url) },
+                            onExtracted = { updated ->
+                                streamRouteScope.launch { DownloadsRepository.resolvePlayableUri(updated)?.let(::play) }
+                            },
+                        ),
+                    )
+                    ArchivePlayGate.isArchive(item, zipUrl) -> ArchiveBrowseRequests.open(item)
+                    else -> play(zipUrl)
+                }
+            }
+            return
+        }
         if (!archiveProbed && ArchiveStreamGate.worthProbing(zipUrl)) {
             streamRouteScope.launch {
                 val proxy = ArchiveStreamGate.proxied(zipUrl.orEmpty(), sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request))

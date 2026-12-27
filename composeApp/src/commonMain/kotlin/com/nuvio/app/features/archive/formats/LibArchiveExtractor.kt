@@ -15,12 +15,15 @@ import com.nuvio.app.features.archive.ArchiveSession
 import com.nuvio.app.features.archive.ExtractProgress
 import com.nuvio.app.features.archive.ExtractResult
 
-/** Registers the libarchive readers (rar4, rar5, 7z, tar and compressed tars). Cheap: loads no native code. */
+/** The libarchive readers (rar4, rar5, 7z, tar and compressed tars). Cheap: loads no native code. [ArchiveExtractors] starts with them. */
+internal fun libArchiveExtractors(): List<ArchiveExtractor> = listOf(
+    ArchiveFormat.Rar4, ArchiveFormat.Rar5, ArchiveFormat.SevenZip, ArchiveFormat.Tar,
+    ArchiveFormat.Gzip, ArchiveFormat.Xz, ArchiveFormat.Zstd, ArchiveFormat.Bzip2,
+).map(::LibArchiveExtractor)
+
+/** Registers them again (a test that replaced one). */
 internal fun registerLibArchiveExtractors() {
-    listOf(
-        ArchiveFormat.Rar4, ArchiveFormat.Rar5, ArchiveFormat.SevenZip, ArchiveFormat.Tar,
-        ArchiveFormat.Gzip, ArchiveFormat.Xz, ArchiveFormat.Zstd, ArchiveFormat.Bzip2,
-    ).forEach { ArchiveExtractors.register(LibArchiveExtractor(it)) }
+    libArchiveExtractors().forEach { ArchiveExtractors.register(it) }
 }
 
 /** What the forward pass does with one entry: [output] gets the bytes, null skips it. */

@@ -43,7 +43,11 @@ internal interface ArchiveSession {
 /** Registry: first extractor whose [ArchiveExtractor.canRead] accepts the header wins. */
 internal object ArchiveExtractors {
     private val lock = SynchronizedObject()
-    private val extractors = ArrayList<ArchiveExtractor>().apply { add(ZipArchiveExtractor()) }
+    // Zip has its own reader; the libarchive readers (rar, 7z, tar, compressed tars) load no native code until they open a file.
+    private val extractors = ArrayList<ArchiveExtractor>().apply {
+        add(ZipArchiveExtractor())
+        addAll(com.nuvio.app.features.archive.formats.libArchiveExtractors())
+    }
 
     fun register(extractor: ArchiveExtractor) {
         synchronized(lock) {

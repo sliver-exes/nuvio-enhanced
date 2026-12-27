@@ -10,18 +10,27 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.encodeToString
 import kotlin.concurrent.Volatile
 
 /**
- * The plan a picker (Part C) stored for a download that fetches one entry of an archive. Same key and JSON
- * as `ArchiveEntryPlans` in the archive.pick package, so the schedulers read it without depending on the UI code.
+ * The plan a picker (Part C) stores for a download that fetches one entry of an archive; the schedulers read it
+ * (one type for both: the picker calls [put], the Android and iOS downloaders call [get]).
  */
 internal object ArchivePlanHandoff {
     private val json = Json { ignoreUnknownKeys = true }
 
+    private fun key(id: String) = "archive_entry_plan_$id"
+
+    fun put(downloadId: String, plan: ArchiveVideoPlan) {
+        DownloadsSettingsStorage.saveString(key(downloadId), json.encodeToString(ArchiveVideoPlan.serializer(), plan))
+    }
+
     fun get(downloadId: String): ArchiveVideoPlan? =
-        DownloadsSettingsStorage.loadString("archive_entry_plan_$downloadId")?.takeIf { it.isNotEmpty() }
+        DownloadsSettingsStorage.loadString(key(downloadId))?.takeIf { it.isNotEmpty() }
             ?.let { runCatching { json.decodeFromString<ArchiveVideoPlan>(it) }.getOrNull() }
+
+    fun clear(downloadId: String) = DownloadsSettingsStorage.saveString(key(downloadId), "")
 }
 
 /**

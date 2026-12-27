@@ -15,8 +15,8 @@ import com.nuvio.app.features.webresolver.hasArchiveFileName
 import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.archive.ArchiveJobs
+import com.nuvio.app.features.archive.ArchivePlanHandoff
 import com.nuvio.app.features.archive.ArchiveAutoExtract
-import com.nuvio.app.features.archive.pick.ArchiveEntryPlans
 import com.nuvio.app.features.archive.pick.ArchiveEntrySubtitles
 import com.nuvio.app.features.archive.pick.ArchivePick
 import com.nuvio.app.features.archive.pick.ArchiveSubtitleTemp
@@ -226,6 +226,17 @@ object DownloadsRepository {
     }
 
     /** [playableLocalFileUri] with the file check off the main thread. Call from the main thread. */
+    /** The finished download whose local file is [uri] (as the Downloaded badge and row stream it), or null. */
+    internal suspend fun completedItemForLocalUri(uri: String): DownloadItem? {
+        ensureLoaded()
+        return withContext(Dispatchers.Default) {
+            _uiState.value.items.firstOrNull { item ->
+                item.status == DownloadStatus.Completed &&
+                    (item.localFileUri == uri || DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) == uri)
+            }
+        }
+    }
+
     internal suspend fun resolvePlayableUri(item: DownloadItem): String? {
         ensureLoaded()
         if (item.status != DownloadStatus.Completed) return null
@@ -429,7 +440,7 @@ object DownloadsRepository {
         )
         // Stored before the queue can start it: the transfer reads the plan when it begins.
         if (archivePick != null) {
-            archivePick.plan?.let { ArchiveEntryPlans.put(downloadId, it) }
+            archivePick.plan?.let { ArchivePlanHandoff.put(downloadId, it) }
             ArchiveEntrySubtitles.stash(downloadId, archivePick.subtitles)
         }
         currentItems.add(0, queuedItem)

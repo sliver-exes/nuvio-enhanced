@@ -1,6 +1,8 @@
 package com.nuvio.app.features.downloads
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -135,20 +137,24 @@ class RangeOriginsTest {
         }
     }
 
+    // Real time on purpose: runTest's virtual clock skips SeekCaches.prepare's 8 s probe timeout (withTimeoutOrNull) at once,
+    // before the probe job, which runs on its own real dispatcher, has called the client (run 52058954620: expected 1 but was 0).
     @Test
     fun aKnownRangeOriginSkipsTheProbeAndAnUnknownOneRunsIt() = runTest {
-        val known = "https://probe-skip.example/v.mkv"
-        val unknown = "https://probe-run.example/v.mkv"
-        rangeOrigins.record(known, true)
-        try {
-            var opened = 0
-            val client = { opened++; error("probe") }
-            assertNull(SeekCaches.prepare(known, emptyMap(), SeekCacheSetting.Auto, client))
-            assertEquals(0, opened)
-            SeekCaches.prepare(unknown, emptyMap(), SeekCacheSetting.Auto, client)
-            assertEquals(1, opened)
-        } finally {
-            rangeOrigins.invalidate(known)
+        withContext(Dispatchers.Default) {
+            val known = "https://probe-skip.example/v.mkv"
+            val unknown = "https://probe-run.example/v.mkv"
+            rangeOrigins.record(known, true)
+            try {
+                var opened = 0
+                val client = { opened++; error("probe") }
+                assertNull(SeekCaches.prepare(known, emptyMap(), SeekCacheSetting.Auto, client))
+                assertEquals(0, opened)
+                SeekCaches.prepare(unknown, emptyMap(), SeekCacheSetting.Auto, client)
+                assertEquals(1, opened)
+            } finally {
+                rangeOrigins.invalidate(known)
+            }
         }
     }
 }

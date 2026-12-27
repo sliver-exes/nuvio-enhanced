@@ -170,3 +170,18 @@ class RcloneHideTest {
         assertEquals(listOf("a"), hid.map { it.name })
     }
 }
+
+class RcloneSelectionMigrationTest {
+    @Test
+    fun aFileFrom400CannotTellAChoiceFromTheDefaultSoEveryRemoteStartsOff() {
+        assertEquals(emptyList(), migratedSelection(listOf("box", "drive"), selectionModel = 0))
+        assertEquals(emptyList(), migratedSelection(emptyList(), selectionModel = 0))
+    }
+
+    @Test
+    fun aFreshOrLaterFileKeepsItsChoice() {
+        assertEquals(null, migratedSelection(null, selectionModel = 0))
+        assertEquals(listOf("box"), migratedSelection(listOf("box"), selectionModel = SELECTION_MODEL))
+        assertEquals(emptyList(), migratedSelection(emptyList(), selectionModel = SELECTION_MODEL))
+    }
+}

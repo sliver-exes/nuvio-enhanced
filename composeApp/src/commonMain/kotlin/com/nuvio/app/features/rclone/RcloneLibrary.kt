@@ -81,6 +81,8 @@ private data class RcloneStoredState(
     val generation: String = "0",
     val cacheCapMb: Int = RcloneDiskCache.DEFAULT_CAP_MB,
     val showInStreams: Boolean = true,
+    /** 0 for a file written by 4.0.0 (see [migratedSelection]); [SELECTION_MODEL] once 4.1 has written it. */
+    val selectionModel: Int = 0,
 )
 
 /**
@@ -91,6 +93,17 @@ internal fun resolveRcloneSelection(saved: List<String>?, remotes: List<RcloneRe
     val usable = remotes.filter { it.supported }.map { it.name }.toSet()
     return saved?.filter { it in usable && it !in hidden }?.toSet().orEmpty()
 }
+
+internal const val SELECTION_MODEL = 1
+
+/**
+ * 4.0.0 switched every remote on after the first import and saved that list (v4.0.0 RcloneLibrary.kt:81-83 resolved a
+ * missing choice to RcloneRemotes.defaultSelection, and connect() wrote the result back as `selected`), so its file cannot
+ * tell a remote the user chose from one that was on by default. From a 4.0.0 file every remote therefore starts off;
+ * the user switches on the ones to index. A file written by 4.1 ([SELECTION_MODEL]) is kept as it is.
+ */
+internal fun migratedSelection(saved: List<String>?, selectionModel: Int): List<String>? =
+    if (selectionModel >= SELECTION_MODEL) saved else saved?.let { emptyList() }
 
 /** The saved hidden names that the (new) config still has: they survive a replaced config. */
 internal fun resolveRcloneHidden(saved: List<String>, remotes: List<RcloneRemote>): Set<String> {
@@ -645,13 +658,14 @@ internal object RcloneLibrary {
 
     private fun readRemembered(): String? = runCatching { LiveTvSecretStorage.read(PASSWORD_KEY) }.getOrNull()
 
-    private fun readStored(): RcloneStoredState =
+    private fun readStored(): RcloneStoredState = (
         RcloneFiles.read(STATE_FILE)
             ?.let { runCatching { json.decodeFromString<RcloneStoredState>(it) }.getOrNull() }
             ?: RcloneStoredState()
+        ).let { it.copy(selected = migratedSelection(it.selected, it.selectionModel), selectionModel = SELECTION_MODEL) }
 
     private fun persist() {
-        RcloneFiles.write(STATE_FILE, json.encodeToString(RcloneStoredState.serializer(), stored))
+        RcloneFiles.write(STATE_FILE, json.encodeToString(RcloneStoredState.serializer(), stored.copy(selectionModel = SELECTION_MODEL)))
     }
 
     private const val MAX_CONFIG_CHARS = 2_000_000

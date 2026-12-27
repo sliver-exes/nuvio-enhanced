@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cloudc_selected_count">%1$d selected</string>
+    <string name="cloudc_select">Select</string>
+    <string name="cloudc_select_all">Select all</string>
+    <string name="cloudc_mark_watched">Mark watched</string>
+    <string name="cloudc_mark_unwatched">Mark unwatched</string>
+    <string name="cloudc_add_to_library">Add to library</string>
+    <string name="cloudc_search_incomplete">Some folders may be missing from these results.</string>
+    <string name="cloudc_search_min_chars">Type at least %1$d letters to search this folder.</string>
+</resources>

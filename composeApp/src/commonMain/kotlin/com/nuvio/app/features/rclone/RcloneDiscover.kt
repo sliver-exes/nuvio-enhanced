@@ -1,6 +1,5 @@
 package com.nuvio.app.features.rclone
 
-import com.nuvio.app.features.catalog.CATALOG_PAGE_SIZE
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.search.DiscoverCatalogOption
 import kotlinx.coroutines.CancellationException
@@ -15,6 +14,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.media_cloud
@@ -143,7 +144,16 @@ internal data class RcloneDiscoverState(
     val view: CloudFolderView = CloudFolderView(emptyList(), emptyList()),
     val loading: Boolean = false,
     val query: String = "",
-    val hits: List<IndexHit> = emptyList(),
+    /** Scoped cloud search: the cards under the open folder (and its subfolders) that match [query]. */
+    val searchCards: List<CloudCard> = emptyList(),
+    /** Remotes whose search rows came from a live listing, and whether some rows may be missing (see [CloudSearchResult]). */
+    val searchLiveFrom: List<String> = emptyList(),
+    val searchIncomplete: Boolean = false,
+    val searchBusy: Boolean = false,
+    /** Multi-select: keys from [CloudSelect]. Non-empty means selection mode. Cleared when the open folder changes. */
+    val selection: Set<String> = emptySet(),
+    /** Folder rows upgraded to a Series card where [RcloneCloudLibrary.cardForFolder] detects one, keyed by [CloudCards.key]. */
+    val folderCards: Map<String, CloudCard> = emptyMap(),
     /** Titles view (movies and series grouped from the index) instead of the folder view. */
     val titlesMode: Boolean = false,
     val titles: TitlesView = TitlesView(emptyList(), emptyList()),
@@ -165,6 +175,11 @@ internal data class RcloneDiscoverState(
 ) {
     val searching: Boolean get() = query.isNotBlank()
 
+    val selecting: Boolean get() = selection.isNotEmpty()
+
+    /** The top-bar back button and the system back gesture have something to do: leave selection, or go up a folder. */
+    val canGoBack: Boolean get() = selecting || path.isNotEmpty()
+
     /** What the folder list shows: the filtered rows while a filter is typed, else the whole folder. */
     val shown: CloudFolderView get() = filterView ?: view
 }
@@ -185,6 +200,8 @@ internal object RcloneDiscover {
     private var filterJob: Job? = null
     private var interrupted = false
 
+    private val folderCardLimit = Semaphore(2)
+
     init {
         // The Titles choice, the excluded folders and the hints live in RcloneBrowsePrefs; a change redraws the view.
         scope.launch {
@@ -193,6 +210,7 @@ internal object RcloneDiscover {
                 _state.update { it.copy(prefs = prefs, titlesMode = prefs.titlesView) }
                 if (before != prefs) {
                     RcloneLive.cache.clear() // live listings are cached with the exclusions applied
+                    _state.update { it.copy(folderCards = emptyMap()) }
                     load(_state.value.path)
                     if (_state.value.query.isNotBlank()) search(_state.value.query)
                 }
@@ -283,16 +301,32 @@ internal object RcloneDiscover {
         if (current.query.isNotBlank()) search(current.query)
     }
 
-    fun goTo(path: String) = load(path)
+    fun goTo(path: String) {
+        load(path)
+        rescope()
+    }
 
-    fun enter(folder: String) = load(if (_state.value.path.isEmpty()) folder else _state.value.path + "/" + folder)
+    fun enter(folder: String) {
+        load(if (_state.value.path.isEmpty()) folder else _state.value.path + "/" + folder)
+        rescope()
+    }
+
+    /** A query is set and the folder changed (a breadcrumb, a folder result, Back): the search runs again under the new folder. */
+    private fun rescope() {
+        val text = _state.value.query
+        if (text.isNotBlank()) search(text)
+    }
 
     fun up() {
         val path = _state.value.path
         load(RcloneLoneChild.upFrom(path, _state.value.merged))
+        rescope()
     }
 
-    fun refresh() = load(_state.value.path, force = true)
+    fun refresh() {
+        _state.update { it.copy(folderCards = emptyMap()) }
+        load(_state.value.path, force = true)
+    }
 
     /** The Retry of a failed live listing: asks the remote again, skipping the cached copies. */
     fun retry() = load(_state.value.path, force = true)
@@ -323,7 +357,7 @@ internal object RcloneDiscover {
         filterBase = null
         _state.update {
             val loading = it.copy(path = path, loading = true, loadingMore = false, liveError = null)
-            if (sameFolder) loading else loading.copy(filterOpen = false, filterText = "", filterView = null, filterCounts = null, filtering = false)
+            if (sameFolder) loading else loading.copy(selection = emptySet(), filterOpen = false, filterText = "", filterView = null, filterCounts = null, filtering = false)
         }
         loadJob = scope.launch {
             var failure: RcloneListState.Failed? = null
@@ -466,39 +500,118 @@ internal object RcloneDiscover {
         return RcloneTitles.group(RcloneIndexDedupe.byNameAndSize(visible, remotes))
     }
 
-    /** Empty query clears the results; the Discover search box feeds this while Type is Cloud. */
+    /**
+     * Cloud-only search, scoped to the open folder and its subfolders ([CloudSearchScoping.of]; the remote list searches
+     * every active remote). Never asks the addon search. Empty or too short a query clears the results; the Discover
+     * search box feeds this while Type is Cloud, after its own debounce.
+     */
     fun search(query: String) {
         searchJob?.cancel()
         val text = query.trim()
-        _state.update { it.copy(query = text, hits = if (text.isEmpty()) emptyList() else it.hits) }
+        _state.update {
+            it.copy(
+                query = text,
+                selection = emptySet(),
+                searchBusy = false,
+                searchCards = if (text.isEmpty()) emptyList() else it.searchCards,
+                searchLiveFrom = if (text.isEmpty()) emptyList() else it.searchLiveFrom,
+                searchIncomplete = if (text.isEmpty()) false else it.searchIncomplete,
+            )
+        }
         if (text.isEmpty()) {
             // Back from the results: the Titles view shows the whole library again.
             if (_state.value.titlesMode) load(_state.value.path)
             return
         }
+        if (!RcloneCloudSearch.isRunnable(text)) {
+            _state.update { it.copy(searchCards = emptyList(), searchLiveFrom = emptyList(), searchIncomplete = false) }
+            return
+        }
         searchJob = scope.launch {
             val current = _state.value
-            val remotes = current.scope?.let { listOf(it) } ?: current.activeRemotes
-            val hits = try {
-                RcloneIndexing.search(text, remotes, limit = CATALOG_PAGE_SIZE * 4, filter = current.filter)
+            val place = CloudSearchScoping.of(current.scope, current.path)
+            _state.update { if (it.query == text) it.copy(searchBusy = true) else it }
+            val result = try {
+                RcloneCloudSearch.run(place, text)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                emptyList()
+                CloudSearchResult(emptyList(), incomplete = true)
             }
-            val titles = if (current.titlesMode) {
-                try {
-                    titlesFor(current.scope, current.activeRemotes, hits)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
+            val cards = CloudSearchScoping.keepUnder(result.cards, place)
+            _state.update {
+                if (it.query == text) {
+                    it.copy(searchCards = cards, searchLiveFrom = result.liveFrom, searchIncomplete = result.incomplete, searchBusy = false)
+                } else {
+                    it
                 }
-            } else {
-                null
             }
-            _state.update { if (it.query == text) it.copy(hits = hits, titles = titles ?: it.titles) else it }
         }
+    }
+
+    // ---- multi-select, back, folder cards ------------------------------------------------------------------------
+
+    fun toggleSelect(key: String) = _state.update { it.copy(selection = CloudSelect.toggle(it.selection, key)) }
+
+    fun clearSelection() = _state.update { it.copy(selection = emptySet()) }
+
+    /** Every folder and video on screen (the filtered rows while a filter is typed). */
+    fun selectAll() = _state.update { it.copy(selection = CloudSelect.all(resolve(it.scope, it.path), it.shown)) }
+
+    /**
+     * Back, in order: leaves selection mode, else goes up one folder, else nothing (the host screen leaves).
+     * [CloudBack.next] is the pure rule; this applies it.
+     */
+    fun back() {
+        val s = _state.value
+        when (CloudBack.next(s.selection, s.path, s.merged).step) {
+            CloudBackStep.ClearSelection -> clearSelection()
+            CloudBackStep.FolderUp -> up()
+            CloudBackStep.Exit -> Unit
+        }
+    }
+
+    /** Resolves the card of one folder row (one tree walk, at most two at a time) into [RcloneDiscoverState.folderCards]. A failure leaves the plain Folder card. */
+    suspend fun requestFolderCard(remote: String, folder: String) {
+        val key = CloudCards.key(remote, folder)
+        if (key in _state.value.folderCards) return
+        val card = folderCardLimit.withPermit {
+            try {
+                RcloneCloudLibrary.cardForFolder(remote, folder)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                CloudCards.plainFolder(remote, folder)
+            }
+        }
+        _state.update { it.copy(folderCards = it.folderCards + (key to card)) }
+    }
+
+    /** The cards of the ticked rows, files and folders; a folder not resolved yet counts as a plain Folder card. */
+    internal fun selectedCards(state: RcloneDiscoverState = _state.value): List<CloudCard> =
+        CloudSelect.cards(state, resolve(state.scope, state.path), state.folderCards)
+
+    /** "Download" of the selection bar: exactly the ticked files go to the confirm sheet. Folders are not expanded. */
+    fun downloadSelected() {
+        val s = _state.value
+        val here = resolve(s.scope, s.path) ?: return
+        val files = CloudSelect.files(s)
+        if (files.isEmpty()) return
+        RcloneFolderDownloads.openSelected(here.first, files)
+        clearSelection()
+    }
+
+    fun markSelected(watched: Boolean) {
+        for (card in selectedCards()) {
+            if (!card.supportsWatched) continue
+            if (watched) RcloneCloudActions.markWatched(card) else RcloneCloudActions.markUnwatched(card)
+        }
+        clearSelection()
+    }
+
+    fun addSelectedToLibrary() {
+        for (card in selectedCards()) RcloneCloudActions.addToLibrary(card)
+        clearSelection()
     }
 
     internal fun parentOf(path: String): String = path.substringBeforeLast('/', "")
@@ -622,4 +735,90 @@ internal object RcloneLoneChild {
         val parent = path.substringBeforeLast('/', "")
         return if (path in merged) parent.substringBeforeLast('/', "") else parent
     }
+}
+
+/** Keys of the multi-select set, and the rules that read it. Pure. */
+internal object CloudSelect {
+    fun fileKey(hit: IndexHit): String = "v:" + hit.remote + ":" + hit.path
+
+    fun folderKey(remote: String, folder: String): String = "d:$remote:$folder"
+
+    fun toggle(selection: Set<String>, key: String): Set<String> = if (key in selection) selection - key else selection + key
+
+    /** Select all: every folder and every video (archives excluded) of [view]; nothing above the remotes ([here] null). */
+    fun all(here: Pair<String, String>?, view: CloudFolderView): Set<String> {
+        if (here == null) return emptySet()
+        val keys = LinkedHashSet<String>()
+        view.folders.forEach { keys += folderKey(here.first, RclonePaths.join(here.second, it)) }
+        view.videos.filterNot { RcloneArchiveRows.isArchive(it.name) }.forEach { keys += fileKey(it) }
+        return keys
+    }
+
+    /** The ticked files, from the rows loaded so far and the filtered rows. */
+    fun files(state: RcloneDiscoverState): List<IndexHit> =
+        (state.view.videos + (state.filterView?.videos ?: emptyList()))
+            .distinctBy { fileKey(it) }
+            .filter { fileKey(it) in state.selection }
+
+    /** The cards of the ticked rows; a folder missing from [folderCards] is a plain Folder card. */
+    fun cards(state: RcloneDiscoverState, here: Pair<String, String>?, folderCards: Map<String, CloudCard>): List<CloudCard> {
+        if (here == null) return emptyList()
+        val out = ArrayList<CloudCard>()
+        files(state).forEach { out += RcloneCloudLibrary.cardForFile(it) }
+        (state.view.folders + (state.filterView?.folders ?: emptyList())).distinct().forEach { name ->
+            val folder = RclonePaths.join(here.second, name)
+            if (folderKey(here.first, folder) in state.selection) {
+                out += folderCards[CloudCards.key(here.first, folder)] ?: CloudCards.plainFolder(here.first, folder)
+            }
+        }
+        return out
+    }
+}
+
+internal enum class CloudBackStep { ClearSelection, FolderUp, Exit }
+
+internal class CloudBackResult(val step: CloudBackStep, val selection: Set<String>, val path: String)
+
+/** What Back does: selection first, then up one folder, then nothing (the screen itself is left). Pure. */
+internal object CloudBack {
+    fun next(selection: Set<String>, path: String, merged: Set<String> = emptySet()): CloudBackResult = when {
+        selection.isNotEmpty() -> CloudBackResult(CloudBackStep.ClearSelection, emptySet(), path)
+        path.isNotEmpty() -> CloudBackResult(CloudBackStep.FolderUp, selection, RcloneLoneChild.upFrom(path, merged))
+        else -> CloudBackResult(CloudBackStep.Exit, selection, path)
+    }
+}
+
+/** Where a cloud search looks, from the open folder; and the guard that keeps results inside it. Pure. */
+internal object CloudSearchScoping {
+    /** The open folder and everything below it; above the remotes (the remote list) every active remote. */
+    fun of(scope: String?, path: String): CloudSearchScope =
+        RcloneDiscover.resolve(scope, path)?.let { CloudSearchScope(it.first, it.second) } ?: CloudSearchScope(null, "")
+
+    /** True when [path] is [folder] or below it; "Shows" does not match "Shows2". */
+    fun under(path: String, folder: String): Boolean {
+        val base = folder.trim('/')
+        return base.isEmpty() || path == base || path.startsWith("$base/")
+    }
+
+    /** Defence in depth: the cards inside [scope] only, whatever the search returned. */
+    fun keepUnder(cards: List<CloudCard>, scope: CloudSearchScope): List<CloudCard> =
+        cards.filter { (scope.remote == null || it.remote == scope.remote) && under(it.path, scope.folder) }
+
+    /** The Discover path a folder result opens: the remote is the first segment when the scope is every remote. */
+    fun discoverPath(scope: String?, remote: String, folder: String): String =
+        if (scope != null) folder else RclonePaths.join(remote, folder)
+}
+
+internal object CloudCards {
+    fun key(remote: String, folder: String): String = "$remote:$folder"
+
+    fun plainFolder(remote: String, folder: String): CloudCard =
+        CloudCard(
+            id = RcloneCloudIds.folderId(remote, folder),
+            kind = CloudCardKind.Folder,
+            remote = remote,
+            path = folder,
+            title = RclonePaths.name(folder),
+            year = null,
+        )
 }

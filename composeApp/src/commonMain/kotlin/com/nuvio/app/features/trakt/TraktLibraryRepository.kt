@@ -76,7 +76,13 @@ object TraktLibraryRepository {
     private var fetchedWatchlistActivity: String? = null
     private var fetchedEntriesByList: Map<String, List<LibraryItem>> = emptyMap()
 
+    /** Lists whose last fetch failed: their entries are the previous ones and only they are fetched again. */
+    private var failedListKeys: Set<String> = emptySet()
+    private var firstListFailure: Throwable? = null
+
     private fun resetFetchedState() {
+        failedListKeys = emptySet()
+        firstListFailure = null
         fetchedListRevisions = emptyMap()
         fetchedWatchlistActivity = null
         fetchedEntriesByList = emptyMap()
@@ -223,7 +229,8 @@ object TraktLibraryRepository {
             _uiState.value = snapshot.copy(
                 isLoading = false,
                 hasLoaded = true,
-                errorMessage = null,
+                // Lists that did load are shown; the message stays so the next refresh retries the failed ones.
+                errorMessage = firstListFailure?.let { traktLibraryLoadErrorMessage(it) },
             )
             persistSnapshot(_uiState.value)
             lastRefreshAtMs = now
@@ -405,7 +412,13 @@ object TraktLibraryRepository {
 
         // Cached tabs may be a minute old, so only freshly fetched revisions can prove a list unchanged.
         val watchlistActivity = if (tabsAreFresh) fetchWatchlistActivity(headers) else null
-        val reusable = if (tabsAreFresh) unchangedEntries(allTabs, watchlistActivity) else emptyMap()
+        val retryOnly = failedListKeys
+        val reusable = when {
+            tabsAreFresh -> unchangedEntries(allTabs, watchlistActivity)
+            // Cached tabs cannot prove a list unchanged, but after a partial failure only the failed lists are retried.
+            retryOnly.isNotEmpty() -> fetchedEntriesByList.filterKeys { it !in retryOnly }
+            else -> emptyMap()
+        }
 
         val entriesByList = fetchEntriesByList(
             headers = headers,
@@ -425,7 +438,7 @@ object TraktLibraryRepository {
 
         if (startGeneration == generation) {
             fetchedListRevisions = allTabs
-                .filter { tab -> tab.type == TraktListType.PERSONAL && tab.revision != null }
+                .filter { tab -> tab.type == TraktListType.PERSONAL && tab.revision != null && tab.key !in failedListKeys }
                 .associate { tab -> tab.key to tab.revision.orEmpty() }
             fetchedWatchlistActivity = watchlistActivity
             fetchedEntriesByList = entriesByList
@@ -538,6 +551,8 @@ object TraktLibraryRepository {
             entriesByList[tab.key] = emptyList()
         }
         val listSemaphore = Semaphore(LIST_FETCH_CONCURRENCY)
+        val failedNow = mutableSetOf<String>()
+        var firstFailure: Throwable? = null
         val personalTabs = allTabs.filter { it.type == TraktListType.PERSONAL }
 
         val watchlistDeferred = async {
@@ -550,12 +565,12 @@ object TraktLibraryRepository {
                 val listId = tab.traktListId?.toString() ?: tab.slug.orEmpty()
                 val unchanged = reusable[tab.key]
                 if (unchanged != null) {
-                    unchanged
+                    ListFetch(unchanged, null)
                 } else if (listId.isBlank()) {
-                    emptyList()
+                    ListFetch(emptyList(), null)
                 } else {
-                    listSemaphore.withPermit {
-                        fetchPersonalListItems(headers, tab)
+                    fetchListKeepingPrevious(fetchedEntriesByList[tab.key]) {
+                        listSemaphore.withPermit { fetchPersonalListItems(headers, tab) }
                     }
                 }
             }
@@ -566,16 +581,22 @@ object TraktLibraryRepository {
 
         val pendingEntries = personalEntries.toMutableMap()
         while (pendingEntries.isNotEmpty()) {
-            val (listKey, listItems) = select<Pair<String, List<LibraryItem>>> {
+            val (listKey, fetched) = select<Pair<String, ListFetch>> {
                 pendingEntries.forEach { (key, deferred) ->
                     deferred.onAwait { key to it }
                 }
             }
-            entriesByList[listKey] = listItems
+            entriesByList[listKey] = fetched.items
+            fetched.failure?.let { failure ->
+                failedNow += listKey
+                if (firstFailure == null) firstFailure = failure
+            }
             pendingEntries.remove(listKey)
             onProgress?.invoke(entriesByList.toMap())
         }
 
+        failedListKeys = failedNow
+        firstListFailure = firstFailure
         entriesByList.toMap()
     }
 
@@ -1036,3 +1057,17 @@ private data class TraktListShowRequestItemDto(
     val year: Int? = null,
     val ids: TraktIdsDto? = null,
 )
+
+internal class ListFetch(val items: List<LibraryItem>, val failure: Throwable?)
+
+/** One list's fetch: a failure keeps that list's previous entries (or none) instead of failing the whole refresh. */
+internal suspend fun fetchListKeepingPrevious(
+    previous: List<LibraryItem>?,
+    fetch: suspend () -> List<LibraryItem>,
+): ListFetch = try {
+    ListFetch(fetch(), null)
+} catch (error: CancellationException) {
+    throw error
+} catch (error: Exception) {
+    ListFetch(previous.orEmpty(), error)
+}

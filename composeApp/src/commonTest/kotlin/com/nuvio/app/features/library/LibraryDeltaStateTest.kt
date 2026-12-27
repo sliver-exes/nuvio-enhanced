@@ -142,6 +142,25 @@ class LibraryDeltaStateTest {
         return state
     }
 
+    @Test
+    fun `one bad library row is skipped and the rest of the payload survives`() {
+        val good = LibraryStoragePayloadCodec.encode(loadedState(listOf(libraryItem("keep"))).snapshot())
+        val raw = good.replace(""""items":[""", """"items":[{"id":"odd","type":"movie","name":"odd","posterShape":"Hexagon","savedAtEpochMs":2},{"id":"broken","type":"movie"},""")
+
+        val result = LibraryStoragePayloadCodec.decodeChecked(raw)
+
+        assertEquals(setOf("odd", "keep"), result.payload.items.map { it.id }.toSet())
+        assertEquals(1, result.skipped)
+        assertFalse(result.unreadable)
+    }
+
+    @Test
+    fun `an unreadable payload is flagged so it is not overwritten`() {
+        val result = LibraryStoragePayloadCodec.decodeChecked("{not json")
+        assertTrue(result.unreadable)
+        assertTrue(result.payload.items.isEmpty())
+    }
+
     private fun libraryItem(id: String): LibraryItem =
         LibraryItem(
             id = id,

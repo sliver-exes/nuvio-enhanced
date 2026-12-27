@@ -1,5 +1,6 @@
 package com.nuvio.app.features.rclone
 
+import kotlinx.coroutines.CancellationException
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.addons.httpGetText
@@ -154,17 +155,27 @@ internal object RcloneArtOnline {
         val lists = types.map { it to searchableCatalogs(it) }
         if (lists.all { it.second.isEmpty() }) throw IllegalStateException("No TMDB API key and no addon with search")
         val found = ArrayList<ArtCandidate>()
+        var failed = 0
         for ((type, catalogs) in lists) {
             for ((addon, catalog) in catalogs) {
                 val manifest = addon.manifest ?: continue
                 val url = buildCatalogUrl(manifest.transportUrl, type, catalog.id, genre = null, search = query.title, skip = null)
-                val payload = addonGate.withLock {
-                    val wait = lastAddonStart + addonGapMs - LibraryClock.nowEpochMs()
-                    if (wait > 0) delay(wait)
-                    lastAddonStart = LibraryClock.nowEpochMs()
-                    fetchText(url)
+                // One dead addon must not end the lookup: the next one is tried.
+                val items = try {
+                    val payload = addonGate.withLock {
+                        val wait = lastAddonStart + addonGapMs - LibraryClock.nowEpochMs()
+                        if (wait > 0) delay(wait)
+                        lastAddonStart = LibraryClock.nowEpochMs()
+                        fetchText(url)
+                    }
+                    HomeCatalogParser.parseCatalogResponse(payload, maxItems = ADDON_RESULTS).items
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failed++
+                    continue
                 }
-                HomeCatalogParser.parseCatalogResponse(payload, maxItems = ADDON_RESULTS).items.forEach { meta ->
+                items.forEach { meta ->
                     if (!meta.id.startsWith("tt")) return@forEach
                     found += ArtCandidate(
                         source = "addon",
@@ -179,6 +190,8 @@ internal object RcloneArtOnline {
                 if (RcloneMatcher.best(query, found) != null) return found
             }
         }
+        // Every addon that was asked failed and nothing was found: the caller remembers a short miss, not a 7-day one.
+        if (failed > 0 && found.isEmpty()) throw AddonSearchFailed()
         return found
     }
 
@@ -243,3 +256,6 @@ internal object RcloneArtOnline {
         }.getOrNull()
     }
 }
+
+/** Every addon asked for a title search failed (and none found anything): worth trying again within the hour. */
+internal class AddonSearchFailed : Exception("every addon search failed")

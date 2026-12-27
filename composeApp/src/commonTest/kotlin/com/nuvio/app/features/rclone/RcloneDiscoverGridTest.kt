@@ -62,19 +62,19 @@ class RcloneDiscoverGridTest {
     }
 
     @Test
-    fun theOpenFolderBecomesFolderCardsThenVideoCardsWithoutArchives() {
+    fun theOpenFolderBecomesFolderCardsThenVideoAndArchiveCards() {
         val view = CloudFolderView(
             folders = courseFolders,
             videos = listOf(hit("Course/Dune (2021).mkv"), hit("Course/notes.zip"), hit("Course/Show.S01E01.mkv")),
         )
         val resolved = RcloneCloudLibrary.cardForFile(hit("Course/Show.S01E01.mkv"))
         val built = DiscoverGridCards.build("Nuvio", "Course", view, emptyMap())
-        assertEquals(5, built.cards.size)
-        assertEquals(List(3) { CloudCardKind.Folder } + CloudCardKind.Movie + CloudCardKind.Series, built.cards.map { it.kind })
+        assertEquals(6, built.cards.size)
+        assertEquals(List(3) { CloudCardKind.Folder } + CloudCardKind.Movie + CloudCardKind.Movie + CloudCardKind.Series, built.cards.map { it.kind })
         assertTrue(built.cards.take(3).all { RcloneCloudIds.isFolderId(it.id) })
         assertEquals("Course/127--29-Mar", built.cards[0].path)
-        assertEquals(2, built.files.size)
-        assertEquals(resolved.id, built.cards[4].id)
+        assertEquals(3, built.files.size)
+        assertEquals(resolved.id, built.cards[5].id)
         assertEquals(CloudSelect.folderKey("Nuvio", "Course/127--29-Mar"), built.selectKey(built.cards[0]))
         assertEquals(CloudSelect.fileKey(hit("Course/Dune (2021).mkv")), built.selectKey(built.cards[3]))
     }

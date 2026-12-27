@@ -236,6 +236,7 @@ internal fun LazyListScope.libraryVerticalContent(
     activeDownloadItemFor: ((LibraryItem) -> ActiveDownloadCard?)? = null,
     onActiveDownloadTogglePause: ((ActiveDownloadCard) -> Unit)? = null,
     selectedIds: Set<String> = emptySet(),
+    dimmedIds: Set<String> = emptySet(),
 ) {
     items(
         items = projection.entries.chunked(columns),
@@ -260,6 +261,7 @@ internal fun LazyListScope.libraryVerticalContent(
             watchedKeys = watchedKeys,
             fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
             selectedIds = selectedIds,
+            dimmedIds = dimmedIds,
             onPosterClick = onPosterClick?.let { callback ->
                 { preview -> rowEntries.findEntry(preview)?.item?.let(callback) }
             },

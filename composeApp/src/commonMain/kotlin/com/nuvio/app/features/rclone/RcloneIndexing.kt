@@ -69,6 +69,9 @@ internal object RcloneIndexing {
     internal var activeRemotes: () -> List<String> = { RcloneLibrary.activeRemotes.value }
     internal var afterRun: () -> Unit = { RcloneRecent.onIndexRun() }
 
+    /** Books the 24-hour background wake-up of a remote (idempotent); a seam for tests. */
+    internal var bookDaily: (String) -> Unit = { RcloneIndexBackground.schedule(it) }
+
     private suspend fun openStore(): RcloneIndexStore? = storeProvider?.invoke() ?: storeLock.withLock {
         store ?: withContext(Dispatchers.Default) {
             RcloneFiles.directory()?.let { RcloneIndexDb("$it/$INDEX_FILE") }
@@ -349,6 +352,9 @@ internal object RcloneIndexing {
         val db = openStore() ?: return null
         val now = LibraryClock.nowEpochMs()
         val wanted = remotes.filter(::isActive)
+        // An ON remote always has its daily wake-up, even before its first successful run: a remote that hit the
+        // retry cap (or never finished once) is then tried again in the background.
+        wanted.forEach(bookDaily)
         val plan = withContext(Dispatchers.Default) {
             wanted.mapNotNull { remote ->
                 val status = db.status(remote)
@@ -376,6 +382,7 @@ internal object RcloneIndexing {
      * continues from the checkpoint.
      */
     suspend fun runChunk(remotes: Collection<String>, budgetMs: Long): ChunkOutcome {
+        remotes.filter(::isActive).forEach(bookDaily)
         RcloneIndexGate.pauseReason()?.let { return ChunkOutcome.Paused }
         val owned = !_state.value.busy
         // A remote whose last chunks failed three times is left alone until the daily recheck (or Index now).

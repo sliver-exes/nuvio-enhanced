@@ -339,6 +339,8 @@ internal fun rowExtras(
     folder: String?,
     hint: FolderHint?,
     actions: RcloneDiscoverActions,
+    /** A single file card: its menu offers Download (in every view, not only while selecting). */
+    download: IndexHit? = null,
 ): List<CloudMenuExtra> {
     val select = stringResource(Res.string.cloudc_select)
     val playAll = stringResource(Res.string.rclone_menu_play_all)
@@ -346,7 +348,11 @@ internal fun rowExtras(
     val clear = stringResource(Res.string.rclone_menu_clear_hint)
     val exclude = stringResource(Res.string.rclone_menu_exclude)
     val marks = FolderHint.values().map { it to stringResource(Res.string.rclone_menu_mark_as, hintLabel(it)) }
+    val downloadLabel = stringResource(Res.string.rclone_download_action)
     val items = ArrayList<CloudMenuExtra>()
+    if (download != null) {
+        items += CloudMenuExtra(downloadLabel, Icons.Rounded.Download) { dismiss(); actions.onDownload(download) }
+    }
     if (selectKey != null) {
         items += CloudMenuExtra(select, Icons.Rounded.Checklist) { dismiss(); actions.onToggleSelect(selectKey) }
     }

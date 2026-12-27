@@ -63,6 +63,8 @@ internal object RcloneArt {
     private const val CORRECTION_RESULTS = 8
     // "No match" is remembered for 7 days so a title the services do not know is not asked about again.
     private const val MISS_TTL_MS = 7L * 24 * 60 * 60 * 1000
+    // When every addon failed, the miss is remembered for one hour only.
+    internal const val SHORT_MISS_TTL_MS = 60L * 60 * 1000
 
     private val lookupLock = Mutex()
 
@@ -93,6 +95,10 @@ internal object RcloneArt {
                 withTimeoutOrNull(LOOKUP_TIMEOUT_MS) { RcloneArtOnline.candidates(query) }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: AddonSearchFailed) {
+                // Backdated so that the normal 7-day rule expires it after SHORT_MISS_TTL_MS.
+                write(file, StoredLookup(LibraryClock.nowEpochMs() - (MISS_TTL_MS - SHORT_MISS_TTL_MS), null))
+                null
             } catch (e: Exception) {
                 log.w { "lookup failed: ${e.message?.take(120)}" }
                 null

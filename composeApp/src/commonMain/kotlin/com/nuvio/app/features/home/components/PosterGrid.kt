@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -37,6 +39,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.nuvio.app.features.rclone.RcloneCloudIds
+import com.nuvio.app.features.rclone.RcloneArchiveRows
+import com.nuvio.app.features.rclone.RclonePaths
 import com.nuvio.app.features.rclone.RcloneItemRef
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.ui.NuvioCardDepthSurface
@@ -83,6 +87,8 @@ internal fun PosterGridRow(
     fullyWatchedSeriesKeys: Set<String> = emptySet(),
     /** Ids of the tiles that are ticked in a selection (cloud multi-select); they get a check badge. */
     selectedIds: Set<String> = emptySet(),
+    /** Ids of the tiles drawn faded (a cloud file that cannot be played offline). */
+    dimmedIds: Set<String> = emptySet(),
     onPosterClick: ((MetaPreview) -> Unit)? = null,
     onPosterLongClick: ((MetaPreview) -> Unit)? = null,
     cellOverride: (@Composable (index: Int, modifier: Modifier) -> (@Composable () -> Unit)?)? = null,
@@ -103,7 +109,7 @@ internal fun PosterGridRow(
                 item = item,
                 cornerRadiusDp = posterCardStyle.cornerRadiusDp,
                 hideLabels = posterCardStyle.hideLabelsEnabled,
-                modifier = cellModifier,
+                modifier = if (item.id in dimmedIds) cellModifier.alpha(0.45f) else cellModifier,
                 isSelected = item.id in selectedIds,
                 isWatched = WatchingState.isPosterWatched(
                     watchedKeys = watchedKeys,
@@ -201,6 +207,8 @@ private fun PosterGridTile(
                 Icon(
                     imageVector = when {
                         RcloneCloudIds.isFolderId(item.id) -> Icons.Rounded.Folder
+                        RcloneItemRef.parse(item.id)?.let { RcloneArchiveRows.isArchive(RclonePaths.name(it.path)) } == true ->
+                            Icons.Rounded.FolderZip
                         item.type == "series" -> Icons.Rounded.Tv
                         else -> Icons.Rounded.Movie
                     },

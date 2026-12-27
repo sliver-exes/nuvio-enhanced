@@ -261,6 +261,18 @@ internal object RcloneCloudLibrary {
         )
     }
 
+    /** An archive file (zip, rar, 7z...) as a card of its own: named by its file name, opened like a video. */
+    fun archiveCard(hit: IndexHit, rank: Int = Int.MAX_VALUE): CloudCard = CloudCard(
+        id = RcloneItemRef(hit.remote, hit.path).encode(),
+        kind = CloudCardKind.Movie,
+        remote = hit.remote,
+        path = hit.path,
+        title = hit.name,
+        year = hit.year,
+        anchor = hit,
+        rank = rank,
+    )
+
     private fun movieCard(hit: IndexHit, rank: Int): CloudCard {
         val fromName = hit.title?.takeIf { it.isNotBlank() }
         val folderName = RclonePaths.name(RclonePaths.parent(hit.path))

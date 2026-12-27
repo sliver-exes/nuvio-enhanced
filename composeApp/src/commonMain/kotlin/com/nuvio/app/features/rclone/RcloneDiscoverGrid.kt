@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.background.appBackgroundCover
 import com.nuvio.app.core.ui.nuvioConsumePointerEvents
+import com.nuvio.app.features.home.components.HomeEmptyStateCard
 import com.nuvio.app.features.downloads.StoredOfflineMeta
 import com.nuvio.app.features.library.CloudMetaFeeder
 import com.nuvio.app.features.library.LibraryDisplaySettingsRepository
@@ -33,9 +34,11 @@ import com.nuvio.app.features.library.LibrarySourceMode
 import com.nuvio.app.features.library.LibraryVerticalProjection
 import com.nuvio.app.features.library.LibraryWatchedFilter
 import com.nuvio.app.features.library.buildCloudProjection
-import com.nuvio.app.features.library.buildCloudSections
+import com.nuvio.app.features.library.buildCloudSectionsOf
 import com.nuvio.app.features.library.cloudCardLine
-import com.nuvio.app.features.library.cloudVisibleCardIds
+import com.nuvio.app.features.library.CloudItemCache
+import com.nuvio.app.features.library.CloudRowIndex
+import com.nuvio.app.features.library.cloudRelevantMeta
 import com.nuvio.app.features.library.cloudWatchedKeys
 import com.nuvio.app.features.library.effectiveLibrarySortOption
 import com.nuvio.app.features.library.libraryContentTransitionModifier
@@ -47,8 +50,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.downloads_episodes
+import nuvio.composeapp.generated.resources.rclone_discover_empty
 import nuvio.composeapp.generated.resources.rclone_video_count
 import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.stringResource
 
 /*
  * Discover > Cloud as a poster grid: the folders, films and series of the open folder as the same cards, controls, eye
@@ -111,7 +116,7 @@ internal class DiscoverGridCards(
         }
 
         /**
-         * Folders first (a series folder as its Series card once resolved), then the videos (archives are not titles).
+         * Folders first (a series folder as its Series card once resolved), then the videos and the archives.
          * Pure: [folderCards] is [RcloneDiscoverState.folderCards].
          */
         fun build(remote: String, folder: String, view: CloudFolderView, folderCards: Map<String, CloudCard>): DiscoverGridCards {
@@ -122,8 +127,7 @@ internal class DiscoverGridCards(
                 cards += folderCards[CloudCards.key(remote, path)] ?: CloudCards.plainFolder(remote, path)
             }
             for (hit in view.videos) {
-                if (RcloneArchiveRows.isArchive(hit.name)) continue
-                val card = RcloneCloudLibrary.cardForFile(hit)
+                val card = if (RcloneArchiveRows.isArchive(hit.name)) RcloneCloudLibrary.archiveCard(hit) else RcloneCloudLibrary.cardForFile(hit)
                 if (card.id in files) continue
                 files[card.id] = hit
                 cards += card
@@ -176,6 +180,8 @@ internal class CloudGridModel(
     val watchedKeys: Set<String>,
     val fullyWatchedSeriesKeys: Set<String>,
     val selectedIds: Set<String>,
+    /** Cards of files that cannot be played now (offline, no local copy): drawn faded. */
+    val dimmedIds: Set<String>,
     val onGenre: (String?) -> Unit,
     val onYear: (String?) -> Unit,
     val onWatched: (LibraryWatchedFilter) -> Unit,
@@ -225,9 +231,13 @@ internal fun rememberCloudGridModel(
     val byId = remember(cards) { cards.associateBy(CloudCard::id) }
     val sort = effectiveLibrarySortOption(displaySettings.sortOption, LibrarySourceMode.LOCAL)
     val watchedKeys = remember(cards, watched.watchedKeys, watch) { cloudWatchedKeys(cards, watched.watchedKeys, watch::isWatched) }
-    val projection = remember(cards, meta, displaySettings.selectedType, sort, genre, year, watchedFilter, watchedKeys, fullyWatchedSeriesKeys) {
+    // Only the metadata of the cards on screen matters: a poster arriving for another folder changes nothing here, and
+    // a card whose metadata did not change keeps its item (see CloudItemCache), so 5,000 cards are not rebuilt per poster.
+    val shownMeta = remember(cards, meta) { cloudRelevantMeta(cards, meta) }
+    val itemCache = remember { CloudItemCache() }
+    val projection = remember(cards, shownMeta, displaySettings.selectedType, sort, genre, year, watchedFilter, watchedKeys, fullyWatchedSeriesKeys) {
         buildCloudProjection(
-            sections = buildCloudSections(cards) { id -> meta[id] },
+            sections = buildCloudSectionsOf(cards) { card -> itemCache.item(card, shownMeta[card.id]) },
             selectedType = displaySettings.selectedType,
             sortOption = sort,
             selectedGenre = genre,
@@ -254,15 +264,22 @@ internal fun rememberCloudGridModel(
     val videoLines by produceState(emptyMap<Int, String>(), videoCounts) {
         value = videoCounts.associateWith { getPluralString(Res.plurals.rclone_video_count, it, it) }
     }
-    val releaseInfoFor = remember(byId, episodeLines, videoLines) {
+    val releaseInfoFor = remember(byId, built, episodeLines, videoLines) {
         { item: LibraryItem ->
             val card = byId[item.id]
+            val file = built.files[item.id]
             cloudCardLine(
                 year = item.releaseInfo,
                 episodes = card?.takeIf { it.kind == CloudCardKind.Series }?.let { episodeLines[it.episodeCount] },
                 videos = card?.videos?.takeIf { it > 0 }?.let { videoLines[it] },
+                fileInfo = file?.let(::hitSubtitle),
             )
         }
+    }
+    // Offline: a file with no local copy is faded, like its row was. Normal (online) marks cost nothing.
+    val marks = rememberOfflineMarks()
+    val dimmedIds = remember(built, marks) {
+        built.files.filter { (_, hit) -> marks.of(hit) == OfflineMark.Unavailable }.keys
     }
 
     val selectedIds = remember(cards, state.selection, gridView) {
@@ -274,8 +291,9 @@ internal fun rememberCloudGridModel(
         // A folder card is checked for being a series once it is near the screen, two walks at a time (see requestFolderCard).
         if (gridView == CloudGridView.Folder) LaunchedEffect(entryIds, columns) {
             val asked = HashSet<String>()
+            val rowIndex = CloudRowIndex(entryIds, columns)
             snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { info -> info.key } }.collect { keys ->
-                for (id in cloudVisibleCardIds(entryIds, columns, keys)) {
+                for (id in rowIndex.visibleCardIds(keys)) {
                     val card = byId[id] ?: continue
                     if (card.kind != CloudCardKind.Folder || !asked.add(id)) continue
                     launch { actions.onFolderCard(card.remote, card.path) }
@@ -291,7 +309,7 @@ internal fun rememberCloudGridModel(
                 val key = built.selectKey(card).takeIf { gridView == CloudGridView.Folder }
                 actions.cardMenu(
                     card,
-                    rowExtras(dismiss, key, card.remote.takeIf { folder != null }, folder, hint, actions),
+                    rowExtras(dismiss, key, card.remote.takeIf { folder != null }, folder, hint, actions, download = file),
                     dismiss,
                 )
             }
@@ -307,6 +325,7 @@ internal fun rememberCloudGridModel(
         watchedKeys = watchedKeys,
         fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
         selectedIds = selectedIds,
+        dimmedIds = dimmedIds,
         onGenre = { genre = it },
         onYear = { year = it },
         onWatched = { watchedFilterName = it.name },
@@ -375,5 +394,16 @@ internal fun LazyListScope.cloudPosterGrid(grid: CloudGridModel) {
         onPosterClick = grid.onClick,
         onPosterLongClick = grid.onLongClick,
         selectedIds = grid.selectedIds,
+        dimmedIds = grid.dimmedIds,
     )
+    // Never a blank screen: a view whose filters leave nothing (or that holds nothing) shows the normal empty card.
+    if (grid.projection.entries.isEmpty()) {
+        item(key = "cloud-grid-empty") {
+            HomeEmptyStateCard(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                title = stringResource(Res.string.rclone_discover_empty),
+                message = "",
+            )
+        }
+    }
 }

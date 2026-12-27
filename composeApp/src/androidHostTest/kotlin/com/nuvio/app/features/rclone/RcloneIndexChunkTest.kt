@@ -69,6 +69,7 @@ class RcloneIndexChunkTest {
         RcloneIndexing.sourceProvider = { RcloneLibrary.indexSource() }
         RcloneIndexing.activeRemotes = { RcloneLibrary.activeRemotes.value }
         RcloneIndexing.afterRun = { RcloneRecent.onIndexRun() }
+        RcloneIndexing.bookDaily = { RcloneIndexBackground.schedule(it) }
     }
 
     private class BrokenSource : RcloneIndexSource {
@@ -93,6 +94,28 @@ class RcloneIndexChunkTest {
         assertTrue(callsAfterThree >= 3, "each chunk tried the remote: $callsAfterThree")
         assertEquals(ChunkOutcome.Done, RcloneIndexing.runChunk(listOf(bad), 5_000))
         assertEquals(callsAfterThree, source.calls.get(), "a capped remote is not listed again")
+    }
+
+    @Test
+    fun anOnRemoteGetsItsDailyWakeUpBeforeItsFirstSuccessAndAfterTheCap() = runBlocking {
+        val bad = "never-worked"
+        val booked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        RcloneIndexing.bookDaily = { booked += it }
+        RcloneIndexing.activeRemotes = { listOf(bad) }
+        RcloneIndexing.sourceProvider = { SlowLaneSource(BrokenSource(), lane()) }
+        assertEquals(ChunkOutcome.Failed, RcloneIndexing.runChunk(listOf(bad), 5_000))
+        assertTrue(bad in booked, "booked after a failed first chunk: $booked")
+        booked.clear()
+        repeat(2) { RcloneIndexing.runChunk(listOf(bad), 5_000) }
+        booked.clear()
+        // Capped now: the chunk ends quietly, and the remote still has its daily job.
+        assertEquals(ChunkOutcome.Done, RcloneIndexing.runChunk(listOf(bad), 5_000))
+        assertTrue(bad in booked, "booked while capped: $booked")
+        // A remote that is not ON is not booked.
+        booked.clear()
+        RcloneIndexing.activeRemotes = { emptyList() }
+        RcloneIndexing.runChunk(listOf("off"), 5_000)
+        assertTrue(booked.isEmpty(), "an OFF remote is not booked: $booked")
     }
 
     @Test

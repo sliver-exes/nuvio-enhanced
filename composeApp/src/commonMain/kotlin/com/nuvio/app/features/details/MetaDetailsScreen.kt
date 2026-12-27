@@ -1517,6 +1517,17 @@ fun MetaDetailsScreen(
                                         }
                                     }
 
+                                    if (meta.type == "series" || hasEpisodes) {
+                                        item(key = "detail-rclone-download-all") {
+                                            com.nuvio.app.features.rclone.RcloneSeriesDownloadRow(
+                                                title = meta.name,
+                                                metaId = meta.id,
+                                                season = episodeNavigator.selectedSeason,
+                                                modifier = Modifier.padding(horizontal = contentHorizontalPadding),
+                                            )
+                                        }
+                                    }
+
                                     item(key = "detail-bottom-spacer") {
                                         Spacer(modifier = Modifier.height(nuvioSafeBottomPadding(32.dp)))
                                     }

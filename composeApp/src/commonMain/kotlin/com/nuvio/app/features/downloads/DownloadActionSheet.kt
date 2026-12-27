@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Pause
@@ -33,10 +34,12 @@ import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.core.ui.nuvioTypeScale
+import com.nuvio.app.features.archive.pick.ArchiveBrowse
 import com.nuvio.app.features.webresolver.probeLandingPage
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_delete
+import nuvio.composeapp.generated.resources.archive_browse
 import nuvio.composeapp.generated.resources.action_play
 import nuvio.composeapp.generated.resources.action_resume
 import nuvio.composeapp.generated.resources.action_retry
@@ -58,6 +61,7 @@ internal fun DownloadActionSheet(
     onShare: () -> Unit,
     onOpenWebPage: () -> Unit,
     onDelete: () -> Unit,
+    onBrowseArchive: (() -> Unit)? = null,
 ) {
     if (item == null) return
     val tokens = MaterialTheme.nuvio
@@ -134,6 +138,13 @@ internal fun DownloadActionSheet(
                     icon = Icons.Rounded.Share,
                     title = stringResource(Res.string.downloads_share),
                     onClick = { dismissAfter(onShare) },
+                )
+            }
+            if (onBrowseArchive != null && ArchiveBrowse.looksLikeArchive(item)) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.Folder,
+                    title = stringResource(Res.string.archive_browse),
+                    onClick = { dismissAfter(onBrowseArchive) },
                 )
             }
             NuvioBottomSheetActionRow(

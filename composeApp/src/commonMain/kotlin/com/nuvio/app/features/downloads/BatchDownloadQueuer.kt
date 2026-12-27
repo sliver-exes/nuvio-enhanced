@@ -1,5 +1,7 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.archive.pick.ArchivePeekFlow
+import com.nuvio.app.features.archive.pick.ArchivePick
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.debrid.DebridProviders
@@ -60,9 +62,17 @@ internal object BatchDownloadQueuer {
                     }
                 }
 
+                // A link that is an archive is read by its bytes; only the wanted episode's entry is fetched.
+                val archivePick = ArchivePeekFlow.resolve(
+                    url = streamToEnqueue.playableDirectUrl,
+                    headers = streamToEnqueue.behaviorHints.proxyHeaders?.request.orEmpty(),
+                    wantedSeason = target.season,
+                    wantedEpisode = target.episode,
+                    interactive = false,
+                )?.firstOrNull()
                 val didEnqueue = withContext(Dispatchers.Main) {
                     if (ProfileRepository.activeProfileId != startingProfileId) return@withContext false
-                    if (!enqueue(meta, item.episode, target, streamToEnqueue)) failedCount++
+                    if (!enqueue(meta, item.episode, target, streamToEnqueue, archivePick)) failedCount++
                     true
                 }
                 if (!didEnqueue) break
@@ -84,7 +94,7 @@ internal object BatchDownloadQueuer {
         queueJob = SupervisorJob()
     }
 
-    private fun enqueue(meta: MetaDetails, episode: MetaVideo, target: BatchEpisodeTarget, stream: StreamItem): Boolean {
+    private fun enqueue(meta: MetaDetails, episode: MetaVideo, target: BatchEpisodeTarget, stream: StreamItem, archivePick: ArchivePick?): Boolean {
         val episodeDetails = episode.takeUnless { target.isSingleTitle }
         val result = DownloadsRepository.enqueueFromStream(
             contentType = meta.type,
@@ -101,6 +111,7 @@ internal object BatchDownloadQueuer {
             episodeThumbnail = episodeDetails?.thumbnail,
             stream = stream,
             showMeta = meta,
+            archivePick = archivePick,
         )
         val succeeded = result.isSuccess
         if (!succeeded) InAppLogger.warn("Downloads/Batch", "Enqueue returned ${result.name} for S${target.season}E${target.episode}")

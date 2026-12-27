@@ -21,6 +21,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
+import com.nuvio.app.features.archive.ArchivePlayGate
+import com.nuvio.app.features.archive.ArchivePrompt
+import com.nuvio.app.features.archive.ArchivePrompts
+import com.nuvio.app.features.archive.ArchiveStreamGate
+import com.nuvio.app.features.archive.pick.ArchiveBrowseRequests
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.nuvio
@@ -68,7 +73,11 @@ import com.nuvio.app.features.party.matches
 import com.nuvio.app.features.party.partyMediaKey
 import com.nuvio.app.features.streams.LocalSharedStream
 import com.nuvio.app.features.streams.LocalStreamHighlight
+import com.nuvio.app.features.streams.LocalDownloadedStream
 import com.nuvio.app.features.streams.LocalLastUsedStream
+import com.nuvio.app.features.downloads.DownloadedStreamIndex
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.downloadedStreamIndexFlow
 import com.nuvio.app.features.streams.matches
 import com.nuvio.app.features.streams.SharedStream
 
@@ -704,7 +713,8 @@ internal fun StreamDestination(
         val playerLaunch = PlayerLaunch(
             profileId = launch.profileId,
             title = launch.title,
-            sourceUrl = sourceUrl,
+            // A .zip link of one video plays in place through a loopback server over Range requests.
+            sourceUrl = ArchiveStreamGate.proxied(sourceUrl, sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request)) ?: sourceUrl,
             sourceHeaders = sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request),
             sourceResponseHeaders = sanitizePlaybackResponseHeaders(stream.behaviorHints.proxyHeaders?.response),
             externalSubtitles = stream.externalSubtitles,
@@ -776,7 +786,56 @@ internal fun StreamDestination(
         forceExternal: Boolean,
         forceInternal: Boolean,
         saveForReuse: Boolean = true,
+        archiveProbed: Boolean = false,
     ) {
+        val zipUrl = stream.playableDirectUrl
+        // A downloaded copy (the Downloaded badge or row) that is really an archive never plays as the raw file: it goes
+        // to Extract-to-play or direct play (single video), or to the archive browser (several files).
+        if (!archiveProbed && stream.isLocalDownload && zipUrl != null) {
+            streamRouteScope.launch {
+                val item = DownloadsRepository.completedItemForLocalUri(zipUrl)
+                val gate = item?.let { ArchivePlayGate.inspect(it, zipUrl) }
+                fun play(url: String) = openSelectedStream(
+                    stream = stream.copy(url = url),
+                    resolvedResumePositionMs = resolvedResumePositionMs,
+                    resolvedResumeProgressFraction = resolvedResumeProgressFraction,
+                    forceExternal = forceExternal,
+                    forceInternal = forceInternal,
+                    saveForReuse = saveForReuse,
+                    archiveProbed = true,
+                )
+                when {
+                    item == null -> play(zipUrl)
+                    gate != null -> ArchivePrompts.show(
+                        ArchivePrompt(
+                            info = gate,
+                            onPlayDirect = { url -> play(url) },
+                            onExtracted = { updated ->
+                                streamRouteScope.launch { DownloadsRepository.resolvePlayableUri(updated)?.let(::play) }
+                            },
+                        ),
+                    )
+                    ArchivePlayGate.isArchive(item, zipUrl) -> ArchiveBrowseRequests.open(item)
+                    else -> play(zipUrl)
+                }
+            }
+            return
+        }
+        if (!archiveProbed && ArchiveStreamGate.worthProbing(zipUrl)) {
+            streamRouteScope.launch {
+                val proxy = ArchiveStreamGate.proxied(zipUrl.orEmpty(), sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request))
+                openSelectedStream(
+                    stream = if (proxy != null) stream.copy(url = proxy) else stream,
+                    resolvedResumePositionMs = resolvedResumePositionMs,
+                    resolvedResumeProgressFraction = resolvedResumeProgressFraction,
+                    forceExternal = forceExternal,
+                    forceInternal = forceInternal,
+                    saveForReuse = saveForReuse && proxy == null,
+                    archiveProbed = true,
+                )
+            }
+            return
+        }
         if (stream.needsUsenetPreparation) {
             if (preparingServerStream) return
             streamRouteScope.launch {
@@ -1030,6 +1089,20 @@ internal fun StreamDestination(
     val lastUsedMatcher: (StreamItem) -> Boolean = remember(lastUsedLink) {
         { stream -> lastUsedLink?.matches(stream) == true }
     }
+    val downloadedLabel = stringResource(Res.string.provider_downloaded)
+    val downloadedIndex by remember(effectiveVideoId, launch.parentMetaId, launch.seasonNumber, launch.episodeNumber, launch.type) {
+        downloadedStreamIndexFlow(
+            parentMetaId = launch.parentMetaId ?: effectiveVideoId,
+            seasonNumber = launch.seasonNumber,
+            episodeNumber = launch.episodeNumber,
+            videoId = effectiveVideoId,
+            type = launch.type,
+            providerLabel = downloadedLabel,
+        )
+    }.collectAsStateWithLifecycle(DownloadedStreamIndex.Empty)
+    val downloadedMatcher: (StreamItem) -> StreamItem? = remember(downloadedIndex) {
+        { stream -> downloadedIndex.match(stream)?.localStream }
+    }
     val streamHighlight: (StreamItem) -> String? = remember(partySource, partySourceLabel) {
         { stream -> if (partySource?.matches(stream) == true) partySourceLabel else null }
     }
@@ -1045,6 +1118,7 @@ internal fun StreamDestination(
         CompositionLocalProvider(
             LocalStreamHighlight provides streamHighlight,
             LocalLastUsedStream provides lastUsedMatcher,
+            LocalDownloadedStream provides downloadedMatcher,
             LocalSharedStream provides sharedStream,
         ) {
             StreamsScreen(

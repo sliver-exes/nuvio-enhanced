@@ -14,6 +14,9 @@ internal interface RcloneTextStore {
 private data class CachedVideo(val n: String, val s: Long)
 
 @Serializable
+private data class CachedFile(val n: String, val s: Long, val t: Long = 0L)
+
+@Serializable
 private data class CachedFolder(
     val remote: String,
     val path: String,
@@ -23,6 +26,7 @@ private data class CachedFolder(
     val subtitles: List<String>,
     val images: List<String> = emptyList(),
     val nfos: List<String> = emptyList(),
+    val files: List<CachedFile>? = null,
 )
 
 /** A listing read from disk, with how old it is. */
@@ -52,7 +56,7 @@ internal class RcloneListCache(
         val age = now() - cached.savedAt
         if (age < 0 || age >= ttlMs) return null
         return CachedListing(
-            RcloneFolder(cached.folders, cached.videos.map { RcloneVideo(it.n, it.s) }, cached.subtitles, cached.images, cached.nfos),
+            RcloneFolder(cached.folders, cached.videos.map { RcloneVideo(it.n, it.s) }, cached.subtitles, cached.images, cached.nfos, cached.files?.map { RcloneFile(it.n, it.s, it.t) }),
             age,
         )
     }
@@ -67,6 +71,7 @@ internal class RcloneListCache(
             subtitles = folder.subtitles,
             images = folder.images,
             nfos = folder.nfos,
+            files = folder.files?.map { CachedFile(it.name, it.size, it.modTimeMs) },
         )
         store.write(fileFor(remote, path), json.encodeToString(CachedFolder.serializer(), payload))
     }

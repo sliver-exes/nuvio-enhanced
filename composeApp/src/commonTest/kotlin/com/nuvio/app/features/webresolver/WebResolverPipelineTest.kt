@@ -122,4 +122,22 @@ class WebResolverPipelineTest {
         assertEquals(listOf("http", "hidden-web"), defaultWebResolverTiers(FakeHttp(emptyMap())).map { it.name })
         assertTrue(defaultWebResolverTiers(FakeHttp(emptyMap())).let { it[0].timeoutMs <= 5_000 && it[1].timeoutMs <= 15_000 })
     }
+
+    @Test
+    fun fileFoundInThePageGetsUserAgentRefererAndCookie() = runTest {
+        val http = FakeHttp(mapOf("https://cdn.example/v.m3u8" to reply("https://cdn.example/v.m3u8", "application/vnd.apple.mpegurl")))
+        val capture = probeCandidates(
+            listOf("https://cdn.example/v.m3u8"),
+            mapOf("X-Key" to "k"),
+            "https://host.example/page",
+            "cf_clearance=abc",
+            http,
+            userAgent = "WebViewUA",
+        )
+        val headers = capture!!.headers
+        assertEquals("WebViewUA", headers["User-Agent"])
+        assertEquals("https://host.example/page", headers["Referer"])
+        assertEquals("cf_clearance=abc", headers["Cookie"])
+        assertEquals("k", headers["X-Key"])
+    }
 }

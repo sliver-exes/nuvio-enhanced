@@ -85,6 +85,8 @@ import nuvio.composeapp.generated.resources.rclone_health_hint_error
 import nuvio.composeapp.generated.resources.rclone_health_hint_unreachable
 import nuvio.composeapp.generated.resources.rclone_health_huge_folders
 import nuvio.composeapp.generated.resources.rclone_health_huge_hint
+import nuvio.composeapp.generated.resources.rclone_health_retry_folders
+import nuvio.composeapp.generated.resources.rclone_health_unreadable_folders
 import nuvio.composeapp.generated.resources.rclone_health_ok
 import nuvio.composeapp.generated.resources.rclone_health_unreachable
 import nuvio.composeapp.generated.resources.rclone_howto_docs
@@ -130,6 +132,8 @@ import nuvio.composeapp.generated.resources.rclone_problem_unsupported_encryptio
 import nuvio.composeapp.generated.resources.rclone_problem_unusable_password
 import nuvio.composeapp.generated.resources.rclone_problem_wrong_password
 import nuvio.composeapp.generated.resources.rclone_remote_unsupported
+import nuvio.composeapp.generated.resources.rclone_remove_config
+import nuvio.composeapp.generated.resources.rclone_remove_confirm
 import nuvio.composeapp.generated.resources.rclone_settings
 import nuvio.composeapp.generated.resources.rclone_show_in_streams
 import nuvio.composeapp.generated.resources.rclone_starting
@@ -144,110 +148,18 @@ import nuvio.composeapp.generated.resources.rclone_section_title
 import androidx.compose.ui.platform.LocalUriHandler
 import org.jetbrains.compose.resources.stringResource
 
-/** The dialogs of the rclone section in Account settings; kept as a name so it survives rotation. */
-internal enum class RcloneDialog { Import, Password, Settings }
+/** The dialogs opened from the rclone sheet; kept as a name so it survives rotation. */
+internal enum class RcloneDialog { Import, Password, Settings, Remove }
 
-internal class RcloneTabActions(
-    val onDialog: (RcloneDialog) -> Unit,
-    val onToggle: (remote: String, active: Boolean) -> Unit,
-    val onIndexNow: (remote: String) -> Unit,
-)
-
-/**
- * "Cloud (rclone)" in Account settings, the only rclone screen of the app: connection status, the config actions, the
- * remotes with their active switch and index state, and the settings dialog. Browsing, search and playback are in
- * Discover under Type "Cloud" and read the local index.
- */
-@Composable
-internal fun RcloneSettingsSection() {
-    val state by RcloneLibrary.state.collectAsStateWithLifecycle()
-    val index by RcloneIndexing.state.collectAsStateWithLifecycle()
-    val health by RcloneHealth.state.collectAsStateWithLifecycle()
-    var dialogName by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { RcloneLibrary.ensureLoaded() }
-    LaunchedEffect(state.phase) {
-        if (state.phase == RclonePhase.NeedsPassword) {
-            dialogName = RcloneDialog.Password.name
-        } else if (dialogName == RcloneDialog.Password.name) {
-            dialogName = null
-        }
-    }
-    val actions = remember {
-        RcloneTabActions(
-            onDialog = { dialogName = it.name },
-            onToggle = { remote, active ->
-                val current = RcloneLibrary.state.value.selected
-                RcloneLibrary.setSelected(if (active) current + remote else current - remote)
-            },
-            onIndexNow = { remote -> RcloneIndexing.start(listOf(remote)) },
-        )
-    }
-    NuvioSurfaceCard {
-        Text(
-            text = stringResource(Res.string.rclone_section_title),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        SectionBody(state, index, health, actions)
-    }
-    RcloneDialogHost(
-        dialog = dialogName?.let { name -> RcloneDialog.entries.firstOrNull { it.name == name } },
-        state = state,
-        onDismiss = { dialogName = null },
-    )
+internal fun remoteIcon(type: String?): ImageVector = when (type) {
+    "crypt" -> Icons.Rounded.Lock
+    "sftp", "ftp", "webdav", "http" -> Icons.Rounded.Dns
+    "alias", "union", "combine", "local" -> Icons.Rounded.Folder
+    else -> Icons.Rounded.Public
 }
 
 @Composable
-private fun SectionBody(state: RcloneUiState, index: RcloneIndexState, health: Map<String, RemoteHealth>, actions: RcloneTabActions) {
-    when (state.phase) {
-        RclonePhase.Loading, RclonePhase.Starting -> LoadingLine(stringResource(Res.string.rclone_starting))
-
-        RclonePhase.NotConnected -> {
-            Message(
-                message = stringResource(Res.string.rclone_connect_message),
-                actionLabel = stringResource(Res.string.rclone_connect_action),
-                onAction = { actions.onDialog(RcloneDialog.Import) },
-            )
-            HowToConnect()
-        }
-
-        RclonePhase.NeedsPassword -> Message(
-            message = listOfNotNull(
-                stringResource(Res.string.rclone_locked_message),
-                state.problem?.let { problemText(it) },
-            ).joinToString("\n"),
-            actionLabel = stringResource(Res.string.rclone_locked_action),
-            onAction = { actions.onDialog(RcloneDialog.Password) },
-        )
-
-        RclonePhase.Unavailable -> Message(message = stringResource(Res.string.rclone_unavailable_message))
-
-        RclonePhase.Failed -> Message(
-            message = state.problem?.let { problemText(it) }.orEmpty(),
-            actionLabel = stringResource(Res.string.rclone_connect_action),
-            onAction = { actions.onDialog(RcloneDialog.Import) },
-        )
-
-        RclonePhase.Ready -> {
-            StatusRow(state, actions)
-            state.remotes.forEach { remote ->
-                RemoteRow(
-                    remote = remote,
-                    active = remote.name in state.selected,
-                    index = index,
-                    health = health[remote.name],
-                    onToggle = { actions.onToggle(remote.name, it) },
-                    onIndexNow = { actions.onIndexNow(remote.name) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun Message(message: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+internal fun RcloneMessage(message: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
     Text(
         text = message,
         style = MaterialTheme.typography.bodyMedium,
@@ -258,144 +170,9 @@ private fun Message(message: String, actionLabel: String? = null, onAction: (() 
     }
 }
 
-@Composable
-private fun StatusRow(state: RcloneUiState, actions: RcloneTabActions) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(Res.string.rclone_status_connected),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(Res.string.rclone_status_summary, state.remotes.size, state.selectedRemotes.size),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        TextButton(onClick = { actions.onDialog(RcloneDialog.Import) }) {
-            Text(stringResource(Res.string.rclone_replace_config))
-        }
-        IconButton(onClick = { actions.onDialog(RcloneDialog.Settings) }, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = Icons.Rounded.Tune,
-                contentDescription = stringResource(Res.string.rclone_settings),
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-private fun remoteIcon(type: String?): ImageVector = when (type) {
-    "crypt" -> Icons.Rounded.Lock
-    "sftp", "ftp", "webdav", "http" -> Icons.Rounded.Dns
-    "alias", "union", "combine", "local" -> Icons.Rounded.Folder
-    else -> Icons.Rounded.Public
-}
-
-/** One remote: type icon, name, crypt badge, active switch, and what the index holds with an Index now action. */
-@Composable
-private fun RemoteRow(
-    remote: RcloneRemote,
-    active: Boolean,
-    index: RcloneIndexState,
-    health: RemoteHealth?,
-    onToggle: (Boolean) -> Unit,
-    onIndexNow: () -> Unit,
-) {
-    val alpha = if (remote.supported) 1f else 0.38f
-    run {
-        Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(
-                    imageVector = remoteIcon(remote.type),
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = remote.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val note = if (remote.supported) remote.type else stringResource(Res.string.rclone_remote_unsupported)
-                    if (note != null) {
-                        Text(
-                            text = note,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
-                            maxLines = 1,
-                        )
-                    }
-                }
-                if (remote.type == "crypt") {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(12.dp),
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = alpha),
-                        )
-                        Text(
-                            text = stringResource(Res.string.rclone_badge_crypt),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = alpha),
-                        )
-                    }
-                }
-                Switch(checked = active && remote.supported, onCheckedChange = onToggle, enabled = remote.supported)
-            }
-            if (remote.supported && active) {
-                IndexLine(remote.name, index, onIndexNow)
-                HealthLine(remote.name, index, health)
-            }
-        }
-    }
-}
-
-@Composable
-private fun IndexLine(remote: String, index: RcloneIndexState, onIndexNow: () -> Unit) {
-    val status = index.status[remote]
-    val running = index.running == remote
-    val waiting = if (!running && remote in index.queued) index.running else null
-    val text = when {
-        running -> stringResource(Res.string.rclone_index_running, remote, formatCount(index.runningFiles))
-        // Queued behind another remote's run (one run at a time): say so instead of showing the old result with a spinner.
-        waiting != null -> stringResource(Res.string.rclone_index_waiting, waiting)
-        status == null || status.state == IndexRunState.None -> stringResource(Res.string.rclone_index_none)
-        status.lastCompleteMs > 0 -> stringResource(Res.string.rclone_index_updated, ageText(status.lastCompleteMs), formatCount(status.files))
-        else -> stringResource(Res.string.rclone_index_partial, formatCount(status.files))
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (running || (index.busy && index.queued.contains(remote))) {
-            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-        }
-        Text(
-            text = text,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        TextButton(onClick = onIndexNow, enabled = !running) {
-            Text(stringResource(Res.string.rclone_index_now))
-        }
-    }
-}
-
 /** First-run help: where the config file comes from, with a link to rclone's page for the command. */
 @Composable
-private fun HowToConnect() {
+internal fun HowToConnect() {
     val uriHandler = LocalUriHandler.current
     Text(
         text = stringResource(Res.string.rclone_howto_title),
@@ -420,7 +197,7 @@ private const val RCLONE_CONFIG_DOCS_URL = "https://rclone.org/commands/rclone_c
  * skipped for size. Only cleaned excerpts of rclone's error text are shown (see [RcloneHealthLogic.clean]).
  */
 @Composable
-private fun HealthLine(remote: String, index: RcloneIndexState, health: RemoteHealth?) {
+internal fun HealthLine(remote: String, index: RcloneIndexState, health: RemoteHealth?) {
     val warnings = RcloneIndexLink.warnings(index, remote)
     if (health == null && warnings.isEmpty()) return
     val color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -456,25 +233,27 @@ private fun HealthLine(remote: String, index: RcloneIndexState, health: RemoteHe
                 )
             }
         }
-        if (warnings.isNotEmpty()) {
-            Text(
-                text = stringResource(Res.string.rclone_health_huge_folders, warnings.size, warnings.first().path),
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = stringResource(Res.string.rclone_health_huge_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-            )
+        val summary = WarningSummary.of(warnings)
+        summary.tooBig?.let { group ->
+            WarningText(stringResource(Res.string.rclone_health_huge_folders, group.count, group.firstPath), color, 2)
+            WarningText(stringResource(Res.string.rclone_health_huge_hint), color, 3)
+        }
+        summary.unreadable?.let { group ->
+            WarningText(stringResource(Res.string.rclone_health_unreadable_folders, group.count, group.firstPath), color, 2)
+        }
+        summary.retryLater?.let { group ->
+            WarningText(stringResource(Res.string.rclone_health_retry_folders, group.count, group.firstPath), color, 2)
         }
     }
 }
 
 @Composable
-private fun LoadingLine(text: String?) {
+private fun WarningText(text: String, color: androidx.compose.ui.graphics.Color, maxLines: Int) {
+    Text(text = text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+internal fun LoadingLine(text: String?) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -492,7 +271,7 @@ private fun LoadingLine(text: String?) {
 }
 
 @Composable
-private fun problemText(problem: RcloneProblem): String = stringResource(
+internal fun problemText(problem: RcloneProblem): String = stringResource(
     when (problem) {
         RcloneProblem.WrongPassword -> Res.string.rclone_problem_wrong_password
         RcloneProblem.UnusablePassword -> Res.string.rclone_problem_unusable_password
@@ -516,6 +295,7 @@ internal fun RcloneDialogHost(
         RcloneDialog.Import -> ImportDialog(state, onDismiss)
         RcloneDialog.Password -> PasswordDialog(state, onDismiss)
         RcloneDialog.Settings -> SettingsDialog(state, onDismiss)
+        RcloneDialog.Remove -> RemoveDialog(onDismiss)
     }
 }
 
@@ -623,6 +403,28 @@ private fun PasswordDialog(state: RcloneUiState, onDismiss: () -> Unit) {
 }
 
 @Composable
+private fun RemoveDialog(onDismiss: () -> Unit) {
+    DialogSurface(onDismissRequest = onDismiss, title = stringResource(Res.string.rclone_remove_config)) {
+        Text(
+            text = stringResource(Res.string.rclone_remove_confirm),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        DialogButtons {
+            DialogButton(text = stringResource(Res.string.action_cancel), onClick = onDismiss)
+            DialogButton(
+                text = stringResource(Res.string.rclone_disconnect),
+                onClick = {
+                    RcloneLibrary.disconnect()
+                    onDismiss()
+                },
+                style = DialogButtonStyle.Destructive,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SettingsDialog(state: RcloneUiState, onDismiss: () -> Unit) {
     var text by rememberSaveable { mutableStateOf(formatLimit(state.tpsLimit)) }
     var showInStreams by rememberSaveable { mutableStateOf(state.showInStreams) }
@@ -717,15 +519,6 @@ private fun SettingsDialog(state: RcloneUiState, onDismiss: () -> Unit) {
             onClick = { RcloneLibrary.clearCache() },
             modifier = Modifier.fillMaxWidth(),
         )
-        DialogButton(
-            text = stringResource(Res.string.rclone_disconnect),
-            onClick = {
-                RcloneLibrary.disconnect()
-                onDismiss()
-            },
-            modifier = Modifier.fillMaxWidth(),
-            style = DialogButtonStyle.Destructive,
-        )
         DialogButtons {
             DialogButton(text = stringResource(Res.string.action_cancel), onClick = onDismiss)
             DialogButton(
@@ -751,7 +544,7 @@ private fun formatLimit(value: Double): String =
 
 
 @Composable
-private fun ageText(sinceMs: Long): String {
+internal fun ageText(sinceMs: Long): String {
     val age = remember(sinceMs) { RcloneIndexAge.of(LibraryClock.nowEpochMs() - sinceMs) }
     return when (age) {
         RcloneIndexAge.Now -> stringResource(Res.string.rclone_index_age_now)

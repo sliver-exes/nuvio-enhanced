@@ -17,9 +17,12 @@ import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.servers.ServerPlayback
 import com.nuvio.app.features.servers.serverPlaybackMessage
+import com.nuvio.app.features.archive.pick.ArchiveBrowse
+import com.nuvio.app.features.archive.NotStreamable
 import com.nuvio.app.features.streams.StreamBehaviorHints
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamLinkCacheRepository
+import com.nuvio.app.features.streams.StreamSubtitle
 import com.nuvio.app.features.streams.YouTubeStreamResolver
 import com.nuvio.app.features.usenet.UsenetFallbackSession
 import com.nuvio.app.features.usenet.UsenetPlayback
@@ -680,8 +683,10 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(
     downloadItem: DownloadItem,
     episode: MetaVideo,
     isAutoPlay: Boolean = false,
+    /** An archive entry's loopback URL and subtitles, when the next episode is inside the archive that is playing. */
+    archiveSource: Pair<String, List<StreamSubtitle>>? = null,
 ) {
-    val localFileUri = DownloadsRepository.playableLocalFileUri(downloadItem) ?: return
+    val localFileUri = archiveSource?.first ?: DownloadsRepository.playableLocalFileUri(downloadItem) ?: return
     invalidateSourceResolves()
     countEpisodeSwitch(isAutoPlay)
     resetEpisodePanelAndNextEpisodeState()
@@ -709,7 +714,7 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(
         ?.let { (it / 100f).coerceIn(0f, 1f) }
     val epResumePositionMs = epEntry?.playerResumePositionMs?.takeIf { it > 0L } ?: 0L
 
-    externalSubtitles = DownloadSubtitles.localSubtitles(localFileUri)
+    externalSubtitles = archiveSource?.second ?: DownloadSubtitles.localSubtitles(localFileUri)
     activeSourceUrl = localFileUri
     restartSourceFallback(activeSourceUrl, autoSelection = null)
     activeSourceAudioUrl = null
@@ -760,6 +765,19 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
                 !nextEpisodeCardDismissed && isAtNextEpisodeThreshold()
             ))
     if (!isCurrentRequest()) return
+    // The next episode of a season pack that is playing from its archive stays in that archive.
+    ArchiveBrowse.nextInArchive(activeSourceUrl)?.let { (archive, entry) ->
+        val next = nextEpisodeInfo
+        val episode = playerMetaVideos.firstOrNull { it.season == next?.season && it.episode == next?.episode }
+        if (episode != null && archive.reasons[entry.index] !is NotStreamable.Encrypted) {
+            scope.launch {
+                ArchiveBrowse.prepareDirectPlay(archive, entry)?.let { archiveSource ->
+                    switchToDownloadedEpisode(archive.item, episode, isAutoPlay = automatic, archiveSource = archiveSource)
+                }
+            }
+            return
+        }
+    }
     nextEpisodeAutoPlayAutomatic = automatic
 
     scope.launchPlayerNextEpisodeAutoPlay(

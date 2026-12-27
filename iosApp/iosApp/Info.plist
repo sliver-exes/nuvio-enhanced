@@ -81,6 +81,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.nuvio.app.rclone-index</string>
+		<string>com.nuvio.app.archive-extract</string>
 	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>

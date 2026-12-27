@@ -72,6 +72,23 @@ internal object DownloadSubtitles {
         Unit
     }
 
+    /** Adds subtitle files that came out of an archive to the tracks saved beside [localVideoUri]. */
+    fun saveArchiveTracks(localVideoUri: String, tracks: List<ArchiveSubtitleText>) {
+        if (tracks.isEmpty()) return
+        runCatching {
+            val storage = DownloadSubtitleStorage(localVideoUri)
+            val manifest = readManifest(storage)
+            val saved = manifest.tracks.toMutableList()
+            var next = (saved.maxOfOrNull { it.fileName.substringBefore('.').toIntOrNull() ?: -1 } ?: -1) + 1
+            for (track in tracks) {
+                val fileName = "${next++}.${track.extension}"
+                storage.write(fileName, track.text)
+                saved += DownloadedSubtitle("archive:${track.name}", fileName, track.language, track.name)
+            }
+            storage.write("manifest.json", json.encodeToString(SubtitleManifest(complete = manifest.complete, tracks = saved)))
+        }
+    }
+
     fun localSubtitles(localVideoUri: String): List<StreamSubtitle> {
         if (!localVideoUri.startsWith("file:") && !localVideoUri.startsWith("content:")) return emptyList()
         val storage = DownloadSubtitleStorage(localVideoUri)
@@ -86,6 +103,8 @@ internal object DownloadSubtitles {
             storage.read("manifest.json")?.let { json.decodeFromString<SubtitleManifest>(it) }
         }.getOrNull() ?: SubtitleManifest()
 }
+
+internal class ArchiveSubtitleText(val name: String, val extension: String, val language: String, val text: String)
 
 @Serializable
 private data class SubtitleManifest(

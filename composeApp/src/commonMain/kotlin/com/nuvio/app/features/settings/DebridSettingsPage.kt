@@ -206,6 +206,7 @@ import nuvio.composeapp.generated.resources.settings_debrid_rule_required_releas
 import nuvio.composeapp.generated.resources.settings_debrid_rule_required_release_groups_desc
 import nuvio.composeapp.generated.resources.settings_debrid_rule_excluded_release_groups
 import nuvio.composeapp.generated.resources.settings_debrid_rule_excluded_release_groups_desc
+import com.nuvio.app.features.rclone.RcloneProviderRow
 import org.jetbrains.compose.resources.stringResource
 
 private const val CLOUD_SERVICES_FAQ_URL = "https://nuvio.tv/faq#common-cloud-library-and-connected-accounts"
@@ -322,6 +323,8 @@ internal fun LazyListScope.debridSettingsContent(
                         },
                     )
                 }
+                SettingsGroupDivider(isTablet = isTablet)
+                RcloneProviderRow(isTablet = isTablet)
             }
         }
 

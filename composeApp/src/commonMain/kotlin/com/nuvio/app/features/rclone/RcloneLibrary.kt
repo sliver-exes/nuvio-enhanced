@@ -53,6 +53,8 @@ internal data class RcloneUiState(
     val problem: RcloneProblem? = null,
     val remotes: List<RcloneRemote> = emptyList(),
     val selected: Set<String> = emptySet(),
+    /** Remotes the user hid: always off, and out of every list but the sheet's "Hidden" section. */
+    val hidden: Set<String> = emptySet(),
     val tpsLimit: Double = RcloneBridge.DEFAULT_TPS_LIMIT,
     /** The limit rclone started with; a changed [tpsLimit] applies from the next start. */
     val runningTpsLimit: Double? = null,
@@ -65,22 +67,61 @@ internal data class RcloneUiState(
     val showInStreams: Boolean = true,
 ) {
     val selectedRemotes: List<RcloneRemote> get() = remotes.filter { it.name in selected && it.supported }
+
+    /** The usable remotes that are not hidden: what the "x of y active" counts speak of. */
+    val shownSupportedCount: Int get() = remotes.count { it.supported && it.name !in hidden }
 }
 
 @Serializable
 private data class RcloneStoredState(
     val selected: List<String>? = null,
+    val hidden: List<String> = emptyList(),
     val tpsLimit: Double = RcloneBridge.DEFAULT_TPS_LIMIT,
     val remember: Boolean = false,
     val generation: String = "0",
     val cacheCapMb: Int = RcloneDiskCache.DEFAULT_CAP_MB,
     val showInStreams: Boolean = true,
+    /** 0 for a file written by 4.0.0 (see [migratedSelection]); [SELECTION_MODEL] once 4.1 has written it. */
+    val selectionModel: Int = 0,
 )
 
-/** Which remotes are selected after a config is (re)loaded: the saved choice if it still fits, else the default. */
-internal fun resolveRcloneSelection(saved: List<String>?, remotes: List<RcloneRemote>): Set<String> {
+/**
+ * Which remotes are switched on after a config is (re)loaded: the saved choice if it still fits. A config with no saved
+ * choice (a fresh import) has every remote off; the user switches on the ones to use.
+ */
+internal fun resolveRcloneSelection(saved: List<String>?, remotes: List<RcloneRemote>, hidden: Set<String> = emptySet()): Set<String> {
     val usable = remotes.filter { it.supported }.map { it.name }.toSet()
-    return if (saved == null) RcloneRemotes.defaultSelection(remotes) else saved.filter { it in usable }.toSet()
+    return saved?.filter { it in usable && it !in hidden }?.toSet().orEmpty()
+}
+
+internal const val SELECTION_MODEL = 1
+
+/**
+ * 4.0.0 switched every remote on after the first import and saved that list (v4.0.0 RcloneLibrary.kt:81-83 resolved a
+ * missing choice to RcloneRemotes.defaultSelection, and connect() wrote the result back as `selected`), so its file cannot
+ * tell a remote the user chose from one that was on by default. From a 4.0.0 file every remote therefore starts off;
+ * the user switches on the ones to index. A file written by 4.1 ([SELECTION_MODEL]) is kept as it is.
+ */
+internal fun migratedSelection(saved: List<String>?, selectionModel: Int): List<String>? =
+    if (selectionModel >= SELECTION_MODEL) saved else saved?.let { emptyList() }
+
+/** The saved hidden names that the (new) config still has: they survive a replaced config. */
+internal fun resolveRcloneHidden(saved: List<String>, remotes: List<RcloneRemote>): Set<String> {
+    val names = remotes.map { it.name }.toSet()
+    return saved.filter { it in names }.toSet()
+}
+
+/** What hiding or unhiding [name] does: the new hidden set and the new selection (a hidden remote is always off). */
+internal data class HideResult(val hidden: Set<String>, val selected: Set<String>)
+
+internal fun applyHide(hidden: Set<String>, selected: Set<String>, name: String, hide: Boolean): HideResult =
+    if (hide) HideResult(hidden + name, selected - name) else HideResult(hidden - name, selected)
+
+/** The sheet's order: the active remotes first, then the rest, each in config order; hidden ones apart. */
+internal fun orderRemotesForSheet(remotes: List<RcloneRemote>, selected: Set<String>, hidden: Set<String>): Pair<List<RcloneRemote>, List<RcloneRemote>> {
+    val (hid, shown) = remotes.partition { it.name in hidden }
+    val (on, off) = shown.partition { it.name in selected && it.supported }
+    return (on + off) to hid
 }
 
 /**
@@ -214,17 +255,29 @@ internal object RcloneLibrary {
         }
     }
 
+    /** Hides or unhides one remote. Hiding an active one switches it off through the queue rules (run cancelled, dequeued). */
+    fun setHidden(name: String, hide: Boolean) {
+        val current = _state.value
+        if (current.remotes.none { it.name == name }) return
+        val next = applyHide(current.hidden, current.selected, name, hide)
+        stored = stored.copy(hidden = next.hidden.toList())
+        _state.update { it.copy(hidden = next.hidden) }
+        if (next.selected != current.selected) setSelected(next.selected) else persist()
+    }
+
     fun setSelected(names: Set<String>) {
         val current = _state.value
-        val valid = names.filter { name -> current.remotes.any { it.name == name && it.supported } }.toSet()
+        val valid = names.filter { name -> current.remotes.any { it.name == name && it.supported } && name !in current.hidden }.toSet()
+        val (switchedOn, switchedOff) = selectionChange(current.selected, valid)
         stored = stored.copy(selected = valid.toList())
         persist()
         _state.update { it.copy(selected = valid) }
         _activeRemotes.value = current.remotes.filter { it.name in valid }.map { it.name }
+        // Off: the run is cancelled and the remote leaves the line. On: only that remote joins it.
+        switchedOff.forEach { RcloneIndexing.switchedOff(it) }
         scope.launch {
             RcloneIndexing.refresh(valid)
-            // A remote that was just switched on and never indexed is indexed right away.
-            RcloneIndexing.start(valid.filter { RcloneIndexing.isUnindexed(it) })
+            switchedOn.forEach { RcloneIndexing.switchedOn(it) }
         }
     }
 
@@ -280,7 +333,7 @@ internal object RcloneLibrary {
             // answer holds nothing for longer than LIST_TIMEOUT_MS.
             val output = withTimeoutOrNull(LIST_TIMEOUT_MS) {
                 listLockFor(remote).withLock {
-                    live.rpcWithin(RcloneRpcPolicy.LIST, RcloneListing.request(remote, path), LIST_TIMEOUT_MS)
+                    live.rpcWithin(RcloneRpcPolicy.LIST, RcloneListing.request(remote, path, RcloneFeatures.skipModTime(live.features.of(remote))), LIST_TIMEOUT_MS)
                 }
             } ?: throw RcloneTimeoutException(RcloneRpcPolicy.LIST, LIST_TIMEOUT_MS)
             val folder = withContext(Dispatchers.Default) { RcloneListing.parse(output) }
@@ -364,6 +417,30 @@ internal object RcloneLibrary {
     suspend fun listLive(remote: String, path: String, force: Boolean = false): RcloneListState {
         if (!awaitReady()) return RcloneListState.Failed("rclone is not ready")
         return fetch(remote, path, force)
+    }
+
+    /**
+     * The videos in [folder] of a remote that has no index yet, for "Download folder": one operations/list call, recursive
+     * when [includeSubfolders] (rclone's own depth limit, the same call the indexer slices with), started by the user
+     * and under the tpslimit like every call. Null when rclone is not up, the call fails or the answer is too big to read.
+     */
+    suspend fun listForDownload(remote: String, folder: String, includeSubfolders: Boolean): List<IndexHit>? {
+        if (!awaitReady()) return null
+        val live = bridge ?: return null
+        return try {
+            val depth = if (includeSubfolders) RcloneRpcPolicy.MAX_LIST_DEPTH else 1
+            val request = RcloneIndexListing.sliceRequest(remote, folder, depth)
+            val output = live.rpcWithin(RcloneRpcPolicy.LIST, request, RcloneIndexListing.CALL_TIMEOUT_MS)
+            if (output.length > RcloneIndexListing.MAX_JSON_CHARS) return null
+            val page = withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, folder, depth) }
+            page.entries
+                .filter { it.kind == INDEX_KIND_VIDEO }
+                .map { RcloneLiveLogic.hitFor(remote, it.path, it.size) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /** Starts rclone if the Cloud tab has not yet (Continue Watching can open a file first) and waits for it. */
@@ -552,8 +629,9 @@ internal object RcloneLibrary {
             }
             runCatching { LiveTvSecretStorage.write(PASSWORD_KEY, if (stored.remember) unlockedWith else null) }
         }
-        val selected = resolveRcloneSelection(stored.selected, remotes)
-        stored = stored.copy(selected = selected.toList())
+        val hidden = resolveRcloneHidden(stored.hidden, remotes)
+        val selected = resolveRcloneSelection(stored.selected, remotes, hidden)
+        stored = stored.copy(selected = selected.toList(), hidden = hidden.toList())
         persist()
         _activeRemotes.value = remotes.filter { it.name in selected }.map { it.name }
         _state.update {
@@ -562,6 +640,7 @@ internal object RcloneLibrary {
                 problem = null,
                 remotes = remotes,
                 selected = selected,
+                hidden = hidden,
                 runningTpsLimit = stored.tpsLimit,
             )
         }
@@ -579,13 +658,14 @@ internal object RcloneLibrary {
 
     private fun readRemembered(): String? = runCatching { LiveTvSecretStorage.read(PASSWORD_KEY) }.getOrNull()
 
-    private fun readStored(): RcloneStoredState =
+    private fun readStored(): RcloneStoredState = (
         RcloneFiles.read(STATE_FILE)
             ?.let { runCatching { json.decodeFromString<RcloneStoredState>(it) }.getOrNull() }
             ?: RcloneStoredState()
+        ).let { it.copy(selected = migratedSelection(it.selected, it.selectionModel), selectionModel = SELECTION_MODEL) }
 
     private fun persist() {
-        RcloneFiles.write(STATE_FILE, json.encodeToString(RcloneStoredState.serializer(), stored))
+        RcloneFiles.write(STATE_FILE, json.encodeToString(RcloneStoredState.serializer(), stored.copy(selectionModel = SELECTION_MODEL)))
     }
 
     private const val MAX_CONFIG_CHARS = 2_000_000

@@ -56,16 +56,45 @@ internal object HiddenWebResolverHost {
             val probed = HashSet<String>()
             while (!current.result.isCompleted) {
                 delay(DOM_POLL_INTERVAL_MS)
-                val pageUrl = state.currentUrl?.invoke() ?: continue
-                val refs = state.evaluate(DOM_SCAN_SCRIPT).let(::parseDomScan)
-                val fresh = rankCandidateUrls(refs, pageUrl).filter { probed.add(it) }
-                if (fresh.isEmpty()) continue
-                val cookie = state.cookieHeader(pageUrl)
-                probeCandidates(fresh, current.request.headers, pageUrl, cookie, current.http, current.request.url)
-                    ?.let { current.result.complete(it) }
+                val poll = state.pollPage(current.request, current.http, probed)
+                // A bot check cannot be passed unseen: give up now so the visible browser opens without the wait.
+                if (poll.challenge) current.result.complete(null)
+                poll.capture?.let { current.result.complete(it) }
             }
         }
     }
+}
+
+/** What one look at the page found: the file, if a probed link was one, and whether the page is a bot check. */
+internal class PagePoll(val capture: WebResolverCapture?, val challenge: Boolean)
+
+/**
+ * Scans the page now (video elements, links, addresses the page already fetched), probes the ones not
+ * in [probed] yet and reports the first file. Shared by the hidden view and the visible browser.
+ */
+internal suspend fun WebResolverBrowserState.pollPage(
+    request: WebResolverRequest,
+    http: WebResolverHttp,
+    probed: MutableSet<String>,
+): PagePoll {
+    val pageUrl = currentUrl?.invoke() ?: return PagePoll(null, false)
+    val scan = evaluate(DOM_SCAN_SCRIPT)
+    val challenge = isBlockingChallenge(scan)
+    val fresh = rankCandidateUrls(parseDomScan(scan), pageUrl, acceptArchives = request.acceptArchives)
+        .filter { probed.add(it) }
+    if (fresh.isEmpty()) return PagePoll(null, challenge)
+    val capture = probeCandidates(fresh, request.headers, pageUrl, cookieHeader(pageUrl), http, request.url, userAgent)
+    return PagePoll(capture, challenge)
+}
+
+/**
+ * The visible browser's look at the page: only what the page itself loaded (see [pageLoadedFileUrl]),
+ * never a request of ours, with the web view's cookies, User-Agent and the page as Referer.
+ */
+internal suspend fun WebResolverBrowserState.loadedFileCapture(request: WebResolverRequest, waitedMs: Long): WebResolverCapture? {
+    val pageUrl = currentUrl?.invoke() ?: return null
+    val url = pageLoadedFileUrl(evaluate(DOM_SCAN_SCRIPT), pageUrl, request.acceptArchives, waitedMs) ?: return null
+    return WebResolverCapture(url, captureHeaders(request.headers, userAgent, pageUrl, cookieHeader(url), request.url, url))
 }
 
 private suspend fun WebResolverBrowserState.evaluate(script: String): String? =

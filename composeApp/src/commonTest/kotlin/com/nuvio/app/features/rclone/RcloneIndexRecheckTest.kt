@@ -21,6 +21,29 @@ class RcloneFolderPolicyTest {
     }
 
     @Test
+    fun aSkippedFolderThatMayPassBacksOffByAttemptCountUpToAWeek() {
+        val half = RcloneFolderPolicy.RETRY_BASE_MS
+        val timeout = RcloneFolderState.REASON_TIMEOUT
+        assertEquals(half, RcloneFolderPolicy.retryAfterMs(timeout, 1))
+        assertEquals(2 * half, RcloneFolderPolicy.retryAfterMs(timeout, 2))
+        assertEquals(4 * half, RcloneFolderPolicy.retryAfterMs(timeout, 3))
+        assertEquals(8 * half, RcloneFolderPolicy.retryAfterMs(timeout, 4))
+        // Never below the first wait, never past a week, however many tries.
+        assertEquals(half, RcloneFolderPolicy.retryAfterMs(timeout, 0))
+        assertEquals(256 * half, RcloneFolderPolicy.retryAfterMs(timeout, 9))
+        assertEquals(7 * D, RcloneFolderPolicy.retryAfterMs(timeout, 10))
+        assertEquals(7 * D, RcloneFolderPolicy.retryAfterMs(timeout, 500))
+    }
+
+    @Test
+    fun aFolderThatCannotBeReadForGoodOrIsTooLargeIsTriedWeekly() {
+        for (attempts in listOf(1L, 2L, 30L)) {
+            assertEquals(7 * D, RcloneFolderPolicy.retryAfterMs(RcloneFolderState.REASON_ERROR, attempts))
+            assertEquals(7 * D, RcloneFolderPolicy.retryAfterMs(RcloneFolderState.REASON_OVERSIZE, attempts))
+        }
+    }
+
+    @Test
     fun theThirtyDayEdge() {
         val now = 100 * D
         assertEquals(D, RcloneFolderPolicy.intervalMs(changedMs = now - 30 * D + 1, nowMs = now))

@@ -1,5 +1,6 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.archive.pick.ArchiveBrowseRequests
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -261,7 +262,7 @@ fun DownloadsScreen(
         },
         onOpenWebPage = {
             actionsItem?.let { item ->
-                val request = WebResolverRequest(item.sourceUrl, item.sourceHeaders)
+                val request = WebResolverRequest(item.sourceUrl, item.sourceHeaders, acceptArchives = true)
                 fun retry(capture: WebResolverCapture) = DownloadsRepository.retryWithSource(item.id, capture.url, capture.headers)
                 // Automatic tiers first; the visible browser only when they found nothing.
                 WebResolverHost.resolveAutomatically(request, onResult = { capture ->
@@ -270,6 +271,7 @@ fun DownloadsScreen(
             }
         },
         onDelete = { deleteItemId = actionsItem?.id },
+        onBrowseArchive = { actionsItem?.let(ArchiveBrowseRequests::open) },
     )
 
     val deleteItem = deleteItemId?.let { id -> uiState.items.firstOrNull { it.id == id } }

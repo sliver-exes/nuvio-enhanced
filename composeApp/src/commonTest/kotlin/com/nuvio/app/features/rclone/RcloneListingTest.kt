@@ -61,15 +61,35 @@ class RcloneListingTest {
     }
 
     @Test
-    fun theRequestIsOneNonRecursiveLevelWithoutTimesOrMimeTypes() {
+    fun theRequestIsOneNonRecursiveLevelWithTimesButWithoutMimeTypes() {
         val request = Json.parseToJsonElement(RcloneListing.request("my box", "Movies/2024")).jsonObject
         assertEquals("my box:", request.getValue("fs").jsonPrimitive.content)
         assertEquals("Movies/2024", request.getValue("remote").jsonPrimitive.content)
         val opt = request.getValue("opt").jsonObject
         assertEquals(false, opt.getValue("recurse").jsonPrimitive.boolean)
-        assertEquals(true, opt.getValue("noModTime").jsonPrimitive.boolean)
         assertEquals(true, opt.getValue("noMimeType").jsonPrimitive.boolean)
-        assertEquals(setOf("recurse", "noModTime", "noMimeType"), opt.keys)
+        assertEquals(setOf("recurse", "noMimeType"), opt.keys)
+    }
+
+    @Test
+    fun everyFileIsKeptWithItsTimeForTheWriteThrough() {
+        val folder = RcloneListing.parse(
+            """{"list":[
+                {"Name":"a.mkv","Size":5,"IsDir":false,"ModTime":"2024-03-09T21:14:05.123456789Z"},
+                {"Name":"notes.txt","Size":7,"IsDir":false,"ModTime":"2024-03-09T21:14:05Z"},
+                {"Name":"x.bin","Size":9,"IsDir":false},
+                {"Name":"Sub","Size":-1,"IsDir":true,"ModTime":"2024-03-09T21:14:05Z"}
+            ]}""",
+        )
+        val files = folder.files!!
+        assertEquals(listOf("a.mkv", "notes.txt", "x.bin"), files.map { it.name })
+        assertEquals(RcloneIndexListing.parseModTime("2024-03-09T21:14:05.123456789Z"), files[0].modTimeMs)
+        assertTrue(files[0].modTimeMs > 0)
+        assertEquals(7L, files[1].size)
+        assertEquals(0L, files[2].modTimeMs)
+        // The folder view still shows only folders and videos.
+        assertEquals(listOf("Sub"), folder.folders)
+        assertEquals(listOf("a.mkv"), folder.videos.map { it.name })
     }
 
     @Test

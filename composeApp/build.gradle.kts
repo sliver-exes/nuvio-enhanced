@@ -460,8 +460,22 @@ kotlin {
         val rcloneLibraryDirectory = rootProject.file(
             "build/rclone/ios/" + if (iosTarget.name == "iosArm64") "arm64" else "arm64-simulator",
         )
+        // libarchive.a, liblzma.a and libzstd.a, built by scripts/build-ios-libarchive.sh (called from prepare-ios-dependencies.sh).
+        val libarchiveDirectory = rootProject.file(
+            "build/libarchive/ios/" + if (iosTarget.name == "iosArm64") "arm64" else "arm64-simulator",
+        )
         iosTarget.compilations.getByName("main") {
             cinterops {
+                if (System.getProperty("os.name").startsWith("Mac")) {
+                    check(libarchiveDirectory.resolve("lib/libarchive.a").isFile) {
+                        "Run scripts/prepare-ios-dependencies.sh to build libarchive."
+                    }
+                }
+                create("libarchive") {
+                    defFile(project.file("src/nativeInterop/cinterop/libarchive.def"))
+                    compilerOpts("-I${libarchiveDirectory.resolve("include").absolutePath}")
+                    extraOpts("-libraryPath", libarchiveDirectory.resolve("lib").absolutePath)
+                }
                 create("commoncrypto") {
                     defFile(project.file("src/nativeInterop/cinterop/commoncrypto.def"))
                     compilerOpts("-I${project.projectDir}/src/nativeInterop/cinterop")
@@ -579,6 +593,8 @@ kotlin {
                 implementation(libs.compose.uiToolingPreview)
                 implementation(libs.androidx.appcompat)
                 implementation(libs.androidx.documentfile)
+                // libarchive 3.8.1 with zlib, bzip2, xz, lz4 and zstd, Apache-2.0; rar, 7z and tar readers (archive/formats). 1.1.7 needs compileSdk 37.2 (aar metadata), the app has 37.1.
+                implementation(libs.libarchive.android)
                 implementation(libs.androidx.activity.compose)
                 implementation(libs.androidx.core.splashscreen)
                 implementation(libs.androidx.work.runtime)

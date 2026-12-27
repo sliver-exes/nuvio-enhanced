@@ -29,7 +29,7 @@ internal val downloadHttpClient = OkHttpClient.Builder()
     .build()
 
 /** Download threads run at background priority so the player's CPU and I/O come first. */
-private val downloadDispatcher = Executors.newCachedThreadPool { runnable ->
+internal val downloadDispatcher = Executors.newCachedThreadPool { runnable ->
     Thread {
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
         runnable.run()
@@ -73,6 +73,8 @@ internal suspend fun transferAndroidDownload(
     onResumeVerified: () -> Unit = {},
     onHeaders: (totalBytes: Long?, validator: String?) -> Unit,
     onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+    /** When true, a body that starts like a zip throws [DownloadArchiveBodyException] before anything is written. */
+    detectArchive: Boolean = false,
 ): Unit = coroutineScope {
     val activeCall = AtomicReference<Call?>()
     val transfer = async(downloadDispatcher) {
@@ -249,6 +251,7 @@ internal suspend fun transferAndroidDownload(
                             looksLikeNonMediaResponse(contentType, buffer.copyOf(minOf(size, NON_MEDIA_SNIFF_BYTES)))) {
                             throw DownloadNotMediaException()
                         }
+                        if (detectArchive && startsAtZero && size >= 4 && looksLikeZipStart(buffer)) throw DownloadArchiveBodyException()
                         sink.open(append = startingBytes > 0L).use { output ->
                             while (size != -1) {
                                 output.write(buffer, 0, size)
@@ -385,3 +388,8 @@ internal fun parseDownloadContentRange(value: String): Pair<Long, Long?>? {
     if (end < start || (total != null && end >= total)) return null
     return start to total
 }
+
+/** Local file header ("PK\u0003\u0004") or an empty archive's end record ("PK\u0005\u0006") at the start of a body. */
+private fun looksLikeZipStart(buffer: ByteArray): Boolean =
+    buffer[0] == 0x50.toByte() && buffer[1] == 0x4B.toByte() &&
+        ((buffer[2] == 0x03.toByte() && buffer[3] == 0x04.toByte()) || (buffer[2] == 0x05.toByte() && buffer[3] == 0x06.toByte()))

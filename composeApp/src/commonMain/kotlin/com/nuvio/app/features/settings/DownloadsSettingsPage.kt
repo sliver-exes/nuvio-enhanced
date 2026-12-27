@@ -28,6 +28,14 @@ import com.nuvio.app.features.downloads.DownloadPreferredResolution
 import com.nuvio.app.features.downloads.DownloadsSettingsRepository
 import com.nuvio.app.features.downloads.SeekCacheSetting
 import com.nuvio.app.isIos
+import com.nuvio.app.features.archive.ArchiveSettings
+import nuvio.composeapp.generated.resources.archive_settings_auto_extract_description
+import nuvio.composeapp.generated.resources.archive_settings_auto_extract_title
+import nuvio.composeapp.generated.resources.archive_settings_delete_description
+import nuvio.composeapp.generated.resources.archive_settings_delete_title
+import nuvio.composeapp.generated.resources.archive_settings_keep_under_off
+import nuvio.composeapp.generated.resources.archive_settings_keep_under_title
+import nuvio.composeapp.generated.resources.archive_settings_keep_under_value
 import nuvio.composeapp.generated.resources.smart_downloads_description
 import nuvio.composeapp.generated.resources.smart_downloads_title
 import nuvio.composeapp.generated.resources.smart_downloads_auto_next_title
@@ -73,6 +81,8 @@ internal fun LazyListScope.downloadsSettingsContent(
         val concurrencyLimits by DownloadsSettingsRepository.concurrencyLimits.collectAsStateWithLifecycle()
         val backgroundDownloads by DownloadsSettingsRepository.backgroundDownloads.collectAsStateWithLifecycle()
         val seekCache by DownloadsSettingsRepository.seekCache.collectAsStateWithLifecycle()
+        remember { ArchiveSettings.ensureLoaded() }
+        val archiveSettings by ArchiveSettings.state.collectAsStateWithLifecycle()
         var showSeekCacheDialog by remember { mutableStateOf(false) }
         val smartDownloads by DownloadsSettingsRepository.smartDownloadsPreferences.collectAsStateWithLifecycle()
         var showPicker by remember { mutableStateOf(false) }
@@ -197,6 +207,35 @@ internal fun LazyListScope.downloadsSettingsContent(
                         checked = backgroundDownloads,
                         isTablet = isTablet,
                         onCheckedChange = DownloadsSettingsRepository::setBackgroundDownloads,
+                    )
+                }
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = stringResource(Res.string.archive_settings_auto_extract_title),
+                    description = stringResource(Res.string.archive_settings_auto_extract_description),
+                    checked = archiveSettings.autoExtract,
+                    isTablet = isTablet,
+                    onCheckedChange = ArchiveSettings::setAutoExtract,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = stringResource(Res.string.archive_settings_delete_title),
+                    description = stringResource(Res.string.archive_settings_delete_description),
+                    checked = archiveSettings.deleteAfterExtract,
+                    isTablet = isTablet,
+                    onCheckedChange = ArchiveSettings::setDeleteAfterExtract,
+                )
+                if (archiveSettings.deleteAfterExtract) {
+                    SettingsGroupDivider(isTablet = isTablet)
+                    SettingsNavigationRow(
+                        title = stringResource(Res.string.archive_settings_keep_under_title),
+                        description = if (archiveSettings.keepUnderMb == 0) {
+                            stringResource(Res.string.archive_settings_keep_under_off)
+                        } else {
+                            stringResource(Res.string.archive_settings_keep_under_value, archiveSettings.keepUnderMb)
+                        },
+                        isTablet = isTablet,
+                        onClick = ArchiveSettings::cycleKeepUnder,
                     )
                 }
                 SettingsGroupDivider(isTablet = isTablet)

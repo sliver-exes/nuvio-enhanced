@@ -1,5 +1,6 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.archive.pick.ArchivePeekFlow
 import com.nuvio.app.features.details.findEmbeddedStreams
 import com.nuvio.app.features.streams.StreamSourceLoader
 import com.nuvio.app.features.streams.StreamAutoPlaySource
@@ -612,6 +613,13 @@ object SmartDownloadsManager {
                     "Downloads/Smart",
                     "Auto-queueing next episode S${nextSeason}E${nextEpisodeNumber} for ${lookupMeta.name}",
                 )
+                val archivePick = ArchivePeekFlow.resolve(
+                    url = resolvedStream.playableDirectUrl,
+                    headers = resolvedStream.behaviorHints.proxyHeaders?.request.orEmpty(),
+                    wantedSeason = target.season,
+                    wantedEpisode = target.episode,
+                    interactive = false,
+                )?.firstOrNull()
                 val enqueueOutcome = withContext(Dispatchers.Main.immediate) {
                     if (!isCurrentSession(generation, request.profileId) ||
                         !DownloadsSettingsRepository.smartDownloads.value.autoDownloadNext
@@ -636,6 +644,7 @@ object SmartDownloadsManager {
                             stream = resolvedStream,
                             episodeOverview = nextVideo.overview,
                             showMeta = realMeta,
+                            archivePick = archivePick,
                         )
                         if (result.isSuccess) {
                             runCatching {

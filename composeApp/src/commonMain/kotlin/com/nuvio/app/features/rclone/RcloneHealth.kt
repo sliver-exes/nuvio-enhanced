@@ -22,15 +22,30 @@ internal object RcloneHealthLogic {
     private val authHints = listOf(
         "unauthorized", "unauthorised", "invalid_grant", "invalid_client", "unauthorized_client", "token expired",
         "refresh token", "config reconnect", "expired_access_token", "invalid_access_token", "authentication failed",
-        "auth failed", "login failed", "access denied", "permission denied",
+        "auth failed", "login failed",
     )
     // HTTP codes only as whole numbers, so an id or a size that contains 401 is not an auth error.
-    private val authCodes = Regex("""\b40[13]\b""")
+    private val authCodes = Regex("""\b401\b""")
+
+    // A 403 or "permission denied" on its own says this folder or account may not read something, not that the
+    // sign-in is dead (one folder of a remote can be forbidden while the rest lists). Only with auth wording above
+    // does it count as an expired sign-in; otherwise it is an Error whose detail starts with [ACCESS_DENIED].
+    private val deniedHints = listOf("access denied", "permission denied", "forbidden", "insufficient permission")
+    private val deniedCodes = Regex("""\b403\b""")
+    private val rateLimitHints = listOf("ratelimit", "rate limit", "rate_limit", "too many requests", "quota")
+    const val ACCESS_DENIED = "Access denied"
     private val networkHints = listOf(
         "did not answer", "timeout", "timed out", "connection refused", "connection reset", "no such host",
         "no route to host", "network is unreachable", "dial tcp", "i/o timeout", "tls handshake", "unexpected eof",
     )
     private val networkCodes = Regex("""\b50[234]\b""")
+
+    /** 403 or permission wording, and not a rate limit (Drive words those as a 403 too). */
+    fun isAccessDenied(message: String?): Boolean {
+        val text = message.orEmpty().lowercase()
+        if (rateLimitHints.any { it in text }) return false
+        return deniedHints.any { it in text } || deniedCodes.containsMatchIn(text)
+    }
 
     fun classify(message: String?): RemoteHealthKind {
         val text = message.orEmpty().lowercase()
@@ -61,8 +76,15 @@ internal object RcloneHealthLogic {
         return if (safe.length <= DETAIL_MAX) safe else safe.take(DETAIL_MAX - 1) + "…"
     }
 
-    fun failure(message: String?, atMs: Long): RemoteHealth =
-        RemoteHealth(classify(message), atMs, clean(message))
+    fun failure(message: String?, atMs: Long): RemoteHealth {
+        val kind = classify(message)
+        val detail = clean(message)
+        if (kind == RemoteHealthKind.Error && isAccessDenied(message)) {
+            val text = if (detail.isNullOrEmpty()) ACCESS_DENIED else "$ACCESS_DENIED: $detail"
+            return RemoteHealth(kind, atMs, if (text.length <= DETAIL_MAX) text else text.take(DETAIL_MAX - 1) + "…")
+        }
+        return RemoteHealth(kind, atMs, detail)
+    }
 
     fun ok(atMs: Long): RemoteHealth = RemoteHealth(RemoteHealthKind.Ok, atMs)
 }

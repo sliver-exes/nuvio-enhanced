@@ -45,6 +45,9 @@ for rclone_slice in arm64 arm64-simulator; do
     mv "${rclone_target}.part" "${rclone_target}"
 done
 
+# libarchive (rar, 7z, tar) for Library > Downloads > archives: built from pinned sources into build/libarchive/ios.
+"${repository_root}/scripts/build-ios-libarchive.sh"
+
 if [[ -f "${engine_framework}/Info.plist" ]]; then
     exit 0
 fi

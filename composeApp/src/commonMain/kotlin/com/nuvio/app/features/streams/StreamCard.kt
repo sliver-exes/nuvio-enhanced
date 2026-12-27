@@ -50,10 +50,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shadow
 import com.nuvio.app.features.usenet.isLabelBadge
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.provider_downloaded
 import nuvio.composeapp.generated.resources.streams_last_used
 import org.jetbrains.compose.resources.stringResource
 
 internal val LocalStreamHighlight = staticCompositionLocalOf<(StreamItem) -> String?> { { null } }
+
+/** The local copy of a downloaded stream, or null when this stream was not downloaded. */
+internal val LocalDownloadedStream = staticCompositionLocalOf<(StreamItem) -> StreamItem?> { { null } }
 
 internal val LocalLastUsedStream = staticCompositionLocalOf<(StreamItem) -> Boolean> { { false } }
 
@@ -81,6 +85,7 @@ internal fun StreamCard(
 ) {
     val partyLabel = if (isCurrent) null else LocalStreamHighlight.current(stream)
     val lastUsed = !isCurrent && LocalLastUsedStream.current(stream)
+    val downloaded = !isCurrent && LocalDownloadedStream.current(stream) != null
     val cardShape = RoundedCornerShape(12.dp)
     val badgeImages = stream.badges.filter { it.imageURL.isNotBlank() }
     val labelBadges = stream.badges.filter { it.isLabelBadge() }
@@ -150,6 +155,10 @@ internal fun StreamCard(
                 if (isCurrent && !currentLabel.isNullOrBlank()) {
                     Spacer(modifier = Modifier.width(8.dp))
                     CurrentStreamBadge(label = currentLabel)
+                }
+                if (downloaded) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    DownloadedStreamBadge()
                 }
                 if (lastUsed) {
                     Spacer(modifier = Modifier.width(8.dp))
@@ -358,7 +367,27 @@ private fun LastUsedStreamBadge() {
     }
 }
 
+@Composable
+private fun DownloadedStreamBadge() {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(DownloadedBadgeColor)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = stringResource(Res.string.provider_downloaded).uppercase(),
+            color = Color.Black,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.4.sp,
+            maxLines = 1,
+        )
+    }
+}
+
 private val LastUsedBadgeColor = Color(0xFFF5C84C)
+private val DownloadedBadgeColor = Color(0xFF6FD08C)
 
 internal const val StreamGlassTintAlpha = 0.45f
 

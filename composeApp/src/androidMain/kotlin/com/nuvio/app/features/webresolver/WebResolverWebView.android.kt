@@ -46,6 +46,7 @@ internal actual fun WebResolverWebView(
 
                 fun capture(url: String) {
                     stopLoading()
+                    cookies.flush()
                     latestOnCapture.value(
                         WebResolverCapture(
                             url = url,
@@ -72,7 +73,7 @@ internal actual fun WebResolverWebView(
                         // intent:, market: and other app schemes never leave the page view.
                         if (!isAllowedWebUrl(url)) return true
                         // A navigation straight to a video file; WebView reports no response type for it.
-                        if (webRequest.isForMainFrame && hasMediaFileName(url)) {
+                        if (webRequest.isForMainFrame && (hasMediaFileName(url) || (request.acceptArchives && hasArchiveFileName(url)))) {
                             capture(url)
                             return true
                         }
@@ -107,11 +108,12 @@ internal actual fun WebResolverWebView(
                 }
                 // Responses the WebView cannot show (attachments, binaries, video the page cannot play) land here.
                 setDownloadListener { url, _, contentDisposition, mimeType, _ ->
-                    if (isAllowedWebUrl(url) && shouldCaptureResponse(WebNavigationResponse(url, mimeType, contentDisposition, canRender = false, isDownload = true))) {
+                    if (isAllowedWebUrl(url) && shouldCaptureResponse(WebNavigationResponse(url, mimeType, contentDisposition, canRender = false, isDownload = true, acceptArchives = request.acceptArchives))) {
                         capture(url)
                     }
                 }
                 state.goBackAction = { if (canGoBack()) goBack() }
+                state.userAgent = settings.userAgentString
                 state.currentUrl = { this.url }
                 state.readCookieHeader = { target, deliver -> deliver(cookies.getCookie(target)) }
                 state.evaluateScript = { script, deliver ->

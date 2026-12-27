@@ -89,6 +89,8 @@ import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
+import com.nuvio.app.features.archive.pick.ArchivePeekFlow
+import com.nuvio.app.features.downloads.DownloadEnqueueResult
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.isTorrentDownloadCandidate
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
@@ -198,9 +200,7 @@ fun StreamsScreen(
         WatchedRepository.ensureLoaded()
         WatchedRepository.uiState
     }.collectAsStateWithLifecycle()
-    remember {
-        DownloadsRepository.ensureLoaded()
-    }
+    LaunchedEffect(Unit) { DownloadsRepository.ensureLoadedOffMain() }
     val isEpisode = seasonNumber != null && episodeNumber != null
     val clipboardManager = LocalClipboardManager.current
     val streamLinkCopiedText = stringResource(Res.string.streams_link_copied)
@@ -276,23 +276,39 @@ fun StreamsScreen(
 
     val startStreamDownload: (StreamItem) -> Unit = if (pick != null) pickStream else { stream ->
         fun enqueueDownload(downloadStream: StreamItem) {
-            val result = DownloadsRepository.enqueueFromStream(
-                contentType = type,
-                videoId = videoId,
-                parentMetaId = parentMetaId,
-                parentMetaType = parentMetaType,
-                title = title,
-                logo = logo,
-                poster = poster,
-                background = background,
-                seasonNumber = seasonNumber,
-                episodeNumber = episodeNumber,
-                episodeTitle = episodeTitle,
-                episodeThumbnail = episodeThumbnail,
-                stream = downloadStream,
-                episodeOverview = episodeOverview,
-            )
-            NuvioToastController.show(result.toastMessage())
+            // Behind the link an archive is sniffed by its bytes; a season pack asks which episodes to take.
+            // App scope: leaving the screen while the link is probed must not drop the download.
+            DownloadsRepository.appScope.launch {
+                val picks = ArchivePeekFlow.resolve(
+                    url = downloadStream.playableDirectUrl,
+                    headers = downloadStream.behaviorHints.proxyHeaders?.request.orEmpty(),
+                    wantedSeason = seasonNumber,
+                    wantedEpisode = episodeNumber,
+                    interactive = true,
+                )
+                if (picks != null && picks.isEmpty()) return@launch
+                var last: DownloadEnqueueResult? = null
+                for (pick in picks ?: listOf(null)) {
+                    last = DownloadsRepository.enqueueFromStream(
+                        contentType = type,
+                        videoId = pick?.videoId(parentMetaId, videoId) ?: videoId,
+                        parentMetaId = parentMetaId,
+                        parentMetaType = parentMetaType,
+                        title = title,
+                        logo = logo,
+                        poster = poster,
+                        background = background,
+                        seasonNumber = pick?.season ?: seasonNumber,
+                        episodeNumber = pick?.episode ?: episodeNumber,
+                        episodeTitle = if (pick?.season != null) null else episodeTitle,
+                        episodeThumbnail = if (pick?.season != null) null else episodeThumbnail,
+                        stream = downloadStream,
+                        episodeOverview = if (pick?.season != null) null else episodeOverview,
+                        archivePick = pick,
+                    )
+                }
+                last?.let { NuvioToastController.show(it.toastMessage()) }
+            }
         }
         if (stream.needsServerPreparation) {
             downloadScope.launch {
@@ -1209,14 +1225,16 @@ private fun LazyListScope.streamSection(
         ) { _, stream ->
             // The user's own rclone files look like the downloaded copy: same outline and badge.
             val isDownloaded = stream.isLocalDownload || stream.isRcloneSource
+            val downloadedCopy = LocalDownloadedStream.current
             val isSelectable = stream.isSelectableForPlayback(debridEnabled)
             val isUnsupportedTorrentStream =
                 stream.needsLocalDebridResolve &&
                     !AppFeaturePolicy.p2pEnabled &&
                     !(debridEnabled && stream.isAddonDebridCandidate)
+            val localCopy = if (isDownloaded) null else downloadedCopy(stream)
             StreamCard(
                 stream = stream,
-                enabled = isSelectable || isUnsupportedTorrentStream || isDownloaded,
+                enabled = isSelectable || isUnsupportedTorrentStream || isDownloaded || localCopy != null,
                 appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
                 showFileSizeBadges = showFileSizeBadges,
                 showAddonLogo = showAddonLogo,
@@ -1229,7 +1247,9 @@ private fun LazyListScope.streamSection(
                 },
                 outlined = isDownloaded,
                 onClick = {
-                    if (isSelectable || isDownloaded) {
+                    if (localCopy != null) {
+                        onStreamSelected(localCopy, resumePositionMs, resumeProgressFraction)
+                    } else if (isSelectable || isDownloaded) {
                         onStreamSelected(stream, resumePositionMs, resumeProgressFraction)
                     } else if (isUnsupportedTorrentStream) {
                         NuvioToastController.show(torrentNotSupportedText)

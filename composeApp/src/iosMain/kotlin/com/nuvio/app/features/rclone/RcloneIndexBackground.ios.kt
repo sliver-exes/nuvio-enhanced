@@ -54,6 +54,21 @@ internal actual object RcloneIndexBackground {
         BGTaskScheduler.sharedScheduler.cancelTaskRequestWithIdentifier(RCLONE_INDEX_TASK_ID)
     }
 
+    // The queue runs while the app is open. When the user leaves, iOS may give a processing task: ask for one now
+    // (the 24-hour request is replaced; runCheck books the next day again). Without one the queue waits for the app.
+    actual fun ensureRunning() {
+        val request = BGProcessingTaskRequest(identifier = RCLONE_INDEX_TASK_ID)
+        request.requiresNetworkConnectivity = true
+        request.requiresExternalPower = false
+        request.earliestBeginDate = null
+        BGTaskScheduler.sharedScheduler.submitTaskRequest(request, null)
+    }
+
+    actual fun stopRunning() {
+        // The 24-hour recheck stays booked; only a request made for a queue is replaced by it.
+        schedule("")
+    }
+
     private fun runCheck(task: BGProcessingTask) {
         // The next day is booked first, so a run that is cut short still has a successor.
         val next = BGProcessingTaskRequest(identifier = RCLONE_INDEX_TASK_ID)

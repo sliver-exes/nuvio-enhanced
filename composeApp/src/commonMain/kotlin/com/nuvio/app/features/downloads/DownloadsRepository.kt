@@ -11,12 +11,21 @@ import com.nuvio.app.features.rclone.RcloneDownloads
 import com.nuvio.app.features.profiles.MAX_PROFILES
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.webresolver.hasArchiveFileName
 import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.features.archive.ArchiveJobs
+import com.nuvio.app.features.archive.ArchivePlanHandoff
+import com.nuvio.app.features.archive.ArchiveAutoExtract
+import com.nuvio.app.features.archive.pick.ArchiveEntrySubtitles
+import com.nuvio.app.features.archive.pick.ArchivePick
+import com.nuvio.app.features.archive.pick.ArchiveSubtitleTemp
+import com.nuvio.app.features.archive.ExtractedVideo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.combine
@@ -47,8 +56,21 @@ object DownloadsRepository {
     val hasUnseenCompleted: StateFlow<Boolean> = _hasUnseenCompleted.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** App-lifetime scope for work a screen starts but must not lose when the screen closes (the enqueue behind a Download tap). */
+    internal val appScope: CoroutineScope get() = scope
     private val activeHandles = mutableMapOf<String, DownloadsTaskHandle>()
-    private var hasLoaded = false
+    // Loaded only once the stored downloads are parsed and published, so no reader sees an empty list that a save would then write over the file.
+    private val loader = LoadOnce {
+        loadFromDisk()
+        // Subtitle files an earlier run left from playing out of an archive.
+        ArchiveSubtitleTemp.sweep()
+        observeInputs()
+        backfillSkipIntervals()
+        // Extractions that were running when the app closed continue (one stored string read when there are none).
+        ArchiveJobs.resumePending()
+    }
+    private val hasLoaded: Boolean get() = loader.isLoaded
 
     /** The profile whose list is in [_uiState]; a transfer remembers the one it started under. */
     private var loadedProfileId = 0
@@ -66,12 +88,14 @@ object DownloadsRepository {
     /** Queued torrents whose metadata is still being fetched; the rows show "fetching info". */
     val metadataPending: StateFlow<Set<String>> = metadata.pending
 
-    fun ensureLoaded() {
+    /** [ensureLoaded] with the disk read off the main thread; concurrent callers wait for the one load. */
+    suspend fun ensureLoadedOffMain() {
         if (hasLoaded) return
-        loadFromDisk()
-        observeInputs()
-        backfillSkipIntervals()
+        withContext(Dispatchers.IO) { ensureLoaded() }
     }
+
+    /** One load for every caller on any thread: the others wait and return with the list in place. */
+    fun ensureLoaded() = loader.ensure()
 
     /** Restarts queued downloads when limits or network transport allow them again. */
     private fun observeInputs() {
@@ -130,7 +154,7 @@ object DownloadsRepository {
         activeHandles.values.forEach(DownloadsTaskHandle::cancel)
         activeHandles.clear()
         lastProgressPersistAt.clear()
-        hasLoaded = false
+        loader.reset()
         metadata.clear()
         _hasUnseenCompleted.value = false
         OfflineMetadataRepository.clear()
@@ -205,6 +229,17 @@ object DownloadsRepository {
     }
 
     /** [playableLocalFileUri] with the file check off the main thread. Call from the main thread. */
+    /** The finished download whose local file is [uri] (as the Downloaded badge and row stream it), or null. */
+    internal suspend fun completedItemForLocalUri(uri: String): DownloadItem? {
+        ensureLoaded()
+        return withContext(Dispatchers.Default) {
+            val done = _uiState.value.items.filter { it.status == DownloadStatus.Completed }
+            // The stored uri first (no file access); resolving each item's uri can be a document-provider query.
+            done.firstOrNull { it.localFileUri == uri }
+                ?: done.firstOrNull { DownloadsPlatformDownloader.resolveLocalFileUri(it.localFileUri, it.fileName) == uri }
+        }
+    }
+
     internal suspend fun resolvePlayableUri(item: DownloadItem): String? {
         ensureLoaded()
         if (item.status != DownloadStatus.Completed) return null
@@ -281,6 +316,8 @@ object DownloadsRepository {
         stream: StreamItem,
         episodeOverview: String? = null,
         showMeta: MetaDetails? = null,
+        /** One video of an archive link: only its bytes are fetched, and the file is named after it. */
+        archivePick: ArchivePick? = null,
     ): DownloadEnqueueResult {
         ensureLoaded()
 
@@ -345,7 +382,7 @@ object DownloadsRepository {
             episodeNumber = episodeNumber,
             episodeTitle = episodeTitle,
             fallbackTitle = stream.streamLabel,
-            sourceUrl = torrent?.let { it.filename ?: "video.mkv" } ?: sourceUrl,
+            sourceUrl = torrent?.let { it.filename ?: "video.mkv" } ?: archivePick?.entry?.path ?: sourceUrl,
             sourceFileName = stream.behaviorHints.filename,
             downloadId = downloadId,
         )
@@ -404,6 +441,11 @@ object DownloadsRepository {
             replaces = if (replacementKind == ReplacementKind.KeepOldUntilDone) existing else existing?.replaces,
             resumeFromFileName = if (replacementKind == ReplacementKind.AdoptPartial) existing?.fileName else null,
         )
+        // Stored before the queue can start it: the transfer reads the plan when it begins.
+        if (archivePick != null) {
+            archivePick.plan?.let { ArchivePlanHandoff.put(downloadId, it) }
+            ArchiveEntrySubtitles.stash(downloadId, archivePick.subtitles)
+        }
         currentItems.add(0, queuedItem)
         publish(currentItems)
         persist()
@@ -647,7 +689,7 @@ object DownloadsRepository {
         val item = _uiState.value.items.firstOrNull { it.id == downloadId && it.status == DownloadStatus.Failed } ?: return
         if (!url.isSupportedDownloadUrl()) return
         DownloadsPlatformDownloader.removePartialFile(item.fileName)
-        val extension = url.fileExtensionFromUrl()?.takeIf { hasMediaFileName("file.$it") } ?: "mp4"
+        val extension = url.fileExtensionFromUrl()?.takeIf { hasMediaFileName("file.$it") || hasArchiveFileName("file.$it") } ?: "mp4"
         replaceItem(
             item.copy(
                 sourceUrl = url,
@@ -713,7 +755,6 @@ object DownloadsRepository {
     private fun loadFromDisk() {
         OfflineMetadataRepository.reload()
         _hasUnseenCompleted.value = false
-        hasLoaded = true
         loadedProfileId = ProfileRepository.activeProfileId
         val payload = DownloadsStorage.loadPayload().orEmpty().trim()
         if (payload.isEmpty()) {
@@ -922,6 +963,10 @@ object DownloadsRepository {
                     replacedOld?.let { deleteReplacedFile(it, keepUri = localFileUri) }
                     advanceDownloadQueue()
                     saveSkipIntervals(item.id)
+                    // A finished download that turns out to be a zip of one video is unpacked (setting).
+                    ArchiveAutoExtract.afterDownload(item.id, item.title, localFileUri)
+                    // An entry downloaded out of an archive brings the subtitles it came with.
+                    ArchiveEntrySubtitles.afterDownload(item.id, localFileUri)
                 }
             },
             onFailure = { message ->
@@ -965,6 +1010,38 @@ object DownloadsRepository {
         )
 
         activeHandles[item.id] = handle
+    }
+
+    /** The record with [downloadId], or null. */
+    internal fun downloadById(downloadId: String): DownloadItem? =
+        _uiState.value.items.firstOrNull { it.id == downloadId }
+
+    /**
+     * Points a finished download at the video unpacked from its archive. Called from the extraction worker
+     * thread, and returns only once the record is updated, because the archive is deleted right after.
+     * The record's file name stays: it keys the platform's own bookkeeping.
+     */
+    internal fun repointToExtractedVideo(downloadId: String, video: ExtractedVideo) {
+        // The archive is deleted right after this returns: its subtitles are read now.
+        downloadById(downloadId)?.localFileUri?.let { archiveUri -> ArchiveEntrySubtitles.saveFromLocalArchive(archiveUri, video.uri) }
+        runBlocking {
+            withContext(Dispatchers.Main.immediate) {
+                mutateItem(downloadId) { current ->
+                    current.copy(
+                        localFileUri = video.uri,
+                        downloadedBytes = video.bytes,
+                        totalBytes = video.bytes,
+                        updatedAtEpochMs = DownloadsClock.nowEpochMs(),
+                    )
+                }
+                val updated = downloadById(downloadId)
+                if (updated != null) {
+                    scope.launch {
+                        runCatching { DownloadSubtitles.prepare(updated, video.uri) }
+                    }
+                }
+            }
+        }
     }
 
     private var skipBackfillJob: Job? = null
@@ -1028,6 +1105,51 @@ object DownloadsRepository {
                 skipIntervals = intervals.map { DownloadSkipInterval(it.startTime, it.endTime, it.type, it.provider) },
             )
         }
+    }
+
+    /**
+     * Files an episode unpacked from a season-pack archive as a finished download of [template]'s series.
+     * False when that episode already has a playable file.
+     */
+    internal fun addExtractedEpisode(
+        template: DownloadItem,
+        season: Int,
+        episode: Int,
+        fileName: String,
+        uri: String,
+        bytes: Long,
+    ): Boolean {
+        ensureLoaded()
+        val key = buildLogicalKey(parentMetaId = template.parentMetaId, seasonNumber = season, episodeNumber = episode)
+        if (_uiState.value.items.any { it.logicalContentKey == key && it.id != template.id && it.hasPlayableLocalFile() }) return false
+        val now = DownloadsClock.nowEpochMs()
+        val id = nextDownloadId(now)
+        val parent = template.parentMetaId.trim()
+        val item = template.copy(
+            id = id,
+            videoId = if (parent.isNotEmpty()) "$parent:$season:$episode" else id,
+            seasonNumber = season,
+            episodeNumber = episode,
+            episodeTitle = null,
+            episodeThumbnail = null,
+            torrent = null,
+            subtitleRequests = emptyList(),
+            sourceSubtitles = emptyList(),
+            skipIntervals = emptyList(),
+            localFileUri = uri,
+            fileName = fileName,
+            status = DownloadStatus.Completed,
+            downloadedBytes = bytes,
+            totalBytes = bytes,
+            errorMessage = null,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+            replaces = null,
+            resumeFromFileName = null,
+        )
+        publish(listOf(item) + _uiState.value.items)
+        persist()
+        return true
     }
 
     private fun mutateItem(downloadId: String, transform: (DownloadItem) -> DownloadItem) {

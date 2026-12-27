@@ -10,6 +10,17 @@ internal expect object RcloneIndexBackground {
     fun schedule(remote: String)
 
     fun cancelAll()
+
+    /**
+     * Keeps the index queue alive while the app is not on screen. Called whenever the queue gets work; calling it
+     * again changes nothing. Android: a foreground WorkManager worker with a notification (remote, files so far,
+     * Stop). iPhone: a processing task request that iOS starts when it allows (the queue also runs while the app
+     * is open).
+     */
+    fun ensureRunning()
+
+    /** The queue was stopped or ran dry: the notification and the worker go away. */
+    fun stopRunning()
 }
 
 /** How long one background run may work before it asks to be continued from its checkpoint. */

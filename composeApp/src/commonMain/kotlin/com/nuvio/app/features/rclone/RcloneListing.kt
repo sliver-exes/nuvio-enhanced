@@ -10,6 +10,9 @@ import kotlinx.serialization.json.putJsonObject
 
 internal data class RcloneVideo(val name: String, val size: Long)
 
+/** Any file of a live listing, kept for the write-through into the index; [modTimeMs] is 0 when the backend gave none. */
+internal data class RcloneFile(val name: String, val size: Long, val modTimeMs: Long = 0L)
+
 /**
  * One folder, already reduced to what the browser shows: sub-folders and video files, plus the names of subtitle
  * files that sit beside them (kept for sidecar matching, never listed). Everything is sorted.
@@ -22,6 +25,8 @@ internal class RcloneFolder(
     val images: List<String> = emptyList(),
     /** Kodi / Jellyfin .nfo files, kept for sidecar info. */
     val nfos: List<String> = emptyList(),
+    /** Every file of the folder with its time, for the write-through; null for a listing read from an older cache file. */
+    val files: List<RcloneFile>? = null,
 ) {
     val isEmpty: Boolean get() = folders.isEmpty() && videos.isEmpty()
     val rowCount: Int get() = folders.size + videos.size
@@ -35,6 +40,7 @@ private data class RawEntry(
     @SerialName("Name") val name: String = "",
     @SerialName("Size") val size: Long = -1,
     @SerialName("IsDir") val isDir: Boolean = false,
+    @SerialName("ModTime") val modTime: String = "",
 )
 
 /** Turns one `operations/list` answer into a [RcloneFolder]. Pure, so it is unit-tested. */
@@ -45,15 +51,15 @@ internal object RcloneListing {
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
-     * `operations/list` for one folder, never recursive, without modification times or MIME types (both cost the
-     * backend extra work and neither is shown). The remote part is the folder path inside [remote].
+     * `operations/list` for one folder, never recursive, without MIME types (they cost the backend extra work and
+     * are not shown). Modification times are asked for, as the index run does, unless [noModTime] (a backend where reading them costs a call per file, see [RcloneFeatures.skipModTime]). The remote part is the folder path inside [remote].
      */
-    fun request(remote: String, path: String): String = buildJsonObject {
+    fun request(remote: String, path: String, noModTime: Boolean = false): String = buildJsonObject {
         put("fs", "$remote:")
         put("remote", path)
         putJsonObject("opt") {
             put("recurse", false)
-            put("noModTime", true)
+            if (noModTime) put("noModTime", true)
             put("noMimeType", true)
         }
         // A backend that does not answer ends the call by itself (the UI also gives up, see RcloneLibrary.LIST_TIMEOUT_MS).
@@ -71,12 +77,14 @@ internal object RcloneListing {
         val subtitles = ArrayList<String>()
         val images = ArrayList<String>()
         val nfos = ArrayList<String>()
+        val files = ArrayList<RcloneFile>()
         for (entry in entries) {
             if (entry.name.isEmpty()) continue
             if (entry.isDir) {
                 folders += entry.name
                 continue
             }
+            files += RcloneFile(entry.name, entry.size, RcloneIndexListing.parseModTime(entry.modTime))
             when (extension(entry.name)) {
                 in VIDEO_EXTENSIONS -> videos += RcloneVideo(entry.name, entry.size)
                 in SUBTITLE_EXTENSIONS -> subtitles += entry.name
@@ -93,6 +101,7 @@ internal object RcloneListing {
             subtitles = subtitles.distinct().sortedWith(naturalOrder),
             images = images.filter { RcloneSidecars.isArtName(it, videoBases) }.distinct().sortedWith(naturalOrder),
             nfos = nfos.filter { RcloneSidecars.isInfoName(it, videoBases) }.distinct().sortedWith(naturalOrder),
+            files = files.distinctBy { it.name },
         )
     }
 

@@ -12,12 +12,47 @@ import kotlinx.atomicfu.locks.synchronized
 
 internal object RcloneLiveLogic {
     /**
-     * The folder is listed live only when the remote has no complete index: never indexed ([IndexRunState.None]), or a
-     * first run still going or unfinished ([lastCompleteMs] is 0). A remote that has a complete index keeps reading it
-     * while a recheck or "Index now" runs over it: the index rows stay valid, and live listings cost network and tpslimit.
+     * The index is a mirror and the source for browsing; a live listing only fills gaps. A folder is read from the index
+     * when it was listed OK ([RcloneFolderState.LISTED], see [RcloneIndexStore.folderListed]); a folder that was never
+     * listed, is still pending or was skipped is listed live, and a remote that was never indexed is all live. The user's
+     * refresh ([force]) always asks the remote, and the answer is written through into the index.
      */
-    fun useLive(runState: IndexRunState, lastCompleteMs: Long): Boolean =
-        runState == IndexRunState.None || (runState == IndexRunState.Running && lastCompleteMs <= 0L)
+    fun useLive(folderListed: Boolean, force: Boolean = false): Boolean = force || !folderListed
+
+    /** One live listing as index rows: videos and subtitles parsed from the name, artwork and .nfo as other files. */
+    fun entriesFor(folder: String, listing: RcloneFolder): List<IndexEntry> {
+        val out = ArrayList<IndexEntry>()
+        listing.files?.let { files ->
+            // Every file, as the index run stores them, with the time the listing gave (0 when the backend gave none).
+            for (file in files) {
+                val path = RclonePaths.join(folder, file.name)
+                when (RcloneListing.extension(file.name)) {
+                    in RcloneListing.VIDEO_EXTENSIONS -> {
+                        val parsed = RcloneNameParser.parse(file.name)
+                        out += IndexEntry(
+                            path = path, name = file.name, size = file.size, modTimeMs = file.modTimeMs,
+                            kind = INDEX_KIND_VIDEO, title = parsed.title, year = parsed.year, season = parsed.season,
+                            episode = parsed.episode, badges = parsed.badges.joinToString(","), group = parsed.group,
+                        )
+                    }
+                    in RcloneListing.SUBTITLE_EXTENSIONS -> out += IndexEntry(path, file.name, file.size, file.modTimeMs, INDEX_KIND_SUBTITLE)
+                    else -> out += IndexEntry(path, file.name, file.size, file.modTimeMs, INDEX_KIND_OTHER)
+                }
+            }
+            return out
+        }
+        for (video in listing.videos.distinctBy { it.name }) {
+            val parsed = RcloneNameParser.parse(video.name)
+            out += IndexEntry(
+                path = RclonePaths.join(folder, video.name), name = video.name, size = video.size, modTimeMs = 0L,
+                kind = INDEX_KIND_VIDEO, title = parsed.title, year = parsed.year, season = parsed.season, episode = parsed.episode,
+                badges = parsed.badges.joinToString(","), group = parsed.group,
+            )
+        }
+        for (name in listing.subtitles.distinct()) out += IndexEntry(RclonePaths.join(folder, name), name, 0L, 0L, INDEX_KIND_SUBTITLE)
+        for (name in (listing.images + listing.nfos).distinct()) out += IndexEntry(RclonePaths.join(folder, name), name, 0L, 0L, INDEX_KIND_OTHER)
+        return out
+    }
 
     /** The live call failed: the folder's index rows are shown (marked as saved) instead of the error when there are any. */
     fun fallBackToIndex(indexHasRows: Boolean): Boolean = indexHasRows

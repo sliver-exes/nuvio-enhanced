@@ -12,6 +12,29 @@ import kotlinx.coroutines.flow.stateIn
 /** A folder the indexer skipped for being too large, as the health line shows it. */
 internal class HealthWarning(val path: String, val chars: Long, val atMs: Long)
 
+/**
+ * What the indexer's warnings say, by reason. [HealthWarning.chars] above zero is the size of an answer too big to read;
+ * [RcloneIndexWarnings.UNREADABLE] (-1) is a folder that cannot be read for good and [RcloneIndexWarnings.RETRY_LATER] (-2)
+ * one that failed for a reason that may pass. The negative codes are never sizes, so they are never shown as one.
+ */
+internal class WarningGroup(val count: Int, val firstPath: String)
+
+internal class WarningSummary(val tooBig: WarningGroup?, val unreadable: WarningGroup?, val retryLater: WarningGroup?) {
+    val isEmpty: Boolean get() = tooBig == null && unreadable == null && retryLater == null
+
+    companion object {
+        fun of(warnings: List<HealthWarning>): WarningSummary {
+            fun group(list: List<HealthWarning>) = list.firstOrNull()?.let { WarningGroup(list.size, it.path) }
+            return WarningSummary(
+                tooBig = group(warnings.filter { it.chars > 0 }),
+                unreadable = group(warnings.filter { it.chars == RcloneIndexWarnings.UNREADABLE }),
+                // Any other code (zero or an unknown negative one) is the "may pass" kind: it is tried again.
+                retryLater = group(warnings.filter { it.chars <= 0 && it.chars != RcloneIndexWarnings.UNREADABLE }),
+            )
+        }
+    }
+}
+
 /** The two "when to index" switches of the Cloud settings. Same fields as `RcloneIndexSettings` on part/rc-index. */
 internal data class IndexNetworkChoice(val wifiOnly: Boolean = false, val onlyWhileCharging: Boolean = false)
 

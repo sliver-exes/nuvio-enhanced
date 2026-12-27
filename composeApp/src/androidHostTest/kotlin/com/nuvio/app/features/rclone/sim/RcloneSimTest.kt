@@ -32,15 +32,6 @@ class RcloneSimTest {
     }
 
     private companion object {
-        /**
-         * rclone's operations/list answers with Path relative to the fs root, not to the listed folder (rclone v1.76.0
-         * fs/operations/lsjson.go:175, Path: entry.Remote()). RcloneIndexListing.parse joins it onto the listed folder
-         * again and takes the folder level from it (RcloneIndexListing.kt:128-133), so every folder below the root is
-         * queued as "x/x/..."; rclone answers "directory not found" and the indexer takes that for an empty folder
-         * (RcloneIndexer.kt:153 and :343-345), so nothing deeper than two levels is indexed and its rows carry wrong paths.
-         */
-        const val PATH_PREFIX = "operations/list Path is fs-relative, RcloneIndexListing.parse joins it onto the folder again (RcloneIndexListing.kt:128-133; rclone fs/operations/lsjson.go:175); the doubled folder is 'directory not found', read as empty (RcloneIndexer.kt:153)"
-
         /** RcloneLibrary.listForDownload lists at most MAX_LIST_DEPTH levels and keeps only page.entries. */
         const val DEPTH_8 = "listForDownload lists MAX_LIST_DEPTH = 8 levels (RcloneRpcPolicy.kt:39, RcloneLibrary.kt:431) and keeps only page.entries (RcloneLibrary.kt:436): files deeper are dropped"
 
@@ -85,40 +76,40 @@ class RcloneSimTest {
 
     @Test
     fun s1_plainRemoteIndexesEveryFileAndFolder() {
-        KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) { checkIndex("sim-plain", SimFixtures.named("plain")) }
+        run { checkIndex("sim-plain", SimFixtures.named("plain")) }
     }
 
     @Test
     fun s1_combineIndexHoldsEveryFile_upstreamsAreHiddenAndOff() {
         // sim-up1..3 are never selected in this test: the indexer takes a remote name, nothing about the app's hide/OFF state.
-        KnownBug.expect("COMBINE-INDEX-1-FILE", "the combine index holds 1 of its videos (only the one two levels down); same cause as RC-PATH-PREFIX: $PATH_PREFIX") {
+        run {
             checkIndex("sim-combine", SimFixtures.combine())
         }
     }
 
     @Test
     fun s1_cryptRemoteIndexesEveryFileAndFolder() {
-        KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) { checkIndex("sim-crypt", SimFixtures.crypt()) }
+        run { checkIndex("sim-crypt", SimFixtures.crypt()) }
     }
 
     @Test
     fun s1_aliasRemoteIndexesEveryFileAndFolder() {
-        KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) { checkIndex("sim-alias", SimFixtures.alias()) }
+        run { checkIndex("sim-alias", SimFixtures.alias()) }
     }
 
     @Test
     fun s1_tenLevelsOfNestingAreIndexed() {
-        KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) { checkIndex("sim-deep", SimFixtures.named("deep")) }
+        run { checkIndex("sim-deep", SimFixtures.named("deep")) }
     }
 
     @Test
     fun s1_fiveThousandSmallFilesAreIndexedUnderTheirRealPaths() {
-        KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) { checkIndex("sim-many", SimFixtures.named("many")) }
+        run { checkIndex("sim-many", SimFixtures.named("many")) }
     }
 
     @Test
     fun s1_unicodeAndSpaceNamesAreIndexedUnderTheirRealPaths() {
-        KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) { checkIndex("sim-unicode", SimFixtures.named("unicode")) }
+        run { checkIndex("sim-unicode", SimFixtures.named("unicode")) }
     }
 
     @Test
@@ -137,7 +128,7 @@ class RcloneSimTest {
     @Test
     fun s1_theWireShapeOfASubfolderListingIsRelativeToTheListedFolder() {
         // The smallest repro of RC-PATH-PREFIX: one one-level listing of Movies through the real BridgeIndexSource.
-        KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) {
+        run {
             val page = runBlocking { BridgeIndexSource(SimEnv.bridge).list("sim-plain", "Movies", recursive = false) }
             assertSameSet("folders of Movies", setOf("Movies/Alpha (2001)", "Movies/Beta (2002)"), page.folders.toSet())
         }
@@ -210,7 +201,7 @@ class RcloneSimTest {
 
     @Test
     fun s3_titlesGroupTheSeriesFromSearchHits() {
-        KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) {
+        run {
             val store = SimIndexStore()
             SimIndex.run("sim-plain", store)
             val hits = RcloneIndexDedupe.byNameAndSize(store.search("Gamma", listOf("sim-plain"), 50), listOf("sim-plain"))
@@ -266,7 +257,7 @@ class RcloneSimTest {
 
     @Test
     fun s4_theDownloadListingOfAnUnindexedFolderCarriesTheRealPaths() {
-        KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) {
+        run {
             val plan = runBlocking { RcloneFolderDownloadLogic.select(SimApp.listForDownload("sim-plain", "Series", true), "Series", true, emptySet()) }
             assertSameSet("paths of the plan", SERIES_PATHS, plan.files.map { it.path }.toSet())
         }
@@ -274,7 +265,7 @@ class RcloneSimTest {
 
     @Test
     fun s4_theSeriesHintIsHonouredForTheDownloadListing() {
-        KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) {
+        run {
             assertSeriesHint(runBlocking { SimApp.listForDownload("sim-plain", "Series", true) })
         }
     }
@@ -415,7 +406,7 @@ class RcloneSimTest {
     fun s7_afterARecheckTheIndexHoldsTheRealPathsOfTheChangedFolder() {
         SimFixtures.resetMut()
         try {
-            KnownBug.expect("RC-PATH-PREFIX", PATH_PREFIX) {
+            run {
                 val store = SimIndexStore()
                 SimIndex.run("sim-mut", store)
                 changeMut()

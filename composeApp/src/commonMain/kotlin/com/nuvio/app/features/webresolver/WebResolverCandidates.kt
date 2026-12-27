@@ -120,17 +120,18 @@ internal fun extractCandidateUrls(html: String, pageUrl: String, acceptArchives:
 
 /**
  * Script a page view runs every second, one line per fact, addresses already absolute:
- * "V" a video or source element's current address, "A" a link, "R\t<initiatorType>\t<address>" an
- * address the page already requested (resource timing: a player's m3u8 or mp4), "T" the title, and
+ * "V\t<seconds or -1>\t<address>" a video or source element's current address and its duration,
+ * "A" a link, "R\t<initiatorType>\t<bytes>\t<address>" an address the page already requested
+ * (resource timing: a player's m3u8 or mp4), "T" the title, and
  * "F\t<vendor>\t<w>\t<h>\t<visible>\t<badge>" for each captcha frame (vendor hcaptcha, recaptcha or
  * turnstile; badge 1 inside reCAPTCHA's corner badge) and "X" when the body text asks to verify a human.
  * [isBlockingChallenge] decides from these lines.
  */
 internal const val DOM_SCAN_SCRIPT =
     "(function(){var o=[];" +
-        "document.querySelectorAll('video,video source,audio source').forEach(function(e){var u=e.currentSrc||e.src;if(u)o.push('V\\t'+u);});" +
+        "document.querySelectorAll('video,video source,audio source').forEach(function(e){var u=e.currentSrc||e.src;var m=e.closest('video,audio')||e;var d=isFinite(m.duration)?m.duration:-1;if(u)o.push('V\\t'+d+'\\t'+u);});" +
         "document.querySelectorAll('a[href]').forEach(function(e){if(e.href)o.push('A\\t'+e.href);});" +
-        "try{performance.getEntriesByType('resource').slice(-300).forEach(function(e){o.push('R\\t'+e.initiatorType+'\\t'+e.name);});}catch(x){}" +
+        "try{performance.getEntriesByType('resource').slice(-300).forEach(function(e){o.push('R\\t'+e.initiatorType+'\\t'+(e.encodedBodySize||0)+'\\t'+e.name);});}catch(x){}" +
         "o.push('T\\t'+document.title);" +
         "document.querySelectorAll('iframe').forEach(function(e){var s=e.src||'';" +
         "var v=/hcaptcha/i.test(s)?'hcaptcha':/recaptcha/i.test(s)?'recaptcha':/challenges\\.cloudflare/i.test(s)?'turnstile':'';" +
@@ -144,7 +145,7 @@ internal const val DOM_SCAN_SCRIPT =
 internal fun parseDomScan(result: String?): List<CandidateRef> =
     result.orEmpty().lineSequence().mapNotNull { line ->
         val kind = line.substringBefore('\t', "")
-        val value = if (kind == "R") line.substringAfterLast('\t', "") else line.substringAfter('\t', "")
+        val value = if (kind == "R" || kind == "V") line.substringAfterLast('\t', "") else line.substringAfter('\t', "")
         if (value.isBlank() || (kind != "V" && kind != "A" && kind != "R")) null else CandidateRef(value, isMediaElement = kind == "V")
     }.toList()
 
@@ -171,29 +172,72 @@ internal fun isBlockingChallenge(scan: String?): Boolean =
         }
     }
 
-/**
- * The file the page itself already loaded, without requesting anything: a video element's current
- * address, else a requested address that names a media file (or archive when [acceptArchives]) and was
- * loaded as media, xhr, fetch or video. Links are not candidates here: opening one can use up a
- * one-time download link. Null when there is none yet.
- */
-internal fun pageLoadedFileUrl(scan: String?, pageUrl: String, acceptArchives: Boolean = false): String? {
-    var requested: String? = null
-    for (line in scan.orEmpty().lineSequence()) {
-        val kind = line.substringBefore('\t', "")
-        if (kind == "V") {
-            resolvePageReference(pageUrl, line.substringAfter('\t', "").trim())?.let { return it }
-        } else if (kind == "R" && requested == null) {
-            val parts = line.split('\t')
-            if (parts.size < 3 || parts[1] !in loadedKinds) continue
-            val url = resolvePageReference(pageUrl, parts[2]) ?: continue
-            if (hasMediaFileName(url) || (acceptArchives && hasArchiveFileName(url))) requested = url
-        }
-    }
-    return requested
+/** Hosts that serve ads; their media is a pre-roll, never the file. */
+private val adHostParts = listOf(
+    "doubleclick", "googlesyndication", "googleadservices", "imasdk", "adservice", "adsystem", "2mdn.net",
+    "adnxs", "adsrvr", "serving-sys", "moatads", "pubmatic", "rubiconproject", "taboola", "outbrain",
+    "exoclick", "popads", "popcash", "juicyads", "propellerads", "adform", "adcolony", "unityads",
+)
+
+internal fun isAdHost(url: String): Boolean {
+    val host = urlHost(url) ?: return false
+    return adHostParts.any { host.contains(it) }
 }
 
+/** A pre-roll lasts well under two minutes; a film or episode does not. */
+internal const val MIN_FEATURE_DURATION_SECONDS = 120.0
+
+/** How long the page has to settle before a media address of unknown length may be taken as "the largest". */
+internal const val UNKNOWN_DURATION_WAIT_MS = 3_000L
+
 private val loadedKinds = setOf("media", "video", "audio", "xmlhttprequest", "fetch", "other")
+
+private class LoadedMedia(val url: String, var duration: Double, var bytes: Long, val fromElement: Boolean)
+
+private fun isStreamingManifest(url: String): Boolean =
+    url.substringBefore('#').substringBefore('?').substringAfterLast('.', "").lowercase().let { it == "m3u8" || it == "mpd" }
+
+/**
+ * The file the page itself already loaded, without requesting anything, or null while it is unclear.
+ * Candidates are video elements' current addresses (with their duration) and media addresses the page
+ * requested (with their size). Links are never candidates: opening one can use up a one-time link.
+ * Ad hosts and blob: addresses (no network address to hand on) are skipped. A candidate counts when it
+ * is a streaming manifest (HLS/DASH), an archive for downloads, or lasts at least
+ * [MIN_FEATURE_DURATION_SECONDS]. With no such candidate, once [waitedMs] reaches
+ * [UNKNOWN_DURATION_WAIT_MS], the single largest candidate of unknown duration counts (a tie counts for
+ * none); a known short duration never does.
+ */
+internal fun pageLoadedFileUrl(scan: String?, pageUrl: String, acceptArchives: Boolean = false, waitedMs: Long = 0L): String? {
+    val found = LinkedHashMap<String, LoadedMedia>()
+    for (line in scan.orEmpty().lineSequence()) {
+        val parts = line.split('\t')
+        when (parts.firstOrNull()) {
+            "V" -> {
+                if (parts.size < 3) continue
+                val url = resolvePageReference(pageUrl, parts.last().trim()) ?: continue
+                if (isAdHost(url)) continue
+                val entry = found.getOrPut(url) { LoadedMedia(url, -1.0, 0L, true) }
+                entry.duration = parts[1].toDoubleOrNull() ?: -1.0
+            }
+            "R" -> {
+                if (parts.size < 4 || parts[1] !in loadedKinds) continue
+                val url = resolvePageReference(pageUrl, parts.last().trim()) ?: continue
+                val isArchive = acceptArchives && hasArchiveFileName(url)
+                if (isAdHost(url) || !(hasMediaFileName(url) || isArchive)) continue
+                val entry = found.getOrPut(url) { LoadedMedia(url, -1.0, 0L, false) }
+                entry.bytes = parts[2].toLongOrNull() ?: 0L
+            }
+        }
+    }
+    val all = found.values.toList()
+    all.firstOrNull { it.duration >= MIN_FEATURE_DURATION_SECONDS }?.let { return it.url }
+    all.firstOrNull { isStreamingManifest(it.url) || (acceptArchives && hasArchiveFileName(it.url)) }?.let { return it.url }
+    if (waitedMs < UNKNOWN_DURATION_WAIT_MS) return null
+    val unknown = all.filter { it.duration < 0 }
+    val top = unknown.maxOfOrNull { it.bytes } ?: return null
+    val largest = unknown.filter { it.bytes == top }
+    return if (largest.size == 1) largest.single().url else null
+}
 
 /**
  * True when a probe reply is a file and not a page: video or audio, a manifest, a generic binary or

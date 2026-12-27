@@ -91,9 +91,11 @@ internal fun WebResolverScreen(
 
     // The page may play its video inline without ever navigating to it: take what the page itself loaded, no extra requests.
     LaunchedEffect(request) {
+        var waitedMs = 0L
         while (!captured) {
             delay(1_000L)
-            state.loadedFileCapture(request)?.let { capture ->
+            waitedMs += 1_000L
+            state.loadedFileCapture(request, waitedMs)?.let { capture ->
                 if (!captured) {
                     captured = true
                     onCaptured(capture)

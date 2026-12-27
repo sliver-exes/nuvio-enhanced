@@ -91,9 +91,9 @@ internal suspend fun WebResolverBrowserState.pollPage(
  * The visible browser's look at the page: only what the page itself loaded (see [pageLoadedFileUrl]),
  * never a request of ours, with the web view's cookies, User-Agent and the page as Referer.
  */
-internal suspend fun WebResolverBrowserState.loadedFileCapture(request: WebResolverRequest): WebResolverCapture? {
+internal suspend fun WebResolverBrowserState.loadedFileCapture(request: WebResolverRequest, waitedMs: Long): WebResolverCapture? {
     val pageUrl = currentUrl?.invoke() ?: return null
-    val url = pageLoadedFileUrl(evaluate(DOM_SCAN_SCRIPT), pageUrl, request.acceptArchives) ?: return null
+    val url = pageLoadedFileUrl(evaluate(DOM_SCAN_SCRIPT), pageUrl, request.acceptArchives, waitedMs) ?: return null
     return WebResolverCapture(url, captureHeaders(request.headers, userAgent, pageUrl, cookieHeader(url), request.url, url))
 }
 

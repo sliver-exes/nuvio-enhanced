@@ -29,7 +29,8 @@ class DownloadRelinkTest {
         assertEquals(video.uri, repointed.localFileUri)
         assertEquals(14_300L, repointed.downloadedBytes)
         assertEquals(14_300L, repointed.totalBytes)
-        assertEquals(archived.fileName, repointed.fileName)
+        // The name follows the video, so a moved app container still finds it by name (iOS resolves by file name).
+        assertEquals("Hope.mkv", repointed.fileName)
         assertFalse(repointed.extracting)
     }
 

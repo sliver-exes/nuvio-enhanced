@@ -128,7 +128,8 @@ internal object ArchivePeekFlow {
                     if (match.entry.uncompressedSize !in 1..MAX_SUBTITLE_BYTES) return@mapNotNull null
                     val mem = MemoryArchiveOutput()
                     if (runCatching { session.extract(match.entry, mem) }.getOrNull() !is ExtractResult.Success) return@mapNotNull null
-                    ArchiveSubtitleText(match.entry.name, match.entry.extension.ifEmpty { "srt" }, match.language ?: "und", mem.text())
+                    val text = mem.text(match.language) ?: return@mapNotNull null
+                    ArchiveSubtitleText(match.entry.name, match.entry.extension.ifEmpty { "srt" }, match.language ?: "und", text)
                 }
                 ArchivePick(plan, entry, slot?.season, slot?.episode, subs)
             }

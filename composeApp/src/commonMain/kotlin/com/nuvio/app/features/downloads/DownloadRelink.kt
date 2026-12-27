@@ -4,9 +4,10 @@ import com.nuvio.app.features.archive.ARCHIVE_EXTENSIONS
 import com.nuvio.app.features.archive.ExtractedVideo
 import com.nuvio.app.features.archive.VIDEO_EXTENSIONS
 
-/** The record after its archive was unpacked: the same fields a finished download sets, pointing at the video; the file name stays, as the platform keys its transfers by it. */
+/** The record after its archive was unpacked: the same fields a finished download sets, pointing at the video; the file name follows the video, see [DownloadsRepository.repointToExtractedVideo]. */
 internal fun DownloadItem.repointedTo(video: ExtractedVideo, nowMs: Long): DownloadItem = copy(
     localFileUri = video.uri,
+    fileName = video.fileName,
     downloadedBytes = video.bytes,
     totalBytes = video.bytes,
     updatedAtEpochMs = nowMs,

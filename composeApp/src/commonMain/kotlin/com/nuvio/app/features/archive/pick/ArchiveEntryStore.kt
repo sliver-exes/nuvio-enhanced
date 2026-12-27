@@ -32,11 +32,20 @@ internal object ArchiveEntrySubtitles {
     /** One string read for a normal download; the rest only when subtitles were stashed. */
     fun afterDownload(downloadId: String, videoUri: String) {
         val raw = DownloadsSettingsStorage.loadString(key(downloadId))?.takeIf { it.isNotEmpty() }
-        DownloadsSettingsStorage.saveString(key(downloadId), "")
         ArchivePlanHandoff.clear(downloadId)
         if (raw == null) return
-        val stored = runCatching { json.decodeFromString<List<StoredSubtitle>>(raw) }.getOrNull() ?: return
-        DownloadSubtitles.saveArchiveTracks(videoUri, stored.map { ArchiveSubtitleText(it.name, it.extension, it.language, it.text) })
+        val stored = runCatching { json.decodeFromString<List<StoredSubtitle>>(raw) }.getOrNull()
+        // Cleared after the save: an app kill in between used to lose the subtitles for good.
+        if (stored != null) {
+            DownloadSubtitles.saveArchiveTracks(videoUri, stored.map { ArchiveSubtitleText(it.name, it.extension, it.language, it.text) })
+        }
+        DownloadsSettingsStorage.saveString(key(downloadId), "")
+    }
+
+    /** A download was cancelled or removed: what was stashed for it goes. One string read when nothing was. */
+    fun discard(downloadId: String) {
+        if (DownloadsSettingsStorage.loadString(key(downloadId)).isNullOrEmpty()) return
+        DownloadsSettingsStorage.saveString(key(downloadId), "")
     }
 
     /**
@@ -48,16 +57,21 @@ internal object ArchiveEntrySubtitles {
             val source = ArchivePlatform.openLocalSource(archiveUri) ?: return
             try {
                 val session = ArchiveExtractors.open(source) ?: return
-                val entries = session.listing.entries
-                val video = singleVideoEntry(entries) ?: return
-                val texts = ArchiveSubtitleMatcher.match(video, entries).mapNotNull { match ->
-                    if (match.entry.uncompressedSize !in 1..(2L * 1024 * 1024)) return@mapNotNull null
-                    val mem = MemoryArchiveOutput()
-                    if (session.extract(match.entry, mem) !is ExtractResult.Success) return@mapNotNull null
-                    ArchiveSubtitleText(match.entry.name, match.entry.extension.ifEmpty { "srt" }, match.language ?: "und", mem.text())
+                try {
+                    val entries = session.listing.entries
+                    val video = singleVideoEntry(entries) ?: return
+                    val texts = ArchiveSubtitleMatcher.match(video, entries).mapNotNull { match ->
+                        if (match.entry.uncompressedSize !in 1..(2L * 1024 * 1024)) return@mapNotNull null
+                        val mem = MemoryArchiveOutput()
+                        if (session.extract(match.entry, mem) !is ExtractResult.Success) return@mapNotNull null
+                        val text = mem.text(match.language) ?: return@mapNotNull null
+                        ArchiveSubtitleText(match.entry.name, match.entry.extension.ifEmpty { "srt" }, match.language ?: "und", text)
+                    }
+                    DownloadSubtitles.saveArchiveTracks(videoUri, texts)
+                } finally {
+                    // Every way out closes the native reader (an early return or a failing extract used to leak it).
+                    session.close()
                 }
-                DownloadSubtitles.saveArchiveTracks(videoUri, texts)
-                session.close()
             } finally {
                 source.close()
             }

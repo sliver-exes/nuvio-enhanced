@@ -158,7 +158,8 @@ internal class FileGrowingReader(private val partPath: String, private val final
 
     override fun readAt(offset: Long, buffer: ByteArray, bufferOffset: Int, length: Int): Int {
         val handle = file
-            ?: (platform.posix.fopen(partPath, "rb") ?: platform.posix.fopen(finalPath, "rb"))?.also { file = it }
+            // A folder picked in Files can be opened only inside its security scope; the descriptor stays valid after it.
+            ?: withDownloadsDirectory { platform.posix.fopen(partPath, "rb") ?: platform.posix.fopen(finalPath, "rb") }?.also { file = it }
             ?: return -1
         if (platform.posix.fseeko(handle, offset, platform.posix.SEEK_SET) != 0) return -1
         val read = buffer.usePinned { platform.posix.fread(it.addressOf(bufferOffset), 1.convert(), length.convert(), handle) }

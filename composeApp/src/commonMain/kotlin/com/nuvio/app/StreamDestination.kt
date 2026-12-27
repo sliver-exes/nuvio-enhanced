@@ -462,7 +462,8 @@ internal fun StreamDestination(
             val playerLaunch = PlayerLaunch(
                 profileId = launch.profileId,
                 title = launch.title,
-                sourceUrl = cached.url,
+                // The link is kept as the add-on gave it, so a .zip or cloud archive goes through the gate again.
+                sourceUrl = ArchiveStreamGate.proxied(cached.url, sanitizePlaybackHeaders(cached.requestHeaders)) ?: cached.url,
                 sourceHeaders = sanitizePlaybackHeaders(cached.requestHeaders),
                 sourceResponseHeaders = sanitizePlaybackResponseHeaders(cached.responseHeaders),
                 externalSubtitles = emptyList(),
@@ -573,6 +574,7 @@ internal fun StreamDestination(
         onDispose { UsenetPlayback.cancelPrefetch(usenetPrefetchOwner) }
     }
     var autoPlayHandled by rememberSaveable(launch.videoId, effectiveVideoId) { mutableStateOf(false) }
+    var archiveAutoStream by remember { mutableStateOf<StreamItem?>(null) }
     LaunchedEffect(
         streamsUiState.autoPlayStream,
         streamsUiState.requestToken,
@@ -665,6 +667,16 @@ internal fun StreamDestination(
         if (sourceUrl == null) {
             StreamsRepository.skipAutoPlayStream(selectedStream)
             return@LaunchedEffect
+        }
+        if (stream.isLocalDownload) {
+            val item = DownloadsRepository.completedItemForLocalUri(sourceUrl)
+            if (item != null && ArchivePlayGate.isArchive(item, sourceUrl)) {
+                autoPlayHandled = true
+                archiveAutoStream = stream
+                StreamsRepository.consumeAutoPlay()
+                StreamsRepository.cancelLoading()
+                return@LaunchedEffect
+            }
         }
         autoPlayHandled = true
         val serverResumeMs = serverResumePositionMs(stream)
@@ -1055,6 +1067,13 @@ internal fun StreamDestination(
         navController.navigate(
             PlayerRoute(launchId = launchId, title = playerLaunch.title)
         )
+    }
+
+    // An auto-picked Downloaded stream that holds an archive goes through the same gate as a tap on it.
+    LaunchedEffect(archiveAutoStream) {
+        val stream = archiveAutoStream ?: return@LaunchedEffect
+        archiveAutoStream = null
+        openSelectedStream(stream, launch.resumePositionMs, launch.resumeProgressFraction, forceExternal = false, forceInternal = false)
     }
 
     LaunchedEffect(reuseNavigated) {

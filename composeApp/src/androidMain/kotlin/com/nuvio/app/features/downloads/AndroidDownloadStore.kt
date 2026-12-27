@@ -42,9 +42,16 @@ internal class AndroidDownloadStore(private val directory: File) {
         exportTreeUri: String? = null,
         /** An unfinished transfer of the same content whose partial file this one continues. */
         adoptedFrom: AndroidDownloadTransfer? = null,
+        /** Whether a finished transfer's file is still there; true keeps it finished instead of downloading it again. */
+        completedFileExists: (String) -> Boolean = { false },
     ): AndroidDownloadTransfer = synchronized(lock) {
         val previous = get(item.fileName)?.takeIf { it.item.id == item.id }
         if (previous?.item?.status == DownloadStatus.Downloading) return@synchronized previous
+        // The repository can miss the completion (cancel or a network rule change in the last seconds): starting over
+        // would write the whole file again and finalize it as "name (1)", orphaning the first copy.
+        if (previous?.item?.status == DownloadStatus.Completed &&
+            previous.item.localFileUri?.let(completedFileExists) == true
+        ) return@synchronized previous
         val transfer = AndroidDownloadTransfer(
             item = item.copy(status = DownloadStatus.Downloading, errorMessage = null, localFileUri = null),
             jobId = previous?.jobId ?: ((state.value.values.maxOfOrNull { it.jobId } ?: 0) + 1),

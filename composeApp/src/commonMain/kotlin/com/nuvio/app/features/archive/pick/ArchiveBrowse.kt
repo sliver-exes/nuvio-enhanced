@@ -79,7 +79,8 @@ internal class MemoryArchiveOutput : ArchiveOutput {
     }
     override fun commit(): String = ""
     override fun abort() { size = 0 }
-    fun text(): String = data.decodeToString(0, size)
+    /** The bytes decoded by their BOM or by detection (cp1252 and the other legacy pages), never as lossy UTF-8. */
+    fun text(languageHint: String? = null): String? = decodeSubtitleBytes(data, size, languageHint)
 }
 
 internal object ArchiveBrowse {
@@ -132,7 +133,6 @@ internal object ArchiveBrowse {
         withContext(Dispatchers.IO) {
             val subs = subtitleTracks(data, entry)
             val tempUris = subs.map { it.url }
-            ArchiveSubtitleTemp.track(tempUris)
             val mapping = data.mappings[entry.index]
             val file = if (data.canPlay(entry) && mapping != null) mapping.toVirtualFile(SegmentSource.Saf(data.uri), entry.name) else null
             val urlRef = arrayOfNulls<String>(1)
@@ -192,7 +192,10 @@ internal object ArchiveBrowse {
                 val out = ArchivePlatform.createOutput(data.uri, "$base.${match.entry.index}.${match.entry.name}") ?: return@mapNotNull null
                 val result = session.extract(match.entry, out)
                 if (result is ExtractResult.Success) {
-                    StreamSubtitle(url = out.commit(), language = match.language ?: "und", name = match.entry.name)
+                    // Tracked at once: a later failure must not leave this file in the user's folder for good.
+                    val committed = out.commit()
+                    ArchiveSubtitleTemp.track(listOf(committed))
+                    StreamSubtitle(url = committed, language = match.language ?: "und", name = match.entry.name)
                 } else {
                     out.abort()
                     null

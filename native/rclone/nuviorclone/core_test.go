@@ -1,13 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/rclone/rclone/fs/fshttp"
 )
 
 // The serve/start request is the one the app sends: native/rclone/testdata/serve-start.json is also
@@ -58,6 +63,8 @@ func TestLibrary(t *testing.T) {
 	if got, _ := main["TPSLimitBurst"].(float64); got != 1 {
 		t.Fatalf("TPSLimitBurst = %v, want 1", main["TPSLimitBurst"])
 	}
+
+	limiterIsRunning(t)
 	freeMemory()
 
 	remotes := call(t, "config/listremotes", "{}")
@@ -137,5 +144,27 @@ func TestLibrary(t *testing.T) {
 	after, err := os.ReadFile(file)
 	if err != nil || string(after) != string(payload) {
 		t.Fatalf("served file changed: %q %v", after, err)
+	}
+}
+
+// limiterIsRunning proves the bucket exists, not just the option: options/get only shows the stored value, while
+// the limiter is built by accounting.Start inside librclone.Initialize (rclone v1.76.0 fs/accounting/tpslimit.go:16-23)
+// and waited on in fshttp.Transport.RoundTrip (fs/fshttp/http.go:651). Nine requests at 12 per second with a burst of
+// one cannot finish in under 8/12 s; with no bucket they take a few milliseconds on loopback.
+func limiterIsRunning(t *testing.T) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	client := fshttp.NewClient(context.Background())
+	start := time.Now()
+	for i := 0; i < 9; i++ {
+		resp, err := client.Get(srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	if took := time.Since(start); took < 600*time.Millisecond {
+		t.Fatalf("9 requests took %v: the 12 transactions per second limiter is not running", took)
 	}
 }

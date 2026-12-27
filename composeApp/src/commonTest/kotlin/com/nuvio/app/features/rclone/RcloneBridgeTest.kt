@@ -57,6 +57,22 @@ class RcloneBridgeTest {
     }
 
     @Test
+    fun theUserRangeNeverReachesZeroOrUnlimited() {
+        assertEquals(12.0, RcloneBridge.DEFAULT_TPS_LIMIT)
+        assertTrue(RcloneLibrary.MIN_TPS_LIMIT > 0.0, "0 would switch the limiter off (rclone tpslimit.go:18)")
+        assertTrue(RcloneLibrary.MAX_TPS_LIMIT.isFinite())
+        assertTrue(RcloneBridge.DEFAULT_TPS_LIMIT in RcloneLibrary.MIN_TPS_LIMIT..RcloneLibrary.MAX_TPS_LIMIT)
+        assertEquals(12.0, RcloneUiState().tpsLimit)
+    }
+
+    @Test
+    fun aBridgeBuiltWithoutALimitStartsRcloneAtTwelve() = runTest {
+        val engine = FakeEngine()
+        RcloneBridge(engine).initialize("/private/rclone.conf", configPassword = null)
+        assertEquals(12.0, engine.tpsLimit)
+    }
+
+    @Test
     fun initializeStartsRcloneWithTheConfigAndTwelveTps() = runTest {
         val engine = FakeEngine()
         RcloneBridge(engine).initialize("/private/rclone.conf")

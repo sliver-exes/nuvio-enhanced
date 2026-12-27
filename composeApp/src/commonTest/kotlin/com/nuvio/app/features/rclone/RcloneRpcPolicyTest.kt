@@ -85,6 +85,31 @@ class RcloneRpcPolicyTest {
     }
 
     @Test
+    fun noCallCanRaiseOrRemoveTheTransactionLimit() {
+        // The limiter is built once at start-up from the global config (rclone v1.76.0 fs/accounting/tpslimit.go:16-23),
+        // so these are the only doors that could still touch it: a per-call _config and the options calls.
+        for (key in listOf("TPSLimit", "TPSLimitBurst", "tpslimit", "tpslimit-burst", "TpsLimit")) {
+            rejects("operations/list", """{"fs":"dropbox:","remote":"","_config":{"$key":0}}""")
+            rejects("operations/list", """{"fs":"dropbox:","remote":"","_config":{"MaxDepth":2,"$key":1000}}""")
+            rejects("operations/list", """{"fs":"dropbox:","remote":"","_config":{"$key":"0"}}""")
+            rejects("operations/stat", """{"fs":"dropbox:","remote":"a","_config":{"$key":0}}""")
+            rejects("serve/start", """{"fs":"dropbox:","_config":{"$key":0}}""")
+            rejects("operations/fsinfo", """{"fs":"dropbox:","_config":{"$key":0}}""")
+            rejects("options/set", """{"main":{"$key":0}}""")
+            rejects("core/version", """{"_config":{"$key":0}}""")
+            rejects("options/get", """{"_config":{"$key":0}}""")
+        }
+        rejects("options/set", """{"main":{"TPSLimit":0}}""")
+        rejects("core/bwlimit", """{"rate":"off"}""")
+    }
+
+    @Test
+    fun theListConfigAllowlistHasNoRateLimitKey() {
+        accepts("operations/list", """{"fs":"dropbox:","remote":"","_config":{"MaxDepth":2,"ConnectTimeout":"15s","Timeout":"30s","LowLevelRetries":2}}""")
+        rejects("operations/list", """{"fs":"dropbox:","remote":"","_config":{"TPSLimit":12}}""")
+    }
+
+    @Test
     fun controlParametersAreRejected() {
         rejects("operations/list", """{"fs":"dropbox:","remote":"","_config":{"TPSLimit":0}}""")
         rejects("operations/list", """{"fs":"dropbox:","remote":"","_config":{"MaxDepth":2,"TPSLimit":0}}""")

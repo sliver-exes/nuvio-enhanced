@@ -32,7 +32,7 @@ internal actual object ArchiveBackground {
         registered = true
         BGTaskScheduler.sharedScheduler.registerForTaskWithIdentifier(ARCHIVE_TASK_ID, null) { task ->
             val processing = task as? BGProcessingTask
-            if (processing == null) task?.setTaskCompletedWithSuccess(false) else run(processing)
+            if (processing == null) task?.setTaskCompletedWithSuccess(false) else runTask(processing)
         }
     }
 
@@ -45,7 +45,7 @@ internal actual object ArchiveBackground {
         BGTaskScheduler.sharedScheduler.submitTaskRequest(request, null)
     }
 
-    private fun run(task: BGProcessingTask) {
+    private fun runTask(task: BGProcessingTask) {
         val completion = Completion(task)
         val job = scope.launch {
             // Reload the downloads (their queue restarts archive downloads) and the stored extractions.

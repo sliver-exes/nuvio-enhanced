@@ -3,6 +3,7 @@ package com.nuvio.app.features.archive
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.DownloadsSettingsStorage
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.nuvio.app.features.downloads.DownloadSpeedStore

@@ -9,6 +9,8 @@ import com.nuvio.app.features.archive.singleVideoEntry
 import com.nuvio.app.features.downloads.ArchiveSubtitleText
 import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsSettingsStorage
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -66,7 +68,7 @@ internal object ArchiveEntrySubtitles {
 /** Subtitle files written for in-place playback. Removed when the player closes, and swept at app start. */
 internal object ArchiveSubtitleTemp {
     private const val KEY = "archive_sub_temp"
-    private val lock = Any()
+    private val lock = SynchronizedObject()
 
     fun track(uris: List<String>) {
         if (uris.isEmpty()) return

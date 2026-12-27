@@ -30,6 +30,8 @@ import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.streams.StreamSubtitle
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
@@ -82,6 +84,7 @@ internal class MemoryArchiveOutput : ArchiveOutput {
 
 internal object ArchiveBrowse {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val cacheLock = SynchronizedObject()
     private val subtitleCache = HashMap<String, List<StreamSubtitle>>()
 
     /** Cheap name test for showing "Browse archive": no file access. */
@@ -148,8 +151,8 @@ internal object ArchiveBrowse {
                 return@withContext null
             }
             urlRef[0] = url
-            synchronized(subtitleCache) { subtitleCache[url] = subs }
-            synchronized(playing) { playing[url] = PlayContext(data, entry); tempByUrl[url] = tempUris }
+            synchronized(cacheLock) { subtitleCache[url] = subs }
+            synchronized(cacheLock) { playing[url] = PlayContext(data, entry); tempByUrl[url] = tempUris }
             url to subs
         }
 
@@ -157,23 +160,23 @@ internal object ArchiveBrowse {
 
     /** The player stopped using [url] (it was closed or switched): its subtitle temp files go. Safe for any URL. */
     fun onPlaybackEnded(url: String) {
-        synchronized(subtitleCache) { subtitleCache.remove(url) }
-        val temps = synchronized(playing) { playing.remove(url); tempByUrl.remove(url) } ?: return
+        synchronized(cacheLock) { subtitleCache.remove(url) }
+        val temps = synchronized(cacheLock) { playing.remove(url); tempByUrl.remove(url) } ?: return
         ArchiveSubtitleTemp.release(temps)
     }
 
     fun rememberSubtitles(url: String, subs: List<StreamSubtitle>) {
-        synchronized(subtitleCache) { subtitleCache[url] = subs }
+        synchronized(cacheLock) { subtitleCache[url] = subs }
     }
 
     /** Subtitle tracks stored next to the archive for [url], for the player launch. */
     fun subtitlesFor(url: String?): List<StreamSubtitle> =
-        if (url == null) emptyList() else synchronized(subtitleCache) { subtitleCache[url] }.orEmpty()
+        if (url == null) emptyList() else synchronized(cacheLock) { subtitleCache[url] }.orEmpty()
 
     /** The entry after the one playing at [url] inside the same archive, with its data; null when not a pack episode. */
     fun nextInArchive(url: String?): Pair<ArchiveBrowseData, ArchiveEntry>? {
         if (url == null) return null
-        val context = synchronized(playing) { playing[url] } ?: return null
+        val context = synchronized(cacheLock) { playing[url] } ?: return null
         val next = context.data.state.nextEpisodeAfter(context.entry.index) ?: return null
         return context.data to next
     }

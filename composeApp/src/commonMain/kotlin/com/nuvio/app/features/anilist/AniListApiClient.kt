@@ -40,17 +40,20 @@ internal class AniListApiClient(
     }
 
     suspend fun collection(scope: AniListAuthScope, userId: Long): List<AniListEntry> {
-        val data = execute(COLLECTION_QUERY, buildJsonObject { put("userId", userId) }, scope)
-        val lists = (data["MediaListCollection"] as? JsonObject)?.get("lists") as? JsonArray ?: return emptyList()
         val entries = linkedMapOf<Long, AniListEntry>()
-        lists.forEach { element ->
-            val list = element as? JsonObject ?: return@forEach
-            val isCustom = list["isCustomList"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() == true
-            if (isCustom) return@forEach
-            (list["entries"] as? JsonArray)?.forEach { item ->
-                val entry = runCatching { aniListJson.decodeFromJsonElement(AniListEntry.serializer(), item) }.getOrNull()
-                if (entry != null && entry.media != null) entries[entry.mediaId] = entry
-            }
+        // AniList splits large lists into chunks; keep asking while it reports another one.
+        for (chunk in 1..MAX_COLLECTION_CHUNKS) {
+            val data = execute(
+                COLLECTION_QUERY,
+                buildJsonObject {
+                    put("userId", userId)
+                    put("chunk", chunk)
+                    put("perChunk", COLLECTION_CHUNK_SIZE)
+                },
+                scope,
+            )
+            val hasNext = parseCollectionChunk(data, entries)
+            if (!hasNext) break
         }
         return entries.values.toList()
     }
@@ -204,6 +207,8 @@ internal class AniListApiClient(
     companion object {
         private const val MAX_ATTEMPTS = 3
         private const val MIN_REQUEST_SPACING_MS = 700L
+        private const val COLLECTION_CHUNK_SIZE = 500
+        private const val MAX_COLLECTION_CHUNKS = 40
 
         private val MEDIA_FIELDS = "id idMal siteUrl status(version: 2) format episodes duration seasonYear " +
             "bannerImage genres averageScore isAdult title { userPreferred romaji english native } " +
@@ -214,8 +219,8 @@ internal class AniListApiClient(
 
         private val VIEWER_QUERY = "query { Viewer { id name siteUrl avatar { large medium } } }"
 
-        private val COLLECTION_QUERY = "query (\$userId: Int) { MediaListCollection(userId: \$userId, type: ANIME, " +
-            "forceSingleCompletedList: true) { lists { status isCustomList entries { $ENTRY_FIELDS " +
+        private val COLLECTION_QUERY = "query (\$userId: Int, \$chunk: Int, \$perChunk: Int) { MediaListCollection(userId: \$userId, " +
+            "type: ANIME, forceSingleCompletedList: true, chunk: \$chunk, perChunk: \$perChunk) { hasNextChunk lists { status isCustomList entries { $ENTRY_FIELDS " +
             "media { $MEDIA_FIELDS } } } } }"
 
         private val MEDIA_BY_ID_QUERY = "query (\$id: Int) { Media(id: \$id, type: ANIME) { $MEDIA_FIELDS " +
@@ -233,4 +238,20 @@ internal class AniListApiClient(
 
         private val DELETE_ENTRY_MUTATION = "mutation (\$id: Int) { DeleteMediaListEntry(id: \$id) { deleted } }"
     }
+}
+
+/** Adds one MediaListCollection chunk to [into] and returns whether AniList has a further chunk. */
+internal fun parseCollectionChunk(data: JsonObject, into: MutableMap<Long, AniListEntry>): Boolean {
+    val collection = data["MediaListCollection"] as? JsonObject ?: return false
+    val lists = collection["lists"] as? JsonArray
+    lists?.forEach { element ->
+        val list = element as? JsonObject ?: return@forEach
+        val isCustom = list["isCustomList"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() == true
+        if (isCustom) return@forEach
+        (list["entries"] as? JsonArray)?.forEach { item ->
+            val entry = runCatching { aniListJson.decodeFromJsonElement(AniListEntry.serializer(), item) }.getOrNull()
+            if (entry != null && entry.media != null) into[entry.mediaId] = entry
+        }
+    }
+    return collection["hasNextChunk"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() == true
 }

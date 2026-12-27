@@ -445,7 +445,9 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         items: Collection<WatchedItem>,
     ) {
         if (items.isEmpty()) return
-        val headers = TraktAuthRepository.authorizedHeaders() ?: return
+        // Throw instead of returning: the caller queues the un-watch and retries it later.
+        val headers = TraktAuthRepository.authorizedHeaders()
+            ?: throw IllegalStateException("Trakt is not authorized")
 
         val movies = mutableListOf<TraktHistoryMovieRequestDto>()
         val shows = mutableListOf<TraktHistoryShowRequestDto>()
@@ -518,6 +520,9 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         }
         if (shows.isNotEmpty()) {
             TraktWatchedShowSnapshotRepository.clear()
+        }
+        if (response == null || response.status !in 200..299) {
+            throw IllegalStateException("Trakt history remove failed status=${response?.status}")
         }
     }
 

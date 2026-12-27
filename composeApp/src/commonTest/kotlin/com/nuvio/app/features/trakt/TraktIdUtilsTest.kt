@@ -33,3 +33,13 @@ class TraktIdUtilsTest {
         assertFalse(TraktExternalIds().hasAnyId())
     }
 }
+
+class TraktCommentsTmdbIdTest {
+    @kotlin.test.Test
+    fun onlyTmdbPrefixIsTmdbId() {
+        kotlin.test.assertEquals(603, tmdbIdFromContentId("tmdb:603"))
+        kotlin.test.assertNull(tmdbIdFromContentId("kitsu:7442"))
+        kotlin.test.assertNull(tmdbIdFromContentId("mal:5114"))
+        kotlin.test.assertNull(tmdbIdFromContentId("tvdb:81189"))
+    }
+}

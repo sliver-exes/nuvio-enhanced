@@ -122,6 +122,8 @@ data class WeTrakrSyncSnapshot(
     val ratings: List<WeTrakrRatingEntry> = emptyList(),
     val localPlayback: List<WatchProgressEntry> = emptyList(),
     val dismissed: Map<String, Long> = emptyMap(),
+    /** Continue Watching removals whose server-side cancel has not succeeded yet. */
+    val pendingCancels: List<WeTrakrPlayback> = emptyList(),
     val activitiesFingerprint: String? = null,
     val checkedAtEpochMs: Long? = null,
 )
@@ -331,3 +333,37 @@ internal fun weTrakrSyncErrorMessage(error: WeTrakrSyncError): String = when (er
     WeTrakrSyncError.AUTHORIZATION_REVOKED -> "Your WeTrakr connection has expired or been revoked. Connect again to resume syncing."
     WeTrakrSyncError.PLAN_LIMIT -> "This WeTrakr action needs a higher plan or is over your plan's limits."
 }
+
+internal const val WETRAKR_MAX_PENDING_CANCELS = 50
+
+internal fun WeTrakrPlayback.sameTargetAs(other: WeTrakrPlayback): Boolean =
+    media.sameTitleAs(other.media) && season == other.season && number == other.number
+
+/** The server playback row behind a Continue Watching entry, if the snapshot still holds it. */
+internal fun WeTrakrSyncSnapshot.playbackFor(entry: WatchProgressEntry): WeTrakrPlayback? = playback.firstOrNull { row ->
+    val contentId = row.media.ids.contentId() ?: return@firstOrNull false
+    normalizeWeTrakrContentId(contentId) == normalizeWeTrakrContentId(entry.parentMetaId) &&
+        (row.media.isMovie || (row.season == entry.seasonNumber && row.number == entry.episodeNumber))
+}
+
+/**
+ * Moves the playback rows behind [entries] out of the visible list and into [WeTrakrSyncSnapshot.pendingCancels],
+ * in one step, so a second removal of the same entries cannot lose the row before its cancel was sent.
+ */
+internal fun WeTrakrSyncSnapshot.withQueuedCancels(
+    entries: Collection<WatchProgressEntry>,
+    dismissed: Map<String, Long>,
+): WeTrakrSyncSnapshot {
+    val found = entries.mapNotNull { playbackFor(it) }.distinct()
+    val queued = (pendingCancels.filterNot { old -> found.any { old.sameTargetAs(it) } } + found)
+        .takeLast(WETRAKR_MAX_PENDING_CANCELS)
+    return copy(
+        playback = playback.filterNot { it in found },
+        pendingCancels = queued,
+        dismissed = this.dismissed + dismissed,
+    )
+}
+
+/** Server rows still waiting for a cancel must not come back from a refresh. */
+internal fun List<WeTrakrPlayback>.withoutPending(pending: List<WeTrakrPlayback>): List<WeTrakrPlayback> =
+    if (pending.isEmpty()) this else filterNot { row -> pending.any { row.sameTargetAs(it) } }

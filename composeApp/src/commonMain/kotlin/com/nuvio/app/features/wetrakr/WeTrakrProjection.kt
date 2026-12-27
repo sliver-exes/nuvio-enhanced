@@ -153,11 +153,7 @@ internal class WeTrakrProjection(val snapshot: WeTrakrSyncSnapshot) {
         }).sortedByDescending(WatchProgressEntry::lastUpdatedEpochMs)
     }
 
-    fun playbackFor(entry: WatchProgressEntry): WeTrakrPlayback? = snapshot.playback.firstOrNull { playback ->
-        val contentId = playback.media.ids.contentId() ?: return@firstOrNull false
-        normalizeWeTrakrContentId(contentId) == normalizeWeTrakrContentId(entry.parentMetaId) &&
-            (playback.media.isMovie || (playback.season == entry.seasonNumber && playback.number == entry.episodeNumber))
-    }
+    fun playbackFor(entry: WatchProgressEntry): WeTrakrPlayback? = snapshot.playbackFor(entry)
 
     private fun showContentId(episode: WeTrakrWatchedEpisode): String? =
         episode.showId?.let(showMedia::get)?.ids?.contentId()

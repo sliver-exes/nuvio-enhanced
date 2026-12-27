@@ -866,12 +866,14 @@ object WatchProgressRepository {
             }
         }
 
+        val pendingDeleteKeys = pendingDeleteKeysSnapshot()
         latestEventByProgressKey.forEach { (progressKey, event) ->
             val current = localEntry(progressKey)
             val decision = decideWatchProgressDeltaEvent(
                 current = current,
                 event = event,
                 isLocalDirty = progressKey in dirtyProgressKeysSnapshot(),
+                isPendingDelete = progressKey in pendingDeleteKeys,
             )
             when (decision.type) {
                 WatchProgressDeltaDecisionType.UPSERT -> {
@@ -906,9 +908,11 @@ object WatchProgressRepository {
         current: WatchProgressEntry?,
         event: ProgressDeltaEvent,
         isLocalDirty: Boolean,
+        isPendingDelete: Boolean = false,
     ): WatchProgressDeltaDecision = when (event.operation.lowercase()) {
         WATCH_PROGRESS_DELTA_OPERATION_UPSERT -> {
-            if (event.videoId.isBlank()) {
+            if (event.videoId.isBlank() || (current == null && isPendingDelete)) {
+                // A row removed locally stays removed until its delete reaches the server.
                 WatchProgressDeltaDecision(WatchProgressDeltaDecisionType.IGNORE)
             } else {
                 val updated = event.toProgressSyncRecord().toWatchProgressEntry(cached = current)

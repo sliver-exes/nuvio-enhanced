@@ -110,6 +110,10 @@ internal class AniListIdResolver(
     private val api: AniListApiClient,
     private val client: HttpClient = createApiHttpClient(),
     private val now: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() },
+    private val simklIds: suspend (Long) -> SimklIdResolver.ResolvedIds? = { mediaId ->
+        if (SimklConfig.CLIENT_ID.isBlank()) null
+        else SimklIdResolver.resolveIds("anilist", mediaId.toString(), "anime", throwOnError = true)
+    },
 ) {
     private val cacheLock = Mutex()
     private val animeIdCache = mutableMapOf<String, Long?>()
@@ -159,18 +163,17 @@ internal class AniListIdResolver(
             }
         }
         if (wantSeason && !mapping.seasonResolved && !media.isMovie) {
-            val ids = if (SimklConfig.CLIENT_ID.isNotBlank()) {
-                try {
-                    SimklIdResolver.resolveIds("anilist", media.id.toString(), "anime")
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Throwable) {
-                    null
-                }
-            } else {
+            var lookupFailed = false
+            val ids = try {
+                simklIds(media.id)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+                // A transient failure must not pin the season guess: leave seasonResolved false so the next pass retries.
+                lookupFailed = true
                 null
             }
-            mapping = if (ids != null) {
+            if (!lookupFailed) mapping = if (ids != null) {
                 val episodes = try {
                     SimklIdResolver.getEpisodeMapping(ids.simklId, ids.type)
                 } catch (error: CancellationException) {
@@ -203,7 +206,7 @@ internal class AniListIdResolver(
                     )
                 }
             }
-            changed = true
+            if (!lookupFailed) changed = true
         }
         return mapping.takeIf { changed }
     }

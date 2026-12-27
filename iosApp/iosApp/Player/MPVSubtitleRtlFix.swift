@@ -160,9 +160,10 @@ extension MPVSubtitleRtlFix {
     static let downloadTimeout: TimeInterval = 15
     static let maxSubtitleBytes = 8 * 1024 * 1024
 
-    /// Downloads the subtitle off the main thread and, when it needs fixing, writes a
-    /// corrected UTF-8 copy to the caches directory. Calls `completion` with the local
-    /// file URL to load instead, or nil to keep using the original URL.
+    /// Downloads the subtitle off the main thread and writes a local
+    /// copy (corrected UTF-8 when it needs fixing, else the bytes as downloaded) to the caches
+    /// directory. Calls `completion` with the local file to load, or nil when the download
+    /// failed so the caller keeps using the original URL.
     static func prepare(
         url: String,
         headers: [String: String],
@@ -182,14 +183,17 @@ extension MPVSubtitleRtlFix {
             guard error == nil,
                   let data, data.count <= maxSubtitleBytes,
                   let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let text = decode(data),
-                  let fixed = fix(text) else {
+                  !data.isEmpty else {
                 completion(nil, title)
                 return
             }
+            // Hand mpv the bytes already downloaded (fixed when Hebrew needs it) so the host is hit once.
             do {
-                let path = try writeFixedCopy(fixed.text, title: title)
-                completion(path, title)
+                if let text = decode(data), let fixed = fix(text) {
+                    completion(try writeCopy(Data(fixed.text.utf8), title: title), title)
+                } else {
+                    completion(try writeCopy(data, title: title), title)
+                }
             } catch {
                 completion(nil, title)
             }
@@ -202,7 +206,7 @@ extension MPVSubtitleRtlFix {
         return last.removingPercentEncoding ?? last
     }
 
-    private static func writeFixedCopy(_ text: String, title: String) throws -> String {
+    private static func writeCopy(_ data: Data, title: String) throws -> String {
         let fm = FileManager.default
         let base = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appendingPathComponent("rtl-subtitles", isDirectory: true)
@@ -212,7 +216,7 @@ extension MPVSubtitleRtlFix {
         let safeTitle = title.replacingOccurrences(of: "/", with: "_")
         let ext = (safeTitle as NSString).pathExtension.isEmpty ? "srt" : (safeTitle as NSString).pathExtension
         let file = base.appendingPathComponent("\(UUID().uuidString).\(ext)")
-        try text.write(to: file, atomically: true, encoding: .utf8)
+        try data.write(to: file, options: .atomic)
         return file.path
     }
 

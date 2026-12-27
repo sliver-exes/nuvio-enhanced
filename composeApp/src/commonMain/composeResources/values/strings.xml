@@ -3500,6 +3500,9 @@
     <string name="rclone_folder_filter_count">%1$d of %2$d</string>
     <string name="rclone_folder_filter_sub">Include subfolders</string>
     <string name="rclone_folder_filter_none">Nothing in this folder matches</string>
+    <string name="rclone_download_all">Download all</string>
+    <string name="rclone_download_season">Download season %1$d</string>
+    <string name="rclone_series_cloud_count">%1$d episodes in your cloud</string>
     <string name="rclone_download_folder">Download folder</string>
     <string name="rclone_folder_download_summary">%1$d videos · %2$s</string>
     <string name="rclone_folder_download_confirm">Download %1$d videos</string>

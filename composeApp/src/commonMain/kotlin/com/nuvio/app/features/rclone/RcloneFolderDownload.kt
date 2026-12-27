@@ -44,7 +44,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_cancel
+import nuvio.composeapp.generated.resources.rclone_download_all
 import nuvio.composeapp.generated.resources.rclone_download_folder
+import nuvio.composeapp.generated.resources.rclone_download_season
 import nuvio.composeapp.generated.resources.rclone_folder_download_confirm
 import nuvio.composeapp.generated.resources.rclone_folder_download_done
 import nuvio.composeapp.generated.resources.rclone_folder_download_empty
@@ -77,6 +79,56 @@ internal object RcloneFolderSource {
             }
         }
         return RcloneIndexing.children(remote, folder)
+    }
+}
+
+/** "Download all" / "Download season N" of a series' title page: which cloud episodes to queue. */
+internal data class SeriesDownloadRequest(val title: String, val metaId: String?, val season: Int?)
+
+/** The pure part of the series download: one file per episode from the index candidates, in order. Unit-tested. */
+internal object RcloneSeriesDownloadLogic {
+    private fun resolution(badges: String): Int = when {
+        "2160p" in badges -> 4
+        "1080p" in badges -> 3
+        "720p" in badges -> 2
+        "576p" in badges || "480p" in badges -> 1
+        else -> 0
+    }
+
+    /**
+     * From the candidates the index returned for a title, the episodes to queue: only files that parse as an episode,
+     * whose parsed title is one of [titleKeys] (a file matched to the series by id is taken whatever its name says),
+     * of [season] when one is asked. A season-less file counts as season 1. One file per episode: the best resolution,
+     * then the bigger one. Episodes downloaded or queued already ([blockedVideoIds]) are left out.
+     */
+    fun select(
+        candidates: List<IndexHit>,
+        titleKeys: Set<String>,
+        metaId: String?,
+        season: Int?,
+        blockedVideoIds: Set<String>,
+    ): FolderDownloadPlan {
+        val episodes = candidates
+            .distinctBy { it.remote to it.path }
+            .filter { hit ->
+                val episode = hit.episode ?: return@filter false
+                episode >= 0 &&
+                    (season == null || (hit.season ?: 1) == season) &&
+                    ((metaId != null && hit.matchId == metaId) || RcloneNameParser.normalizeTitle(hit.title.orEmpty()) in titleKeys)
+            }
+        val best = episodes
+            .groupBy { (it.season ?: 1) to it.episode!! }
+            .map { (_, files) ->
+                files.sortedWith(compareByDescending<IndexHit> { resolution(it.badges) }.thenByDescending { it.size }.thenBy { it.path }).first()
+            }
+        val (blocked, open) = best.partition { RclonePaths.videoId(it.remote, it.path) in blockedVideoIds }
+        val ordered = open.sortedWith(compareBy<IndexHit> { it.season ?: 1 }.thenBy { it.episode }.thenBy { it.path })
+        return FolderDownloadPlan(
+            files = ordered,
+            totalBytes = ordered.sumOf { it.size.coerceAtLeast(0L) },
+            unknownSizes = ordered.count { it.size < 0 },
+            skipped = blocked.size,
+        )
     }
 }
 
@@ -137,6 +189,8 @@ internal data class FolderDownloadUi(
     /** Set when the confirm found the files do not fit: (needed, free) bytes. */
     val noSpace: Pair<Long, Long>? = null,
     val networkWaits: Boolean = false,
+    /** Set for a series' title page: the sheet is "Download all" over the index's episodes, not a folder. */
+    val series: SeriesDownloadRequest? = null,
 )
 
 /**
@@ -157,6 +211,12 @@ internal object RcloneFolderDownloads {
         plan()
     }
 
+    /** Opens the same sheet for the cloud episodes of a series (all seasons, or [SeriesDownloadRequest.season]). */
+    fun openSeries(request: SeriesDownloadRequest) {
+        _state.value = FolderDownloadUi(remote = "", folder = "", series = request)
+        plan()
+    }
+
     fun setIncludeSubfolders(on: Boolean) {
         _state.update { it?.copy(includeSubfolders = on, loading = true, failed = false, plan = null, noSpace = null) }
         plan()
@@ -172,14 +232,16 @@ internal object RcloneFolderDownloads {
         val start = _state.value ?: return
         planJob = scope.launch {
             val result = try {
-                val candidates = candidates(start.remote, start.folder, start.includeSubfolders)
-                if (candidates == null) null else {
-                    DownloadsRepository.ensureLoaded()
-                    val blocked = DownloadsRepository.uiState.value.items
-                        .filter { it.status != DownloadStatus.Failed }
-                        .map { it.videoId }
-                        .toSet()
-                    RcloneFolderDownloadLogic.select(candidates, start.folder, start.includeSubfolders, blocked)
+                val series = start.series
+                if (series != null) {
+                    val keys = RcloneStreamMatcher.titleKeys(series.title)
+                    val (byId, byTitle) = RcloneIndexing.candidatesFor(keys, series.metaId, RcloneLibrary.activeRemotes.value, SERIES_CANDIDATES)
+                    RcloneSeriesDownloadLogic.select(byId + byTitle, keys, series.metaId, series.season, blockedIds())
+                } else {
+                    val candidates = candidates(start.remote, start.folder, start.includeSubfolders)
+                    if (candidates == null) null else {
+                        RcloneFolderDownloadLogic.select(candidates, start.folder, start.includeSubfolders, blockedIds())
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -187,13 +249,21 @@ internal object RcloneFolderDownloads {
                 null
             }
             _state.update {
-                if (it?.remote == start.remote && it.folder == start.folder && it.includeSubfolders == start.includeSubfolders) {
+                if (it?.remote == start.remote && it.folder == start.folder && it.includeSubfolders == start.includeSubfolders && it.series == start.series) {
                     it.copy(loading = false, failed = result == null, plan = result, networkWaits = !isDownloadNetworkAllowed())
                 } else {
                     it
                 }
             }
         }
+    }
+
+    private fun blockedIds(): Set<String> {
+        DownloadsRepository.ensureLoaded()
+        return DownloadsRepository.uiState.value.items
+            .filter { it.status != DownloadStatus.Failed }
+            .map { it.videoId }
+            .toSet()
     }
 
     /** The videos in or under [folder]: the index when it holds the remote, else one live recursive listing. */
@@ -240,14 +310,17 @@ internal object RcloneFolderDownloads {
     }
 
     private const val INDEX_LIMIT = 20_000
+    private const val SERIES_CANDIDATES = 3000
 }
 
 /** Hosts the confirm sheet of [RcloneFolderDownloads]; one per screen that offers "Download folder". */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RcloneFolderDownloadHost() {
+internal fun RcloneFolderDownloadHost(forSeries: Boolean = false) {
     val ui by RcloneFolderDownloads.state.collectAsStateWithLifecycle()
     val current = ui ?: return
+    // Discover and a title page can be composed together: each hosts only its own kind of request.
+    if ((current.series != null) != forSeries) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     NuvioModalBottomSheet(
@@ -259,22 +332,28 @@ internal fun RcloneFolderDownloadHost() {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = stringResource(Res.string.rclone_download_folder),
+                text = when {
+                    current.series?.season != null -> stringResource(Res.string.rclone_download_season, current.series.season)
+                    current.series != null -> stringResource(Res.string.rclone_download_all)
+                    else -> stringResource(Res.string.rclone_download_folder)
+                },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = RclonePaths.name(current.folder).ifEmpty { current.remote },
+                text = current.series?.title ?: RclonePaths.name(current.folder).ifEmpty { current.remote },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable { RcloneFolderDownloads.setIncludeSubfolders(!current.includeSubfolders) },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(checked = current.includeSubfolders, onCheckedChange = RcloneFolderDownloads::setIncludeSubfolders)
-                Text(text = stringResource(Res.string.rclone_folder_filter_sub), style = MaterialTheme.typography.bodyMedium)
+            if (current.series == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { RcloneFolderDownloads.setIncludeSubfolders(!current.includeSubfolders) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = current.includeSubfolders, onCheckedChange = RcloneFolderDownloads::setIncludeSubfolders)
+                    Text(text = stringResource(Res.string.rclone_folder_filter_sub), style = MaterialTheme.typography.bodyMedium)
+                }
             }
             val plan = current.plan
             when {

@@ -135,7 +135,7 @@ private class FakeServices : AutoCloseable {
 
     /** The app side of the seam: TMDB search over HTTP to this server. */
     suspend fun tmdb(url: String): String {
-        val reply = get(url.replace("https://api.themoviedb.org/3/", base + "3/"))
+        val reply = get(url.replace("https://api.themoviedb.org/3/", base + "3/").replace(" ", "%20"))
         if (reply.code != 200) throw IOException("HTTP ${reply.code}")
         return reply.text
     }

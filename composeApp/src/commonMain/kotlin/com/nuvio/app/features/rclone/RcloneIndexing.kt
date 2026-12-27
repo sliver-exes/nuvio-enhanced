@@ -354,7 +354,7 @@ internal object RcloneIndexing {
             val fetch = maxOf(limit, if (filter.isEmpty && prefs.exclude.isEmpty()) limit * 2 else FILTER_FETCH)
             val kept = db.searchUnder(query, remotes, folder, fetch)
                 .filter { filter.matches(it) && !RcloneExclude.isExcluded(it.path, prefs.excluded(it.remote)) }
-            RcloneIndexDedupe.byNameAndSize(kept, remotes.toList()).take(limit)
+            RcloneIndexDedupe.acrossRemotes(kept, remotes.toList()).take(limit)
         }
     }
 

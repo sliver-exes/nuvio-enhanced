@@ -120,7 +120,7 @@ internal object RcloneCloudSearch {
                     .take(LIMIT)
             }
         }
-        val unique = RcloneIndexDedupe.byNameAndSize(hits.distinctBy { it.remote to it.path }, remotes)
+        val unique = RcloneIndexDedupe.acrossRemotes(hits.distinctBy { it.remote to it.path }, remotes)
         val folders = unique
             .flatMap { hit -> foldersBelow(scope.folder, hit.path).map { hit.remote to it } }
             .distinct()

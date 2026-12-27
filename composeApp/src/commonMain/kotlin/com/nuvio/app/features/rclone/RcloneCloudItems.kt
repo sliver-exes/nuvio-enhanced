@@ -131,7 +131,7 @@ internal object RcloneCloudLibrary {
      * 3. Unclaimed files without an episode are Movie cards (a folder of loose films gives one card per film).
      * 4. A candidate in [folders] is a Folder card unless a Series card sits on it or below it.
      * Excluded folders ([RcloneBrowseState.exclude]) are dropped, a combine/alias duplicate shows once
-     * ([RcloneIndexDedupe.byNameAndSize] with [remotes] as the order). Sorted by [CloudCard.rank].
+     * ([RcloneIndexDedupe.acrossRemotes] with [remotes] as the order). Sorted by [CloudCard.rank].
      */
     fun build(
         hits: List<IndexHit>,
@@ -139,7 +139,7 @@ internal object RcloneCloudLibrary {
         remotes: List<String>,
         prefs: RcloneBrowseState = RcloneBrowsePrefs.state.value,
     ): List<CloudCard> {
-        val kept = RcloneIndexDedupe.byNameAndSize(
+        val kept = RcloneIndexDedupe.acrossRemotes(
             hits.filter { it.remote in remotes && !RcloneExclude.isExcluded(it.path, prefs.excluded(it.remote)) },
             remotes,
         )

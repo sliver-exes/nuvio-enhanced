@@ -62,9 +62,10 @@ class DownloadedStreamMatchTest {
     }
 
     @Test
-    fun torrentDownloadNeverMatchesByUrlAndDirectDownloadNeverByHash() {
+    fun torrentSchemeUrlMatchesByItsHashAndDirectDownloadNeverByHash() {
         val t = download(torrent = DownloadTorrentSource(infoHash = "abcdef0123456789abcdef0123456789abcdef01"))
-        assertFalse(t.matchesStream(stream(url = "torrent://abcdef0123456789abcdef0123456789abcdef01")))
+        assertTrue(t.matchesStream(stream(url = "torrent://abcdef0123456789abcdef0123456789abcdef01")))
+        assertFalse(t.matchesStream(stream(url = "https://cdn.test/v.mkv")))
         assertFalse(download().matchesStream(stream(infoHash = "abcdef0123456789abcdef0123456789abcdef01")))
         assertFalse(download().matchesStream(stream()))
     }

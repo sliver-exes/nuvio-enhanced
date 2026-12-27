@@ -114,10 +114,14 @@ internal object ArchivePartNames {
     fun isArchiveMode(savedName: String): Boolean = store.load(modeKey(savedName)) != null
 
     fun remember(savedName: String, entryPath: String) {
-        store.save(modeKey(savedName), "1")
         val part = partFileName(savedName, entryPath)
         // Same name as the record's own partial: nothing extra to remember.
-        if (part == "$savedName.part") forget(savedName) else store.save(key(savedName), part)
+        if (part == "$savedName.part") {
+            if (store.load(key(savedName)) != null) store.save(key(savedName), "")
+        } else {
+            store.save(key(savedName), part)
+        }
+        store.save(modeKey(savedName), "1")
     }
 
     /** Extra partial file of the download saved as [savedName], or null. */

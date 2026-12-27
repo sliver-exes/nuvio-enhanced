@@ -3497,9 +3497,6 @@
     <string name="rclone_index_active">Index active remotes</string>
     <string name="rclone_index_also_in">Also in %1$s</string>
     <string name="rclone_index_hidden_hint">Switch a remote on to browse and search it.</string>
-    <string name="rclone_index_channel">Cloud indexing</string>
-    <string name="rclone_index_notification_title">Indexing cloud files</string>
-    <string name="rclone_index_notification_waiting">%1$d waiting</string>
     <string name="cloud_library_no_debrid_title">No debrid account connected</string>
     <string name="rclone_folder_filter_action">Filter</string>
     <string name="rclone_folder_filter_hint">Filter this folder</string>

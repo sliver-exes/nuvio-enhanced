@@ -464,9 +464,13 @@ private fun BottomAction(state: RcloneUiState, index: RcloneIndexState) {
 
 // ---- the compact rows -------------------------------------------------------------------------------------------
 
-/** The one line of status both rows show: "1 of 15 remotes active · Indexing Nuvio · 1,234 files", or "Not connected". */
+/**
+ * The one line of status the rows show: "1 of 15 remotes active · Indexing Nuvio · 1,234 files", or "Not connected".
+ * Indexing progress is part of the line only where [showIndexing] is set (the Connected Services row, the rclone
+ * config section); the Library > Cloud row never shows it.
+ */
 @Composable
-private fun rcloneRowStatus(state: RcloneUiState, index: RcloneIndexState): String {
+private fun rcloneRowStatus(state: RcloneUiState, index: RcloneIndexState, showIndexing: Boolean): String {
     if (state.phase != RclonePhase.Ready) {
         return when (state.phase) {
             RclonePhase.Loading, RclonePhase.Starting -> stringResource(Res.string.rclone_starting)
@@ -475,7 +479,7 @@ private fun rcloneRowStatus(state: RcloneUiState, index: RcloneIndexState): Stri
         }
     }
     val summary = stringResource(Res.string.rclone_row_summary, state.selectedRemotes.size, state.shownSupportedCount) + hiddenSuffix(state.hidden.size)
-    val running = index.running ?: return summary
+    val running = index.running.takeIf { showIndexing } ?: return summary
     return summary + " · " + stringResource(Res.string.rclone_row_indexing, running, formatCount(index.runningFiles))
 }
 
@@ -517,7 +521,7 @@ internal fun RcloneProviderRow(isTablet: Boolean) {
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                text = rcloneRowStatus(state, index),
+                text = rcloneRowStatus(state, index, showIndexing = true),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -533,7 +537,8 @@ internal fun RcloneProviderRow(isTablet: Boolean) {
 @Composable
 internal fun RcloneLibraryRow(modifier: Modifier = Modifier) {
     val state by RcloneLibrary.state.collectAsStateWithLifecycle()
-    val index by RcloneIndexing.state.collectAsStateWithLifecycle()
+    // The index state is not read here: nothing about indexing shows in Library > Cloud, so no recomposition per page either.
+    val index = RcloneIndexState()
     LaunchedEffect(Unit) { RcloneLibrary.ensureLoaded() }
     var open by rememberSaveable { mutableStateOf(false) }
     Row(
@@ -553,7 +558,7 @@ internal fun RcloneLibraryRow(modifier: Modifier = Modifier) {
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                text = rcloneRowStatus(state, index),
+                text = rcloneRowStatus(state, index, showIndexing = false),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,

@@ -4,11 +4,15 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.features.library.LibraryClock
 import kotlinx.coroutines.CancellationException
 import com.nuvio.app.features.downloads.DownloadNetworkGuard
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +42,9 @@ internal data class RcloneIndexState(
     val busy: Boolean get() = running != null || queued.isNotEmpty()
 }
 
+/** How a background chunk ended: all done, more to do later, held by the device state, or failed. */
+internal enum class ChunkOutcome { Done, More, Paused, Failed }
+
 /** What a remote that was never indexed reports. */
 private val emptyStatus = IndexStatus(IndexRunState.None, 0, 0, 0, 0)
 
@@ -48,14 +55,21 @@ private val emptyStatus = IndexStatus(IndexRunState.None, 0, 0, 0, 0)
 internal object RcloneIndexing {
     private val log = Logger.withTag("RcloneIndex")
     private var scope = newScope()
-    private fun newScope() = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // One thread for the whole index run (listing, parsing, database writes): see IndexLane.
+    private fun newScope() = CoroutineScope(SupervisorJob() + IndexLane.dispatcher)
 
     private val storeLock = Mutex()
     private var store: RcloneIndexStore? = null
     private val _state = MutableStateFlow(RcloneIndexState())
     val state: StateFlow<RcloneIndexState> = _state.asStateFlow()
 
-    private suspend fun openStore(): RcloneIndexStore? = storeLock.withLock {
+    // Test seams (the simulation has no SQLite host build and no running app): the store, the source, the active remotes.
+    internal var storeProvider: (suspend () -> RcloneIndexStore?)? = null
+    internal var sourceProvider: suspend () -> RcloneIndexSource? = { RcloneLibrary.indexSource() }
+    internal var activeRemotes: () -> List<String> = { RcloneLibrary.activeRemotes.value }
+    internal var afterRun: () -> Unit = { RcloneRecent.onIndexRun() }
+
+    private suspend fun openStore(): RcloneIndexStore? = storeProvider?.invoke() ?: storeLock.withLock {
         store ?: withContext(Dispatchers.Default) {
             RcloneFiles.directory()?.let { RcloneIndexDb("$it/$INDEX_FILE") }
         }?.also { store = it }
@@ -113,11 +127,11 @@ internal object RcloneIndexing {
         publish()
     }
 
-    private fun isActive(remote: String): Boolean = remote in RcloneLibrary.activeRemotes.value
+    private fun isActive(remote: String): Boolean = remote in activeRemotes()
 
-    private fun ensurePump() {
+    private fun ensurePump(background: Boolean = true) {
         scope.launch { pump() }
-        RcloneIndexBackground.ensureRunning()
+        if (background) RcloneIndexBackground.ensureRunning()
     }
 
     /** "Index now" for several remotes: they join the end of the line. For one remote see [indexNow]. */
@@ -188,6 +202,17 @@ internal object RcloneIndexing {
         RcloneIndexBackground.stopRunning()
     }
 
+    /**
+     * Ends the run and clears the line without touching the background work (unlike [stopAll], which cancels the
+     * unique WorkManager job: a chunk that calls it from inside its own worker would cancel itself). The checkpoint
+     * stays in the database, so the next chunk resumes.
+     */
+    internal fun pauseQuiet() {
+        val victim = runJob
+        mutate { it.clear() }
+        victim?.cancel()
+    }
+
     private suspend fun awaitNetwork() {
         while (queue.value.waiting.isNotEmpty() && RcloneIndexSettingsStore.current().wifiOnly && !DownloadNetworkGuard.isOnWifi()) {
             _state.update { it.copy(waitingForWifi = true) }
@@ -238,7 +263,7 @@ internal object RcloneIndexing {
         // Cancelled between being taken and starting (switched off, Stop): nothing to do.
         if (queue.value.running?.remote != remote) return
         val db = openStore()
-        val source = RcloneLibrary.indexSource()
+        val source = sourceProvider()
         if (db == null || source == null) {
             markFailed(remote, true)
             _state.update { it.copy(error = "rclone is not ready") }
@@ -264,7 +289,7 @@ internal object RcloneIndexing {
                     RcloneHealth.recordOk(remote)
                 }
                 markFailed(remote, false)
-                RcloneRecent.onIndexRun()
+                afterRun()
             } catch (e: CancellationException) {
                 log.i { "index of $remote paused at its checkpoint" }
                 throw e
@@ -290,7 +315,15 @@ internal object RcloneIndexing {
      * asked for. A recheck lists only what is due; "Index now" ([indexNow]) lists all.
      */
     suspend fun recheckDue(remotes: Collection<String>): Boolean {
-        val db = openStore() ?: return false
+        val names = planAndQueue(remotes, background = true) ?: return false
+        if (names.isEmpty()) return true
+        state.first { s -> names.none { it == s.running || it in s.queued } }
+        return names.none { it in failedRemotes.value }
+    }
+
+    /** Queues what [remotes] need (see [recheckDue]); the names queued, empty when nothing is due, null when the store is not open. */
+    private suspend fun planAndQueue(remotes: Collection<String>, background: Boolean): Set<String>? {
+        val db = openStore() ?: return null
         val now = LibraryClock.nowEpochMs()
         val wanted = remotes.filter(::isActive)
         val plan = withContext(Dispatchers.Default) {
@@ -303,15 +336,64 @@ internal object RcloneIndexing {
                 }
             }
         }
-        if (plan.isEmpty()) return true
+        if (plan.isEmpty()) return emptySet()
         val names = plan.map { it.remote }.toSet()
         // Healthy remotes first; the ones whose last run failed (before this start) follow.
         failedRemotes.update { it - names }
         val ordered = plan.sortedBy { it.remote in failedAtLastRun }
         mutate { q -> ordered.fold(q) { acc, e -> acc.enqueue(e.remote, e.mode) } }
-        ensurePump()
-        state.first { s -> names.none { it == s.running || it in s.queued } }
-        return names.none { it in failedRemotes.value }
+        ensurePump(background)
+        return names
+    }
+
+    /**
+     * One background chunk: the work [recheckDue] would do, but for at most [budgetMs], and only while the device
+     * allows it ([RcloneIndexGate]). A run this call started is paused at its checkpoint when the budget ends or the
+     * device turns busy (a run the app itself is already making in the foreground is left alone). The next chunk
+     * continues from the checkpoint.
+     */
+    suspend fun runChunk(remotes: Collection<String>, budgetMs: Long): ChunkOutcome {
+        RcloneIndexGate.pauseReason()?.let { return ChunkOutcome.Paused }
+        val owned = !_state.value.busy
+        val names = planAndQueue(remotes, background = false) ?: return ChunkOutcome.Failed
+        if (names.isEmpty()) return ChunkOutcome.Done
+        val stop = CompletableDeferred<IndexPause>()
+        val watcher = scope.launch {
+            while (true) {
+                delay(chunkWatchMs)
+                val reason = RcloneIndexGate.pauseReason()
+                if (reason != null) {
+                    stop.complete(reason)
+                    return@launch
+                }
+            }
+        }
+        val waiter = scope.async {
+            state.first { s -> names.none { it == s.running || it in s.queued } }
+            true
+        }
+        try {
+            val result: Any? = withTimeoutOrNull(budgetMs) {
+                select<Any> {
+                    waiter.onAwait { it }
+                    stop.onAwait { it }
+                }
+            }
+            return when (result) {
+                true -> if (names.none { it in failedRemotes.value }) ChunkOutcome.Done else ChunkOutcome.Failed
+                is IndexPause -> {
+                    if (owned) pauseQuiet()
+                    ChunkOutcome.Paused
+                }
+                else -> {
+                    if (owned) pauseQuiet()
+                    ChunkOutcome.More
+                }
+            }
+        } finally {
+            watcher.cancel()
+            waiter.cancel()
+        }
     }
 
     /**
@@ -495,6 +577,8 @@ internal object RcloneIndexing {
     }
 
     private const val NETWORK_POLL_MS = 10_000L
+    /** How often a background chunk looks at the device state (a test seam). */
+    internal var chunkWatchMs = 15_000L
     private const val FAILED_FILE = "index-failed.txt"
     const val INDEX_FILE = "index.db"
     private val INDEX_FILES = listOf(INDEX_FILE, "$INDEX_FILE-wal", "$INDEX_FILE-shm")

@@ -78,6 +78,26 @@ internal class AndroidDownloadStore(private val directory: File) {
         transform(current).also(::save)
     }
 
+    /**
+     * Like [update], but when the record cannot be written (the volume is full) the new state is still
+     * kept in memory, so a failure is shown instead of leaving the item stuck in Downloading.
+     */
+    fun updateBestEffort(
+        fileName: String,
+        generation: String,
+        transform: (AndroidDownloadTransfer) -> AndroidDownloadTransfer,
+    ): AndroidDownloadTransfer? = synchronized(lock) {
+        val current = get(fileName)?.takeIf { it.generation == generation } ?: return@synchronized null
+        val next = transform(current)
+        try {
+            save(next)
+        } catch (error: Exception) {
+            android.util.Log.w("NuvioDownloads", "Could not persist ${next.item.status} for $fileName", error)
+            state.value = state.value + (fileName to next)
+        }
+        next
+    }
+
     fun remove(fileName: String) = synchronized(lock) {
         AtomicFile(recordFile(fileName)).delete()
         state.value = state.value - fileName

@@ -105,7 +105,8 @@ internal fun applyHomeShuffle(
         if (!settings.enabled) return@mapNotNull item
         val resume = resumable[item.parentMetaId]
         if (resume != null) return@mapNotNull item.takeIf { it == resume }?.copy(shufflePlayback = true)
-        val catalogue = videos(item.parentMetaId) ?: return@mapNotNull null
+        // The catalogue is not loaded (offline or the addon is down): keep the card as it is.
+        val catalogue = videos(item.parentMetaId) ?: return@mapNotNull item
         val watched = watchedShuffleEpisodes(item.parentMetaId, item.parentMetaType, catalogue, watchedKeys)
         val episodeProgress = shuffleEpisodeProgress(item.parentMetaId, progress)
         val selected = shuffle.select(

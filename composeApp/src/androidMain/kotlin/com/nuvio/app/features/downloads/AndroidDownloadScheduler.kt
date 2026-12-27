@@ -632,12 +632,15 @@ internal class AndroidDownloadScheduler(val context: Context) {
     fun fail(transfer: AndroidDownloadTransfer, error: Exception) {
         // A segmented run that fell back to one connection cut the file to its prefix; report that, not the old sum.
         val onDisk = File(directory, "${transfer.item.fileName}.part").takeIf { it.isFile }?.length()
-        updateActive(transfer) {
+        // Storage-full failures cannot write the record either; the state must still become Failed.
+        store.updateBestEffort(transfer.item.fileName, transfer.generation) {
+            if (it.item.status != DownloadStatus.Downloading) return@updateBestEffort it
             val shown = if (it.segmentState == null && onDisk != null) minOf(it.item.downloadedBytes, onDisk) else it.item.downloadedBytes
             it.copy(item = it.item.copy(
                 status = DownloadStatus.Failed,
                 errorMessage = error.message ?: "Download failed",
                 downloadedBytes = shown,
+                updatedAtEpochMs = System.currentTimeMillis(),
             ))
         }
     }

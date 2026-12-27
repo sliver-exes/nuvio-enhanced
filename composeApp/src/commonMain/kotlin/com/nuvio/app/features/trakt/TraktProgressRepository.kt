@@ -6,6 +6,7 @@ import com.nuvio.app.features.addons.RawHttpResponse
 import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import com.nuvio.app.features.watchprogress.WatchProgressCompletionPercentThreshold
@@ -61,6 +62,7 @@ private const val EPISODE_PROGRESS_FETCH_THROTTLE_MS = 60L * 1000L
 private const val OPTIMISTIC_PROGRESS_TTL_MS = 3L * 60L * 1000L
 private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
 private const val AMBIGUOUS_ID_MARKER = "__ambiguous__"
+private const val REMOVAL_TOMBSTONE_TTL_MS = 2L * 60L * 1000L
 
 data class TraktProgressUiState(
     val entries: List<WatchProgressEntry> = emptyList(),
@@ -98,6 +100,8 @@ object TraktProgressRepository {
     private var inFlightRefresh: Deferred<Unit>? = null
     private var metadataHydrationJob: Job? = null
     private var remoteEntriesSnapshot: List<WatchProgressEntry> = emptyList()
+    // Removed cards stay hidden for a short time so a refresh that started before the delete cannot bring them back.
+    private var removalTombstones: List<TraktRemovalTombstone> = emptyList()
     private var refreshIntervalMs = REFRESH_BASE_INTERVAL_MS
     private var lastKnownMoviesWatchedAt: String? = null
     private var lastKnownEpisodeActivityFingerprint: String? = null
@@ -162,6 +166,7 @@ object TraktProgressRepository {
         invalidateInFlightRefreshes()
         hasLoaded = false
         remoteEntriesSnapshot = emptyList()
+        removalTombstones = emptyList()
         optimisticProgress.value = emptyMap()
         hiddenProgressShowIds.value = emptySet()
         resetActivitySnapshot()
@@ -175,6 +180,7 @@ object TraktProgressRepository {
         invalidateInFlightRefreshes()
         hasLoaded = false
         remoteEntriesSnapshot = emptyList()
+        removalTombstones = emptyList()
         optimisticProgress.value = emptyMap()
         hiddenProgressShowIds.value = emptySet()
         resetActivitySnapshot()
@@ -252,7 +258,7 @@ object TraktProgressRepository {
             val entries = fetchEpisodeProgressEntries(headers = headers, contentId = normalizedContentId)
             // The profile changed or the account was cleared while fetching; drop the stale result.
             if (generation != accountGeneration) return
-            remoteEntriesSnapshot = mergeNewestByVideoId(remoteEntriesSnapshot + entries)
+            remoteEntriesSnapshot = applyRemovalTombstones(mergeNewestByVideoId(remoteEntriesSnapshot + entries))
             reconcileOptimisticProgress(remoteEntriesSnapshot)
             publishProgressState(entries = remoteEntriesSnapshot)
             episodeProgressMutex.withLock {
@@ -349,6 +355,8 @@ object TraktProgressRepository {
 
         publishProgressState(isLoading = true, errorMessage = null)
 
+        replayPendingWrites(headers)
+
         val playbackEntries = runCatching {
             fetchPlaybackEntries(headers)
         }.onFailure { error ->
@@ -373,11 +381,13 @@ object TraktProgressRepository {
         // This prevents the CW list from briefly losing "next up" seeds (like One Piece) for the
         // ~2.8s gap between fetchPlaybackEntries completing and the full sync finishing.
         val existingEntries = remoteEntriesSnapshot
-        remoteEntriesSnapshot = if (existingEntries.isEmpty()) {
-            playbackEntries
-        } else {
-            mergeNewestByVideoId(existingEntries + playbackEntries)
-        }
+        remoteEntriesSnapshot = applyRemovalTombstones(
+            if (existingEntries.isEmpty()) {
+                playbackEntries
+            } else {
+                mergeNewestByVideoId(existingEntries + playbackEntries)
+            },
+        )
         publishProgressState(
             entries = remoteEntriesSnapshot,
             isLoading = true,
@@ -414,7 +424,7 @@ object TraktProgressRepository {
 
         if (!isLatestRefreshRequest(requestId)) return
 
-        remoteEntriesSnapshot = mergeNewestByVideoId(playbackEntries + completedEntries)
+        remoteEntriesSnapshot = applyRemovalTombstones(mergeNewestByVideoId(playbackEntries + completedEntries))
         reconcileOptimisticProgress(remoteEntriesSnapshot)
 
         publishProgressState(
@@ -542,6 +552,7 @@ object TraktProgressRepository {
     fun applyOptimisticProgress(entry: WatchProgressEntry) {
         if (!TraktAuthRepository.isAuthenticated.value) return
         val normalizedEntry = entry.normalizedCompletion()
+        removalTombstones = removalTombstones.filterNot { it.matches(normalizedEntry) }
         putOptimisticProgress(normalizedEntry)
         if (normalizedEntry.isCompleted && normalizedEntry.seasonNumber != null && normalizedEntry.episodeNumber != null) {
             optimisticallyAddWatchedEpisode(
@@ -557,6 +568,7 @@ object TraktProgressRepository {
         if (!TraktAuthRepository.isAuthenticated.value) return
         if (videoId.isBlank()) return
         removeOptimisticProgress { it.videoId == videoId }
+        addRemovalTombstone(TraktRemovalTombstone(videoId = videoId, expiresAtMs = removalTombstoneExpiry()))
         remoteEntriesSnapshot = remoteEntriesSnapshot.filterNot { it.videoId == videoId }
         publishProgressState()
     }
@@ -578,6 +590,14 @@ object TraktProgressRepository {
             )
         }
         removeOptimisticProgress(shouldRemove)
+        addRemovalTombstone(
+            TraktRemovalTombstone(
+                contentId = normalizedContentId,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                expiresAtMs = removalTombstoneExpiry(),
+            ),
+        )
         remoteEntriesSnapshot = remoteEntriesSnapshot.filterNot(shouldRemove)
         if (seasonNumber != null && episodeNumber != null) {
             optimisticallyRemoveWatchedEpisode(
@@ -593,6 +613,7 @@ object TraktProgressRepository {
         contentId: String,
         seasonNumber: Int? = null,
         episodeNumber: Int? = null,
+        refreshAfter: Boolean = true,
     ) {
         val normalizedContentId = contentId.trim()
         if (normalizedContentId.isBlank()) return
@@ -605,69 +626,103 @@ object TraktProgressRepository {
             episodeNumber = episodeNumber,
         )
 
-        val playbackMovies = runCatching {
-            json.decodeFromString<List<TraktPlaybackItem>>(
-                traktGetText(
-                    url = "$BASE_URL/sync/playback/movies",
-                    headers = headers,
-                ),
-            )
-        }.getOrDefault(emptyList())
-        val playbackEpisodes = runCatching {
-            json.decodeFromString<List<TraktPlaybackItem>>(
-                traktGetText(
-                    url = "$BASE_URL/sync/playback/episodes",
-                    headers = headers,
-                ),
-            )
-        }.getOrDefault(emptyList())
-
-        playbackMovies
-            .filter { item -> normalizeTraktContentId(item.movie?.ids, fallback = item.movie?.title) == normalizedContentId }
-            .forEach { item ->
-                item.id?.let { playbackId ->
-                    runCatching {
-                        httpRequestRaw(
-                            method = "DELETE",
-                            url = "$BASE_URL/sync/playback/$playbackId",
-                            headers = headers,
-                            body = "",
-                        )
-                    }.onFailure { error ->
-                        if (error is CancellationException) throw error
-                        log.w { "Failed to delete Trakt movie playback $playbackId: ${error.message}" }
-                    }
-                }
+        val deleted = deletePlaybackRemotely(headers, normalizedContentId, seasonNumber, episodeNumber)
+        if (!deleted) {
+            // Offline or rate limited: keep the removal and finish it on the next refresh.
+            TraktPendingSync.update { state ->
+                state.withRemoval(
+                    TraktPendingRemoval(
+                        contentId = normalizedContentId,
+                        season = seasonNumber,
+                        episode = episodeNumber,
+                        createdAtMs = TraktPlatformClock.nowEpochMs(),
+                    ),
+                )
             }
+            log.w { "Trakt playback removal for $normalizedContentId queued for retry" }
+        }
 
-        playbackEpisodes
-            .filter { item ->
-                val sameContent = normalizeTraktContentId(item.show?.ids, fallback = item.show?.title) == normalizedContentId
-                val sameEpisode = if (seasonNumber != null && episodeNumber != null) {
-                    item.episode?.season == seasonNumber && item.episode.number == episodeNumber
-                } else {
-                    true
-                }
-                sameContent && sameEpisode
-            }
-            .forEach { item ->
-                item.id?.let { playbackId ->
-                    runCatching {
-                        httpRequestRaw(
-                            method = "DELETE",
-                            url = "$BASE_URL/sync/playback/$playbackId",
-                            headers = headers,
-                            body = "",
-                        )
-                    }.onFailure { error ->
-                        if (error is CancellationException) throw error
-                        log.w { "Failed to delete Trakt episode playback $playbackId: ${error.message}" }
-                    }
-                }
-            }
-
-        refreshNow()
+        // A refresh that began before the DELETE must not be joined: its playback list still has the row.
+        if (refreshAfter) invalidateAndRefresh()
     }
+
+    /** True when the playback lists were read and every matching row was deleted (or none matched). */
+    private suspend fun deletePlaybackRemotely(
+        headers: Map<String, String>,
+        contentId: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+    ): Boolean {
+        var complete = true
+        suspend fun readPlayback(path: String): List<TraktPlaybackItem> = runCatching {
+            json.decodeFromString<List<TraktPlaybackItem>>(
+                traktGetText(url = "$BASE_URL/sync/playback/$path", headers = headers),
+            )
+        }.onFailure { error ->
+            if (error is CancellationException) throw error
+            complete = false
+            log.w { "Failed to read Trakt $path playback: ${error.message}" }
+        }.getOrDefault(emptyList())
+
+        val playbackMovies = readPlayback("movies")
+        val playbackEpisodes = readPlayback("episodes")
+
+        val playbackIds = playbackMovies
+            .filter { item -> normalizeTraktContentId(item.movie?.ids, fallback = item.movie?.title) == contentId }
+            .mapNotNull { it.id } +
+            playbackEpisodes
+                .filter { item ->
+                    val sameContent = normalizeTraktContentId(item.show?.ids, fallback = item.show?.title) == contentId
+                    val sameEpisode = if (seasonNumber != null && episodeNumber != null) {
+                        item.episode?.season == seasonNumber && item.episode.number == episodeNumber
+                    } else {
+                        true
+                    }
+                    sameContent && sameEpisode
+                }
+                .mapNotNull { it.id }
+
+        playbackIds.forEach { playbackId ->
+            runCatching {
+                httpRequestRaw(
+                    method = "DELETE",
+                    url = "$BASE_URL/sync/playback/$playbackId",
+                    headers = headers,
+                    body = "",
+                )
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                complete = false
+                log.w { "Failed to delete Trakt playback $playbackId: ${error.message}" }
+            }
+        }
+        return complete
+    }
+
+    /** Replays stops and removals that failed earlier; a failure leaves them queued. */
+    private suspend fun replayPendingWrites(headers: Map<String, String>) {
+        val profileId = ProfileRepository.activeProfileId
+        runCatching { TraktScrobbleRepository.replayPendingStops(profileId) }
+            .onFailure { error -> if (error is CancellationException) throw error }
+        val removals = runCatching { TraktPendingSync.snapshot().removals }.getOrDefault(emptyList())
+        for (removal in removals) {
+            val done = runCatching {
+                deletePlaybackRemotely(headers, removal.contentId, removal.season, removal.episode)
+            }.onFailure { error -> if (error is CancellationException) throw error }.getOrDefault(false)
+            if (!done) break
+            TraktPendingSync.update { it.withoutRemoval(removal) }
+        }
+    }
+
+    private fun removalTombstoneExpiry(): Long = TraktPlatformClock.nowEpochMs() + REMOVAL_TOMBSTONE_TTL_MS
+
+    private fun addRemovalTombstone(tombstone: TraktRemovalTombstone) {
+        val now = TraktPlatformClock.nowEpochMs()
+        removalTombstones = removalTombstones.filter { it.expiresAtMs > now } + tombstone
+    }
+
+    private fun applyRemovalTombstones(entries: List<WatchProgressEntry>): List<WatchProgressEntry> =
+        entries.withoutTraktRemovalTombstones(removalTombstones, TraktPlatformClock.nowEpochMs())
 
     /** Null when a page fails, so the caller keeps the last hidden set instead of a partial one. */
     private suspend fun fetchHiddenShowIds(headers: Map<String, String>): Set<String>? {
@@ -1728,4 +1783,29 @@ internal fun mergeTraktHistoryParts(
     val loaded = listOfNotNull(history.getOrNull(), seeds.getOrNull())
     val failed = history.isFailure || seeds.isFailure
     return TraktHistoryParts(entries = if (loaded.isEmpty()) null else loaded.flatten(), partFailed = failed)
+}
+
+internal data class TraktRemovalTombstone(
+    val contentId: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val videoId: String? = null,
+    val expiresAtMs: Long,
+) {
+    fun matches(entry: WatchProgressEntry): Boolean =
+        if (videoId != null) {
+            entry.videoId == videoId
+        } else {
+            contentId != null && entry.matchesTraktRemovalContext(contentId, seasonNumber, episodeNumber)
+        }
+}
+
+/** Drops the entries a recent Remove already hid, so a refresh that started before the delete cannot restore them. */
+internal fun List<WatchProgressEntry>.withoutTraktRemovalTombstones(
+    tombstones: List<TraktRemovalTombstone>,
+    nowMs: Long,
+): List<WatchProgressEntry> {
+    val live = tombstones.filter { it.expiresAtMs > nowMs }
+    if (live.isEmpty()) return this
+    return filterNot { entry -> live.any { it.matches(entry) } }
 }

@@ -71,6 +71,30 @@ class RcloneIndexChunkTest {
         RcloneIndexing.afterRun = { RcloneRecent.onIndexRun() }
     }
 
+    private class BrokenSource : RcloneIndexSource {
+        val calls = AtomicInteger()
+
+        override suspend fun list(remote: String, path: String, recursive: Boolean): IndexPage {
+            calls.incrementAndGet()
+            throw IllegalStateException("401 unauthorized")
+        }
+    }
+
+    @Test
+    fun aRemoteThatFailsThreeChunksIsLeftAloneUntilTheDailyRecheck() = runBlocking {
+        val bad = "broken-remote"
+        RcloneIndexing.activeRemotes = { listOf(bad) }
+        val source = BrokenSource()
+        RcloneIndexing.sourceProvider = { SlowLaneSource(source, lane()) }
+        val outcomes = (1..3).map { RcloneIndexing.runChunk(listOf(bad), 5_000) }
+        // Two retries are asked for; the third failure ends the chain quietly instead of asking for a fourth.
+        assertEquals(listOf(ChunkOutcome.Failed, ChunkOutcome.Failed, ChunkOutcome.Done), outcomes)
+        val callsAfterThree = source.calls.get()
+        assertTrue(callsAfterThree >= 3, "each chunk tried the remote: $callsAfterThree")
+        assertEquals(ChunkOutcome.Done, RcloneIndexing.runChunk(listOf(bad), 5_000))
+        assertEquals(callsAfterThree, source.calls.get(), "a capped remote is not listed again")
+    }
+
     @Test
     fun aHotDeviceHoldsTheChunkBeforeAnyCall() = runBlocking {
         val source = TreeSource(latencyMs = 10)

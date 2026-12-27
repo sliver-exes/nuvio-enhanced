@@ -117,6 +117,26 @@ internal object RcloneIndexing {
         if (persistedFailed.isEmpty()) RcloneFiles.delete(FAILED_FILE) else RcloneFiles.write(FAILED_FILE, persistedFailed.joinToString("\n"))
     }
 
+    /** Failed background chunks per remote (see [IndexChunkRetryCap]), kept in a small file so a new process knows them. */
+    private var chunkFailures: Map<String, IndexChunkRetryCap.Entry>? = null
+
+    private fun failures(): Map<String, IndexChunkRetryCap.Entry> =
+        chunkFailures ?: IndexChunkRetryCap.parse(runCatching { RcloneFiles.read(CHUNK_FAILS_FILE) }.getOrNull()).also { chunkFailures = it }
+
+    private fun saveFailures(next: Map<String, IndexChunkRetryCap.Entry>) {
+        chunkFailures = next
+        runCatching {
+            if (next.isEmpty()) RcloneFiles.delete(CHUNK_FAILS_FILE) else RcloneFiles.write(CHUNK_FAILS_FILE, IndexChunkRetryCap.encode(next))
+        }
+    }
+
+    /** "Index now", a remote switched on: the remote is tried again by background chunks at once. */
+    private fun forgetChunkFailures(remotes: Collection<String>) {
+        val before = failures()
+        if (remotes.none { it in before }) return
+        saveFailures(IndexChunkRetryCap.clear(before, remotes))
+    }
+
     private fun publish() {
         val q = queue.value
         _state.update { it.copy(running = q.running?.remote, queued = q.waiting.map { e -> e.remote }) }
@@ -144,6 +164,7 @@ internal object RcloneIndexing {
         }
         _state.update { it.copy(error = null) }
         failedRemotes.update { it - list.toSet() }
+        forgetChunkFailures(list)
         mutate { q -> list.fold(q) { acc, r -> acc.enqueue(r, IndexMode.Full) } }
         ensurePump()
     }
@@ -156,6 +177,7 @@ internal object RcloneIndexing {
         if (!isActive(remote)) return
         _state.update { it.copy(error = null) }
         failedRemotes.update { it - remote }
+        forgetChunkFailures(listOf(remote))
         val victim = runJob
         var cancel = false
         queue.update { q ->
@@ -174,6 +196,7 @@ internal object RcloneIndexing {
         scope.launch {
             val mode = modeForSwitchedOn(unindexed = isUnindexed(remote))
             failedRemotes.update { it - remote }
+            forgetChunkFailures(listOf(remote))
             mutate { it.enqueue(remote, mode) }
             ensurePump()
         }
@@ -355,7 +378,11 @@ internal object RcloneIndexing {
     suspend fun runChunk(remotes: Collection<String>, budgetMs: Long): ChunkOutcome {
         RcloneIndexGate.pauseReason()?.let { return ChunkOutcome.Paused }
         val owned = !_state.value.busy
-        val names = planAndQueue(remotes, background = false) ?: return ChunkOutcome.Failed
+        // A remote whose last chunks failed three times is left alone until the daily recheck (or Index now).
+        val nowMs = LibraryClock.nowEpochMs()
+        val tried = remotes.filterNot { IndexChunkRetryCap.capped(failures(), it, nowMs) }
+        if (tried.isEmpty()) return ChunkOutcome.Done
+        val names = planAndQueue(tried, background = false) ?: return ChunkOutcome.Failed
         if (names.isEmpty()) return ChunkOutcome.Done
         val stop = CompletableDeferred<IndexPause>()
         val watcher = scope.launch {
@@ -380,7 +407,18 @@ internal object RcloneIndexing {
                 }
             }
             return when (result) {
-                true -> if (names.none { it in failedRemotes.value }) ChunkOutcome.Done else ChunkOutcome.Failed
+                true -> {
+                    val failed = names.filter { it in failedRemotes.value }
+                    forgetChunkFailures(names - failed.toSet())
+                    if (failed.isEmpty()) {
+                        ChunkOutcome.Done
+                    } else {
+                        val next = IndexChunkRetryCap.recordFailure(failures(), failed, nowMs)
+                        saveFailures(next)
+                        // Retry only while a failing remote is under the cap; at the cap the chunk ends quietly.
+                        if (failed.all { IndexChunkRetryCap.capped(next, it, nowMs) }) ChunkOutcome.Done else ChunkOutcome.Failed
+                    }
+                }
                 is IndexPause -> {
                     if (owned) pauseQuiet()
                     ChunkOutcome.Paused
@@ -564,6 +602,7 @@ internal object RcloneIndexing {
         runJob = null
         queue.value = IndexQueue()
         failedRemotes.value = emptySet()
+        chunkFailures = null
         RcloneIndexBackground.cancelAll()
         storeLock.withLock {
             val db = store
@@ -580,8 +619,9 @@ internal object RcloneIndexing {
     /** How often a background chunk looks at the device state (a test seam). */
     internal var chunkWatchMs = 15_000L
     private const val FAILED_FILE = "index-failed.txt"
+    private const val CHUNK_FAILS_FILE = "index-chunk-failures.txt"
     const val INDEX_FILE = "index.db"
-    private val INDEX_FILES = listOf(INDEX_FILE, "$INDEX_FILE-wal", "$INDEX_FILE-shm")
+    private val INDEX_FILES = listOf(INDEX_FILE, "$INDEX_FILE-wal", "$INDEX_FILE-shm", CHUNK_FAILS_FILE)
     const val SEARCH_LIMIT = 200
     const val FILTER_FETCH = 2000
 }

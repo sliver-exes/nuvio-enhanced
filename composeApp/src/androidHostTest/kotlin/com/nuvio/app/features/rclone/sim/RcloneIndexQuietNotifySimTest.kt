@@ -76,6 +76,24 @@ class RcloneIndexQuietNotifySimTest {
         }
     }
 
+    @Test
+    fun n9_theFirstStartOfTheNewVersionCancelsTheOld420QueueOnceAndOnlyFromTheApp() {
+        context.getSharedPreferences(RcloneIndexBackground.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        val work = WorkManager.getInstance(context)
+        val old = androidx.work.OneTimeWorkRequestBuilder<RcloneIndexQueueWorker>().setInitialDelay(1, java.util.concurrent.TimeUnit.HOURS).build()
+        work.enqueueUniqueWork(RcloneIndexBackground.QUEUE_WORK, androidx.work.ExistingWorkPolicy.KEEP, old).result.get()
+        // A worker's own initialize never cancels the chunk that is calling it.
+        RcloneIndexBackground.initialize(context)
+        assertEquals(WorkInfo.State.ENQUEUED, work.getWorkInfoById(old.id).get().state)
+        RcloneIndexBackground.initialize(context, fromApp = true)
+        assertEquals(WorkInfo.State.CANCELLED, work.getWorkInfoById(old.id).get().state)
+        // Done once: work queued after that stays.
+        val fresh = androidx.work.OneTimeWorkRequestBuilder<RcloneIndexQueueWorker>().setInitialDelay(1, java.util.concurrent.TimeUnit.HOURS).build()
+        work.enqueueUniqueWork(RcloneIndexBackground.QUEUE_WORK, androidx.work.ExistingWorkPolicy.KEEP, fresh).result.get()
+        RcloneIndexBackground.initialize(context, fromApp = true)
+        assertEquals(WorkInfo.State.ENQUEUED, work.getWorkInfoById(fresh.id).get().state)
+    }
+
     private fun oracleVideos(): Long = SimFixtures.named("plain").videos.size.toLong()
 
     @Test

@@ -191,21 +191,12 @@ internal fun LazyListScope.rcloneDiscoverContent(
         }
         return
     }
+    // The Titles view is read from the index, so a remote without one has none: the chip is hidden and the browser shows
+    // the live folder listing only (index progress lives in the rclone config section).
     val scopeRemotes = state.scope?.let { listOf(it) } ?: state.activeRemotes
-    val unindexed = scopeRemotes.all { (indexRuns[it] ?: IndexRunState.None) == IndexRunState.None }
-    // Folders of a remote without an index are listed live; only the Titles view, which is index-only, has nothing to show.
-    if (unindexed && !state.searching && state.titlesMode) {
-        // Index progress and its queue live in the rclone config section only; here the Titles view is just empty.
-        item(key = "cloud-not-indexed") {
-            HomeEmptyStateCard(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                title = stringResource(Res.string.rclone_discover_empty),
-                message = "",
-            )
-        }
-        return
-    }
-    item(key = "cloud-modes") { ModeBar(state, scopeRemotes, actions) }
+    val titlesOffered = RcloneTitlesAvailability.offered(scopeRemotes, indexRuns)
+    val titlesMode = state.titlesMode && titlesOffered
+    item(key = "cloud-modes") { ModeBar(if (titlesMode == state.titlesMode) state else state.copy(titlesMode = titlesMode), scopeRemotes, titlesOffered, actions) }
     if (state.searching) {
         searchRows(state, actions)
         return
@@ -213,7 +204,7 @@ internal fun LazyListScope.rcloneDiscoverContent(
     if (state.selecting) {
         stickyHeader(key = "cloud-select-bar") { SelectionBar(state, actions) }
     }
-    if (state.titlesMode) {
+    if (titlesMode) {
         titleRows(state.titles, actions)
         return
     }
@@ -895,7 +886,7 @@ private fun FolderFilterBox(state: RcloneDiscoverState, actions: RcloneDiscoverA
 
 /** Folders / Titles, and the excluded folders of what is on screen (a list to restore them from). */
 @Composable
-private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, actions: RcloneDiscoverActions) {
+private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, titlesOffered: Boolean, actions: RcloneDiscoverActions) {
     var showExcluded by remember { mutableStateOf(false) }
     val excluded = scopeRemotes.flatMap { remote -> state.prefs.excluded(remote).map { remote to it } }
     Row(
@@ -904,7 +895,7 @@ private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, acti
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ChipPill(stringResource(Res.string.rclone_view_folders), selected = !state.titlesMode) { actions.onTitles(false) }
-        ChipPill(stringResource(Res.string.rclone_view_titles), selected = state.titlesMode) { actions.onTitles(true) }
+        if (titlesOffered) ChipPill(stringResource(Res.string.rclone_view_titles), selected = state.titlesMode) { actions.onTitles(true) }
         if (!state.titlesMode) {
             val grid = state.prefs.gridView
             IconButton(onClick = { actions.onGridView(!grid) }, modifier = Modifier.size(32.dp)) {
@@ -1018,4 +1009,10 @@ private fun LazyListScope.titleRows(titles: TitlesView, actions: RcloneDiscoverA
             onClick = { actions.onVideo(hit.toMetaPreview()) },
         )
     }
+}
+
+/** Whether the Titles view is offered: only when at least one remote in scope has an index (the view reads nothing else). */
+internal object RcloneTitlesAvailability {
+    fun offered(scopeRemotes: List<String>, indexRuns: Map<String, IndexRunState>): Boolean =
+        scopeRemotes.any { (indexRuns[it] ?: IndexRunState.None) != IndexRunState.None }
 }

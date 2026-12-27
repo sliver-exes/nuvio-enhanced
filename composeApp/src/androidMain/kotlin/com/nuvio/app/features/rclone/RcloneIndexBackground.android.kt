@@ -35,11 +35,28 @@ internal actual object RcloneIndexBackground {
 
     internal fun contextOrNull(): Context? = context
 
-    fun initialize(appContext: Context) {
+    /**
+     * [fromApp] is true only for the app's own start (MainActivity), never for a worker: the one-time cancel below
+     * must not hit the chunk that is calling it.
+     */
+    fun initialize(appContext: Context, fromApp: Boolean = false) {
         val app = appContext.applicationContext
         val changed = context !== app
         context = app
         if (changed) removeLegacyNotification(app)
+        if (fromApp) cancelLegacyQueueOnce(app)
+    }
+
+    /**
+     * 4.2.0 queued its index work as expedited work under the same unique name. A request still pending after the
+     * update would run as the new worker, which has no foreground info, and an expedited run needs one on API below
+     * 31. The first start of the new version cancels it before anything is queued; the queue is re-booked after that.
+     */
+    internal fun cancelLegacyQueueOnce(appContext: Context) {
+        val preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (preferences.getBoolean(LEGACY_QUEUE_CANCELLED, false)) return
+        runCatching { WorkManager.getInstance(appContext).cancelUniqueWork(QUEUE_WORK) }
+        preferences.edit().putBoolean(LEGACY_QUEUE_CANCELLED, true).apply()
     }
 
     /** Older versions showed a foreground notification while indexing; its channel is removed so none is left behind. */
@@ -109,6 +126,8 @@ internal actual object RcloneIndexBackground {
     }
 
     internal const val QUEUE_WORK = "$TAG:queue"
+    internal const val PREFS = "rclone_index_background"
+    internal const val LEGACY_QUEUE_CANCELLED = "legacy_queue_cancelled_420"
     private const val LEGACY_CHANNEL = "rclone_index"
     private const val LEGACY_NOTIFICATION_ID = 4611
 }

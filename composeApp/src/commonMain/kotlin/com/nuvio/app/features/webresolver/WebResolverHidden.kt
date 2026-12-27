@@ -79,12 +79,22 @@ internal suspend fun WebResolverBrowserState.pollPage(
 ): PagePoll {
     val pageUrl = currentUrl?.invoke() ?: return PagePoll(null, false)
     val scan = evaluate(DOM_SCAN_SCRIPT)
-    val challenge = parseDomChallenge(scan)
+    val challenge = isBlockingChallenge(scan)
     val fresh = rankCandidateUrls(parseDomScan(scan), pageUrl, acceptArchives = request.acceptArchives)
         .filter { probed.add(it) }
     if (fresh.isEmpty()) return PagePoll(null, challenge)
     val capture = probeCandidates(fresh, request.headers, pageUrl, cookieHeader(pageUrl), http, request.url, userAgent)
     return PagePoll(capture, challenge)
+}
+
+/**
+ * The visible browser's look at the page: only what the page itself loaded (see [pageLoadedFileUrl]),
+ * never a request of ours, with the web view's cookies, User-Agent and the page as Referer.
+ */
+internal suspend fun WebResolverBrowserState.loadedFileCapture(request: WebResolverRequest, waitedMs: Long): WebResolverCapture? {
+    val pageUrl = currentUrl?.invoke() ?: return null
+    val url = pageLoadedFileUrl(evaluate(DOM_SCAN_SCRIPT), pageUrl, request.acceptArchives, waitedMs) ?: return null
+    return WebResolverCapture(url, captureHeaders(request.headers, userAgent, pageUrl, cookieHeader(url), request.url, url))
 }
 
 private suspend fun WebResolverBrowserState.evaluate(script: String): String? =

@@ -89,12 +89,13 @@ internal fun WebResolverScreen(
     val state = remember(request) { WebResolverBrowserState() }
     var captured by remember(request) { mutableStateOf(false) }
 
-    // The page may play its video inline without ever navigating to it: look in the page like the hidden tier does.
+    // The page may play its video inline without ever navigating to it: take what the page itself loaded, no extra requests.
     LaunchedEffect(request) {
-        val probed = HashSet<String>()
+        var waitedMs = 0L
         while (!captured) {
             delay(1_000L)
-            state.pollPage(request, platformWebResolverHttp, probed).capture?.let { capture ->
+            waitedMs += 1_000L
+            state.loadedFileCapture(request, waitedMs)?.let { capture ->
                 if (!captured) {
                     captured = true
                     onCaptured(capture)

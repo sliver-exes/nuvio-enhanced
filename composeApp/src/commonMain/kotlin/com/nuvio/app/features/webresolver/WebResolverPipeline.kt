@@ -8,8 +8,8 @@ import kotlinx.coroutines.withTimeout
 
 private const val LOG_TAG = "WebResolver"
 
-private const val HTTP_TIER_TIMEOUT_MS = 4_000L
-private const val HIDDEN_TIER_TIMEOUT_MS = 10_000L
+private const val HTTP_TIER_TIMEOUT_MS = 5_000L
+private const val HIDDEN_TIER_TIMEOUT_MS = 15_000L
 
 /** The page is read up to this many bytes; a media file answers a Range request with a slice of this size. */
 private const val PAGE_READ_BYTES = 512 * 1024

@@ -201,12 +201,12 @@ internal object RcloneLibrary {
         }
     }
 
-    /** Takes the text of an rclone.conf from the file picker or the paste box. */
+    /** Takes the text of an rclone.conf, plain or base64, from the file picker or the paste box. */
     fun importConfig(text: String, password: String? = null, remember: Boolean = false) {
         scope.launch {
             connectLock.withLock {
-                val config = text.removePrefix("﻿")
-                if (!looksLikeConfig(config)) {
+                val config = RcloneConfigText.resolve(text)
+                if (config == null) {
                     _state.update { it.copy(problem = RcloneProblem.BadConfig) }
                     return@withLock
                 }
@@ -536,14 +536,6 @@ internal object RcloneLibrary {
 
     // ---- connecting -------------------------------------------------------------------------------------------
 
-    private fun looksLikeConfig(text: String): Boolean {
-        if (text.isBlank() || text.length > MAX_CONFIG_CHARS) return false
-        return when (RcloneConfigCrypto.kind(text)) {
-            RcloneConfigCrypto.Kind.Plain -> text.lineSequence().any { it.trim().let { l -> l.startsWith('[') && l.endsWith(']') } }
-            else -> true
-        }
-    }
-
     /** Must run under [connectLock]. */
     private suspend fun connect(config: String, enteredPassword: String?, imported: Boolean) {
         var password: String? = null
@@ -673,7 +665,6 @@ internal object RcloneLibrary {
         RcloneFiles.write(STATE_FILE, json.encodeToString(RcloneStoredState.serializer(), stored.copy(selectionModel = SELECTION_MODEL)))
     }
 
-    private const val MAX_CONFIG_CHARS = 2_000_000
     private const val READY_TIMEOUT_MS = 15_000L
 
     /** Most slice calls one "Download folder" listing may make (each is MAX_LIST_DEPTH levels of one folder). */

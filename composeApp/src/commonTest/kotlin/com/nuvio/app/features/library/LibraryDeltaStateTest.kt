@@ -161,6 +161,20 @@ class LibraryDeltaStateTest {
         assertTrue(result.payload.items.isEmpty())
     }
 
+    @Test
+    fun `an unreadable payload is backed up once and never overwritten`() {
+        val store = mutableMapOf<Int, String>()
+        val load: (Int) -> String? = { store[it] }
+        val save: (Int, String) -> Unit = { key, value -> store[key] = value }
+
+        assertTrue(backupUnreadableLibraryPayload(1, "{first", load, save))
+        assertFalse(backupUnreadableLibraryPayload(1, "{second", load, save))
+
+        assertEquals("{first", store[libraryBackupProfileId(1)])
+        assertTrue(libraryBackupProfileId(1) < 0)
+        assertFalse(1 in store.keys)
+    }
+
     private fun libraryItem(id: String): LibraryItem =
         LibraryItem(
             id = id,

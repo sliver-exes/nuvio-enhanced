@@ -69,7 +69,6 @@ object LibraryRepository {
     private val nuvioSyncMutex = Mutex()
     private val persistenceLock = SynchronizedObject()
     private val lastPersistedRevisionByProfile = mutableMapOf<Int, Long>()
-    private val unreadableProfiles = mutableSetOf<Int>()
     internal var syncAdapter: LibrarySyncAdapter = SupabaseLibrarySyncAdapter
 
     init {
@@ -227,13 +226,9 @@ object LibraryRepository {
             LibraryPayloadDecode(StoredLibraryPayload(), skipped = 0, unreadable = false)
         }
         val storedPayload = decoded.payload
-        // Never write an empty library over a file that could not be read: the next save would destroy what is there.
-        synchronized(persistenceLock) {
-            if (decoded.unreadable) {
-                unreadableProfiles.add(token.profileId)
-            } else {
-                unreadableProfiles.remove(token.profileId)
-            }
+        // What cannot be read (or is dropped row by row) is kept once in a side copy before the next save replaces it.
+        if (decoded.unreadable || decoded.skipped > 0) {
+            backupUnreadableLibraryPayload(token.profileId, payload, LibraryStorage::loadPayload, LibraryStorage::savePayload)
         }
 
         return localState.completeProfileLoad(
@@ -771,10 +766,6 @@ object LibraryRepository {
         val payload = LibraryStoragePayloadCodec.encode(snapshot)
         synchronized(persistenceLock) {
             val profileId = snapshot.token.profileId
-            if (profileId in unreadableProfiles) {
-                log.w { "Not saving the library for profile $profileId: the stored copy could not be read" }
-                return@synchronized
-            }
             val lastPersistedRevision = lastPersistedRevisionByProfile[profileId] ?: Long.MIN_VALUE
             if (snapshot.revision <= lastPersistedRevision) return@synchronized
             localState.runIfCurrent(snapshot) {
@@ -894,3 +885,19 @@ private fun localizedLibraryOtherTitle(): String =
 private fun localizedStringOrDefault(resource: StringResource, fallback: String): String =
     runCatching { runBlocking { getString(resource) } }
         .getOrDefault(fallback)
+
+/** The side key the raw payload of [profileId] is backed up under; negative, so no profile can own it. */
+internal fun libraryBackupProfileId(profileId: Int): Int = -1000 - profileId
+
+/** Copies [raw] to the side key unless a backup is already there: the first unreadable copy is never overwritten. */
+internal fun backupUnreadableLibraryPayload(
+    profileId: Int,
+    raw: String,
+    load: (Int) -> String?,
+    save: (Int, String) -> Unit,
+): Boolean {
+    val key = libraryBackupProfileId(profileId)
+    if (!load(key).isNullOrEmpty()) return false
+    save(key, raw)
+    return true
+}

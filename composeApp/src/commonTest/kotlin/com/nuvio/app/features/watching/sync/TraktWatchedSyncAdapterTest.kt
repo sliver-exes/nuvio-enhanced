@@ -186,16 +186,18 @@ class TraktWatchedSyncAdapterTest {
     }
 
     @Test
-    fun `a rejected token or any other whole-batch failure keeps the marks queued`() {
+    fun `only auth, rate limit, server and network failures keep the marks queued`() {
         assertTrue(traktHistoryPushFailed(status = 401, remapStatus = null))
         assertTrue(traktHistoryPushFailed(status = 403, remapStatus = null))
+        assertTrue(traktHistoryPushFailed(status = 429, remapStatus = null))
+        assertTrue(traktHistoryPushFailed(status = 503, remapStatus = null))
         assertTrue(traktHistoryPushFailed(status = null, remapStatus = null))
-        assertTrue(traktHistoryPushFailed(status = 422, remapStatus = null))
-        assertTrue(traktHistoryPushFailed(status = 404, remapStatus = 404))
-        assertFalse(traktHistoryPushFailed(status = 404, remapStatus = 201))
-        assertFalse(traktHistoryPushFailed(status = 201, remapStatus = null))
-        assertFalse(traktHistoryPushFailed(status = 201, remapStatus = 404))
         assertTrue(traktHistoryPushFailed(status = 201, remapStatus = 503))
+        for (permanent in listOf(400, 404, 409, 422)) {
+            assertFalse(traktHistoryPushFailed(status = permanent, remapStatus = null))
+            assertFalse(traktHistoryPushFailed(status = permanent, remapStatus = 404))
+        }
+        assertFalse(traktHistoryPushFailed(status = 201, remapStatus = null))
     }
 
     private fun cloudFile(imdb: String?, tmdb: Long?, kind: TrackingMediaKind, season: Int? = null, episode: Int? = null) =

@@ -5,6 +5,7 @@ import com.nuvio.app.features.downloads.GrowingConnection
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 private class FakeConnection(private val request: String) : GrowingConnection {
@@ -36,11 +37,12 @@ class ArchiveRangeResponderTest {
         peekZip(source).video!!.mapping
     }
 
+    private val file = mapping.toVirtualFile(SegmentSource.LocalFile("zip"), "Movie.mkv")!!
+
     private fun responder() = ArchiveRangeResponder(
-        mapping = mapping,
+        file = file,
         path = "/nuvio-growing/t/Movie.mkv",
-        fileName = "Movie.mkv",
-        openSource = { MemoryArchiveSource(zip) },
+        openSource = { VirtualFileSource(file) { MemoryArchiveSource(zip) } },
     )
 
     private fun get(range: String?, method: String = "GET", path: String = "/nuvio-growing/t/Movie.mkv"): FakeConnection {
@@ -98,20 +100,96 @@ class ArchiveRangeResponderTest {
     }
 
     @Test
-    fun nextSpanNeverCrossesABlockHeader() {
-        val m = ZipEntryMapping.StoredBlocks(100, 1000, 3500, 3520)
-        assertEquals(ArchiveSpan(100L + 5, 1000), nextArchiveSpan(m, 0, 3499, 64 * 1024))
-        assertEquals(ArchiveSpan(100L + 5 + 990, 10), nextArchiveSpan(m, 990, 3499, 64 * 1024))
-        assertEquals(ArchiveSpan(100L + 1005 + 5, 100), nextArchiveSpan(m, 1000, 1099, 64 * 1024))
-        assertEquals(ArchiveSpan(100L + 3 * 1005 + 5, 500), nextArchiveSpan(m, 3000, 3499, 64 * 1024))
-        assertEquals(ArchiveSpan(100L + 5, 256), nextArchiveSpan(m, 0, 3499, 256))
+    fun zipMappingBecomesOneBlockLayoutSegment() {
+        val file = mapping.toVirtualFile(SegmentSource.Remote("https://example.invalid/a.zip"), "Movie.mkv")!!
+        assertEquals(1, file.segments.size)
+        assertEquals(100_000L, file.size)
+        assertEquals(BlockLayout(8192, 5), file.segments.single().layout)
+        assertEquals(null, ZipEntryMapping.Compressed(0, 10, 20).toVirtualFile(SegmentSource.LocalFile("x"), "a.mkv"))
     }
 
     @Test
-    fun plainEntryServedInOneSpan() {
-        val m = ZipEntryMapping.Plain(50, 400_000)
-        assertEquals(ArchiveSpan(50L + 10, 65_536), nextArchiveSpan(m, 10, 399_999, 65_536))
-        assertEquals(ArchiveSpan(50L + 399_990, 10), nextArchiveSpan(m, 399_990, 399_999, 65_536))
+    fun segmentsInDifferentSourcesReadAsOneFile() {
+        val a = patternBytes(3000, 1)
+        val b = patternBytes(2000, 2)
+        val c = patternBytes(500, 3)
+        // b sits inside a bigger buffer at offset 700; c is the growing (finished) third part.
+        val bBig = ByteArray(700) + b + ByteArray(100)
+        val growing = object : GrowingFile {
+            override val written = c.size.toLong()
+            override val done = true
+            override val expectedLength = c.size.toLong()
+            override fun readAtWaiting(offset: Long, buffer: ByteArray, bufferOffset: Int, count: Int): Int {
+                if (offset >= c.size) return -1
+                val n = minOf(count, (c.size - offset).toInt())
+                c.copyInto(buffer, bufferOffset, offset.toInt(), offset.toInt() + n)
+                return n
+            }
+        }
+        val file = VirtualFile(
+            "m.mkv", "video/x-matroska",
+            listOf(
+                VirtualSegment(SegmentSource.LocalFile("a"), 0, 3000),
+                VirtualSegment(SegmentSource.Remote("https://h/b"), 700, 2000),
+                VirtualSegment(SegmentSource.Growing(growing), 0, 500),
+            ),
+        )
+        val opener = SegmentOpener { src ->
+            when (src) {
+                is SegmentSource.LocalFile -> MemoryArchiveSource(a)
+                is SegmentSource.Remote -> MemoryArchiveSource(bBig)
+                is SegmentSource.Growing -> GrowingFileSource(src.file)
+                else -> null
+            }
+        }
+        val expected = a + b + c
+        assertEquals(5500L, file.size)
+        val reader = VirtualFileSource(file, opener)
+        val out = ByteArray(5500)
+        var at = 0
+        while (at < out.size) {
+            val n = reader.readAt(at.toLong(), out, at, minOf(1000, out.size - at))
+            assertTrue(n > 0)
+            at += n
+        }
+        assertContentEquals(expected, out)
+        // A read at a segment edge stops at the edge.
+        val edge = ByteArray(100)
+        assertEquals(10, reader.readAt(2990, edge, 0, 100))
+        assertEquals(-1, reader.readAt(5500, edge, 0, 10))
+        assertEquals(2, file.segmentIndexAt(5000))
+    }
+
+    @Test
+    fun transformRunsOnTheBytesRead() {
+        val data = patternBytes(100, 4)
+        val file = VirtualFile(
+            "m.mkv", "video/x-matroska",
+            listOf(
+                VirtualSegment(SegmentSource.LocalFile("a"), 10, 50, transform = object : SegmentTransform {
+                    override fun apply(segmentPosition: Long, buffer: ByteArray, offset: Int, count: Int) {
+                        for (i in 0 until count) buffer[offset + i] = (buffer[offset + i].toInt() xor 0xFF).toByte()
+                    }
+                }),
+            ),
+        )
+        val reader = VirtualFileSource(file) { MemoryArchiveSource(data) }
+        val out = ByteArray(50)
+        assertEquals(50, reader.readAt(0, out, 0, 50))
+        assertContentEquals(ByteArray(50) { (data[10 + it].toInt() xor 0xFF).toByte() }, out)
+    }
+
+    @Test
+    fun zipMapperRefusesCompressedAndMapsStored() {
+        val stored = buildZip(listOf(storedEntry("a.mkv", patternBytes(5000, 5))))
+        val probe = StreamProbe(MemoryArchiveSource(stored), SegmentSource.LocalFile("a.zip"), "a.zip")
+        val mapped = assertIs<StreamMapResult.Mapped>(StreamMappers.map(probe))
+        assertEquals(5000L, mapped.file.size)
+        val deflated = buildZip(listOf(deflatedEntry("a.mkv")))
+        val refused = assertIs<StreamMapResult.Refused>(
+            StreamMappers.map(StreamProbe(MemoryArchiveSource(deflated), SegmentSource.LocalFile("a.zip"), "a.zip")),
+        )
+        assertEquals(NotStreamable.Compressed, refused.reason)
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.nuvio.app.features.archive
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
 import com.nuvio.app.core.ui.DialogButtons
@@ -12,6 +13,7 @@ import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.formatBytes
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
@@ -24,6 +26,7 @@ import nuvio.composeapp.generated.resources.archive_prompt_message
 import nuvio.composeapp.generated.resources.archive_prompt_no_space
 import nuvio.composeapp.generated.resources.archive_prompt_no_space_direct
 import nuvio.composeapp.generated.resources.archive_prompt_play_direct
+import nuvio.composeapp.generated.resources.archive_prompt_play_while_extracting
 import nuvio.composeapp.generated.resources.archive_prompt_title
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -83,6 +86,7 @@ internal fun ArchivePromptHost() {
     val info = current.info
     val space = info.space
     val direct = info.canPlayDirect
+    val scope = rememberCoroutineScope()
     val message = if (space is SpaceVerdict.Short) {
         stringResource(
             if (direct) Res.string.archive_prompt_no_space_direct else Res.string.archive_prompt_no_space,
@@ -107,12 +111,14 @@ internal fun ArchivePromptHost() {
                 text = stringResource(Res.string.archive_prompt_cancel),
                 onClick = ArchivePrompts::dismiss,
             )
-            if (direct) {
+            if (direct || space is SpaceVerdict.Enough) {
                 DialogButton(
-                    text = stringResource(Res.string.archive_prompt_play_direct),
+                    text = stringResource(
+                        if (direct) Res.string.archive_prompt_play_direct else Res.string.archive_prompt_play_while_extracting,
+                    ),
                     onClick = {
                         ArchivePrompts.dismiss()
-                        ArchivePlayGate.playDirect(info)?.let(current.onPlayDirect)
+                        scope.launch { ArchivePlayGate.play(info)?.let(current.onPlayDirect) }
                     },
                 )
             }

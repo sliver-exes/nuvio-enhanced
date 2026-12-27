@@ -44,9 +44,20 @@ internal object ArchivePlayGate {
 
     /** Loopback URL that plays the video inside the local zip at [info]'s uri without extracting. */
     fun playDirect(info: ArchiveGateInfo): String? =
-        ArchiveServers.serve(info.plan.mapping, info.plan.entryName.substringAfterLast('/')) {
-            ArchivePlatform.openLocalSource(info.uri)
+        info.plan.mapping.toVirtualFile(SegmentSource.Saf(info.uri), info.plan.entryName.substringAfterLast('/'))
+            ?.let { ArchiveServers.serve(it) }
+
+    /**
+     * Loopback URL for playing now: in place when the entry is readable by offset, otherwise decoded into a
+     * scratch file next to the archive while it plays. Blocks until the player can start.
+     */
+    suspend fun play(info: ArchiveGateInfo): String? = withContext(Dispatchers.IO) {
+        if (info.canPlayDirect) {
+            playDirect(info)
+        } else {
+            ArchivePlayWhileExtracting.start(info.uri, info.plan.entryIndex, { ArchivePlatform.openLocalSource(info.uri) })
         }
+    }
 }
 
 /** Zip links from add-ons ("movie.zip" streams) play through the same loopback server over HTTP Range. */
@@ -83,9 +94,8 @@ internal object ArchiveStreamGate {
                 rejected += url
                 return@withContext null
             }
-            ArchiveServers.serve(plan.mapping, plan.entryName.substringAfterLast('/')) {
-                ArchivePlatform.openRemoteSource(url, headers)
-            }
+            plan.mapping.toVirtualFile(SegmentSource.Remote(url, headers), plan.entryName.substringAfterLast('/'))
+                ?.let { ArchiveServers.serve(it) }
         }
     }
 }

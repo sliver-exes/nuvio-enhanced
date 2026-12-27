@@ -3619,6 +3619,7 @@
     <string name="archive_prompt_message">%1$s is a %2$s archive of %3$s. Unpack it to play.</string>
     <string name="archive_prompt_extract">Extract to play</string>
     <string name="archive_prompt_play_direct">Play without extracting</string>
+    <string name="archive_prompt_play_while_extracting">Play while extracting</string>
     <string name="archive_prompt_cancel">Cancel</string>
     <string name="archive_prompt_no_space">Needs %1$s free, only %2$s available. Free some space first.</string>
     <string name="archive_prompt_no_space_direct">Needs %1$s free, only %2$s available. Free some space or play without extracting.</string>

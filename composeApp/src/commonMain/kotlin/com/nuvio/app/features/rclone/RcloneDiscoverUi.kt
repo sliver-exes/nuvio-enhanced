@@ -176,8 +176,10 @@ internal fun LazyListScope.rcloneDiscoverContent(
     /** The index state per remote, only to know which remotes have an index: nothing about indexing is shown here. */
     indexRuns: Map<String, IndexRunState>,
     actions: RcloneDiscoverActions,
-    /** Tiles per row of the folder grid, from the width of the screen ([rcloneGridColumns]). */
+    /** Kept for callers: the folder grid is now the poster grid, whose columns come from [grid]. */
     gridColumns: Int = 2,
+    /** The poster grid of the open folder ([rememberCloudGridModel]); null shows the List layout, or the list of remotes. */
+    grid: CloudGridModel? = null,
 ) {
     if (state.activeRemotes.isEmpty()) {
         item(key = "cloud-none") {
@@ -267,54 +269,10 @@ internal fun LazyListScope.rcloneDiscoverContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            // Folders first, then the videos; the index hands them over in natural A to Z order.
-            if (state.prefs.gridView) {
-                val columns = gridColumns.coerceAtLeast(1)
-                items(
-                    count = (view.folders.size + columns - 1) / columns,
-                    key = { "cg:" + state.path + "/" + view.folders[it * columns] },
-                ) { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for (column in 0 until columns) {
-                            val name = view.folders.getOrNull(row * columns + column)
-                            if (name == null || here == null) {
-                                Box(modifier = Modifier.weight(1f))
-                            } else {
-                                val folder = RclonePaths.join(here.second, name)
-                                val card = folderCardOf(state, here.first, folder)
-                                val hint = state.prefs.hintsOf(here.first)[folder]
-                                val key = CloudSelect.folderKey(here.first, folder)
-                                LaunchedEffect(key) { actions.onFolderCard(here.first, folder) }
-                                var menuOpen by remember(key) { mutableStateOf(false) }
-                                FolderTile(
-                                    icon = if (card.kind == CloudCardKind.Series) Icons.Rounded.Tv else Icons.Rounded.Folder,
-                                    name = card.title.takeIf { card.kind == CloudCardKind.Series && it.isNotBlank() } ?: name,
-                                    hint = cardSubtitle(card, hint),
-                                    selecting = state.selecting,
-                                    selected = key in state.selection,
-                                    onClick = {
-                                        when {
-                                            state.selecting -> actions.onToggleSelect(key)
-                                            card.kind == CloudCardKind.Series -> actions.onPlaylist(card.toPreview())
-                                            else -> actions.onEnter(name)
-                                        }
-                                    },
-                                    onLongClick = { menuOpen = true },
-                                    modifier = Modifier.weight(1f),
-                                    menu = {
-                                        if (menuOpen) {
-                                            val dismiss = { menuOpen = false }
-                                            actions.cardMenu(card, rowExtras(dismiss, key, here.first, folder, hint, actions), dismiss)
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
+            // Folders first, then the videos; the index hands them over in natural A to Z order. The poster grid draws
+            // both; the list of remotes (no folder open yet) is always rows, in either layout.
+            if (grid != null) {
+                cloudPosterGrid(grid)
             } else {
                 items(count = view.folders.size, key = { "cd:" + state.path + "/" + view.folders[it] }) { position ->
                     val name = view.folders[position]
@@ -362,7 +320,7 @@ internal fun LazyListScope.rcloneDiscoverContent(
                     )
                 }
             }
-            items(count = view.videos.size, key = { "cv:" + view.videos[it].path }) { position ->
+            items(count = if (grid != null) 0 else view.videos.size, key = { "cv:" + view.videos[it].path }) { position ->
                 val hit = view.videos[position]
                 val mark = rememberOfflineMarks().of(hit)
                 val subtitle = offlineSubtitle(remember(hit) { hitSubtitle(hit) }, mark)
@@ -497,7 +455,7 @@ private fun LazyListScope.searchRows(state: RcloneDiscoverState, actions: Rclone
 private fun folderCardOf(state: RcloneDiscoverState, remote: String, folder: String): CloudCard =
     state.folderCards[CloudCards.key(remote, folder)] ?: CloudCards.plainFolder(remote, folder)
 
-private fun CloudCard.toPreview(): MetaPreview = MetaPreview(id = id, type = pageType ?: "series", name = title)
+internal fun CloudCard.toPreview(): MetaPreview = MetaPreview(id = id, type = pageType ?: "series", name = title)
 
 /** "2 seasons · 24 episodes" for a Series card, else the folder's type mark (or nothing). */
 @Composable
@@ -517,7 +475,7 @@ private fun cardSubtitle(card: CloudCard, hint: FolderHint?): String? =
  * folder items of the old three-dot menu (Play all, Shuffle, Mark as type, Exclude).
  */
 @Composable
-private fun rowExtras(
+internal fun rowExtras(
     dismiss: () -> Unit,
     selectKey: String?,
     remote: String?,
@@ -769,63 +727,6 @@ private fun CloudRow(
 
 /** Tiles per row of the folder grid: two on a phone, more as the width allows (a tile wants about 156 dp). */
 internal fun rcloneGridColumns(widthDp: Float): Int = ((widthDp - 24f) / 156f).toInt().coerceIn(2, 8)
-
-/** A folder (or series folder) as a tile: icon and menu on top, the name under them on at most two lines. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun FolderTile(
-    icon: ImageVector,
-    name: String,
-    hint: String?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    selecting: Boolean = false,
-    selected: Boolean = false,
-    onLongClick: (() -> Unit)? = null,
-    menu: @Composable () -> Unit,
-) {
-    Surface(
-        modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick, role = Role.Button),
-        shape = MaterialTheme.shapes.medium,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 92.dp).padding(start = 12.dp, top = 8.dp, end = 4.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (selecting) Checkbox(checked = selected, onCheckedChange = null, modifier = Modifier.size(24.dp))
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.padding(start = if (selecting) 8.dp else 0.dp).size(24.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Box(modifier = Modifier.weight(1f))
-                if (!selecting) menu()
-            }
-            Column(modifier = Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    minLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (hint != null) {
-                    Text(
-                        text = hint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun hintLabel(hint: FolderHint): String = stringResource(

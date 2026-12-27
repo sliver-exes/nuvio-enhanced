@@ -260,7 +260,31 @@ internal object RcloneLookupNames {
 
     fun isWeak(title: String): Boolean {
         val normalized = RcloneNameParser.normalizeTitle(title)
-        return normalized.length < 3 || normalized.all { it.isDigit() || it == ' ' } || episodeOnly.matches(normalized)
+        return normalized.length < 3 || normalized.all { it.isDigit() || it == ' ' } || episodeOnly.matches(normalized) ||
+            !isTitleName(title)
+    }
+
+    private const val MONTHS = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+    private val dateInName = Regex("(?i)\\b(?:\\d{1,2} (?:$MONTHS)|(?:$MONTHS) \\d{1,2}|\\d{4} \\d{1,2} \\d{1,2}|\\d{1,2} \\d{1,2} \\d{4})\\b")
+    private val monthOrDay = Regex("(?i)^(?:$MONTHS|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)$")
+
+    /**
+     * False for a name that cannot be a film or show title and must not be searched online: it holds a date ("29-Mar",
+     * "2024-03-15"), or it has fewer than three letters left once numbers, months and weekdays are dropped
+     * ("127--29-Mar"). A leading number alone ("12 Angry Men", "2001 A Space Odyssey") is still a title.
+     */
+    /** A folder named by a date or a number ("127--29-Mar", "2024-03-15", "12"): a recording or a course, not a film or show. */
+    fun isDatedOrNumbered(folderName: String): Boolean {
+        val spaced = folderName.replace(Regex("[-_.]+"), " ").trim()
+        return spaced.isNotEmpty() && (dateInName.containsMatchIn(spaced) || spaced.none { it.isLetter() })
+    }
+
+    /** See [isTitleName]. */
+    fun isTitleName(name: String): Boolean {
+        val spaced = name.replace(Regex("[-_.]+"), " ").trim()
+        if (dateInName.containsMatchIn(spaced)) return false
+        return spaced.split(' ').filter { word -> word.isNotEmpty() && word.all { it.isLetter() } && !monthOrDay.matches(word) }
+            .sumOf { it.length } >= 3
     }
 }
 

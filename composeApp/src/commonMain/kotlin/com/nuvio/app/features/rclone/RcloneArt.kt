@@ -76,6 +76,7 @@ internal object RcloneArt {
         val parsed = RcloneNameParser.parse(name)
         val query = RcloneLookupNames.query(path, parsed)
         if (RcloneLookupNames.isWeak(query.title)) return null
+        if (!isLookupWorthy(path, parsed, query)) return null
         val file = fileFor(query)
         readStored(file)?.let { stored ->
             val match = stored.match
@@ -109,6 +110,15 @@ internal object RcloneArt {
             noteIndex(remote, path, query, match)
             match.info()
         }
+    }
+
+    /**
+     * A plain name ("Recording 1.mp4") inside a folder named by a date or a number ("127--29-Mar") is a course or a
+     * recording, not a film: it needs a year, an episode or release tags to be searched online ([RcloneMatcher.isTitleLike]).
+     */
+    internal fun isLookupWorthy(path: String, parsed: RcloneParsedName, query: ArtQuery): Boolean {
+        val folder = RclonePaths.name(RclonePaths.parent(path))
+        return !RcloneLookupNames.isDatedOrNumbered(folder) || RcloneMatcher.isTitleLike(parsed, query)
     }
 
     /** Titles for the "Not this?" search: the user's own title and year, best fit first. Empty when nothing is found. */

@@ -80,7 +80,9 @@ internal object RcloneArtOnline {
             "{ id title { romaji english native } seasonYear coverImage { large extraLarge } } } }"
 
     suspend fun searchTmdb(title: String): List<ArtCandidate> {
-        val key = (testHooks?.tmdbKey ?: TmdbSettingsRepository.effectiveApiKey()).takeIf { it.isNotBlank() } ?: return emptyList()
+        // No key is not "no match": thrown, so RcloneArt does not remember a week-long miss for every title.
+        val key = (testHooks?.tmdbKey ?: TmdbSettingsRepository.effectiveApiKey()).takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("No TMDB API key")
         val url = buildTmdbUrl(
             endpoint = "search/multi",
             apiKey = key,

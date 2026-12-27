@@ -151,6 +151,10 @@ internal object RcloneCloudMeta {
         return stored
     }
 
+    /** Details fetched a moment ago, by IMDb id; only read and written inside [fetchGate]. */
+    private val recent = HashMap<String, com.nuvio.app.features.details.MetaDetails>()
+    private const val RECENT_CAP = 64
+
     /** The outcome of the one fetch of a title: either a copy of a record already held, or the fetched details. */
     private class Fetched(val reuse: StoredOfflineMeta?, val details: com.nuvio.app.features.details.MetaDetails?)
 
@@ -160,11 +164,19 @@ internal object RcloneCloudMeta {
      */
     private suspend fun fetchOnce(type: String, id: String, imdb: String?): Fetched? = fetchGate.withLock {
         repeat(2) {
+            imdb?.let { recent[it] }?.let { return@withLock Fetched(null, it) }
             imdb?.let { RcloneMetaStore.freshByImdb(it) }?.let { return@withLock Fetched(it, null) }
             val wait = throttledUntil - now()
             if (wait > 0) delay(wait)
             when (val outcome = fetch(type, id)) {
-                is MetaLookupOutcome.Loaded -> return@withLock Fetched(null, outcome.meta)
+                is MetaLookupOutcome.Loaded -> {
+                    // The store is written by the caller after the gate opens; this covers the cards that get in first.
+                    if (imdb != null) {
+                        if (recent.size >= RECENT_CAP) recent.clear()
+                        recent[imdb] = outcome.meta
+                    }
+                    return@withLock Fetched(null, outcome.meta)
+                }
                 is MetaLookupOutcome.Throttled -> throttledUntil = maxOf(throttledUntil, outcome.retryAtEpochMs)
                 else -> return@withLock null
             }
@@ -182,6 +194,7 @@ internal object RcloneCloudMeta {
         }
         lastStart = 0L
         throttledUntil = 0L
+        recent.clear()
     }
 
     /** For tests: suspends until nothing is queued or running. */

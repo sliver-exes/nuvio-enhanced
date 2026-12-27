@@ -747,7 +747,6 @@ object DownloadsRepository {
         if (targets.isEmpty()) return
         targets.forEach { item ->
             dropHandle(item.id)?.cancel()
-            ArchiveJobs.cancel(item.id)
             ArchiveEntrySubtitles.discard(item.id)
         }
         // A cancelled re-download gives its old, still playable file back.
@@ -764,6 +763,9 @@ object DownloadsRepository {
         // moves on once they are done so a next download never meets a file that is still being removed.
         scope.launch {
             withContext(Dispatchers.Default) {
+                // Deleting is explicit intent: an unpack of the record stops and the video it made goes with it.
+                val kept = remainingItems.mapNotNullTo(HashSet()) { it.localFileUri }
+                targets.forEach { item -> ArchiveJobs.discard(item.id, kept) }
                 targets.forEach { item ->
                     val uri = DownloadsPlatformDownloader.resolveLocalFileUri(item.localFileUri, item.fileName) ?: item.localFileUri
                     DownloadsPlatformDownloader.partialFileLocation(item.fileName)?.let { GrowingLocalFiles.remove(it.finalUri) }
@@ -1080,6 +1082,9 @@ object DownloadsRepository {
         }
         return adopted
     }
+
+    /** Whether profile [owner] still has the record [downloadId]. */
+    internal fun hasRecord(owner: Int, downloadId: String): Boolean = ownedItem(owner, downloadId) != null
 
     /** The record [downloadId] of profile [owner]: from the loaded list, otherwise from that profile's stored list. */
     private fun ownedItem(owner: Int, downloadId: String): DownloadItem? {

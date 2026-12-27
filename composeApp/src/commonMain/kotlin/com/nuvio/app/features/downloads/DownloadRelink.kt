@@ -32,9 +32,18 @@ internal fun DownloadItem.mayNeedRelink(): Boolean =
         (extractedVideoNameCandidates(fileName).isNotEmpty() || hasArchiveExtension(localFileUri))
 
 /**
+ * A 4.1.0 record that lost its link holds the ARCHIVE's size: the Android scheduler gave the load back the archive's
+ * old transfer record (v4.1.0 AndroidDownloadScheduler.kt:151 `transfer.item`), over the repoint that had stored the
+ * video's size (v4.1.0 DownloadsRepository.kt:1030-1031). So the video matches when it is the record's size, or is
+ * no bigger than the archive and at least 95% of it (a stored zip is the video plus a little).
+ */
+internal fun sizeFitsRecord(videoBytes: Long, recordBytes: Long): Boolean =
+    videoBytes == recordBytes || (videoBytes in 1..recordBytes && videoBytes * 100 >= recordBytes * 95)
+
+/**
  * The video an old unpack left next to its archive, for a record that lost its file. Only a file of the record's own
- * folder ([siblings] is that folder's listing), that no record owns (by uri or by name), and whose size is the one the
- * record holds. With no known size the record stays unlinked.
+ * folder ([siblings] is that folder's listing), that no record owns (by uri or by name), and whose size fits the
+ * record's ([sizeFitsRecord]). With no known size the record stays unlinked.
  */
 internal fun pickRelink(
     archiveName: String,
@@ -46,7 +55,7 @@ internal fun pickRelink(
     val size = totalBytes?.takeIf { it > 0L } ?: return null
     val names = extractedVideoNameCandidates(archiveName).mapTo(HashSet()) { it.lowercase() }
     return siblings.firstOrNull {
-        it.name.lowercase() in names && it.uri !in ownedUris && it.name !in ownedNames && it.size == size
+        it.name.lowercase() in names && it.uri !in ownedUris && it.name !in ownedNames && sizeFitsRecord(it.size, size)
     }
 }
 

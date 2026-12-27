@@ -2,6 +2,7 @@ package com.nuvio.app.features.archive
 
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.DownloadsSettingsStorage
+import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.profiles.ProfileRepository
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -53,6 +54,10 @@ internal class ExtractProgressThrottle(private val intervalMs: Long = 1_000L) {
 /** The archive goes only after the record was repointed (adopted) at a video that is not the archive itself. */
 internal fun shouldDeleteArchive(adopted: Boolean, videoUri: String, archiveUri: String, deleteSetting: Boolean): Boolean =
     adopted && videoUri != archiveUri && deleteSetting
+
+/** The files a job wrote, among the files of the archive's own folder: the video by its name and its ".part"; never the archive or a file another record owns. */
+internal fun jobOutputsToRemove(siblings: List<SiblingFile>, outName: String, archiveUri: String, ownedUris: Set<String>): List<SiblingFile> =
+    siblings.filter { (it.name == outName || it.name == "$outName.part") && it.uri != archiveUri && it.uri !in ownedUris }
 
 /** A video found under the chosen name is the finished one only when it has the entry's full size. */
 internal fun isCommittedVideo(foundLength: Long?, entrySize: Long): Boolean = foundLength != null && foundLength == entrySize
@@ -143,6 +148,10 @@ internal object ArchiveJobs {
         /** Stopped by the system, not the user: the stored job and the partial video stay for the next run. */
         @Volatile
         var keepForResume = false
+
+        /** The user deleted the download: whatever this job wrote is removed, nothing is kept. */
+        @Volatile
+        var discarded = false
     }
 
     fun isRunning(downloadId: String): Boolean = _states.value[downloadId]?.isRunning == true
@@ -158,6 +167,12 @@ internal object ArchiveJobs {
         for (job in ArchiveJobStore.all()) {
             if (isRunning(job.downloadId)) continue
             val owner = job.profileId ?: ProfileRepository.activeProfileId
+            if (!DownloadsRepository.hasRecord(owner, job.downloadId)) {
+                // The profile or the download is gone: nothing can adopt a video, so the job ends; the files stay as they are.
+                InAppLogger.info("Archive/ArchiveJobs", "Dropping stored unpack ${job.downloadId}: no record in profile $owner")
+                ArchiveJobStore.remove(job.downloadId)
+                continue
+            }
             start(
                 ArchiveExtractRequest(
                     downloadId = job.downloadId,
@@ -174,6 +189,21 @@ internal object ArchiveJobs {
                 ),
             )
         }
+    }
+
+    /**
+     * The user deleted the download: stops its job, removes the video that job created (the file named [PersistedArchiveJob.outName]
+     * in the archive's own folder, never the archive and never a file another record owns), its ".part", and the stored job.
+     */
+    fun discard(downloadId: String, ownedUris: Set<String>) {
+        val running = synchronized(lock) { flags[downloadId] }
+        running?.discarded = true
+        running?.cancelled = true
+        val job = ArchiveJobStore.all().firstOrNull { it.downloadId == downloadId }
+        ArchiveJobStore.remove(downloadId)
+        val name = job?.outName ?: return
+        val siblings = ArchivePlatform.listSiblings(job.archiveUri) ?: return
+        jobOutputsToRemove(siblings, name, job.archiveUri, ownedUris).forEach { ArchivePlatform.deleteFile(it.uri) }
     }
 
     fun cancel(downloadId: String) {
@@ -251,7 +281,10 @@ internal object ArchiveJobs {
     /** Repoints the record at [video], then deletes the archive (only the archive, and only when it is not the video). */
     private fun finish(request: ArchiveExtractRequest, source: ArchiveByteSource, video: ExtractedVideo, flag: CancelFlag): Boolean {
         val adopted = request.onExtracted(video)
-        if (!adopted) {
+        if (!adopted && flag.discarded) {
+            // The download was deleted by the user while this ran: the video this job created goes.
+            ArchivePlatform.deleteFile(video.uri)
+        } else if (!adopted) {
             // No record took the video: both files stay and the job stays stored, to finish when its record is found.
             flag.keepForResume = true
         } else if (shouldDeleteArchive(true, video.uri, request.archiveUri, ArchiveSettings.current().shouldDelete(source.length))) {

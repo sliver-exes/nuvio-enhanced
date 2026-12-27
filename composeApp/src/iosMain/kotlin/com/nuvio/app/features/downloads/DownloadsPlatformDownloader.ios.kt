@@ -8,6 +8,7 @@ import platform.UIKit.UIBackgroundTaskInvalid
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.atomicfu.locks.SynchronizedObject
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.features.archive.ArchivePartNames
 import com.nuvio.app.features.archive.ArchiveStreamDownloads
 import com.nuvio.app.features.p2p.IosTorrentDownloadEngine
 import com.nuvio.app.features.p2p.downloadDiskNeedBytes
@@ -354,9 +355,11 @@ internal actual object DownloadsPlatformDownloader {
         if (request.item.torrent != null) {
             return startTorrentDownload(request, onProgress, onSuccess, onFailure)
         }
-        // A link that names an archive (or whose entry the picker chose) is unpacked while it downloads.
-        // Every other download takes the unchanged path below without any extra work.
-        if (ArchiveStreamDownloads.worthDetecting(request.item.id, request.item.sourceUrl)) {
+        // Archives are found by their bytes (a small Range probe), or by the plan the picker stored, and are
+        // unpacked while they download. A download that already wrote plain bytes keeps its mode.
+        if (ArchiveStreamDownloads.worthDetecting(
+                request.item.id, request.item.sourceUrl, request.destinationFileName, request.item.downloadedBytes,
+            )) {
             return IosArchiveAwareHandle(
                 request = request,
                 onProgress = onProgress,
@@ -449,6 +452,11 @@ internal actual object DownloadsPlatformDownloader {
             }
             IosBackgroundDownloadCoordinator.discardResumeData(destinationFileName)
             removePathIfExists("$destinationPath.part")
+            // An archive download writes its video under the inner name; that partial goes too.
+            ArchivePartNames.extraPartFor(destinationFileName)?.let { extra ->
+                removePathIfExists("$downloadsDirectory/$extra")
+                ArchivePartNames.forget(destinationFileName)
+            }
             removePathIfExists(validatorPath("$destinationPath.part"))
         }
 

@@ -102,6 +102,10 @@ internal object ArchiveJobs {
     private class CancelFlag {
         @Volatile
         var cancelled = false
+
+        /** Stopped by the system, not the user: the stored job and the partial video stay for the next run. */
+        @Volatile
+        var keepForResume = false
     }
 
     fun isRunning(downloadId: String): Boolean = _states.value[downloadId]?.isRunning == true
@@ -132,6 +136,19 @@ internal object ArchiveJobs {
         synchronized(lock) { flags[downloadId] }?.cancelled = true
     }
 
+    /** Stops every running job but keeps what is stored, so [resumePending] continues them later. */
+    fun suspendAll() {
+        synchronized(lock) { flags.values.toList() }.forEach {
+            it.keepForResume = true
+            it.cancelled = true
+        }
+    }
+
+    /** The job the foreground notification shows: a running one, else the first stored one. */
+    fun primary(): Pair<String, String>? =
+        _states.value.values.firstOrNull { it.isRunning }?.let { it.downloadId to it.title }
+            ?: ArchiveJobStore.all().firstOrNull()?.let { it.downloadId to it.title }
+
     /** Starts the job; false when this download already has one running. */
     fun start(request: ArchiveExtractRequest): Boolean {
         val flag = CancelFlag()
@@ -153,7 +170,7 @@ internal object ArchiveJobs {
             }
             synchronized(lock) { flags.remove(request.downloadId) }
             // A cancel by the user or a final result ends the job for good; only a killed process leaves it stored.
-            ArchiveJobStore.remove(request.downloadId)
+            if (!flag.keepForResume) ArchiveJobStore.remove(request.downloadId)
             DownloadSpeedStore.tracker.forget(speedKey(request.downloadId))
             publish(finalState)
             ArchivePlatform.notifyProgress(
@@ -235,7 +252,7 @@ internal object ArchiveJobs {
                 is ExtractResult.Failed -> failed(result.message)
             }
         } finally {
-            output?.abort()
+            if (flag.keepForResume) output?.release() else output?.abort()
             source.close()
         }
     }

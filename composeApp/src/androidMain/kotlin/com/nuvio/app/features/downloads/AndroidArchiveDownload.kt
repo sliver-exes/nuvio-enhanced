@@ -1,13 +1,13 @@
 package com.nuvio.app.features.downloads
 
 import com.nuvio.app.features.archive.ArchiveCancel
-import com.nuvio.app.features.archive.ArchiveExtractors
+import com.nuvio.app.features.archive.ArchiveEntryFetch
+import com.nuvio.app.features.archive.SegmentSource
 import com.nuvio.app.features.archive.ArchiveFormat
 import com.nuvio.app.features.archive.ArchivePlatform
 import com.nuvio.app.features.archive.ArchiveVideoPlan
 import com.nuvio.app.features.archive.ExtractResult
 import com.nuvio.app.features.archive.SinkArchiveOutput
-import com.nuvio.app.features.archive.singleVideoEntry
 import com.nuvio.app.features.archive.Crc32
 import com.nuvio.app.features.archive.HttpRangeSource
 import com.nuvio.app.features.archive.RawSegment
@@ -368,17 +368,18 @@ private suspend fun transferRegistryEntry(
         val source = HttpRangeSource.open(client, item.sourceUrl, item.sourceHeaders)
             ?: throw IOException("The server does not support partial downloads")
         try {
-            val session = ArchiveExtractors.open(source) ?: throw IOException("Not a supported archive")
-            val entry = session.listing.entries.getOrNull(plan.entryIndex)?.takeIf { it.path == plan.entryName }
-                ?: singleVideoEntry(session.listing.entries)
-                ?: throw IOException("The archive does not hold the expected video")
             // The sink is the output: written in place, never committed (the scheduler finalizes the file).
             val output = SinkArchiveOutput(sink, onCommit = { "" }, onAbort = { sink.truncate(0L) })
             try {
-                val result = session.extract(entry, output, ArchiveCancel { cancelled.get() }) { progress ->
-                    onProgress(progress.bytesDone, total)
-                }
-                when (result) {
+                val outcome = ArchiveEntryFetch.run(
+                    source = source,
+                    location = SegmentSource.Remote(item.sourceUrl, item.sourceHeaders),
+                    displayName = item.fileName,
+                    plan = plan,
+                    output = output,
+                    cancel = ArchiveCancel { cancelled.get() },
+                ) { done -> onProgress(done, total) }
+                when (val result = outcome.result) {
                     is ExtractResult.Success -> Unit
                     is ExtractResult.Cancelled -> throw CancellationException("Download stopped")
                     is ExtractResult.CrcMismatch -> {

@@ -69,6 +69,13 @@ internal object ArchivePlayGate {
 internal object ArchiveStreamGate {
     private val rejected = HashSet<String>()
 
+    /** True for the loopback links this app serves itself (growing files, archive proxies). */
+    fun isOwnLoopback(url: String): Boolean {
+        val lower = url.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return true
+        return lower.startsWith("http://127.0.0.1:") && "/$LOOPBACK_PATH_PREFIX/" in lower
+    }
+
     /** True when [url] is worth a peek: an http(s) link whose path ends in .zip and is not one of our own servers. */
     fun worthProbing(url: String?): Boolean {
         if (url == null) return false

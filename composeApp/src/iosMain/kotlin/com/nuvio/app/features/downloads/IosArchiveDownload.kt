@@ -1,5 +1,6 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.archive.ArchivePartNames
 import com.nuvio.app.features.archive.ArchiveStreamDownloads
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,11 @@ internal class IosArchiveAwareHandle(
         scope.launch {
             val plan = runCatching { ArchiveStreamDownloads.detect(item.id, item.sourceUrl, item.sourceHeaders) }.getOrNull()
             if (cancelled) return@launch
+            if (plan == null && ArchivePartNames.isArchiveMode(request.destinationFileName)) {
+                // It started as an archive download; the partial video must not be continued as a plain file.
+                onFailure("Could not read the archive. Try again when the connection is back.")
+                return@launch
+            }
             if (plan == null) {
                 // Not an archive of one video: the ordinary downloader, started where it always starts.
                 dispatch_async(dispatch_get_main_queue()) {

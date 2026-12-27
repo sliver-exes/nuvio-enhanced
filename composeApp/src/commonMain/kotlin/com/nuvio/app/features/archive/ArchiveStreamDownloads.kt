@@ -48,11 +48,15 @@ internal object ArchiveStreamDownloads {
     }
 
     /**
-     * Whether a download of [url] should be looked at before it starts: a plan was stored by the picker, or the
-     * link names an archive. Everything else (nearly all downloads) returns false without any work.
+     * Whether a download of [url] is looked at before it starts. Archives are found by their bytes, never by the
+     * link: every http(s) download gets one tiny Range probe (the first 8 KB, plus a zip's tail when it is one);
+     * only our own loopback links skip it. A probe that fails leaves the download on the ordinary path.
      */
-    fun worthDetecting(downloadId: String, url: String): Boolean =
-        ArchivePlanHandoff.get(downloadId) != null || isArchiveUrl(url.substringBefore('?').substringBefore('#'))
+    fun worthDetecting(downloadId: String, url: String, savedName: String, downloadedBytes: Long): Boolean =
+        ArchivePlanHandoff.get(downloadId) != null ||
+            ArchivePartNames.isArchiveMode(savedName) ||
+            // A plain download that already wrote bytes never switches mode, as on Android.
+            (downloadedBytes <= 0L && !ArchiveStreamGate.isOwnLoopback(url))
 
     /**
      * Plan for [url]: the stored one, or a peek through a few Range requests. Blocking; call off the main thread.
@@ -60,12 +64,18 @@ internal object ArchiveStreamDownloads {
      */
     fun detect(downloadId: String, url: String, headers: Map<String, String>): ArchiveVideoPlan? {
         ArchivePlanHandoff.get(downloadId)?.let { return it }
-        val source = ArchivePlatform.openRemoteSource(url, headers) ?: return null
-        return try {
-            peekVideoPlan(source)
-        } finally {
-            source.close()
+        // One retry: a dropped probe must not turn an archive into a whole-archive download.
+        repeat(2) {
+            val source = ArchivePlatform.openRemoteSource(url, headers) ?: return@repeat
+            try {
+                return peekVideoPlan(source)
+            } catch (_: Throwable) {
+                // try again once
+            } finally {
+                source.close()
+            }
         }
+        return null
     }
 
     /**
@@ -122,44 +132,41 @@ internal object ArchiveStreamDownloads {
         var output: ArchiveOutput? = null
         var keep = true
         try {
-            val session = ArchiveExtractors.open(source)
-            if (session == null) {
-                onFailure("Not a supported archive")
-                return
-            }
-            val entry = session.listing.entries.getOrNull(plan.entryIndex)?.takeIf { it.path == plan.entryName }
-                ?: singleVideoEntry(session.listing.entries)
-            if (entry == null) {
-                onFailure("The archive does not hold the expected video")
-                return
-            }
-            val size = entry.uncompressedSize
-            val name = nameForInnerVideo(savedName, entry.path)
+            val size = plan.videoSize
+            val name = nameForInnerVideo(savedName, plan.entryName)
             val out = ArchivePlatform.createOutput(outputNear, name)
             if (out == null) {
                 onFailure("Could not create the video file")
                 return
             }
             output = out
+            ArchivePartNames.remember(savedName, plan.entryName)
             val space = checkExtractSpace((size - out.length).coerceAtLeast(0L), ArchivePlatform.freeBytesNear(outputNear))
             if (space is SpaceVerdict.Short) {
                 onFailure("Not enough free storage: needs ${space.needBytes / (1024 * 1024)} MB, ${space.freeBytes / (1024 * 1024)} MB free")
                 return
             }
             onProgress(out.length, size)
-            val result = session.extract(entry, out, ArchiveCancel { handle.cancelled }) { progress ->
-                onProgress(progress.bytesDone, size)
-            }
-            when (result) {
+            val outcome = ArchiveEntryFetch.run(
+                source = source,
+                location = SegmentSource.Remote(url, headers),
+                displayName = savedName,
+                plan = plan,
+                output = out,
+                cancel = ArchiveCancel { handle.cancelled },
+            ) { done -> onProgress(done, size) }
+            when (val result = outcome.result) {
                 is ExtractResult.Success -> {
                     val uri = out.commit()
                     output = null
+                    ArchivePartNames.forget(savedName)
                     onProgress(size, size)
                     onSuccess(uri, result.bytesWritten)
                 }
                 is ExtractResult.Cancelled -> onPaused()
                 is ExtractResult.CrcMismatch -> {
                     keep = false
+                    ArchivePartNames.forget(savedName)
                     onFailure("The downloaded video did not match the archive's checksum.")
                 }
                 is ExtractResult.PasswordRequired -> onFailure("The archive is password protected")

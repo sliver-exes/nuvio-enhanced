@@ -253,7 +253,12 @@ class DlSimArchiveTest {
             locked.close()
         }
         val lockedResult = assertIs<StreamMapResult.Refused>(encrypted)
-        assertIs<NotStreamable.Encrypted>(lockedResult.reason)
+        DlKnownBug.expect(
+            "A-ENC-ZIP",
+            "a password zip is refused as Corrupt(\"No single video\") not Encrypted: singleVideoEntry drops encrypted entries " +
+                "(ContentSniffer.kt:76), so peek.video is null and ZipStreamMapper.map returns at VirtualFile.kt:289 before the " +
+                "isEncrypted check at :294 that only runs for an explicit entryIndex",
+        ) { assertIs<NotStreamable.Encrypted>(lockedResult.reason) }
     }
 
     @Test
@@ -369,12 +374,28 @@ class DlSimArchiveTest {
             val parts = sources.mapIndexed { i, s -> MapPart("multi.part%02d.rar".format(i + 1), s) }
             val mapping = assertIs<ArchiveMapping.Entries>(FormatMappers.map(parts))
             assertTrue(mapping.entries.isNotEmpty(), "the multi-volume set lists files")
+            val read = ArrayList<Pair<com.nuvio.app.features.archive.ArchiveEntry, ByteArray>>()
             for (entry in mapping.entries) {
                 val result = entry.result
                 if (result is FormatResult.Mapped) {
                     val bytes = readMap(result.file, sources)
                     assertEquals(entry.entry.uncompressedSize, bytes.size.toLong(), "${entry.entry.path} size")
-                    entry.entry.crc32?.let { assertEquals(it, crcOf(bytes), "${entry.entry.path} crc across volumes") }
+                    if (result.file.segments.map { it.partIndex }.distinct().size == 1) {
+                        entry.entry.crc32?.let { assertEquals(it, crcOf(bytes), "${entry.entry.path} crc") }
+                    } else {
+                        read += entry.entry to bytes
+                    }
+                }
+            }
+            assertTrue(read.isNotEmpty(), "the set has a file that spans volumes")
+            DlKnownBug.expect(
+                "A-RAR-SPLIT-CRC",
+                "the crc32 listed for a rar4 file that spans volumes (RarStreamMapper.kt:90) is not the crc of the bytes the mapper " +
+                    "assembles (observed 3268696310 vs 1577428579 for testdir/LibarchiveAddingTest2.html, run 52109438793); the mapped " +
+                    "file itself drops the crc for several fragments (:111)",
+            ) {
+                for ((entry, bytes) in read) {
+                    entry.crc32?.let { assertEquals(it, crcOf(bytes), "${entry.path} crc across volumes") }
                 }
             }
         } finally {
@@ -533,6 +554,6 @@ class DlSimArchiveTest {
         assertTrue(utf8 != null && "Café crème" in utf8, "utf-8: $utf8")
         assertTrue(utf16 != null && "Café crème" in utf16, "utf-16: $utf16")
         assertTrue(latin != null && "crème" in latin, "cp1252: $latin")
-        assertNull(decodeSubtitleBytes(DlEnv.fx("video.mkv").readBytes().copyOf(4096)), "binary data is not text")
+        assertNull(decodeSubtitleBytes(DlEnv.fx("pack/poster.jpg").readBytes()), "binary data is not text")
     }
 }

@@ -520,6 +520,7 @@ class DlSimDownloadTest {
             val url = server.url("/$archive")
             val plan = assertNotNull(peekArchiveVideo(item(url, id, archive), downloadHttpClient), "$archive peeks to one video")
             ArchivePlanHandoff.put(id, plan)
+            val peeked = route.log.size
             val s = scheduler()
             s.store.begin(item(url, id, archive))
             blocking { runToEnd(s, archive) }
@@ -528,11 +529,11 @@ class DlSimDownloadTest {
             val saved = File(s.directory, archive.removeSuffix(".zip") + ".mkv")
             assertFilesEqual("$archive saved video", video, saved)
             assertFalse(File(s.directory, archive).exists(), "$archive itself was never stored")
-            val fetched = route.log.filter { it.range != null }.sumOf { r ->
+            val fetched = route.log.drop(peeked).filter { it.range != null }.sumOf { r ->
                 val (a, b) = r.range!!.removePrefix("bytes=").split('-')
                 (b.toLongOrNull() ?: (route.content.length - 1)) - a.toLong() + 1
             }
-            assertTrue(fetched < route.content.length + 1_000_000, "$archive: about the video's size was fetched, not more ($fetched of ${route.content.length})")
+            assertTrue(fetched < route.content.length + 1_000_000, "$archive: about the video's size was fetched by the transfer itself, not more ($fetched of ${route.content.length})")
         }
     }
 

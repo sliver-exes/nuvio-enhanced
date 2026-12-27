@@ -22,7 +22,7 @@ on:
       - scripts/build-ios-libarchive.sh
       - .github/workflows/ios-compile.yml
   push:
-    branches: ['feature/**', 'part/**']
+    branches: ['feature/**']
     paths:
       - composeApp/src/commonMain/**
       - composeApp/src/iosMain/**

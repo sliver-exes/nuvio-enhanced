@@ -22,7 +22,7 @@ import org.jetbrains.compose.resources.getString
 import java.util.concurrent.ConcurrentHashMap
 
 internal actual object DownloadsLiveStatusPlatform {
-    private const val channelId = "downloads_live_status"
+    internal const val channelId = "downloads_live_status"
     private const val notificationsPrefName = "nuvio_download_live_notifications"
     private const val trackedDownloadIdsKey = "tracked_download_ids"
     private const val permissionRequestCode = 4608

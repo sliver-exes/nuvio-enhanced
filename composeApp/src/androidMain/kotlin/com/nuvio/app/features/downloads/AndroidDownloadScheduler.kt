@@ -20,6 +20,10 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.nuvio.app.core.logging.loggingExceptionHandler
+import com.nuvio.app.features.archive.ArchiveVideoPlan
+import com.nuvio.app.features.archive.ArchivePlanHandoff
+import com.nuvio.app.features.archive.isArchiveUrl
+import com.nuvio.app.features.archive.nameForInnerVideo
 import com.nuvio.app.features.p2p.downloadDiskNeedBytes
 import com.nuvio.app.features.player.PlaybackNetworkState
 import com.nuvio.app.features.rclone.RcloneDownloads
@@ -275,7 +279,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 subtitles.join()
                 if (!isActive(transfer)) return@withLock false
                 // Provider round trips stay outside the store lock; only the state change is committed inside it.
-                val finalUri = AndroidDownloadExport.finalizePartial(partialDocument, fileName).toString()
+                val finalName = store.get(fileName)?.archive?.let { nameForInnerVideo(fileName, it.entryName) } ?: fileName
+                val finalUri = AndroidDownloadExport.finalizePartial(partialDocument, finalName).toString()
                 runCatching { AndroidDownloadExport.moveSubtitles(destination, finalUri) }
                 val bytes = runCatching { AndroidDownloadExport.sink(finalUri).length() }.getOrNull()
                 val finalized = updateActive(transfer) { current ->
@@ -303,7 +308,12 @@ internal class AndroidDownloadScheduler(val context: Context) {
             }
 
             val partialFile = File(directory, "$fileName.part")
-            if (!destination.isFile) {
+            // A zip unpacked while downloading is saved under the video's own name (".zip" becomes ".mkv").
+            fun targetFile() = File(
+                directory,
+                store.get(fileName)?.archive?.let { nameForInnerVideo(fileName, it.entryName) } ?: fileName,
+            )
+            if (!destination.isFile && !targetFile().isFile) {
                 transferSource(
                     transfer = transfer,
                     sink = FileDownloadSink(partialFile),
@@ -319,25 +329,29 @@ internal class AndroidDownloadScheduler(val context: Context) {
             currentCoroutineContext().ensureActive()
             if (!isActive(transfer)) return@withLock false
             subtitles.join()
-            if (!destination.isFile && !partialFile.renameTo(destination)) {
+            val target = targetFile()
+            if (!target.isFile && !partialFile.renameTo(target)) {
                 throw IOException("Could not finalize the downloaded file")
             }
-            val bytes = destination.length()
-            val exportedUri = exportFolder?.let { AndroidDownloadExport.copyInto(it, destination).toString() }
+            if (target != destination && exportFolder == null) {
+                runCatching { File(destination.path + ".subtitles").renameTo(File(target.path + ".subtitles")) }
+            }
+            val bytes = target.length()
+            val exportedUri = exportFolder?.let { AndroidDownloadExport.copyInto(it, target).toString() }
             if (exportedUri != null && isActive(transfer)) {
                 runCatching { AndroidDownloadExport.moveSubtitles(destination, exportedUri) }
             }
             val completed = updateActive(transfer) { current ->
                 current.copy(item = current.item.copy(
                     status = DownloadStatus.Completed,
-                    localFileUri = exportedUri ?: destination.toURI().toString(),
+                    localFileUri = exportedUri ?: target.toURI().toString(),
                     downloadedBytes = bytes,
                     totalBytes = bytes,
                     errorMessage = null,
                 ))
             }
             if (exportedUri != null) {
-                if (completed?.item?.localFileUri == exportedUri) destination.delete()
+                if (completed?.item?.localFileUri == exportedUri) target.delete()
                 else AndroidDownloadExport.delete(exportedUri)
             }
             false
@@ -349,7 +363,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
             val retry = shouldRetryAndroidDownload(error, transfer.retryCount)
             if (retry) updateActive(transfer) { it.copy(retryCount = it.retryCount + 1) }
             else {
-                if (error is DownloadNotMediaException) discardPartial(transfer)
+                if (error is DownloadNotMediaException || error is ArchiveCrcException) discardPartial(transfer)
                 fail(transfer, error)
             }
             retry
@@ -420,22 +434,60 @@ internal class AndroidDownloadScheduler(val context: Context) {
         // The item the next pass reads from: a cloud (rclone) file's local address is renewed after a drop.
         var source = transfer.item
         val run: suspend (DownloadItem) -> Unit = { item ->
-            transferAndroidDownload(
-                item = item,
-                sink = sink,
-                validator = transfer.validator,
-                client = client,
-                safeOffset = store.get(transfer.item.fileName)?.safeOffset,
-                // Written through while paused: a pause cancels the run, whose last report is the one that counts.
-                onSafeOffset = { offset -> updateActive(transfer, allowPaused = true) { it.copy(safeOffset = offset) } },
-                segmentState = store.get(transfer.item.fileName)?.segmentState,
-                onSegmentState = { state -> updateActive(transfer, allowPaused = true) { it.copy(segmentState = state) } },
-                onResumeVerified = {
-                    updateActive(transfer) { it.copy(item = it.item.copy(resumeFromFileName = null)) }
-                },
-                onHeaders = onHeaders,
-                onProgress = progress,
-            )
+            val plainTransfer: suspend (Boolean) -> Unit = { detectArchive ->
+                transferAndroidDownload(
+                    item = item,
+                    sink = sink,
+                    validator = transfer.validator,
+                    client = client,
+                    safeOffset = store.get(transfer.item.fileName)?.safeOffset,
+                    // Written through while paused: a pause cancels the run, whose last report is the one that counts.
+                    onSafeOffset = { offset -> updateActive(transfer, allowPaused = true) { it.copy(safeOffset = offset) } },
+                    segmentState = store.get(transfer.item.fileName)?.segmentState,
+                    onSegmentState = { state -> updateActive(transfer, allowPaused = true) { it.copy(segmentState = state) } },
+                    onResumeVerified = {
+                        updateActive(transfer) { it.copy(item = it.item.copy(resumeFromFileName = null)) }
+                    },
+                    onHeaders = onHeaders,
+                    onProgress = progress,
+                    detectArchive = detectArchive,
+                )
+            }
+            val rememberPlan: (ArchiveVideoPlan) -> Unit = { found ->
+                updateActive(transfer, allowPaused = true) { it.copy(archive = found, safeOffset = null, segmentState = null) }
+            }
+            var archivePlan: ArchiveVideoPlan? = store.get(transfer.item.fileName)?.archive
+                // A plan the picker stored for this download (one entry of an archive) wins over any sniffing.
+                ?: ArchivePlanHandoff.get(item.id)?.also(rememberPlan)
+            // Only a download that has not written a byte can turn out to be an archive; one in progress never switches.
+            val canDetect = archivePlan == null && sink.length() == 0L && item.torrent == null &&
+                !isLoopbackDownloadUrl(item.sourceUrl)
+            if (archivePlan == null && canDetect && isArchiveUrl(item.sourceUrl.substringBefore('?').substringBefore('#'))) {
+                // The link says .zip: look inside before downloading anything.
+                archivePlan = withContext(downloadDispatcher) { peekArchiveVideo(item, client) }?.also(rememberPlan)
+                if (archivePlan == null) plainTransfer(false)
+            } else if (archivePlan == null) {
+                try {
+                    plainTransfer(canDetect)
+                } catch (_: DownloadArchiveBodyException) {
+                    // The body started like a zip although the link did not say so.
+                    archivePlan = withContext(downloadDispatcher) { peekArchiveVideo(item, client) }?.also(rememberPlan)
+                    if (archivePlan == null) plainTransfer(false)
+                }
+            }
+            archivePlan?.let { plan ->
+                transferArchiveEntry(
+                    item = item,
+                    plan = plan,
+                    sink = sink,
+                    client = client,
+                    validator = transfer.validator,
+                    safeOffset = store.get(transfer.item.fileName)?.safeOffset,
+                    onSafeOffset = { offset -> updateActive(transfer, allowPaused = true) { it.copy(safeOffset = offset) } },
+                    onHeaders = onHeaders,
+                    onProgress = progress,
+                )
+            }
             // Last look before the caller completes the file: it must not be a saved web page.
             verifyNotWebPage(sink)
         }

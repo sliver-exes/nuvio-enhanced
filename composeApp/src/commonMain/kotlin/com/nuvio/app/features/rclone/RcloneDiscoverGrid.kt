@@ -57,12 +57,59 @@ import org.jetbrains.compose.resources.getPluralString
  */
 
 /** The cards of one open folder, and which of them are files (id to the index row). */
-internal class DiscoverGridCards(val cards: List<CloudCard>, val files: Map<String, IndexHit>) {
+internal class DiscoverGridCards(
+    val cards: List<CloudCard>,
+    val files: Map<String, IndexHit>,
+    /** Titles view: the series group behind each Series card (it decides how the card opens). */
+    val groups: Map<String, SeriesGroup> = emptyMap(),
+) {
     /** The key the selection set holds for [card] (see [CloudSelect]). */
     fun selectKey(card: CloudCard): String =
         files[card.id]?.let(CloudSelect::fileKey) ?: CloudSelect.folderKey(card.remote, card.path)
 
     companion object {
+        /** The list of remotes: one folder card per remote (its path is the remote's root, ""). */
+        fun root(remotes: List<String>): DiscoverGridCards = DiscoverGridCards(remotes.map(::remoteCard), emptyMap())
+
+        /** A scoped search: the cards as found; a Movie card is its file. */
+        fun search(found: List<CloudCard>): DiscoverGridCards {
+            val files = LinkedHashMap<String, IndexHit>()
+            for (card in found) if (card.kind == CloudCardKind.Movie) card.anchor?.let { files[card.id] = it }
+            return DiscoverGridCards(found, files)
+        }
+
+        /** The Titles view: Series cards first (from the groups), then Movie cards, as the Titles view orders them. */
+        fun titles(view: TitlesView): DiscoverGridCards {
+            val cards = ArrayList<CloudCard>(view.series.size + view.movies.size)
+            val files = LinkedHashMap<String, IndexHit>()
+            val groups = LinkedHashMap<String, SeriesGroup>()
+            view.series.forEachIndexed { index, group ->
+                val episodes = group.episodes
+                val first = episodes.firstOrNull()?.hit ?: return@forEachIndexed
+                val card = CloudCard(
+                    id = RclonePlaylistRefs.seriesRef(group.remote, group.key).encode(),
+                    kind = CloudCardKind.Series,
+                    remote = group.remote,
+                    path = first.path,
+                    title = group.title,
+                    year = group.year,
+                    episodes = episodes.take(RcloneCloudLibrary.EPISODE_CAP).map { CloudEpisode(it.season, it.episode, it.hit.remote, it.hit.path) },
+                    episodesTruncated = episodes.size > RcloneCloudLibrary.EPISODE_CAP,
+                    anchor = first,
+                    rank = index,
+                )
+                groups[card.id] = group
+                cards += card
+            }
+            view.movies.forEachIndexed { index, hit ->
+                val card = RcloneCloudLibrary.cardForFile(hit, view.series.size + index)
+                if (card.id in files || card.id in groups) return@forEachIndexed
+                files[card.id] = hit
+                cards += card
+            }
+            return DiscoverGridCards(cards, files, groups)
+        }
+
         /**
          * Folders first (a series folder as its Series card once resolved), then the videos (archives are not titles).
          * Pure: [folderCards] is [RcloneDiscoverState.folderCards].
@@ -86,12 +133,38 @@ internal class DiscoverGridCards(val cards: List<CloudCard>, val files: Map<Stri
     }
 }
 
-/**
- * The poster grid draws the open folder only: not the list of remotes (no folder open yet; those stay rows in either
- * layout), not a search, not the Titles view, and not the List layout.
- */
-internal fun cloudGridActive(state: RcloneDiscoverState): Boolean =
-    RcloneDiscover.resolve(state.scope, state.path) != null && state.prefs.gridView && !state.searching && !state.titlesMode
+/** The remote as a folder card: its path is the root of the remote, its name the remote's name. */
+internal fun remoteCard(remote: String): CloudCard =
+    CloudCard(id = RcloneCloudIds.folderId(remote, ""), kind = CloudCardKind.Folder, remote = remote, path = "", title = remote, year = null)
+
+/** What Discover > Cloud shows as poster cards. Every view is the grid: there is no row layout. */
+internal enum class CloudGridView { Root, Folder, Titles, Search }
+
+/** The Titles view is read from the index: it is on only when asked for and a remote in scope has an index. */
+internal fun cloudTitlesMode(state: RcloneDiscoverState, indexRuns: Map<String, IndexRunState>): Boolean =
+    state.titlesMode && RcloneTitlesAvailability.offered(state.scope?.let { listOf(it) } ?: state.activeRemotes, indexRuns)
+
+/** The view the grid draws for [state]; null only when no remote is connected (the empty state card shows instead). */
+internal fun cloudGridView(state: RcloneDiscoverState, titlesMode: Boolean): CloudGridView? = when {
+    state.activeRemotes.isEmpty() -> null
+    state.searching -> CloudGridView.Search
+    titlesMode -> CloudGridView.Titles
+    RcloneDiscover.resolve(state.scope, state.path) == null -> CloudGridView.Root
+    else -> CloudGridView.Folder
+}
+
+/** The cards of [state] for [view], pure. */
+internal fun cloudGridCards(state: RcloneDiscoverState, view: CloudGridView?): DiscoverGridCards {
+    val here = RcloneDiscover.resolve(state.scope, state.path)
+    return when (view) {
+        null -> DiscoverGridCards(emptyList(), emptyMap())
+        CloudGridView.Root -> DiscoverGridCards.root(state.shown.folders)
+        CloudGridView.Folder -> if (here == null) DiscoverGridCards(emptyList(), emptyMap())
+        else DiscoverGridCards.build(here.first, here.second, state.shown, state.folderCards)
+        CloudGridView.Titles -> DiscoverGridCards.titles(state.titles)
+        CloudGridView.Search -> DiscoverGridCards.search(state.searchCards)
+    }
+}
 
 /** What the grid rows of [cloudPosterGrid] need; built by [rememberCloudGridModel] from the screen's state. */
 internal class CloudGridModel(
@@ -111,8 +184,8 @@ internal class CloudGridModel(
 )
 
 /**
- * The model of the poster grid for the open folder of Discover > Cloud, or null when the screen shows no poster grid
- * (the list of remotes, a search, the Titles view, the List layout). Also hosts what runs beside the grid: the metadata
+ * The model of the poster grid of Discover > Cloud (list of remotes, open folder, Titles view, search), or null when no
+ * remote is connected. Also hosts what runs beside the grid: the metadata
  * feed of the cards on screen, the folder resolver of the folders on screen, and the long-press menu.
  */
 @Composable
@@ -121,9 +194,10 @@ internal fun rememberCloudGridModel(
     columns: Int,
     listState: LazyListState,
     actions: RcloneDiscoverActions,
+    indexRuns: Map<String, IndexRunState> = emptyMap(),
 ): CloudGridModel? {
-    val here = RcloneDiscover.resolve(state.scope, state.path)
-    val active = cloudGridActive(state)
+    val gridView = cloudGridView(state, cloudTitlesMode(state, indexRuns))
+    val active = gridView != null
     val displaySettings by remember {
         LibraryDisplaySettingsRepository.ensureLoaded()
         LibraryDisplaySettingsRepository.uiState
@@ -144,9 +218,8 @@ internal fun rememberCloudGridModel(
     }
     var menuId by remember(state.scope, state.path) { mutableStateOf<String?>(null) }
 
-    val built = remember(active, here, state.shown, state.folderCards) {
-        if (active && here != null) DiscoverGridCards.build(here.first, here.second, state.shown, state.folderCards)
-        else DiscoverGridCards(emptyList(), emptyMap())
+    val built = remember(gridView, state.scope, state.path, state.shown, state.folderCards, state.titles, state.searchCards, state.activeRemotes) {
+        cloudGridCards(state, gridView)
     }
     val cards = built.cards
     val byId = remember(cards) { cards.associateBy(CloudCard::id) }
@@ -192,14 +265,14 @@ internal fun rememberCloudGridModel(
         }
     }
 
-    val selectedIds = remember(cards, state.selection) {
-        if (state.selection.isEmpty()) emptySet<String>() else cards.filter { built.selectKey(it) in state.selection }.mapTo(HashSet()) { it.id }
+    val selectedIds = remember(cards, state.selection, gridView) {
+        if (state.selection.isEmpty() || gridView != CloudGridView.Folder) emptySet<String>() else cards.filter { built.selectKey(it) in state.selection }.mapTo(HashSet()) { it.id }
     }
     val entryIds = remember(projection.entries) { projection.entries.map { it.item.type to it.item.id } }
     if (active) {
         CloudMetaFeeder(listState = listState, entries = entryIds, columns = columns, cardsById = byId)
-        // A folder row is checked for being a series once it is near the screen, two walks at a time (see requestFolderCard).
-        LaunchedEffect(entryIds, columns) {
+        // A folder card is checked for being a series once it is near the screen, two walks at a time (see requestFolderCard).
+        if (gridView == CloudGridView.Folder) LaunchedEffect(entryIds, columns) {
             val asked = HashSet<String>()
             snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { info -> info.key } }.collect { keys ->
                 for (id in cloudVisibleCardIds(entryIds, columns, keys)) {
@@ -213,11 +286,12 @@ internal fun rememberCloudGridModel(
             byId[id]?.let { card ->
                 val dismiss = { menuId = null }
                 val file = built.files[card.id]
-                val folder = card.path.takeIf { file == null }
+                val folder = card.path.takeIf { gridView != CloudGridView.Titles && file == null && card.kind != CloudCardKind.Movie }
                 val hint = folder?.let { state.prefs.hintsOf(card.remote)[it] }
+                val key = built.selectKey(card).takeIf { gridView == CloudGridView.Folder }
                 actions.cardMenu(
                     card,
-                    rowExtras(dismiss, built.selectKey(card), card.remote.takeIf { folder != null }, folder, hint, actions),
+                    rowExtras(dismiss, key, card.remote.takeIf { folder != null }, folder, hint, actions),
                     dismiss,
                 )
             }
@@ -240,15 +314,24 @@ internal fun rememberCloudGridModel(
             val card = byId[item.id]
             if (card != null) {
                 val hit = built.files[card.id]
+                val group = built.groups[card.id]
                 when {
-                    state.selecting -> actions.onToggleSelect(built.selectKey(card))
+                    gridView == CloudGridView.Root -> actions.onEnter(card.remote)
+                    state.selecting && gridView == CloudGridView.Folder -> actions.onToggleSelect(built.selectKey(card))
+                    gridView == CloudGridView.Search && card.kind == CloudCardKind.Folder ->
+                        actions.onGoTo(CloudSearchScoping.discoverPath(state.scope, card.remote, card.path))
+                    // A Titles series whose episode numbers came from the folder type opens its first file: the index
+                    // cannot find the episodes again by title.
+                    group != null && !RcloneTitles.opensAsSeries(group) ->
+                        group.episodes.firstOrNull()?.let { actions.onVideo(it.hit.toMetaPreview()) }
                     hit != null -> actions.onVideo(hit.toMetaPreview())
                     card.kind == CloudCardKind.Folder -> actions.onEnter(RclonePaths.name(card.path))
                     else -> actions.onPlaylist(card.toPreview())
                 }
             }
         },
-        onLongClick = { item, _ -> menuId = byId[item.id]?.id },
+        // A remote has no card menu (its root is not a folder to download, hide or mark).
+        onLongClick = { item, _ -> if (gridView != CloudGridView.Root) menuId = byId[item.id]?.id },
     )
 }
 

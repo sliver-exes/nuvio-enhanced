@@ -408,7 +408,6 @@ fun SearchScreen(
                 onUp = RcloneDiscover::up,
                 onVideo = { preview -> onPosterClick?.invoke(preview) },
                 onTitles = RcloneDiscover::setTitlesMode,
-                onGridView = RcloneDiscover::setGridView,
                 onChip = RcloneDiscover::toggleChip,
                 onExclude = RcloneDiscover::setExcluded,
                 onHint = RcloneDiscover::setHint,
@@ -425,7 +424,7 @@ fun SearchScreen(
                     )
                 },
             )
-            val cloudGrid = if (cloudMode) rememberCloudGridModel(cloudState, discoverColumns, listState, cloudActions) else null
+            val cloudGrid = if (cloudMode) rememberCloudGridModel(cloudState, discoverColumns, listState, cloudActions, cloudIndexRuns) else null
 
             NuvioScreen(
                 horizontalPadding = 0.dp,

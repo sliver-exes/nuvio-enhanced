@@ -1,5 +1,9 @@
 package com.nuvio.app.features.rclone
 
+import com.nuvio.app.features.library.LibrarySortOption
+import com.nuvio.app.features.library.LibraryWatchedFilter
+import com.nuvio.app.features.library.buildCloudProjection
+import com.nuvio.app.features.library.buildCloudSections
 import com.nuvio.app.features.library.cloudCardLine
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -98,19 +102,51 @@ class RcloneDiscoverGridTest {
         assertEquals(0, CloudCards.plainFolder("Nuvio", "127--29-Mar").videos)
     }
 
+    private fun cardCount(state: RcloneDiscoverState, runs: Map<String, IndexRunState> = emptyMap()): Pair<CloudGridView?, Int> {
+        val view = cloudGridView(state, cloudTitlesMode(state, runs))
+        val cards = cloudGridCards(state, view).cards
+        val projection = buildCloudProjection(
+            sections = buildCloudSections(cards) { null },
+            selectedType = null,
+            sortOption = LibrarySortOption.DEFAULT,
+            selectedGenre = null,
+            selectedYear = null,
+            watchedFilter = LibraryWatchedFilter.ALL,
+            isWatched = { false },
+        )
+        assertEquals(cards.size, projection.entries.size, "every card reaches the grid")
+        return view to cards.size
+    }
+
     @Test
-    fun theListOfRemotesIsNeverThePosterGridSoOneActiveRemoteStillDrawsARow() {
-        // The 4.2.0 report: header "Cloud", "1 folder", nothing drawn. The remote list (path "", scope all) is a CloudFolderView of
-        // remote names, and the grid layout used to draw empty boxes for it (RcloneDiscoverUi, the old `here == null` Box).
+    fun theRootWithOneActiveRemoteDrawsExactlyOneCard() {
+        // The 4.2.0 report: header "Cloud", "1 folder", nothing drawn. The list of remotes is the grid too: one card per remote.
         val root = RcloneDiscoverState(activeRemotes = listOf("Nuvio"), view = CloudFolderView(listOf("Nuvio"), emptyList()))
-        assertTrue(root.prefs.gridView)
         assertNull(RcloneDiscover.resolve(root.scope, root.path))
-        assertFalse(cloudGridActive(root))
-        val inside = root.copy(path = "Nuvio")
-        assertTrue(cloudGridActive(inside))
-        assertTrue(cloudGridActive(root.copy(scope = "Nuvio", path = "")))
-        assertFalse(cloudGridActive(inside.copy(prefs = inside.prefs.copy(gridView = false))))
-        assertFalse(cloudGridActive(inside.copy(query = "dune")))
-        assertFalse(cloudGridActive(inside.copy(titlesMode = true)))
+        assertEquals(CloudGridView.Root to 1, cardCount(root))
+        val card = cloudGridCards(root, CloudGridView.Root).cards.single()
+        assertEquals(CloudCardKind.Folder, card.kind)
+        assertEquals("Nuvio", card.title)
+        assertEquals("Nuvio", card.remote)
+        assertEquals(CloudGridView.Folder to 1, cardCount(root.copy(scope = "Nuvio", path = "", view = CloudFolderView(listOf("Course"), emptyList()))))
+    }
+
+    @Test
+    fun everyViewIsCardsOnlyAndNoRemoteMeansNoGrid() {
+        assertNull(cloudGridView(RcloneDiscoverState(), false))
+        val hits = listOf(hit("Course/Dune (2021).mkv"), hit("Course/Show.S01E01.mkv"), hit("Course/Show.S01E02.mkv"))
+        val folder = RcloneDiscoverState(
+            activeRemotes = listOf("Nuvio"), path = "Nuvio/Course",
+            view = CloudFolderView(courseFolders, hits.take(2)),
+        )
+        assertEquals(CloudGridView.Folder to 5, cardCount(folder))
+        val titles = folder.copy(titlesMode = true, titles = RcloneTitles.group(hits))
+        assertEquals(CloudGridView.Titles to 2, cardCount(titles, mapOf("Nuvio" to IndexRunState.Idle)))
+        // No index, no Titles view: the folder cards stay.
+        assertEquals(CloudGridView.Folder, cardCount(titles).first)
+        val searchCards = RcloneCloudLibrary.build(hits, emptyList(), listOf("Nuvio"), none)
+        val search = folder.copy(query = "dune", searchCards = searchCards)
+        assertEquals(CloudGridView.Search to searchCards.size, cardCount(search))
+        assertTrue(searchCards.size >= 2)
     }
 }

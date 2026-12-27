@@ -4,7 +4,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -13,6 +16,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
@@ -82,6 +87,68 @@ internal class RcloneBridge(
             // Nobody will read the result: observe it so a late error is not reported anywhere.
             call.invokeOnCompletion { }
             throw RcloneTimeoutException(method, timeoutMs)
+        }
+    }
+
+    /**
+     * [rpcWithin] for the list calls of the index, as an rclone job, so a deadline or a cancel really stops the work.
+     * `_async: true` makes librclone start the call as a background job and answer with its id at once
+     * (fs/rc/jobs/job.go NewJob, isAsync branch, v1.76.0; librclone.RPC runs every call through jobs.NewJob). The job
+     * is polled with job/status (a bookkeeping call, no backend transaction, so no tpslimit token) and, on the
+     * deadline or when the caller is cancelled, ended with job/stop, which cancels the job's context (job.go
+     * rcJobStop -> job.Stop) so the backend listing is abandoned instead of running on. Returns what the call would
+     * have returned synchronously. A reply longer than [maxChars] is not parsed: it is returned as it is, so the
+     * caller can tell that the answer was too big without a second copy of it in memory.
+     * [method] must be on the read-only allowlist and passes [RcloneRpcPolicy.validate] as usual; `_async` is added
+     * by the bridge after that check and cannot be sent through [rpc].
+     */
+    suspend fun jobWithin(method: String, json: String, timeoutMs: Long, maxChars: Int = Int.MAX_VALUE): String {
+        val id = withContext(Dispatchers.IO) { startJob(method, json) }
+        try {
+            return withTimeoutOrNull(timeoutMs) { awaitJob(method, id, maxChars) } ?: run {
+                stopJob(id)
+                throw RcloneTimeoutException(method, timeoutMs)
+            }
+        } catch (e: CancellationException) {
+            stopJob(id)
+            throw e
+        }
+    }
+
+    private fun startJob(method: String, json: String): Long {
+        check(ready) { "rclone is not initialized" }
+        if (method != RcloneRpcPolicy.LIST && method != RcloneRpcPolicy.STAT) throw RcloneRejectedException(method, "not a call that runs as a job")
+        val input = parse(method, json)
+        RcloneRpcPolicy.validate(method, input)
+        val reply = Json.parseToJsonElement(call(method, JsonObject(input + ("_async" to JsonPrimitive(true))))).jsonObject
+        return reply["jobid"]?.jsonPrimitive?.longOrNull ?: error("rclone did not report a job id")
+    }
+
+    private suspend fun awaitJob(method: String, id: Long, maxChars: Int): String {
+        val request = buildJsonObject { put("jobid", id) }
+        var wait = POLL_MIN_MS
+        while (true) {
+            val text = withContext(Dispatchers.IO) { call(JOB_STATUS, request) }
+            // A running job has no output yet, so its answer is small: a huge one is a finished job with a huge output.
+            if (text.length > maxChars) return text
+            val status = Json.parseToJsonElement(text).jsonObject
+            if (status["finished"]?.jsonPrimitive?.booleanOrNull == true) {
+                if (status["success"]?.jsonPrimitive?.booleanOrNull == true) return (status["output"] ?: JsonObject(emptyMap())).toString()
+                val message = (status["error"] as? JsonPrimitive)?.content.orEmpty()
+                // rclone reports fs.ErrorDirNotFound with HTTP 404 when called synchronously (rc.Error, fs/rc/params.go:316);
+                // a job only keeps the text (Job.Error), so the same error is recognised by its text (fs/fs.go:36).
+                val code = if (message.contains(DIR_NOT_FOUND, ignoreCase = true)) 404 else 500
+                throw RcloneRpcException(method, code, RcloneRedact.redact(message.ifEmpty { "no error text" }).take(300))
+            }
+            delay(wait)
+            wait = minOf(wait * 2, POLL_MAX_MS)
+        }
+    }
+
+    private suspend fun stopJob(id: Long) {
+        withContext(NonCancellable + Dispatchers.IO) {
+            // The job may have ended or expired in the meantime ("job not found"): nothing left to stop.
+            runCatching { call(JOB_STOP, buildJsonObject { put("jobid", id) }) }
         }
     }
 
@@ -177,6 +244,15 @@ internal class RcloneBridge(
     companion object {
         /** Dropbox and similar remotes rate-limit hard; every list, stat and streamed request shares this budget. */
         const val DEFAULT_TPS_LIMIT = 12.0
+
+        // Internal like config/unlock: used only by [jobWithin], not on the allowlist, so [rpc] cannot reach them.
+        private const val JOB_STATUS = "job/status"
+        private const val JOB_STOP = "job/stop"
+        private const val POLL_MIN_MS = 20L
+        private const val POLL_MAX_MS = 200L
+
+        /** The text of rclone's fs.ErrorDirNotFound (fs/fs.go:36, v1.76.0). */
+        const val DIR_NOT_FOUND = "directory not found"
 
         /** Null when this build has no rclone library (for example an ABI that is not packaged). */
         fun createOrNull(tpsLimit: Double = DEFAULT_TPS_LIMIT, onActivity: () -> Unit = {}): RcloneBridge? =

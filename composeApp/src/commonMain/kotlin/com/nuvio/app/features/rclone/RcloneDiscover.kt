@@ -502,11 +502,10 @@ internal object RcloneDiscover {
         val (remote, folder) = target
         // A switched-off remote is never asked, whatever the path says.
         if (remote !in active) return CloudFolderView(emptyList(), emptyList())
-        // A finished index is authoritative. Without one (never indexed, running, partial, failed) the folder is listed
-        // live, because the rows the index has may be incomplete; if that fails, the rows it has are shown instead.
-        val indexStatus = RcloneIndexing.state.value.status[remote]
-        val runState = indexStatus?.state ?: IndexRunState.None
-        if (RcloneLiveLogic.useLive(runState, indexStatus?.lastCompleteMs ?: 0L)) {
+        // The index is a mirror: a folder it listed OK is read from it. A folder it has not listed (never, pending,
+        // skipped) is listed live and written through into the index; so is any folder the user refreshes. If the live
+        // call fails, the rows the index has are shown instead.
+        if (RcloneLiveLogic.useLive(RcloneIndexing.folderListed(remote, folder), force)) {
             try {
                 return liveView(remote, folder, force)
             } catch (e: LiveFailed) {
@@ -534,8 +533,12 @@ internal object RcloneDiscover {
     private suspend fun liveView(remote: String, folder: String, force: Boolean): CloudFolderView {
         if (!force) RcloneLive.cache.get(remote, folder)?.let { return it }
         return when (val answer = RcloneLibrary.listLive(remote, folder, force)) {
-            is RcloneListState.Ready -> RcloneLiveLogic.view(remote, folder, answer.folder, RcloneBrowsePrefs.excluded(remote))
-                .also { RcloneLive.cache.put(remote, folder, it) }
+            is RcloneListState.Ready -> {
+                // Write-through: the listing fills the index, so the next visit reads it from there.
+                RcloneIndexing.recordLive(remote, folder, RcloneLiveLogic.entriesFor(folder, answer.folder), answer.folder.folders)
+                RcloneLiveLogic.view(remote, folder, answer.folder, RcloneBrowsePrefs.excluded(remote))
+                    .also { RcloneLive.cache.put(remote, folder, it) }
+            }
             is RcloneListState.Failed -> throw LiveFailed(answer)
             RcloneListState.Loading -> throw LiveFailed(RcloneListState.Failed("still loading"))
         }

@@ -30,8 +30,17 @@ class RcloneIndexListingTest {
         val opt = request.getValue("opt").jsonObject
         assertTrue(opt.getValue("recurse").jsonPrimitive.boolean)
         assertFalse("filesOnly" in opt)
-        assertEquals(setOf("MaxDepth"), request.getValue("_config").jsonObject.keys)
+        assertEquals(setOf("MaxDepth", "ConnectTimeout", "Timeout", "LowLevelRetries"), request.getValue("_config").jsonObject.keys)
         assertEquals(2, request.getValue("_config").jsonObject.getValue("MaxDepth").jsonPrimitive.int)
+    }
+
+    @Test
+    fun bothRequestsCarryTheSameBackendLimitsAsALiveListing() {
+        val live = obj(RcloneListing.request("dropbox", "A")).getValue("_config").jsonObject
+        for (request in listOf(RcloneIndexListing.levelRequest("dropbox", "A"), RcloneIndexListing.sliceRequest("dropbox", "A", 2))) {
+            val config = obj(request).getValue("_config").jsonObject
+            for (key in listOf("ConnectTimeout", "Timeout", "LowLevelRetries")) assertEquals(live.getValue(key), config.getValue(key), key)
+        }
     }
 
     @Test
@@ -56,7 +65,7 @@ class RcloneIndexListingTest {
     }
 
     @Test
-    fun treeListingKeepsVideosAndSubtitlesWithFullPaths() {
+    fun treeListingKeepsEveryFileWithFullPaths() {
         val output = """{"list":[
             {"Path":"2019/Film.2019.1080p.mkv","Name":"Film.2019.1080p.mkv","Size":4000000000,"ModTime":"2024-03-09T21:14:05.123456789Z","IsDir":false},
             {"Path":"2019/Film.2019.1080p.en.srt","Name":"Film.2019.1080p.en.srt","Size":50000,"ModTime":"2024-03-09T21:14:05Z","IsDir":false},
@@ -65,7 +74,11 @@ class RcloneIndexListingTest {
         ]}"""
         val page = RcloneIndexListing.parse(output, "Movies")
         assertEquals(emptyList(), page.folders)
-        assertEquals(listOf("Movies/2019/Film.2019.1080p.mkv", "Movies/2019/Film.2019.1080p.en.srt"), page.entries.map { it.path })
+        assertEquals(
+            listOf("Movies/2019/Film.2019.1080p.mkv", "Movies/2019/Film.2019.1080p.en.srt", "Movies/2019/poster.jpg", "Movies/readme.txt"),
+            page.entries.map { it.path },
+        )
+        assertEquals(INDEX_KIND_OTHER, page.entries[3].kind)
         val video = page.entries[0]
         assertEquals(INDEX_KIND_VIDEO, video.kind)
         assertEquals("Film", video.title)
@@ -103,5 +116,52 @@ class RcloneIndexListingTest {
         assertEquals(951_782_400_000L, RcloneIndexListing.parseModTime("2000-02-29T00:00:00Z"))
         assertEquals(0L, RcloneIndexListing.parseModTime(""))
         assertEquals(0L, RcloneIndexListing.parseModTime("yesterday at noon"))
+    }
+
+    @Test
+    fun everyFileIsKeptAndOtherFilesAreOtherKind() {
+        val output = """{"list":[
+            {"Path":"a.mkv","Name":"a.mkv","Size":5,"ModTime":"2024-01-01T00:00:00Z","IsDir":false},
+            {"Path":"a.en.srt","Name":"a.en.srt","Size":2,"ModTime":"2024-01-01T00:00:00Z","IsDir":false},
+            {"Path":"poster.jpg","Name":"poster.jpg","Size":9,"ModTime":"2024-01-01T00:00:00Z","IsDir":false},
+            {"Path":"readme","Name":"readme","Size":1,"ModTime":"2024-01-01T00:00:00Z","IsDir":false}
+        ]}"""
+        val page = RcloneIndexListing.parse(output, "Show")
+        assertEquals(listOf(INDEX_KIND_VIDEO, INDEX_KIND_SUBTITLE, INDEX_KIND_OTHER, INDEX_KIND_OTHER), page.entries.map { it.kind })
+        assertEquals(listOf("Show/a.mkv", "Show/a.en.srt", "Show/poster.jpg", "Show/readme"), page.entries.map { it.path })
+        assertEquals(9L, page.entries[2].size)
+    }
+
+    @Test
+    fun aSliceListsTheFoldersAboveItsCutAndCutsAtTheDepth() {
+        val output = """{"list":[
+            {"Path":"S1","Name":"S1","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"S1/Extras","Name":"Extras","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true}
+        ]}"""
+        val page = RcloneIndexListing.parse(output, "Show", depth = 2)
+        assertEquals(listOf("Show/S1"), page.listed)
+        assertEquals(listOf("Show/S1/Extras"), page.folders)
+    }
+
+    @Test
+    fun aWholeSubtreeHasNoCutAndEveryFolderInItIsListed() {
+        val output = """{"list":[
+            {"Path":"A","Name":"A","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"A/B","Name":"B","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"A/B/C","Name":"C","Size":-1,"ModTime":"2024-01-01T00:00:00Z","IsDir":true},
+            {"Path":"A/B/C/x.mkv","Name":"x.mkv","Size":1,"ModTime":"2024-01-01T00:00:00Z","IsDir":false}
+        ]}"""
+        val page = RcloneIndexListing.parse(output, "Top", RcloneIndexListing.SUBTREE_DEPTH)
+        assertEquals(listOf("Top/A", "Top/A/B", "Top/A/B/C"), page.listed)
+        assertTrue(page.folders.isEmpty())
+        assertEquals(listOf("Top/A/B/C/x.mkv"), page.entries.map { it.path })
+    }
+
+    @Test
+    fun theSubtreeRequestIsRecursiveWithoutADepthLimitAndPassesThePolicy() {
+        val request = obj(RcloneIndexListing.subtreeRequest("drive", "Movies"))
+        assertTrue(request.getValue("opt").jsonObject.getValue("recurse").jsonPrimitive.boolean)
+        assertFalse("MaxDepth" in request.getValue("_config").jsonObject)
+        RcloneRpcPolicy.validate(RcloneRpcPolicy.LIST, request)
     }
 }

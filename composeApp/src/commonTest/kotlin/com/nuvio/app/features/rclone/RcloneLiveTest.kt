@@ -10,20 +10,38 @@ class RcloneLiveTest {
     // ---- the decision
 
     @Test
-    fun remoteWithoutAFinishedRunIsAlwaysLive() {
-        assertTrue(RcloneLiveLogic.useLive(IndexRunState.None, 0L))
-        assertTrue(RcloneLiveLogic.useLive(IndexRunState.Running, 0L))
+    fun aFolderThatWasNotListedOkIsLive() {
+        // never listed, pending and skipped folders all read as "not listed"; a remote that was never indexed too
+        assertTrue(RcloneLiveLogic.useLive(folderListed = false))
     }
 
     @Test
-    fun finishedIndexIsAuthoritative() {
-        assertFalse(RcloneLiveLogic.useLive(IndexRunState.Idle, 1_000L))
-        assertFalse(RcloneLiveLogic.useLive(IndexRunState.Idle, 0L))
+    fun aFolderListedOkIsReadFromTheIndex() {
+        assertFalse(RcloneLiveLogic.useLive(folderListed = true))
     }
 
     @Test
-    fun recheckOverACompleteIndexReadsTheIndex() {
-        assertFalse(RcloneLiveLogic.useLive(IndexRunState.Running, lastCompleteMs = 1_700_000_000_000L))
+    fun theUsersRefreshAlwaysAsksTheRemote() {
+        assertTrue(RcloneLiveLogic.useLive(folderListed = true, force = true))
+    }
+
+    @Test
+    fun aLiveListingBecomesIndexRowsOfEveryKind() {
+        val listing = RcloneFolder(
+            folders = listOf("Sub"),
+            videos = listOf(RcloneVideo("Film.2019.1080p.mkv", 5), RcloneVideo("Film.2019.1080p.mkv", 5)),
+            subtitles = listOf("Film.2019.1080p.en.srt"),
+            images = listOf("poster.jpg"),
+            nfos = listOf("movie.nfo"),
+        )
+        val rows = RcloneLiveLogic.entriesFor("Movies", listing)
+        assertEquals(
+            listOf("Movies/Film.2019.1080p.mkv", "Movies/Film.2019.1080p.en.srt", "Movies/poster.jpg", "Movies/movie.nfo"),
+            rows.map { it.path },
+        )
+        assertEquals(listOf(INDEX_KIND_VIDEO, INDEX_KIND_SUBTITLE, INDEX_KIND_OTHER, INDEX_KIND_OTHER), rows.map { it.kind })
+        assertTrue(rows.first().title!!.startsWith("Film"))
+        assertEquals(2019, rows.first().year)
     }
 
     @Test

@@ -70,7 +70,9 @@ class RcloneHealthTest {
     @Test
     fun status_codes_only_count_as_whole_numbers() {
         assertEquals(RemoteHealthKind.Error, RcloneHealthLogic.classify("directory not found: Show.S01/E4010.mkv geofence 5030"))
-        assertEquals(RemoteHealthKind.AuthExpired, RcloneHealthLogic.classify("rclone x failed (403): forbidden"))
+        assertEquals(RemoteHealthKind.AuthExpired, RcloneHealthLogic.classify("rclone x failed (401): forbidden"))
+        // A 403 alone is a folder or account that may not read, not a dead sign-in.
+        assertEquals(RemoteHealthKind.Error, RcloneHealthLogic.classify("rclone x failed (403): forbidden"))
     }
 
     @Test
@@ -88,5 +90,36 @@ class RcloneHealthTest {
     @Test
     fun the_empty_index_note_is_a_plain_error() {
         assertEquals(RemoteHealthKind.Error, RcloneHealthLogic.classify(RcloneHealthLogic.EMPTY_INDEX))
+    }
+
+    @Test
+    fun a_403_or_permission_denied_alone_is_access_denied_not_an_expired_sign_in() {
+        for (text in listOf(
+            "rclone operations/list failed (500): googleapi: Error 403: The user does not have sufficient permissions",
+            "rclone operations/list failed (500): permission denied",
+            "rclone operations/list failed (500): access denied",
+            "sftp: Forbidden 403",
+        )) {
+            assertEquals(RemoteHealthKind.Error, RcloneHealthLogic.classify(text), text)
+            assertTrue(RcloneHealthLogic.isAccessDenied(text), text)
+            val detail = RcloneHealthLogic.failure(text, 1).detail!!
+            assertTrue(detail.startsWith(RcloneHealthLogic.ACCESS_DENIED), detail)
+        }
+    }
+
+    @Test
+    fun a_403_with_auth_wording_or_a_401_still_means_sign_in_expired() {
+        assertEquals(RemoteHealthKind.AuthExpired, RcloneHealthLogic.classify("403 invalid_grant: token has been revoked"))
+        assertEquals(RemoteHealthKind.AuthExpired, RcloneHealthLogic.classify("403 expired_access_token"))
+        assertEquals(RemoteHealthKind.AuthExpired, RcloneHealthLogic.classify("failed (401): permission denied"))
+        assertEquals(RemoteHealthKind.AuthExpired, RcloneHealthLogic.failure("401 unauthorized", 1).kind)
+    }
+
+    @Test
+    fun a_rate_limit_403_is_a_plain_error_not_access_denied() {
+        val text = "googleapi: Error 403: Rate Limit Exceeded, rateLimitExceeded"
+        assertEquals(RemoteHealthKind.Error, RcloneHealthLogic.classify(text))
+        assertFalse(RcloneHealthLogic.isAccessDenied(text))
+        assertFalse(RcloneHealthLogic.failure(text, 1).detail!!.startsWith(RcloneHealthLogic.ACCESS_DENIED))
     }
 }

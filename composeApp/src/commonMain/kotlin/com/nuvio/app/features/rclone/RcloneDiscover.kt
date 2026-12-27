@@ -239,7 +239,7 @@ internal object RcloneDiscover {
         }
     }
 
-    /** The items of a hint catalogue: the files under the folders marked [hint], from the index only. */
+    /** The items of a hint catalogue: the files under the folders marked [hint], index first, a live listing for a folder the index has not listed. */
     suspend fun hintFeed(hint: FolderHint, active: List<String>): List<MetaPreview> {
         val prefs = RcloneBrowsePrefs.state.value
         val hints = prefs.hints.filterKeys { it in active }
@@ -247,9 +247,9 @@ internal object RcloneDiscover {
         val rows = ArrayList<IndexHit>()
         for ((remote, folder) in folders) {
             val excluded = prefs.excluded(remote)
-            rows += RclonePlaylists.collect(folder, HINT_FEED_LIMIT) { RcloneIndexing.children(remote, it) }
+            rows += RclonePlaylists.collect(folder, HINT_FEED_LIMIT) { RcloneFolderSource.children(remote, it) }
                 .filterNot { RcloneExclude.isExcluded(it.path, excluded) }
-                .map { RcloneHints.adjust(it, RcloneHints.effective(prefs.hintsOf(remote), RclonePaths.parent(it.path))) }
+                .map { RcloneHints.adjustFor(it, prefs.hintsOf(remote)) }
         }
         return if (hint == FolderHint.Movies) {
             rows.map { it.toMetaPreview() }

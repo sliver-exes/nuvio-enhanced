@@ -148,7 +148,7 @@ internal fun BoxScope.PlayerPlaybackOverlays(
     )
 
     if (playbackSnapshot.isReconnecting && errorMessage == null) {
-        val batteryHint = NetworkPowerSettings.supported && !NetworkPowerSettings.isBatteryExempt()
+        val batteryHint = remember { NetworkPowerSettings.supported && !NetworkPowerSettings.isBatteryExempt() }
         Column(
             modifier = Modifier
                 .align(Alignment.Center)

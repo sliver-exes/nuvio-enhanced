@@ -119,7 +119,9 @@ internal object RcloneDownloads {
     }
 
     /** Queues [hit] (and the subtitles beside it) in the downloader. Null when rclone cannot serve the file. */
-    suspend fun enqueue(hit: IndexHit): DownloadEnqueueResult? {
+    suspend fun enqueue(listed: IndexHit): DownloadEnqueueResult? {
+        // The folder's type hint reads the name the way the browser did: a Series folder's "05 Title" is episode 5.
+        val hit = RcloneHints.adjustFor(listed, RcloneBrowsePrefs.state.value.hintsOf(listed.remote))
         val stream = RcloneStreamSource.groupForFile(RcloneItemRef(hit.remote, hit.path), "movie")
             ?.streams?.firstOrNull() ?: return null
         val target = targetFor(hit)

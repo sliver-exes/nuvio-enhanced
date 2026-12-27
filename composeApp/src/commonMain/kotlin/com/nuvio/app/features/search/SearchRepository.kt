@@ -148,8 +148,8 @@ object SearchRepository {
                 serverSearches.map { ref ->
                     suspend {
                         ServerCatalog.searchSection(ref, normalizedQuery).also { section ->
-                            require(section.items.isNotEmpty()) {
-                                getString(Res.string.search_error_no_results_for_catalog, section.title)
+                            if (section.items.isEmpty()) {
+                                throw NoSearchResults(getString(Res.string.search_error_no_results_for_catalog, section.title))
                             }
                         }
                     }
@@ -210,8 +210,9 @@ object SearchRepository {
 
             val completedResults = results.filterNotNull()
             val sections = results.orderedSections()
-            val firstFailure = completedResults.firstNotNullOfOrNull { result -> result.error?.let { it.serverMessage() ?: it.message } }
-            val allFailed = completedResults.isNotEmpty() && completedResults.all { it.error != null }
+            val summary = SearchFailures.summarize(completedResults.map { it.error })
+            val firstFailure = summary.firstMessage
+            val allFailed = summary.allFailed
 
             _uiState.value = SearchUiState(
                 isLoading = sections.isEmpty() && hasPendingAddonManifests,
@@ -496,8 +497,8 @@ object SearchRepository {
             it.patternForScreen(com.nuvio.app.core.poster.CustomPosterScreen.SEARCH)
         }
         val items = page.items.withCustomPosterUrls(posterPattern)
-        require(items.isNotEmpty()) {
-            getString(Res.string.search_error_no_results_for_catalog, catalogName)
+        if (items.isEmpty()) {
+            throw NoSearchResults(getString(Res.string.search_error_no_results_for_catalog, catalogName))
         }
 
         return HomeCatalogSection(
@@ -755,3 +756,22 @@ private fun String.typeSortKey(): String =
         "anime" -> "2_anime"
         else -> "9_$this"
     }
+
+/** A catalog that answered with no items: an empty result, not a failed request. */
+internal class NoSearchResults(message: String) : IllegalArgumentException(message)
+
+internal object SearchFailures {
+    class Summary(val allFailed: Boolean, val firstMessage: String?)
+
+    /**
+     * [errors] holds one entry per finished catalog (null = it returned items). A catalog that answered with nothing
+     * ([NoSearchResults]) never counts as failed, so a query that finds nothing shows "No results", and a real failure
+     * next to an empty catalog is still reported. The search is "failed" only when nothing answered and something broke.
+     */
+    suspend fun summarize(errors: List<Throwable?>): Summary {
+        val real = errors.filter { it != null && it !is NoSearchResults }
+        val allFailed = real.isNotEmpty() && errors.none { it == null }
+        val first = real.firstNotNullOfOrNull { it?.let { e -> e.serverMessage() ?: e.message } }
+        return Summary(allFailed, first)
+    }
+}

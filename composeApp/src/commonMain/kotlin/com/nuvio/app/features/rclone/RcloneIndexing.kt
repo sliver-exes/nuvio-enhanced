@@ -5,6 +5,7 @@ import com.nuvio.app.features.library.LibraryClock
 import kotlinx.coroutines.CancellationException
 import com.nuvio.app.features.downloads.DownloadNetworkGuard
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -80,7 +81,7 @@ internal object RcloneIndexing {
     // is switched off, a Stop, or an "Index now" of another remote ends a run: the checkpoint stays in the database.
 
     private val queue = MutableStateFlow(IndexQueue())
-    private val pumpLock = Mutex()
+    private var pumpLock = Mutex()
     private var runJob: Job? = null
     private val failedRemotes = MutableStateFlow<Set<String>>(emptySet())
 
@@ -196,7 +197,9 @@ internal object RcloneIndexing {
     }
 
     private suspend fun pump() {
-        if (!pumpLock.tryLock()) return
+        // This pump's own lock: wipe() gives the next scope a fresh one, so a pump of the old scope cannot block or release it.
+        val lock = pumpLock
+        if (!lock.tryLock()) return
         try {
             while (true) {
                 awaitNetwork()
@@ -208,8 +211,10 @@ internal object RcloneIndexing {
                 }
                 publish()
                 val entry = taken ?: break
-                val job = scope.launch { execute(entry) }
+                // Lazy, so Stop/switch-off can never find the previous job in runJob between launch and assignment.
+                val job = scope.launch(start = CoroutineStart.LAZY) { execute(entry) }
                 runJob = job
+                job.start()
                 try {
                     job.join()
                 } finally {
@@ -218,7 +223,7 @@ internal object RcloneIndexing {
                 }
             }
         } finally {
-            pumpLock.unlock()
+            lock.unlock()
         }
         // Something may have been queued between the last look and the unlock.
         if (queue.value.waiting.isNotEmpty() && queue.value.running == null) scope.launch { pump() }
@@ -452,6 +457,7 @@ internal object RcloneIndexing {
         // Stop a run that is under way first: it holds the store that is about to be closed.
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         scope = newScope()
+        pumpLock = Mutex()
         runJob = null
         queue.value = IndexQueue()
         failedRemotes.value = emptySet()

@@ -17,6 +17,14 @@ class RcloneSheetLogicTest {
     }
 
     @Test
+    fun aRemoteSwitchedOffShowsOffNotPartial() {
+        val none = IndexStatus(IndexRunState.Idle, 1, 0L, 40L, 0, leftFolders = 7)
+        val state = RcloneIndexState(status = mapOf("a" to none))
+        assertEquals(RemoteLine.Off, RcloneSheetLogic.remoteLine("a", state, active = false))
+        assertEquals(RemoteLine.Partial(40L, 7L), RcloneSheetLogic.remoteLine("a", state, active = true))
+    }
+
+    @Test
     fun anIdleRemoteShowsWhatItsIndexHolds() {
         val state = RcloneIndexState(status = mapOf("a" to idle))
         assertEquals(RemoteLine.Indexed(1_000L, 1_234L), RcloneSheetLogic.remoteLine("a", state))
@@ -60,9 +68,10 @@ class RcloneSheetLogicTest {
     }
 
     @Test
-    fun aRowOffersStopOnlyWhileItsRemoteRuns() {
+    fun aRowOffersStopWhileItsRemoteRunsOrWaits() {
         assertTrue(RcloneSheetLogic.showsStop(RemoteLine.Running(1)))
-        assertFalse(RcloneSheetLogic.showsStop(RemoteLine.Queued(1)))
+        assertTrue(RcloneSheetLogic.showsStop(RemoteLine.Queued(1)))
+        assertTrue(RcloneSheetLogic.showsStop(RemoteLine.WaitingForWifi))
         assertFalse(RcloneSheetLogic.showsStop(RemoteLine.NotIndexed))
     }
 

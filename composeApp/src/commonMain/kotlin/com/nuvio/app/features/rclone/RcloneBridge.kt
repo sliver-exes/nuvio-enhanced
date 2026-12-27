@@ -114,7 +114,9 @@ internal class RcloneBridge(
         pollMinMs: Long = POLL_MIN_MS,
         pollMaxMs: Long = POLL_MAX_MS,
     ): String {
-        val id = withContext(Dispatchers.IO) { startJob(method, json) }
+        // Not cancellable: a cancel that lands right after rclone accepted the job must still reach the stop below, or the
+        // listing keeps running in rclone with nobody waiting for it (sim run 52159512995: two list jobs open at once).
+        val id = withContext(NonCancellable + Dispatchers.IO) { startJob(method, json) }
         try {
             return withTimeoutOrNull(timeoutMs) { awaitJob(method, id, maxChars, pollMinMs, pollMaxMs) } ?: run {
                 stopJob(id)

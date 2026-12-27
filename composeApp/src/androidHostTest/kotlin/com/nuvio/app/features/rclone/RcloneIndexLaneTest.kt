@@ -54,8 +54,8 @@ class RcloneIndexLaneTest {
         }
         val lane = IndexLane(now = { currentTime }, gate = { pausedAt(currentTime) })
         val starts = mutableListOf<Long>()
-        (1..60).map { async { lane.slot { starts += currentTime; delay(200) } } }.awaitAll()
-        assertEquals(60, starts.size)
+        (1..300).map { async { lane.slot { starts += currentTime; delay(200) } } }.awaitAll()
+        assertEquals(300, starts.size)
         for (t in starts) assertEquals(null, pausedAt(t), "a call started at $t, inside a pause")
         assertTrue(starts.any { it < 10_000 }, "work happens before the first pause")
         assertTrue(starts.any { it in 40_000 until 70_000 }, "work resumes between the pauses")

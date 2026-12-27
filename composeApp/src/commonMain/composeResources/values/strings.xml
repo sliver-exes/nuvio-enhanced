@@ -3592,7 +3592,15 @@
     <string name="archive_peek_title">Archive contents</string>
     <string name="archive_season_pack">Season pack</string>
     <string name="archive_peek_summary">%1$d of %2$d files \u00B7 %3$s</string>
-    <string name="archive_all_videos">Videos only</string>
+    <string name="archive_all_videos">Videos + subs</string>
+    <string name="archive_disc_image">Disc image</string>
+    <string name="archive_why_compressed">Compressed: play while extracting</string>
+    <string name="archive_why_solid">Solid archive: play while extracting</string>
+    <string name="archive_why_encrypted">Password needed to play</string>
+    <string name="archive_why_missing_part">Part %1$d missing</string>
+    <string name="archive_why_corrupt">Damaged archive</string>
+    <string name="archive_extracted">Extracted %1$s</string>
+    <string name="archive_browse">Browse archive</string>
     <string name="archive_none">Nothing in this archive can be played.</string>
     <string name="archive_download_selected">Download %1$s</string>
     <string name="archive_browser_title">Inside this archive</string>

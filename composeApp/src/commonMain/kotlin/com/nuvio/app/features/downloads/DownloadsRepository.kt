@@ -14,6 +14,7 @@ import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.archive.ArchiveAutoExtract
+import com.nuvio.app.features.archive.pick.ArchivePackFiler
 import com.nuvio.app.features.archive.ExtractedVideo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -926,6 +927,8 @@ object DownloadsRepository {
                     saveSkipIntervals(item.id)
                     // A finished download that turns out to be a zip of one video is unpacked (setting).
                     ArchiveAutoExtract.afterDownload(item.id, item.title, localFileUri)
+                    // A season pack the user ticked episodes of is unpacked and filed as a series.
+                    ArchivePackFiler.afterDownload(item, localFileUri)
                 }
             },
             onFailure = { message ->
@@ -1062,6 +1065,51 @@ object DownloadsRepository {
                 skipIntervals = intervals.map { DownloadSkipInterval(it.startTime, it.endTime, it.type, it.provider) },
             )
         }
+    }
+
+    /**
+     * Files an episode unpacked from a season-pack archive as a finished download of [template]'s series.
+     * False when that episode already has a playable file.
+     */
+    internal fun addExtractedEpisode(
+        template: DownloadItem,
+        season: Int,
+        episode: Int,
+        fileName: String,
+        uri: String,
+        bytes: Long,
+    ): Boolean {
+        ensureLoaded()
+        val key = buildLogicalKey(parentMetaId = template.parentMetaId, seasonNumber = season, episodeNumber = episode)
+        if (_uiState.value.items.any { it.logicalContentKey == key && it.id != template.id && it.hasPlayableLocalFile() }) return false
+        val now = DownloadsClock.nowEpochMs()
+        val id = nextDownloadId(now)
+        val parent = template.parentMetaId.trim()
+        val item = template.copy(
+            id = id,
+            videoId = if (parent.isNotEmpty()) "$parent:$season:$episode" else id,
+            seasonNumber = season,
+            episodeNumber = episode,
+            episodeTitle = null,
+            episodeThumbnail = null,
+            torrent = null,
+            subtitleRequests = emptyList(),
+            sourceSubtitles = emptyList(),
+            skipIntervals = emptyList(),
+            localFileUri = uri,
+            fileName = fileName,
+            status = DownloadStatus.Completed,
+            downloadedBytes = bytes,
+            totalBytes = bytes,
+            errorMessage = null,
+            createdAtEpochMs = now,
+            updatedAtEpochMs = now,
+            replaces = null,
+            resumeFromFileName = null,
+        )
+        publish(listOf(item) + _uiState.value.items)
+        persist()
+        return true
     }
 
     private fun mutateItem(downloadId: String, transform: (DownloadItem) -> DownloadItem) {

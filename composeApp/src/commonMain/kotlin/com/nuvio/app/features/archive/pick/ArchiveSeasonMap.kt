@@ -51,6 +51,10 @@ internal object ArchiveSeasonMapper {
     fun seasonFromFolders(path: String): Int? =
         path.split('/').dropLast(1).asReversed().firstNotNullOfOrNull { seasonFolder.find(it)?.groupValues?.get(1)?.toIntOrNull() }
 
+    /** "1x2" key of the episode a file name carries, or null. */
+    fun episodeKey(name: String): String? =
+        FilenameEpisodeMatcher.extractSeasonEpisode(name)?.let { "${it.first ?: 0}x${it.second}" }
+
     fun label(season: Int, episode: Int): String =
         "S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}"
 }

@@ -36,6 +36,9 @@ internal data class ArchivePickerState(
     fun selectAllVideos(): ArchivePickerState =
         copy(rows = rows.map { it.copy(selected = it.kind == ArchiveEntryKind.Video || it.kind == ArchiveEntryKind.Subtitle) })
 
+    /** Only the entries with these indices ticked. */
+    fun withSelection(indices: Set<Int>): ArchivePickerState = copy(rows = rows.map { it.copy(selected = it.entry.index in indices) })
+
     fun selectNone(): ArchivePickerState = copy(rows = rows.map { it.copy(selected = false) })
 
     companion object {

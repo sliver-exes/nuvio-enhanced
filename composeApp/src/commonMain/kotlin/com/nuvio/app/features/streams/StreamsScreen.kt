@@ -89,6 +89,7 @@ import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
+import com.nuvio.app.features.archive.pick.ArchivePeekFlow
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.isTorrentDownloadCandidate
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
@@ -276,23 +277,26 @@ fun StreamsScreen(
 
     val startStreamDownload: (StreamItem) -> Unit = if (pick != null) pickStream else { stream ->
         fun enqueueDownload(downloadStream: StreamItem) {
-            val result = DownloadsRepository.enqueueFromStream(
-                contentType = type,
-                videoId = videoId,
-                parentMetaId = parentMetaId,
-                parentMetaType = parentMetaType,
-                title = title,
-                logo = logo,
-                poster = poster,
-                background = background,
-                seasonNumber = seasonNumber,
-                episodeNumber = episodeNumber,
-                episodeTitle = episodeTitle,
-                episodeThumbnail = episodeThumbnail,
-                stream = downloadStream,
-                episodeOverview = episodeOverview,
-            )
-            NuvioToastController.show(result.toastMessage())
+            // A season-pack zip asks which episodes to keep first; every other link goes straight through.
+            ArchivePeekFlow.intercept(downloadStream.playableDirectUrl, downloadStream.behaviorHints.proxyHeaders?.request.orEmpty(), downloadScope) {
+                val result = DownloadsRepository.enqueueFromStream(
+                    contentType = type,
+                    videoId = videoId,
+                    parentMetaId = parentMetaId,
+                    parentMetaType = parentMetaType,
+                    title = title,
+                    logo = logo,
+                    poster = poster,
+                    background = background,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                    episodeTitle = episodeTitle,
+                    episodeThumbnail = episodeThumbnail,
+                    stream = downloadStream,
+                    episodeOverview = episodeOverview,
+                )
+                NuvioToastController.show(result.toastMessage())
+            }
         }
         if (stream.needsServerPreparation) {
             downloadScope.launch {

@@ -2,12 +2,12 @@ package com.nuvio.app.features.archive.pick
 
 import com.nuvio.app.features.archive.ArchiveEntry
 
-internal enum class ArchiveEntryKind { Video, Subtitle, Junk, Other }
+internal enum class ArchiveEntryKind { Video, Subtitle, Junk, Other, Disc }
 
 /** One tested place that decides what in an archive is worth keeping. */
 internal object ArchiveJunkRules {
     val videoExtensions: Set<String> = setOf(
-        "mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mts", "wmv", "flv", "mpg", "mpeg", "ogv",
+        "mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mts", "wmv", "flv", "mpg", "mpeg", "ogv", "vob", "3gp",
     )
     val subtitleExtensions: Set<String> = setOf("srt", "ass", "ssa", "sub", "idx", "vtt", "sup")
     private val junkExtensions: Set<String> = setOf(
@@ -32,6 +32,7 @@ internal object ArchiveJunkRules {
             // A tiny "video" next to a real one is an ad clip; a lone small file is still wanted.
             return ArchiveEntryKind.Video
         }
+        if (ext == "iso") return ArchiveEntryKind.Disc
         if (ext in subtitleExtensions) return ArchiveEntryKind.Subtitle
         if (ext in junkExtensions) return ArchiveEntryKind.Junk
         if (junkNames.containsMatchIn(name.substringBeforeLast('.'))) return ArchiveEntryKind.Junk

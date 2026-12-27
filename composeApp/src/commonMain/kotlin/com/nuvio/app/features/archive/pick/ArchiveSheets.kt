@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.archive_all_videos
 import nuvio.composeapp.generated.resources.archive_browser_title
+import nuvio.composeapp.generated.resources.archive_disc_image
 import nuvio.composeapp.generated.resources.archive_download_selected
 import nuvio.composeapp.generated.resources.archive_encrypted
 import nuvio.composeapp.generated.resources.archive_extract
@@ -156,6 +157,7 @@ internal fun ArchivePeekSheet(
 internal fun ArchiveBrowserSheet(
     state: ArchivePickerState,
     canPlay: (ArchiveEntry) -> Boolean,
+    reasons: Map<Int, NotStreamable> = emptyMap(),
     onDismiss: () -> Unit,
     onPlay: (ArchiveEntry) -> Unit,
     onExtract: (ArchiveEntry) -> Unit,
@@ -186,6 +188,7 @@ internal fun ArchiveBrowserSheet(
                     EntryRow(
                         row = row,
                         onClick = {},
+                        whyNot = reasons[row.entry.index],
                         trailing = {
                             if (row.kind == ArchiveEntryKind.Video && canPlay(row.entry)) {
                                 IconButton(onClick = { close { onPlay(row.entry) } }) {
@@ -208,10 +211,11 @@ private fun EntryRow(
     row: ArchivePickRow,
     onClick: () -> Unit,
     leading: (@Composable () -> Unit)? = null,
+    whyNot: NotStreamable? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val tokens = MaterialTheme.nuvio
-    val dim = row.kind == ArchiveEntryKind.Junk || row.kind == ArchiveEntryKind.Other
+    val dim = row.kind == ArchiveEntryKind.Junk || row.kind == ArchiveEntryKind.Other || row.kind == ArchiveEntryKind.Disc
     Row(
         Modifier
             .fillMaxWidth()
@@ -238,11 +242,20 @@ private fun EntryRow(
             val size = if (row.entry.uncompressedSize >= 0L) formatBytes(row.entry.uncompressedSize) else stringResource(Res.string.archive_size_unknown)
             val lock = if (row.entry.isEncrypted) stringResource(Res.string.archive_encrypted) else null
             Text(
-                listOfNotNull(row.episodeLabel, size, lock).joinToString(" · "),
+                listOfNotNull(row.episodeLabel, if (row.kind == ArchiveEntryKind.Disc) stringResource(Res.string.archive_disc_image) else null, size, lock).joinToString(" · "),
                 style = MaterialTheme.nuvioTypeScale.bodySm,
                 color = tokens.colors.textMuted,
                 maxLines = 1,
             )
+            if (whyNot != null) {
+                val missing = ArchiveStreamability.firstMissing(whyNot)
+                Text(
+                    if (missing != null) stringResource(ArchiveStreamability.text(whyNot), missing) else stringResource(ArchiveStreamability.text(whyNot)),
+                    style = MaterialTheme.nuvioTypeScale.bodySm,
+                    color = tokens.colors.accent,
+                    maxLines = 1,
+                )
+            }
         }
         trailing?.invoke()
     }

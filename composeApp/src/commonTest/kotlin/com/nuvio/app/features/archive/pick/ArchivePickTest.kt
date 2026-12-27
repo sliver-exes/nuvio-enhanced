@@ -32,6 +32,16 @@ class ArchiveJunkRulesTest {
     }
 
     @Test
+    fun moreVideoTypesAndDiscImage() {
+        for (x in listOf("a.vob", "a.3gp", "a.m2ts", "a.mts", "a.ts", "a.webm", "a.wmv", "a.flv", "a.ogv")) {
+            assertEquals(ArchiveEntryKind.Video, ArchiveJunkRules.classify(x), x)
+        }
+        assertEquals(ArchiveEntryKind.Disc, ArchiveJunkRules.classify("Movie.ISO"))
+        assertFalse(ArchiveJunkRules.isKept(ArchiveEntryKind.Disc))
+        assertTrue(ArchivePickerState.from(listOf(e(0, "m.iso", 5))).selectedEntries.isEmpty())
+    }
+
+    @Test
     fun unknownFilesAreOther() {
         assertEquals(ArchiveEntryKind.Other, ArchiveJunkRules.classify("data.bin"))
         assertTrue(ArchiveJunkRules.isKept(ArchiveEntryKind.Video))
@@ -138,5 +148,46 @@ class ArchivePackPlanTest {
     fun singleVideoIsNotRenamed() {
         val items = ArchivePackPlan.build(ArchivePickerState.from(listOf(e(0, "Movie.2020.mkv", 9))), "Movie")
         assertEquals("Movie.2020.mkv", items.single().fileName)
+    }
+}
+
+class ArchiveSubtitleAndNextTest {
+    @Test
+    fun matchesSubsByNameWithLanguage() {
+        val all = listOf(e(0, "Show.S01E01.mkv"), e(1, "Show.S01E01.en.srt"), e(2, "Show.S01E01.fr.ass"), e(3, "Show.S01E02.mkv"), e(4, "Show.S01E02.en.srt"))
+        val m = ArchiveSubtitleMatcher.match(all[0], all)
+        assertEquals(listOf(1, 2), m.map { it.entry.index })
+        assertEquals(listOf("en", "fr"), m.map { it.language })
+    }
+
+    @Test
+    fun subsFolderMatchesByEpisode() {
+        val all = listOf(e(0, "a/Show.S01E01.mkv"), e(1, "a/Show.S01E02.mkv"), e(2, "a/Subs/Show.S01E02.English.srt"))
+        assertEquals(emptyList(), ArchiveSubtitleMatcher.match(all[0], all))
+        assertEquals(listOf(2), ArchiveSubtitleMatcher.match(all[1], all).map { it.entry.index })
+    }
+
+    @Test
+    fun loneVideoGetsLoneSubtitle() {
+        val all = listOf(e(0, "Movie.mkv"), e(1, "eng.srt"))
+        assertEquals(listOf(1), ArchiveSubtitleMatcher.match(all[0], all).map { it.entry.index })
+    }
+
+    @Test
+    fun nextEpisodeStaysInArchive() {
+        val s = ArchivePickerState.from(listOf(e(0, "S01E02.mkv"), e(1, "S01E01.mkv"), e(2, "S01E03.mkv")))
+        assertEquals(0, s.nextEpisodeAfter(1)?.index)
+        assertEquals(2, s.nextEpisodeAfter(0)?.index)
+        assertNull(s.nextEpisodeAfter(2))
+        assertNull(s.nextEpisodeAfter(99))
+    }
+
+    @Test
+    fun reasons() {
+        val c = com.nuvio.app.features.archive.zip.ZipEntryMapping.Compressed(0, 1, 2)
+        assertEquals(NotStreamable.Compressed, ArchiveStreamability.reasonFor(c))
+        assertEquals(NotStreamable.Encrypted(), ArchiveStreamability.reasonFor(com.nuvio.app.features.archive.zip.ZipEntryMapping.Plain(0, 1), encrypted = true))
+        assertNull(ArchiveStreamability.reasonFor(com.nuvio.app.features.archive.zip.ZipEntryMapping.Plain(0, 1)))
+        assertEquals(3, ArchiveStreamability.firstMissing(NotStreamable.MissingParts(listOf(5, 3))))
     }
 }

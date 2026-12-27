@@ -1,5 +1,6 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.archive.ArchiveJobs
 import com.nuvio.app.features.archive.pick.ArchiveBrowseRequests
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -660,6 +661,10 @@ private fun List<DownloadItem>.downloadedEntries(): List<DownloadedEntry> {
 }
 
 private fun DownloadItem.toggleTransfer() {
+    if (extracting) {
+        ArchiveJobs.cancel(id)
+        return
+    }
     when (status) {
         DownloadStatus.Downloading, DownloadStatus.Queued -> DownloadsRepository.pauseDownload(id)
         DownloadStatus.Paused, DownloadStatus.Failed -> DownloadsRepository.resumeDownload(id)

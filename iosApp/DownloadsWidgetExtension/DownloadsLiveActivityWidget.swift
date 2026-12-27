@@ -88,6 +88,7 @@ struct DownloadsLiveActivityWidget: Widget {
     private func statusLabel(_ status: String) -> String {
         switch status.lowercased() {
         case "downloading": return "Downloading"
+        case "extracting": return "Extracting"
         case "paused": return "Paused"
         case "failed": return "Failed"
         default: return "Active"
@@ -169,6 +170,7 @@ private struct DownloadActivityLockScreenView: View {
     private func statusLabel(_ status: String) -> String {
         switch status.lowercased() {
         case "downloading": return "Downloading"
+        case "extracting": return "Extracting"
         case "paused": return "Paused"
         case "failed": return "Failed"
         default: return "Active"

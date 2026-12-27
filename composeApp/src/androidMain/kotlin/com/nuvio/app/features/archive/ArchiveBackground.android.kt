@@ -75,7 +75,18 @@ class ArchiveExtractWorker(context: Context, parameters: WorkerParameters) : Cor
         return ForegroundInfo(notificationId, notification(context, id, title, notificationId), type)
     }
 
-    private fun notification(context: Context, downloadId: String, title: String, notificationId: Int): Notification =
+    private fun notification(context: Context, downloadId: String, title: String, notificationId: Int): Notification {
+        val item = DownloadsRepository.downloadById(downloadId)
+        if (item != null) {
+            val job = ArchiveJobs.states.value[downloadId]
+            return DownloadsLiveStatusPlatform.buildExtractNotification(
+                context, item, job?.bytesDone ?: 0L, job?.bytesTotal ?: 0L,
+            )
+        }
+        return fallbackNotification(context, downloadId, title, notificationId)
+    }
+
+    private fun fallbackNotification(context: Context, downloadId: String, title: String, notificationId: Int): Notification =
         NotificationCompat.Builder(context, DownloadsLiveStatusPlatform.channelId)
             .setSmallIcon(com.nuvio.app.R.drawable.ic_notification_small)
             .setContentTitle(runBlocking { getString(Res.string.archive_extract_notification_title, title) })

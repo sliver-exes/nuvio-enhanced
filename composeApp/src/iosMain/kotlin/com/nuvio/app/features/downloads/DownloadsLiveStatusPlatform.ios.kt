@@ -21,7 +21,8 @@ internal actual object DownloadsLiveStatusPlatform {
 
     actual fun onItemsChanged(items: List<DownloadItem>) {
         val finished = finishedTransitions(lastStatuses, items)
-        lastStatuses = items.associate { it.id to it.status }
+        // An unpack shown as a download ends as Completed again: that is not a finished download.
+        lastStatuses = items.associate { it.id to if (it.extracting) DownloadStatus.Completed else it.status }
         if (items.any { it.status == DownloadStatus.Downloading }) DownloadFinishNotifier.requestPermissionIfNeeded()
         if (finished.isNotEmpty()) DownloadFinishNotifier.notify(finished)
 
@@ -44,7 +45,7 @@ internal actual object DownloadsLiveStatusPlatform {
                     id = item.id,
                     title = item.title,
                     subtitle = item.displaySubtitle,
-                    status = item.status.name,
+                    status = if (item.extracting) "Extracting" else item.status.name,
                     downloadedBytes = item.downloadedBytes,
                     totalBytes = item.totalBytes,
                     progressPercent = if (item.totalBytes != null && item.totalBytes > 0L) {

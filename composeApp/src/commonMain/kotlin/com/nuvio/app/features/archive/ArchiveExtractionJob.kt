@@ -37,6 +37,18 @@ internal data class ArchiveJobState(
     val isRunning: Boolean get() = phase == ArchiveJobPhase.Preparing || phase == ArchiveJobPhase.Extracting
 }
 
+/** Lets a progress callback through at most once per interval, so views and notifications are not flooded. */
+internal class ExtractProgressThrottle(private val intervalMs: Long = 1_000L) {
+    private var lastPostMs: Long? = null
+
+    fun shouldPost(nowMs: Long): Boolean {
+        val last = lastPostMs
+        if (last != null && nowMs >= last && nowMs - last < intervalMs) return false
+        lastPostMs = nowMs
+        return true
+    }
+}
+
 /** The unpacked video; passed to [ArchiveExtractRequest.onExtracted] once it is in place and verified. */
 internal class ExtractedVideo(val uri: String, val fileName: String, val bytes: Long)
 
@@ -191,10 +203,12 @@ internal object ArchiveJobs {
         _states.update { it - downloadId }
     }
 
-    private fun speedKey(downloadId: String) = "extract:$downloadId"
+    /** The speed is kept under the download's own id, where every download view looks for it. */
+    private fun speedKey(downloadId: String) = downloadId
 
     private fun publish(state: ArchiveJobState) {
         _states.update { it + (state.downloadId to state) }
+        DownloadsRepository.onExtractionChanged()
     }
 
     private fun run(request: ArchiveExtractRequest, flag: CancelFlag): ArchiveJobState {
@@ -221,12 +235,11 @@ internal object ArchiveJobs {
             val outName = nameForInnerVideo(ArchivePlatform.fileName(request.archiveUri), entry.path)
             output = ArchivePlatform.createOutput(request.archiveUri, outName)
                 ?: return failed("Could not create the video file next to the archive")
-            var lastPost = 0L
+            val throttle = ExtractProgressThrottle()
             publish(ArchiveJobState(id, request.title, ArchiveJobPhase.Extracting, 0L, videoSize))
             val result = session.extract(entry, output, ArchiveCancel { flag.cancelled }) { progress ->
                 val now = DownloadsClock.nowEpochMs()
-                if (now - lastPost >= 1_000L) {
-                    lastPost = now
+                if (throttle.shouldPost(now)) {
                     DownloadSpeedStore.tracker.record(speedKey(id), progress.bytesDone, now)
                     val speed = DownloadSpeedStore.tracker.speeds[speedKey(id)] ?: 0L
                     publish(ArchiveJobState(id, request.title, ArchiveJobPhase.Extracting, progress.bytesDone, videoSize, speed))

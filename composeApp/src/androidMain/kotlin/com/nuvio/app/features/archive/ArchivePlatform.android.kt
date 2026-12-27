@@ -16,6 +16,7 @@ import com.nuvio.app.features.downloads.DownloadSink
 import com.nuvio.app.features.downloads.DownloadsLiveStatusPlatform
 import com.nuvio.app.features.downloads.DownloadsNotificationActionReceiver
 import com.nuvio.app.features.downloads.DownloadsPlatformDownloader
+import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.DownloadsSettingsRepository
 import com.nuvio.app.features.downloads.DownloadsStoragePlatform
 import com.nuvio.app.features.downloads.FileDownloadSink
@@ -161,6 +162,18 @@ internal actual object ArchivePlatform {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         if (!manager.areNotificationsEnabled()) return
+        if (state == ArchiveNotifyState.Running) {
+            // Same look as the download's own notification: title, artwork, percent bar, size, speed, time left, Cancel.
+            val item = DownloadsRepository.downloadById(downloadId)
+            if (item != null) {
+                try {
+                    manager.notify(id, DownloadsLiveStatusPlatform.buildExtractNotification(ctx, item, bytesDone, bytesTotal))
+                } catch (_: SecurityException) {
+                    // Notifications were revoked while the job ran; the job itself is unaffected.
+                }
+                return
+            }
+        }
         val builder = NotificationCompat.Builder(ctx, DownloadsLiveStatusPlatform.channelId)
             .setSmallIcon(com.nuvio.app.R.drawable.ic_notification_small)
             .setOnlyAlertOnce(true)

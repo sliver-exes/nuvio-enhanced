@@ -49,8 +49,12 @@ import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
 object DownloadsRepository {
+    /** The stored list; every decision in this file reads it. */
     private val _uiState = MutableStateFlow(DownloadsUiState())
-    val uiState: StateFlow<DownloadsUiState> = _uiState.asStateFlow()
+
+    /** What the screens read: the stored list with running archive extractions shown as progress. */
+    private val _display = MutableStateFlow(DownloadsUiState())
+    val uiState: StateFlow<DownloadsUiState> = _display.asStateFlow()
 
     private val _hasUnseenCompleted = MutableStateFlow(false)
     val hasUnseenCompleted: StateFlow<Boolean> = _hasUnseenCompleted.asStateFlow()
@@ -158,7 +162,7 @@ object DownloadsRepository {
         metadata.clear()
         _hasUnseenCompleted.value = false
         OfflineMetadataRepository.clear()
-        _uiState.value = DownloadsUiState()
+        setStoredState(DownloadsUiState())
         notifyLiveStatusPlatform()
     }
 
@@ -593,6 +597,11 @@ object DownloadsRepository {
     /** Pauses the download if it is running or queued; otherwise resumes or retries it. */
     fun togglePause(downloadId: String) {
         ensureLoaded()
+        // An unpack shown as a download cannot be paused; its button cancels it.
+        if (ArchiveJobs.isRunning(downloadId)) {
+            ArchiveJobs.cancel(downloadId)
+            return
+        }
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: return
         if (item.isActive) pauseDownload(downloadId) else resumeDownload(downloadId)
     }
@@ -759,7 +768,7 @@ object DownloadsRepository {
         val payload = DownloadsStorage.loadPayload().orEmpty().trim()
         if (payload.isEmpty()) {
             OfflineMetadataRepository.ensureLoaded()
-            _uiState.value = DownloadsUiState()
+            setStoredState(DownloadsUiState())
             OfflineMetadataRepository.setDownloads(emptyList())
             notifyLiveStatusPlatform()
             DownloadsPlatformDownloader.discardStaleTransferFiles(otherProfilesItems())
@@ -820,7 +829,7 @@ object DownloadsRepository {
             }
         }
 
-        _uiState.value = DownloadsUiState(queuedNormalized)
+        setStoredState(DownloadsUiState(queuedNormalized))
         OfflineMetadataRepository.setDownloads(queuedNormalized)
         DownloadsPlatformDownloader.discardStaleTransferFiles(queuedNormalized + otherProfilesItems())
         notifyLiveStatusPlatform()
@@ -1198,16 +1207,28 @@ object DownloadsRepository {
         if (items.any { it.status == DownloadStatus.Completed && previousStatuses[it.id].let { status -> status != null && status != DownloadStatus.Completed } }) {
             _hasUnseenCompleted.value = true
         }
-        _uiState.value = DownloadsUiState(
-            items = items,
-        )
+        setStoredState(DownloadsUiState(items = items))
         OfflineMetadataRepository.setDownloads(items)
         notifyLiveStatusPlatform()
     }
 
     private fun notifyLiveStatusPlatform() {
         runCatching {
-            DownloadsLiveStatusPlatform.onItemsChanged(_uiState.value.items)
+            DownloadsLiveStatusPlatform.onItemsChanged(_display.value.items)
+        }
+    }
+
+    private fun setStoredState(state: DownloadsUiState) {
+        _uiState.value = state
+        _display.value = state.withExtraction(ArchiveJobs.states.value)
+    }
+
+    /** An extraction published progress (about once a second): refresh what the screens and the live status show. */
+    internal fun onExtractionChanged() {
+        // Called from the extraction thread; the lists and the live status are only touched on main.
+        scope.launch {
+            _display.value = _uiState.value.withExtraction(ArchiveJobs.states.value)
+            notifyLiveStatusPlatform()
         }
     }
 

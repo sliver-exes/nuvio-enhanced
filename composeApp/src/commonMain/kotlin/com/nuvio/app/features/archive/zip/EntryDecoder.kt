@@ -111,7 +111,12 @@ internal fun planEntryResume(mapping: ZipEntryMapping, existingLength: Long): En
         else -> {
             val raw = mapping.resumePointFor(have)
             EntryResumePlan(
-                archiveStart = if (raw >= mapping.size) mapping.archiveEnd() else mapping.archiveOffsetOf(raw),
+                archiveStart = when {
+                    raw >= mapping.size -> mapping.archiveEnd()
+                    // Stored blocks restart at the block header so the fresh raw inflater sees a whole block (RFC 1951 3.2.4).
+                    mapping is ZipEntryMapping.StoredBlocks -> mapping.archiveRangeForRaw(raw, raw + 1).first
+                    else -> mapping.archiveOffsetOf(raw)
+                },
                 rawStart = raw,
                 truncateTo = raw,
                 skipOutput = 0L,

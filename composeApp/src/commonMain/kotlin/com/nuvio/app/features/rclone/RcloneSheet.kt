@@ -164,9 +164,11 @@ internal fun RcloneSheet(onDismiss: () -> Unit) {
                     }
                     var hiddenOpen by rememberSaveable { mutableStateOf(false) }
                     // The filter searches every name, hidden ones included.
-                    val (shown, hiddenShown) = remember(state.remotes, state.selected, state.hidden, filter) {
+                    // The field only exists from RCLONE_SHEET_FILTER_FROM remotes up: below that a left-over filter must not apply.
+                    val activeFilter = if (state.remotes.size >= RCLONE_SHEET_FILTER_FROM) filter else ""
+                    val (shown, hiddenShown) = remember(state.remotes, state.selected, state.hidden, activeFilter) {
                         val (on, hid) = orderRemotesForSheet(state.remotes, state.selected, state.hidden)
-                        val keep = { r: RcloneRemote -> filter.isBlank() || r.name.contains(filter.trim(), ignoreCase = true) }
+                        val keep = { r: RcloneRemote -> activeFilter.isBlank() || r.name.contains(activeFilter.trim(), ignoreCase = true) }
                         on.filter(keep) to hid.filter(keep)
                     }
                     LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
@@ -246,7 +248,7 @@ private fun SheetHeader(
             )
             if (state.phase == RclonePhase.Ready) {
                 Text(
-                    text = stringResource(Res.string.rclone_status_summary, state.remotes.size - state.hidden.size, state.selectedRemotes.size) +
+                    text = stringResource(Res.string.rclone_status_summary, state.shownSupportedCount, state.selectedRemotes.size) +
                         hiddenSuffix(state.hidden.size),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

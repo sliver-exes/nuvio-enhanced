@@ -33,7 +33,7 @@ internal object RcloneSheetLogic {
     }
 
     /** The icon button of a row: Stop while the remote runs or waits for its turn, else Index now. */
-    fun showsStop(line: RemoteLine): Boolean = line is RemoteLine.Running
+    fun showsStop(line: RemoteLine): Boolean = line.busy
 
     /** The bottom button: Stop while anything runs or waits, else Index active remotes. */
     fun showsStopAll(index: RcloneIndexState): Boolean = index.busy

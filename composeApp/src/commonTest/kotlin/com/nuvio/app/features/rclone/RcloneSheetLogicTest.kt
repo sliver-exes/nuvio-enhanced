@@ -68,9 +68,10 @@ class RcloneSheetLogicTest {
     }
 
     @Test
-    fun aRowOffersStopOnlyWhileItsRemoteRuns() {
+    fun aRowOffersStopWhileItsRemoteRunsOrWaits() {
         assertTrue(RcloneSheetLogic.showsStop(RemoteLine.Running(1)))
-        assertFalse(RcloneSheetLogic.showsStop(RemoteLine.Queued(1)))
+        assertTrue(RcloneSheetLogic.showsStop(RemoteLine.Queued(1)))
+        assertTrue(RcloneSheetLogic.showsStop(RemoteLine.WaitingForWifi))
         assertFalse(RcloneSheetLogic.showsStop(RemoteLine.NotIndexed))
     }
 

@@ -33,7 +33,8 @@ private suspend fun downloadXmltv(url: String): String {
     val path = url.substringBefore('#').substringBefore('?')
     if (!path.endsWith(".gz", ignoreCase = true)) {
         val text = httpGetTextWithHeaders(url, epgRequestHeaders)
-        if (!text.startsWith('\u001F')) return text
+        // The text helper caps at 16 MB and appends a marker: a big plain guide must come through the raw path.
+        if (!text.startsWith('\u001F') && !isEpgTextTruncated(text)) return text
     }
     val response = httpRequestRaw(
         method = "GET",
@@ -48,6 +49,8 @@ private suspend fun downloadXmltv(url: String): String {
     val xmlBytes = if (isGzip) liveTvGunzip(bytes, LIVE_TV_EPG_MAX_XML_BYTES) else bytes
     return xmlBytes.decodeToString()
 }
+
+internal fun isEpgTextTruncated(text: String): Boolean = text.endsWith("...[truncated]")
 
 internal fun parseXmltvGuide(
     xml: String,

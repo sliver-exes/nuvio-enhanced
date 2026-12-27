@@ -65,6 +65,8 @@ object PartyChat {
     private var room: PartyChatRoom? = null
     private val ownMemberIds = mutableSetOf<String>()
     private var loaded = false
+    // Highest id the history endpoint itself returned; broadcasts and own sends must not move it past a gap.
+    private var syncedUpTo: Long? = null
     private var open = false
 
     fun setOpen(value: Boolean) {
@@ -144,7 +146,7 @@ object PartyChat {
     private suspend fun sync() {
         syncLock.withLock {
             val target = room?.partyId ?: return
-            val after = if (loaded) _messages.value.lastOrNull { it.id != null }?.id else null
+            val after = if (loaded) syncedUpTo else null
             val history = try {
                 PartyApi.listMessages(target, SyncClientIdentity.currentClientId(), after)
             } catch (error: CancellationException) {
@@ -156,6 +158,7 @@ object PartyChat {
             if (target != room?.partyId || history.error != null) return
             val firstLoad = !loaded
             loaded = true
+            syncedUpTo = nextPartySyncCursor(syncedUpTo, history.messages)
             apply(
                 payloads = history.messages,
                 replaceOlder = after != null && history.messages.size >= HISTORY_LIMIT,
@@ -204,6 +207,7 @@ object PartyChat {
         room = null
         ownMemberIds.clear()
         loaded = false
+        syncedUpTo = null
         draft.value = ""
         _messages.value = emptyList()
         _unread.value = 0
@@ -264,3 +268,6 @@ internal fun mergePartyChat(
     val merged = confirmed.values.sortedBy { it.id } + pending
     return PartyChatMerge(merged.takeLast(limit), added)
 }
+
+internal fun nextPartySyncCursor(previous: Long?, fetched: List<PartyChatPayload>): Long? =
+    fetched.maxOfOrNull { it.id }?.let { maxOf(it, previous ?: it) } ?: previous

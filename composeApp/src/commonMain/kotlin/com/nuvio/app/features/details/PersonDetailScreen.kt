@@ -1188,28 +1188,23 @@ private fun personBirthLine(birthday: String, deathday: String?): String {
     }
 }
 
-private fun calculateAge(birthday: String, deathday: String?): Int? {
+internal fun calculateAge(
+    birthday: String,
+    deathday: String?,
+    today: String = CurrentDateProvider.todayIsoDate(),
+): Int? {
     val birthParts = birthday.split("-").mapNotNull { it.toIntOrNull() }
     if (birthParts.size < 3) return null
     val birthYear = birthParts[0]
     val birthMonth = birthParts[1]
     val birthDay = birthParts[2]
 
-    val endParts = deathday?.split("-")?.mapNotNull { it.toIntOrNull() }
-    // Use a rough current date approximation for KMP compatibility
-    val endYear: Int
-    val endMonth: Int
-    val endDay: Int
-    if (endParts != null && endParts.size >= 3) {
-        endYear = endParts[0]
-        endMonth = endParts[1]
-        endDay = endParts[2]
-    } else {
-        // Approximate current date — this is good enough for age display
-        endYear = 2026
-        endMonth = 4
-        endDay = 3
-    }
+    val endParts = (deathday?.split("-")?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size >= 3 })
+        ?: today.split("-").mapNotNull { it.toIntOrNull() }.takeIf { it.size >= 3 }
+        ?: return null
+    val endYear = endParts[0]
+    val endMonth = endParts[1]
+    val endDay = endParts[2]
 
     var age = endYear - birthYear
     if (endMonth < birthMonth || (endMonth == birthMonth && endDay < birthDay)) {

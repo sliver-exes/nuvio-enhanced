@@ -6,6 +6,7 @@ import com.nuvio.app.features.downloads.LOOPBACK_PATH_PREFIX
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 
@@ -132,35 +133,43 @@ internal object ArchiveStreamGate {
     suspend fun proxied(url: String, headers: Map<String, String>): String? {
         if (!worthProbing(url) || rejected.contains(url, now())) return null
         return withContext(Dispatchers.IO) {
-            val probe = ArchivePlatform.openRemoteSource(url, headers)
-            if (probe == null) {
-                rejected.add(url, now())
-                return@withContext null
-            }
-            val result = try {
-                StreamMappers.map(
-                    StreamProbe(probe, SegmentSource.Remote(url, headers), url.substringBefore('?').substringAfterLast('/')),
-                )
-            } finally {
-                probe.close()
-            }
-            val served = when (result) {
-                is StreamMapResult.Mapped -> ArchiveServers.serve(result.file)
-                is StreamMapResult.Refused ->
-                    if (result.reason == NotStreamable.Compressed || result.reason == NotStreamable.Solid) {
-                        ArchivePlayWhileExtracting.start(
-                            entryIndex = null,
-                            openArchive = { ArchivePlatform.openRemoteSource(url, headers) },
-                            createOutput = ArchivePlatform::createScratchOutput,
-                            freeBytes = ArchivePlatform::scratchFreeBytes,
-                        )
-                    } else {
-                        null
-                    }
-                null -> null
+            val served = guardedArchiveProbe {
+                val probe = ArchivePlatform.openRemoteSource(url, headers) ?: return@guardedArchiveProbe null
+                val result = try {
+                    StreamMappers.map(
+                        StreamProbe(probe, SegmentSource.Remote(url, headers), url.substringBefore('?').substringAfterLast('/')),
+                    )
+                } finally {
+                    probe.close()
+                }
+                when (result) {
+                    is StreamMapResult.Mapped -> ArchiveServers.serve(result.file)
+                    is StreamMapResult.Refused ->
+                        if (result.reason == NotStreamable.Compressed || result.reason == NotStreamable.Solid) {
+                            ArchivePlayWhileExtracting.start(
+                                entryIndex = null,
+                                openArchive = { ArchivePlatform.openRemoteSource(url, headers) },
+                                createOutput = ArchivePlatform::createScratchOutput,
+                                freeBytes = ArchivePlatform::scratchFreeBytes,
+                            )
+                        } else {
+                            null
+                        }
+                    null -> null
+                }
             }
             if (served == null) rejected.add(url, now())
             served
         }
     }
 }
+
+/** Runs an archive probe; a network or format failure (timeout, reset, bad range reply) means "not playable", never a crash. */
+internal suspend fun <T : Any> guardedArchiveProbe(block: suspend () -> T?): T? =
+    try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }

@@ -1,7 +1,15 @@
 package com.nuvio.app.features.rclone
 
+import com.nuvio.app.features.addons.AddonRepository
+import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.addons.httpGetText
 import com.nuvio.app.features.addons.httpPostJson
+import com.nuvio.app.features.catalog.buildCatalogUrl
+import com.nuvio.app.features.home.HomeCatalogParser
+import com.nuvio.app.features.library.LibraryClock
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
 import com.nuvio.app.features.tmdb.buildTmdbUrl
@@ -110,6 +118,74 @@ internal object RcloneArtOnline {
         }.take(8)
     }
 
+    /** True when TMDB can be searched: the user's key or the one compiled into the build. */
+    private fun hasTmdbKey(): Boolean =
+        (testHooks?.tmdbKey ?: TmdbSettingsRepository.effectiveApiKey()).isNotBlank()
+
+    /** Test seam: the addons asked when there is no TMDB key. The app reads the installed, enabled addons. */
+    internal var addonSources: () -> List<ManagedAddon> = { AddonRepository.uiState.value.addons.filter { it.isActive } }
+
+    /** Minimum time between two addon searches (the slow lane); tests set it to 0. */
+    internal var addonGapMs: Long = ADDON_GAP_MS
+    private const val ADDON_GAP_MS = 300L
+    private const val ADDON_RESULTS = 8
+    private val addonGate = Mutex()
+    private var lastAddonStart = 0L
+
+    private fun searchableCatalogs(type: String): List<Pair<ManagedAddon, com.nuvio.app.features.addons.AddonCatalog>> =
+        addonSources().mapNotNull { addon -> addon.manifest?.let { addon to it } }.flatMap { (addon, manifest) ->
+            manifest.catalogs
+                .filter { catalog ->
+                    catalog.type == type &&
+                        catalog.extra.any { it.name == "search" } &&
+                        catalog.extra.none { it.isRequired && it.name != "search" }
+                }
+                .map { addon to it }
+        }
+
+    /**
+     * The no-TMDB path: the installed addons' catalog search, the same URL builder and parser Search uses
+     * ([buildCatalogUrl], [HomeCatalogParser]). An episode name asks series catalogs only; any other name asks movie
+     * catalogs and, when they hold no fitting title, series catalogs. Only IMDb-style ids ("tt...") are kept: the title
+     * page and the stream matching key on them. Throws when no addon can search at all, so nothing is remembered as a miss.
+     */
+    suspend fun searchAddons(query: ArtQuery): List<ArtCandidate> {
+        val types = if (query.isEpisode) listOf("series") else listOf("movie", "series")
+        val lists = types.map { it to searchableCatalogs(it) }
+        if (lists.all { it.second.isEmpty() }) throw IllegalStateException("No TMDB API key and no addon with search")
+        val found = ArrayList<ArtCandidate>()
+        for ((type, catalogs) in lists) {
+            for ((addon, catalog) in catalogs) {
+                val manifest = addon.manifest ?: continue
+                val url = buildCatalogUrl(manifest.transportUrl, type, catalog.id, genre = null, search = query.title, skip = null)
+                val payload = addonGate.withLock {
+                    val wait = lastAddonStart + addonGapMs - LibraryClock.nowEpochMs()
+                    if (wait > 0) delay(wait)
+                    lastAddonStart = LibraryClock.nowEpochMs()
+                    fetchText(url)
+                }
+                HomeCatalogParser.parseCatalogResponse(payload, maxItems = ADDON_RESULTS).items.forEach { meta ->
+                    if (!meta.id.startsWith("tt")) return@forEach
+                    found += ArtCandidate(
+                        source = "addon",
+                        id = meta.id,
+                        media = if (type == "movie") ArtMedia.Movie else ArtMedia.Tv,
+                        title = meta.name,
+                        altTitles = emptyList(),
+                        year = (meta.releaseInfo ?: meta.rawReleaseDate)?.take(4)?.toIntOrNull(),
+                        posterUrl = meta.poster?.takeIf { it.isNotBlank() },
+                    )
+                }
+                if (RcloneMatcher.best(query, found) != null) return found
+            }
+        }
+        return found
+    }
+
+    /** TMDB when a key exists, otherwise the installed addons. */
+    private suspend fun searchTitles(query: ArtQuery): List<ArtCandidate> =
+        if (hasTmdbKey()) searchTmdb(query.title) else searchAddons(query)
+
     suspend fun searchAniList(title: String): List<ArtCandidate> {
         val body = buildJsonObject {
             put("query", ANILIST_QUERY)
@@ -137,25 +213,28 @@ internal object RcloneArtOnline {
             val animeResult = runCatching { searchAniList(query.title) }
             val anime = animeResult.getOrDefault(emptyList())
             if (RcloneMatcher.best(query, anime) != null) return anime
-            val all = anime + searchTmdb(query.title)
+            val all = anime + searchTitles(query)
             // A failed AniList call (a rate limit, say) is not "no match": let the caller see it, so a miss is not
             // remembered for a week.
             val failure = animeResult.exceptionOrNull()
             if (failure != null && RcloneMatcher.best(query, all) == null) throw failure
             return all
         }
-        return searchTmdb(query.title)
+        return searchTitles(query)
     }
 
     /** What "Not this?" shows: both sources, no threshold. */
     suspend fun searchBoth(title: String): List<ArtCandidate> {
-        val tmdb = runCatching { searchTmdb(title) }.getOrDefault(emptyList())
+        val tmdb = runCatching {
+            if (hasTmdbKey()) searchTmdb(title) else searchAddons(ArtQuery(title, null, null, null, false))
+        }.getOrDefault(emptyList())
         val anime = runCatching { searchAniList(title) }.getOrDefault(emptyList())
         return tmdb.take(6) + anime.take(4)
     }
 
     /** The IMDb id of a TMDB title, for the stream matching; null when TMDB does not know it. */
     suspend fun imdbIdFor(candidate: ArtCandidate): String? {
+        if (candidate.source == "addon") return candidate.id.takeIf { it.startsWith("tt") }
         testHooks?.let { return it.imdbFor(candidate) }
         if (candidate.source != "tmdb") return null
         val id = candidate.id.toIntOrNull() ?: return null

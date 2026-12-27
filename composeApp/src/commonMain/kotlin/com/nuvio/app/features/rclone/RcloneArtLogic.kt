@@ -291,6 +291,7 @@ internal object RcloneLookupNames {
 /** The id the index keeps for a matched file ("tmdb:movie:603|imdb:tt0133093"), which the stream provider reads back. */
 internal object RcloneMatchId {
     fun encode(candidate: ArtCandidate, imdb: String?): String {
+        if (candidate.source == "addon") return "imdb:${candidate.id}"
         val main = when (candidate.source) {
             "anilist" -> "anilist:${candidate.id}"
             else -> "tmdb:${if (candidate.media == ArtMedia.Movie) "movie" else "tv"}:${candidate.id}"

@@ -198,9 +198,7 @@ fun StreamsScreen(
         WatchedRepository.ensureLoaded()
         WatchedRepository.uiState
     }.collectAsStateWithLifecycle()
-    remember {
-        DownloadsRepository.ensureLoaded()
-    }
+    LaunchedEffect(Unit) { DownloadsRepository.ensureLoadedOffMain() }
     val isEpisode = seasonNumber != null && episodeNumber != null
     val clipboardManager = LocalClipboardManager.current
     val streamLinkCopiedText = stringResource(Res.string.streams_link_copied)

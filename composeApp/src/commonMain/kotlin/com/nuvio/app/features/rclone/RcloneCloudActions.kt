@@ -1,6 +1,11 @@
 package com.nuvio.app.features.rclone
 
 import com.nuvio.app.features.downloads.StoredOfflineMeta
+import com.nuvio.app.features.library.LibraryRepository
+import com.nuvio.app.features.watched.WatchedItem
+import com.nuvio.app.features.watched.WatchedRepository
+import com.nuvio.app.features.watched.watchedItemKeys
+import com.nuvio.app.features.watchprogress.WatchProgressEntry
 
 /** What a bulk watched change did: [count] items written, [truncated] when the card has more than the cap of episodes. */
 internal class CloudMarkResult(val count: Int, val truncated: Boolean)
@@ -12,30 +17,59 @@ internal class CloudMarkResult(val count: Int, val truncated: Boolean)
  */
 internal object RcloneCloudActions {
     /** True when the card is saved in the library (by [CloudCard.id] and type). */
-    fun isInLibrary(card: CloudCard): Boolean {
-        TODO("step 2")
-    }
+    fun isInLibrary(card: CloudCard): Boolean = LibraryRepository.isSaved(card.id, card.kind.libraryType)
 
-    /** Saves [card] ([toLibraryItem] with [meta]) in the library. */
+    /** Saves [card] ([toLibraryItem] with [meta]) in the library. Cloud ids stay on this device (see isLocalOnlyLibraryId). */
     fun addToLibrary(card: CloudCard, meta: StoredOfflineMeta? = null) {
-        TODO("step 2")
+        LibraryRepository.save(card.toLibraryItem(meta))
     }
 
     fun removeFromLibrary(card: CloudCard) {
-        TODO("step 2")
+        LibraryRepository.remove(card.id)
     }
 
     /**
-     * Movie: one WatchedItem (type movie, id [CloudCard.id], videoId [RclonePaths.videoId]). Series: one per episode (type
-     * series, id [CloudCard.id], season, episode, videoId "<id>:<s>:<e>"), at most [RcloneCloudLibrary.EPISODE_CAP].
-     * Folder: no-op, count 0.
+     * The watched items a mark writes. Movie: one (type movie, id [CloudCard.id], videoId [RclonePaths.videoId]). Series:
+     * one per episode (type series, id [CloudCard.id], season, episode, videoId "<id>:<s>:<e>"), at most
+     * [RcloneCloudLibrary.EPISODE_CAP]. Folder: none. Pure.
      */
+    fun watchedItems(card: CloudCard): List<WatchedItem> = when (card.kind) {
+        CloudCardKind.Movie -> listOf(
+            WatchedItem(
+                id = card.id,
+                type = "movie",
+                name = card.title,
+                releaseInfo = card.year?.toString(),
+                videoId = RclonePaths.videoId(card.remote, card.path),
+                markedAtEpochMs = 0L,
+            ),
+        )
+        CloudCardKind.Series -> card.episodes.take(RcloneCloudLibrary.EPISODE_CAP).map { episode ->
+            WatchedItem(
+                id = card.id,
+                type = "series",
+                name = card.title,
+                releaseInfo = card.year?.toString(),
+                season = episode.season,
+                episode = episode.episode,
+                videoId = "${card.id}:${episode.season}:${episode.episode}",
+                markedAtEpochMs = 0L,
+            )
+        }
+        CloudCardKind.Folder -> emptyList()
+    }
+
+    /** Marks the card watched (Movie: the file, Series: every episode, capped; Folder: nothing). */
     fun markWatched(card: CloudCard): CloudMarkResult {
-        TODO("step 2")
+        val items = watchedItems(card)
+        if (items.isNotEmpty()) WatchedRepository.markWatched(items)
+        return CloudMarkResult(items.size, card.episodesTruncated)
     }
 
     fun markUnwatched(card: CloudCard): CloudMarkResult {
-        TODO("step 2")
+        val items = watchedItems(card)
+        if (items.isNotEmpty()) WatchedRepository.unmarkWatched(items)
+        return CloudMarkResult(items.size, card.episodesTruncated)
     }
 
     /**
@@ -45,9 +79,17 @@ internal object RcloneCloudActions {
      */
     fun isWatched(
         card: CloudCard,
-        entries: Collection<com.nuvio.app.features.watchprogress.WatchProgressEntry>,
+        entries: Collection<WatchProgressEntry>,
         watchedKeys: Set<String>,
-    ): Boolean {
-        TODO("step 2")
+    ): Boolean = when (card.kind) {
+        CloudCardKind.Movie ->
+            watchedItemKeys(type = "movie", id = card.id).any(watchedKeys::contains) ||
+                RcloneWatch.resolve(card.remote, card.path, entries, watchedKeys).watched
+        CloudCardKind.Series ->
+            card.episodes.isNotEmpty() && card.episodes.all { episode ->
+                watchedItemKeys(type = "series", id = card.id, season = episode.season, episode = episode.episode).any(watchedKeys::contains) ||
+                    RcloneWatch.resolve(episode.remote, episode.path, entries, watchedKeys).watched
+            }
+        CloudCardKind.Folder -> false
     }
 }

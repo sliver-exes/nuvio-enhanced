@@ -97,12 +97,14 @@ internal object ArchivePlayWhileExtracting {
     /**
      * Blocks while the first bytes decode; returns the loopback URL, or null when nothing could be started
      * (no extractor, unreadable archive, no space for the scratch file, decode failed early).
-     * [scratchNear] is a local uri whose folder holds the scratch file.
+     * [createOutput] makes the scratch file for the given name (next to a local archive, or in the cache for a
+     * remote one) and [freeBytes] says how much room is there. The archive may be local or a Range-streamed URL.
      */
     fun start(
-        scratchNear: String,
         entryIndex: Int?,
         openArchive: () -> ArchiveByteSource?,
+        createOutput: (String) -> ArchiveOutput?,
+        freeBytes: () -> Long?,
         password: ArchivePasswordProvider? = null,
     ): String? {
         val source = openArchive() ?: return null
@@ -118,7 +120,11 @@ internal object ArchivePlayWhileExtracting {
             return null
         }
         val name = entry.path.substringAfterLast('/')
-        val raw = ArchivePlatform.createOutput(scratchNear, name)
+        if (checkExtractSpace(entry.uncompressedSize, freeBytes()) is SpaceVerdict.Short) {
+            session.close()
+            return null
+        }
+        val raw = createOutput(name)
         if (raw == null) {
             session.close()
             return null

@@ -15,6 +15,7 @@ final class OrientationLockAppDelegate: NSObject, UIApplicationDelegate, UNUserN
         OrientationLockCoordinator.shared.start()
         DownloadsLiveActivityManager.shared.start()
         RcloneIndexBackground_iosKt.registerRcloneIndexTask()
+        ArchiveBackground_iosKt.registerArchiveTask()
         UNUserNotificationCenter.current().delegate = self
         return true
     }

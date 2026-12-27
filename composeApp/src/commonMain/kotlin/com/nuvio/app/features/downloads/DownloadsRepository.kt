@@ -13,6 +13,7 @@ import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.webresolver.hasMediaFileName
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.features.archive.ArchiveJobs
 import com.nuvio.app.features.archive.ArchiveAutoExtract
 import com.nuvio.app.features.archive.ExtractedVideo
 import kotlinx.coroutines.CoroutineScope
@@ -73,6 +74,8 @@ object DownloadsRepository {
         loadFromDisk()
         observeInputs()
         backfillSkipIntervals()
+        // Extractions that were running when the app closed continue (one stored string read when there are none).
+        ArchiveJobs.resumePending()
     }
 
     /** Restarts queued downloads when limits or network transport allow them again. */

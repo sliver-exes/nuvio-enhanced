@@ -21,7 +21,8 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.nuvio.app.core.logging.loggingExceptionHandler
 import com.nuvio.app.features.archive.ArchiveVideoPlan
-import com.nuvio.app.features.archive.isZipUrl
+import com.nuvio.app.features.archive.ArchivePlanHandoff
+import com.nuvio.app.features.archive.isArchiveUrl
 import com.nuvio.app.features.archive.nameForInnerVideo
 import com.nuvio.app.features.p2p.downloadDiskNeedBytes
 import com.nuvio.app.features.player.PlaybackNetworkState
@@ -456,10 +457,12 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 updateActive(transfer, allowPaused = true) { it.copy(archive = found, safeOffset = null, segmentState = null) }
             }
             var archivePlan: ArchiveVideoPlan? = store.get(transfer.item.fileName)?.archive
+                // A plan the picker stored for this download (one entry of an archive) wins over any sniffing.
+                ?: ArchivePlanHandoff.get(item.id)?.also(rememberPlan)
             // Only a download that has not written a byte can turn out to be an archive; one in progress never switches.
             val canDetect = archivePlan == null && sink.length() == 0L && item.torrent == null &&
                 !isLoopbackDownloadUrl(item.sourceUrl)
-            if (archivePlan == null && canDetect && isZipUrl(item.sourceUrl)) {
+            if (archivePlan == null && canDetect && isArchiveUrl(item.sourceUrl.substringBefore('?').substringBefore('#'))) {
                 // The link says .zip: look inside before downloading anything.
                 archivePlan = withContext(downloadDispatcher) { peekArchiveVideo(item, client) }?.also(rememberPlan)
                 if (archivePlan == null) plainTransfer(false)

@@ -23,6 +23,8 @@ internal data class ArchiveVideoPlan(
     val mapping: ZipEntryMapping,
     /** Size of the whole archive, for "archive is X GB, video is Y GB" messages. */
     val archiveLength: Long,
+    /** Container format; anything but zip is read through the extractor registry ([mapping] is then a placeholder). */
+    val format: ArchiveFormat = ArchiveFormat.Zip,
 ) {
     val videoSize: Long get() = when (mapping) {
         is ZipEntryMapping.Plain -> mapping.size
@@ -62,4 +64,40 @@ internal fun peekZip(source: ArchiveByteSource): ArchivePeek {
             )
         }
     return ArchivePeek(directory, entries, video)
+}
+
+/**
+ * Plan for the single video of any registered archive format behind [source]. Zip keeps its exact mapping;
+ * other formats get a placeholder mapping and are always read sequentially by their extractor. Null when the
+ * format is unknown, unreadable or has no single video.
+ */
+internal fun peekVideoPlan(source: ArchiveByteSource): ArchiveVideoPlan? {
+    val extractor = ArchiveExtractors.forHeader(readSourceHead(source)) ?: return null
+    if (extractor.format == ArchiveFormat.Zip) {
+        return runCatching { peekZip(source).video }.getOrNull()?.takeIf { it.videoSize > 0L }
+    }
+    val session = runCatching { extractor.open(source) }.getOrNull() ?: return null
+    val entry = singleVideoEntry(session.listing.entries) ?: return null
+    if (entry.uncompressedSize <= 0L || entry.isEncrypted) return null
+    return ArchiveVideoPlan(
+        entryName = entry.path,
+        entryIndex = entry.index,
+        method = 0,
+        crc32 = entry.crc32 ?: 0L,
+        mapping = ZipEntryMapping.Compressed(0L, entry.compressedSize, entry.uncompressedSize),
+        archiveLength = source.length,
+        format = extractor.format,
+    )
+}
+
+/** The first [SNIFF_BYTES] of [source] (fewer when it is shorter). */
+internal fun readSourceHead(source: ArchiveByteSource): ByteArray {
+    val header = ByteArray(minOf(SNIFF_BYTES.toLong(), source.length).toInt())
+    var read = 0
+    while (read < header.size) {
+        val n = source.readAt(read.toLong(), header, read, header.size - read)
+        if (n <= 0) break
+        read += n
+    }
+    return header.copyOf(read)
 }

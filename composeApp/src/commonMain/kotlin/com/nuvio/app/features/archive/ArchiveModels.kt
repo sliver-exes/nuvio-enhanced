@@ -100,6 +100,9 @@ internal interface ArchiveOutput {
 
     /** Discards the partial output. */
     fun abort()
+
+    /** Closes the file handle and keeps the partial output on disk, for a pause or a stop that resumes later. */
+    fun release() {}
 }
 
 /** Supplies a password when an entry or the archive is encrypted. Return null to give up. */

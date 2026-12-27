@@ -1,6 +1,10 @@
 package com.nuvio.app.features.archive
 
-import com.nuvio.app.features.archive.zip.ZipSession
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.DownloadsSettingsStorage
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.nuvio.app.features.downloads.DownloadSpeedStore
 import com.nuvio.app.features.downloads.DownloadsClock
 import kotlinx.coroutines.CoroutineScope
@@ -39,11 +43,48 @@ internal class ArchiveExtractRequest(
     val downloadId: String,
     val title: String,
     val archiveUri: String,
+    /** Entry to unpack; null = the archive's single video. */
+    val entryIndex: Int? = null,
     /** Called with the verified video before the archive is deleted: repoint the download record here. */
     val onExtracted: (ExtractedVideo) -> Unit,
     /** Called once at the end with the final state (Done, Failed or Cancelled). */
     val onFinished: (ArchiveJobState) -> Unit = {},
 )
+
+/** What is kept on disk about a running extraction, so it can start again after the app was closed. */
+@Serializable
+internal data class PersistedArchiveJob(
+    val downloadId: String,
+    val title: String,
+    val archiveUri: String,
+    val entryIndex: Int? = null,
+)
+
+/** Pending extractions, one JSON list under one settings key. Written at start, removed at any final state. */
+internal object ArchiveJobStore {
+    private const val KEY = "archive_pending_jobs"
+    private val json = Json { ignoreUnknownKeys = true }
+    private val lock = SynchronizedObject()
+
+    fun all(): List<PersistedArchiveJob> = synchronized(lock) { read() }
+
+    fun add(job: PersistedArchiveJob) = synchronized(lock) {
+        write(read().filterNot { it.downloadId == job.downloadId } + job)
+    }
+
+    fun remove(downloadId: String) = synchronized(lock) {
+        val current = read()
+        if (current.any { it.downloadId == downloadId }) write(current.filterNot { it.downloadId == downloadId })
+    }
+
+    private fun read(): List<PersistedArchiveJob> =
+        DownloadsSettingsStorage.loadString(KEY)?.takeIf { it.isNotEmpty() }
+            ?.let { runCatching { json.decodeFromString<List<PersistedArchiveJob>>(it) }.getOrNull() }
+            .orEmpty()
+
+    private fun write(jobs: List<PersistedArchiveJob>) =
+        DownloadsSettingsStorage.saveString(KEY, if (jobs.isEmpty()) "" else json.encodeToString(jobs))
+}
 
 /**
  * Extract-to-play jobs. One job per download; they run on worker threads in the app process, hold the
@@ -64,6 +105,28 @@ internal object ArchiveJobs {
 
     fun isRunning(downloadId: String): Boolean = _states.value[downloadId]?.isRunning == true
 
+    /** Number of extractions running now (the iOS background task waits for zero). */
+    fun runningCount(): Int = synchronized(lock) { flags.size }
+
+    /**
+     * Starts again the extractions that were running when the app closed. The partial video next to the archive
+     * is still there, so each one continues (zip) or restarts (formats that cannot resume). Safe to call often.
+     */
+    fun resumePending() {
+        for (job in ArchiveJobStore.all()) {
+            if (isRunning(job.downloadId)) continue
+            start(
+                ArchiveExtractRequest(
+                    downloadId = job.downloadId,
+                    title = job.title,
+                    archiveUri = job.archiveUri,
+                    entryIndex = job.entryIndex,
+                    onExtracted = { video -> DownloadsRepository.repointToExtractedVideo(job.downloadId, video) },
+                ),
+            )
+        }
+    }
+
     fun cancel(downloadId: String) {
         synchronized(lock) { flags[downloadId] }?.cancelled = true
     }
@@ -75,6 +138,8 @@ internal object ArchiveJobs {
             if (flags.containsKey(request.downloadId)) return false
             flags[request.downloadId] = flag
         }
+        ArchiveJobStore.add(PersistedArchiveJob(request.downloadId, request.title, request.archiveUri, request.entryIndex))
+        ArchiveBackground.schedule()
         publish(ArchiveJobState(request.downloadId, request.title, ArchiveJobPhase.Preparing))
         scope.launch {
             val finalState = try {
@@ -86,6 +151,8 @@ internal object ArchiveJobs {
                 )
             }
             synchronized(lock) { flags.remove(request.downloadId) }
+            // A cancel by the user or a final result ends the job for good; only a killed process leaves it stored.
+            ArchiveJobStore.remove(request.downloadId)
             DownloadSpeedStore.tracker.forget(speedKey(request.downloadId))
             publish(finalState)
             ArchivePlatform.notifyProgress(
@@ -120,32 +187,33 @@ internal object ArchiveJobs {
         val source = ArchivePlatform.openLocalSource(request.archiveUri) ?: return failed("Could not open the archive")
         var output: ArchiveOutput? = null
         try {
-            val peek = try {
-                peekZip(source)
+            val session = try {
+                ArchiveExtractors.open(source)
             } catch (error: ArchiveException) {
-                return failed(error.message ?: "Not a readable zip archive")
-            }
-            val plan = peek.video ?: return failed("The archive does not hold exactly one video")
-            val space = checkExtractSpace(plan.videoSize, ArchivePlatform.freeBytesNear(request.archiveUri))
+                return failed(error.message ?: "Not a readable archive")
+            } ?: return failed("Not a supported archive")
+            val entry = request.entryIndex?.let { session.listing.entries.getOrNull(it) }
+                ?: singleVideoEntry(session.listing.entries)
+                ?: return failed("The archive does not hold exactly one video")
+            val videoSize = entry.uncompressedSize
+            val space = checkExtractSpace(videoSize, ArchivePlatform.freeBytesNear(request.archiveUri))
             if (space is SpaceVerdict.Short) {
                 return failed("Not enough free storage: needs ${space.needBytes / (1024 * 1024)} MB, ${space.freeBytes / (1024 * 1024)} MB free")
             }
-            val outName = nameForInnerVideo(ArchivePlatform.fileName(request.archiveUri), plan.entryName)
+            val outName = nameForInnerVideo(ArchivePlatform.fileName(request.archiveUri), entry.path)
             output = ArchivePlatform.createOutput(request.archiveUri, outName)
                 ?: return failed("Could not create the video file next to the archive")
-            val session = ZipSession(source, peek.directory)
-            val entry = session.listing.entries[plan.entryIndex]
             var lastPost = 0L
-            publish(ArchiveJobState(id, request.title, ArchiveJobPhase.Extracting, 0L, plan.videoSize))
+            publish(ArchiveJobState(id, request.title, ArchiveJobPhase.Extracting, 0L, videoSize))
             val result = session.extract(entry, output, ArchiveCancel { flag.cancelled }) { progress ->
                 val now = DownloadsClock.nowEpochMs()
                 if (now - lastPost >= 1_000L) {
                     lastPost = now
                     DownloadSpeedStore.tracker.record(speedKey(id), progress.bytesDone, now)
                     val speed = DownloadSpeedStore.tracker.speeds[speedKey(id)] ?: 0L
-                    publish(ArchiveJobState(id, request.title, ArchiveJobPhase.Extracting, progress.bytesDone, plan.videoSize, speed))
+                    publish(ArchiveJobState(id, request.title, ArchiveJobPhase.Extracting, progress.bytesDone, videoSize, speed))
                     ArchivePlatform.notifyProgress(
-                        id, request.title, progress.bytesDone, plan.videoSize, speed, ArchiveNotifyState.Running,
+                        id, request.title, progress.bytesDone, videoSize, speed, ArchiveNotifyState.Running,
                     )
                 }
             }
@@ -157,7 +225,7 @@ internal object ArchiveJobs {
                     if (ArchiveSettings.current().shouldDelete(source.length)) {
                         ArchivePlatform.deleteFile(request.archiveUri)
                     }
-                    ArchiveJobState(id, request.title, ArchiveJobPhase.Done, result.bytesWritten, plan.videoSize)
+                    ArchiveJobState(id, request.title, ArchiveJobPhase.Done, result.bytesWritten, videoSize)
                 }
                 is ExtractResult.CrcMismatch -> failed("Checksum mismatch", crc = true)
                 is ExtractResult.Cancelled -> ArchiveJobState(id, request.title, ArchiveJobPhase.Cancelled)

@@ -1,11 +1,18 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.archive.ArchiveCancel
+import com.nuvio.app.features.archive.ArchiveExtractors
+import com.nuvio.app.features.archive.ArchiveFormat
+import com.nuvio.app.features.archive.ArchivePlatform
 import com.nuvio.app.features.archive.ArchiveVideoPlan
+import com.nuvio.app.features.archive.ExtractResult
+import com.nuvio.app.features.archive.SinkArchiveOutput
+import com.nuvio.app.features.archive.singleVideoEntry
 import com.nuvio.app.features.archive.Crc32
 import com.nuvio.app.features.archive.HttpRangeSource
 import com.nuvio.app.features.archive.RawSegment
 import com.nuvio.app.features.archive.contiguousRawPrefix
-import com.nuvio.app.features.archive.peekZip
+import com.nuvio.app.features.archive.peekVideoPlan
 import com.nuvio.app.features.archive.planEntrySegments
 import com.nuvio.app.features.archive.zip.EntryDecoder
 import com.nuvio.app.features.archive.zip.ZIP_METHOD_DEFLATE
@@ -29,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -47,7 +55,7 @@ internal class ArchiveCrcException : Exception("The downloaded video did not mat
 internal fun peekArchiveVideo(item: DownloadItem, client: OkHttpClient): ArchiveVideoPlan? {
     val source = HttpRangeSource.open(client, item.sourceUrl, item.sourceHeaders) ?: return null
     return try {
-        runCatching { peekZip(source).video }.getOrNull()?.takeIf { it.videoSize > 0L }
+        peekVideoPlan(source)
     } finally {
         source.close()
     }
@@ -94,6 +102,10 @@ internal suspend fun transferArchiveEntry(
     segmentedMinTotalBytes: Long = SEGMENTED_MIN_TOTAL_BYTES,
     minSegmentBytes: Long = MIN_SEGMENT_BYTES,
 ): Unit = coroutineScope {
+    if (plan.format != ArchiveFormat.Zip) {
+        transferRegistryEntry(item, plan, sink, client, onSafeOffset, onHeaders, onProgress)
+        return@coroutineScope
+    }
     val calls = ConcurrentHashMap.newKeySet<Call>()
     val work = async(downloadDispatcher) {
         val mapping = plan.mapping
@@ -329,4 +341,60 @@ internal suspend fun crcOfSink(sink: DownloadSink, length: Long): Long {
         position += chunk
     }
     return crc.value
+}
+
+/**
+ * Download-time unpack of any other registered format: the archive is read by Range requests through its
+ * extractor and only the video lands in the sink. The sink's length is the resume point; the extractor skips
+ * what is already there when it can (costing bandwidth, not space) or starts over. The extractor checks the CRC.
+ */
+private suspend fun transferRegistryEntry(
+    item: DownloadItem,
+    plan: ArchiveVideoPlan,
+    sink: DownloadSink,
+    client: OkHttpClient,
+    onSafeOffset: (Long?) -> Unit,
+    onHeaders: (totalBytes: Long?, validator: String?) -> Unit,
+    onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+) {
+    val total = plan.videoSize
+    onSafeOffset(null)
+    onHeaders(total, null)
+    onProgress(sink.length().coerceAtMost(total), total)
+    val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+    val job = currentCoroutineContext()[kotlinx.coroutines.Job]
+    job?.invokeOnCompletion { cancelled.set(true) }
+    withContext(downloadDispatcher) {
+        val source = HttpRangeSource.open(client, item.sourceUrl, item.sourceHeaders)
+            ?: throw IOException("The server does not support partial downloads")
+        try {
+            val session = ArchiveExtractors.open(source) ?: throw IOException("Not a supported archive")
+            val entry = session.listing.entries.getOrNull(plan.entryIndex)?.takeIf { it.path == plan.entryName }
+                ?: singleVideoEntry(session.listing.entries)
+                ?: throw IOException("The archive does not hold the expected video")
+            // The sink is the output: written in place, never committed (the scheduler finalizes the file).
+            val output = SinkArchiveOutput(sink, onCommit = { "" }, onAbort = { sink.truncate(0L) })
+            try {
+                val result = session.extract(entry, output, ArchiveCancel { cancelled.get() }) { progress ->
+                    onProgress(progress.bytesDone, total)
+                }
+                when (result) {
+                    is ExtractResult.Success -> Unit
+                    is ExtractResult.Cancelled -> throw CancellationException("Download stopped")
+                    is ExtractResult.CrcMismatch -> {
+                        sink.truncate(0L)
+                        throw ArchiveCrcException()
+                    }
+                    is ExtractResult.PasswordRequired -> throw IOException("The archive is password protected")
+                    is ExtractResult.Unsupported -> throw IOException(result.reason)
+                    is ExtractResult.Failed -> throw IOException(result.message, result.cause)
+                }
+            } finally {
+                output.release()
+            }
+        } finally {
+            source.close()
+        }
+    }
+    onProgress(total, total)
 }

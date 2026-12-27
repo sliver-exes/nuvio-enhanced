@@ -17,6 +17,7 @@ import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSMutableURLRequest
+import platform.Foundation.NSTemporaryDirectory
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequestReloadIgnoringLocalCacheData
 import platform.Foundation.NSURLSession
@@ -70,6 +71,23 @@ internal actual object ArchivePlatform {
         if (directory.isEmpty()) return null
         return PosixArchiveOutput("$directory/$fileName.part", "$directory/$fileName")
     }
+
+    actual fun createScratchOutput(fileName: String): ArchiveOutput? {
+        val directory = NSTemporaryDirectory().trimEnd('/') + "/archive-scratch"
+        val manager = NSFileManager.defaultManager
+        if (!manager.fileExistsAtPath(directory)) {
+            if (!manager.createDirectoryAtPath(directory, true, null, null)) return null
+        } else {
+            // Left over from a player that was killed: nothing reads those files any more.
+            (manager.contentsOfDirectoryAtPath(directory, null) as? List<*>)?.forEach { name ->
+                manager.removeItemAtPath("$directory/$name", null)
+            }
+        }
+        // Not under the downloads folder, so no security scope is needed; abort deletes it.
+        return PosixArchiveOutput("$directory/$fileName.part", "$directory/$fileName")
+    }
+
+    actual fun scratchFreeBytes(): Long? = freeBytesNear("")
 
     actual fun deleteFile(uri: String): Boolean = withDownloadsDirectory {
         val path = uri.toIosPath()
@@ -209,6 +227,8 @@ private class PosixArchiveOutput(
         check(manager.moveItemAtPath(partPath, finalPath, null)) { "Could not finalize the extracted video" }
         return NSURL.fileURLWithPath(finalPath).absoluteString ?: "file://$finalPath"
     }
+
+    override fun release() = closeHandle()
 
     override fun abort() {
         closeHandle()

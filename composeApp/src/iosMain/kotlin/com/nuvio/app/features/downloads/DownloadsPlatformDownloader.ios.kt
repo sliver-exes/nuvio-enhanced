@@ -8,6 +8,7 @@ import platform.UIKit.UIBackgroundTaskInvalid
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.atomicfu.locks.SynchronizedObject
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.features.archive.ArchiveStreamDownloads
 import com.nuvio.app.features.p2p.IosTorrentDownloadEngine
 import com.nuvio.app.features.p2p.downloadDiskNeedBytes
 import com.nuvio.app.features.p2p.downloadStorageFullMessage
@@ -353,6 +354,27 @@ internal actual object DownloadsPlatformDownloader {
         if (request.item.torrent != null) {
             return startTorrentDownload(request, onProgress, onSuccess, onFailure)
         }
+        // A link that names an archive (or whose entry the picker chose) is unpacked while it downloads.
+        // Every other download takes the unchanged path below without any extra work.
+        if (ArchiveStreamDownloads.worthDetecting(request.item.id, request.item.sourceUrl)) {
+            return IosArchiveAwareHandle(
+                request = request,
+                onProgress = onProgress,
+                onSuccess = onSuccess,
+                onFailure = onFailure,
+                onPaused = onPaused,
+                startPlain = { startPlainDownload(request, onProgress, onSuccess, onFailure) },
+            )
+        }
+        return startPlainDownload(request, onProgress, onSuccess, onFailure)
+    }
+
+    private fun startPlainDownload(
+        request: DownloadPlatformRequest,
+        onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
+        onSuccess: (localFileUri: String, totalBytes: Long?) -> Unit,
+        onFailure: (message: String) -> Unit,
+    ): DownloadsTaskHandle {
         lateinit var handle: HybridDownloadsTaskHandle
         val callbacks = DownloadCallbacks(
             onProgress = onProgress,

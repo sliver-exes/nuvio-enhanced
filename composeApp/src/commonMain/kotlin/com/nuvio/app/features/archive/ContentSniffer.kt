@@ -92,6 +92,9 @@ internal fun nameForInnerVideo(savedName: String, entryName: String): String {
     }
 }
 
+/** True when the URL's path ends in an archive extension (zip, rar, 7z, tar...): worth a peek inside. */
+internal fun isArchiveUrl(url: String): Boolean = hasArchiveExtension(url)
+
 /** True when the URL's path ends in ".zip": the one hint that makes a download peek inside before fetching. */
 internal fun isZipUrl(url: String): Boolean =
     lastSegment(url).substringAfterLast('.', "").lowercase() == "zip"

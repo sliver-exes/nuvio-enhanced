@@ -20,6 +20,15 @@ internal expect object ArchivePlatform {
      */
     fun createOutput(archiveUri: String, fileName: String): ArchiveOutput?
 
+    /**
+     * A scratch output named [fileName] in the app's private cache (not next to any archive), for playing a
+     * remote compressed archive while it decodes. [ArchiveOutput.abort] deletes it; it is never committed.
+     */
+    fun createScratchOutput(fileName: String): ArchiveOutput?
+
+    /** Free bytes where [createScratchOutput] writes, or null when unknown. */
+    fun scratchFreeBytes(): Long?
+
     fun deleteFile(uri: String): Boolean
 
     /** Free bytes on the volume holding [uri], or null when unknown. */

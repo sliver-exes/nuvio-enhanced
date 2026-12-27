@@ -32,10 +32,10 @@ internal object ArchivePlayGate {
         val name = ArchivePlatform.fileName(uri).ifBlank { item.fileName }
         if (isVideoFileName(name)) return@withContext null
         val head = ArchivePlatform.readHead(uri, SNIFF_BYTES)
-        if (sniffContent(head) != ArchiveFormat.Zip) return@withContext null
+        if (ArchiveExtractors.forHeader(head) == null) return@withContext null
         val source = ArchivePlatform.openLocalSource(uri) ?: return@withContext null
         try {
-            val plan = runCatching { peekZip(source).video }.getOrNull() ?: return@withContext null
+            val plan = runCatching { peekVideoPlan(source) }.getOrNull() ?: return@withContext null
             ArchiveGateInfo(item, uri, plan, source.length, ArchivePlatform.freeBytesNear(uri))
         } finally {
             source.close()
@@ -55,7 +55,12 @@ internal object ArchivePlayGate {
         if (info.canPlayDirect) {
             playDirect(info)
         } else {
-            ArchivePlayWhileExtracting.start(info.uri, info.plan.entryIndex, { ArchivePlatform.openLocalSource(info.uri) })
+            ArchivePlayWhileExtracting.start(
+                entryIndex = info.plan.entryIndex,
+                openArchive = { ArchivePlatform.openLocalSource(info.uri) },
+                createOutput = { name -> ArchivePlatform.createOutput(info.uri, name) },
+                freeBytes = { ArchivePlatform.freeBytesNear(info.uri) },
+            )
         }
     }
 }
@@ -70,12 +75,14 @@ internal object ArchiveStreamGate {
         val lower = url.lowercase()
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
         if (lower.startsWith("http://127.0.0.1:") && "/$LOOPBACK_PATH_PREFIX/" in lower) return false
-        return lower.substringBefore('?').substringBefore('#').endsWith(".zip")
+        return isArchiveUrl(lower.substringBefore('?').substringBefore('#'))
     }
 
     /**
-     * The loopback URL that serves the single video of the remote zip at [url], or null when the link is not
-     * a zip of one stored-readable video (then it plays as given). Costs a few small Range requests.
+     * The loopback URL that plays the single video of the remote archive at [url] without downloading it, or null
+     * when the link is not an archive of one video (then it plays as given). Costs a few small Range requests.
+     * Stored entries are served in place (seeking works); compressed ones decode into a scratch file while the
+     * player runs, starting after 8 MB, with seeks ahead of the decoder waiting.
      */
     suspend fun proxied(url: String, headers: Map<String, String>): String? {
         if (!worthProbing(url) || url in rejected) return null
@@ -85,17 +92,30 @@ internal object ArchiveStreamGate {
                 rejected += url
                 return@withContext null
             }
-            val plan = try {
-                runCatching { peekZip(probe).video }.getOrNull()
+            val result = try {
+                StreamMappers.map(
+                    StreamProbe(probe, SegmentSource.Remote(url, headers), url.substringBefore('?').substringAfterLast('/')),
+                )
             } finally {
                 probe.close()
             }
-            if (plan == null || !plan.randomAccess) {
-                rejected += url
-                return@withContext null
+            val served = when (result) {
+                is StreamMapResult.Mapped -> ArchiveServers.serve(result.file)
+                is StreamMapResult.Refused ->
+                    if (result.reason == NotStreamable.Compressed || result.reason == NotStreamable.Solid) {
+                        ArchivePlayWhileExtracting.start(
+                            entryIndex = null,
+                            openArchive = { ArchivePlatform.openRemoteSource(url, headers) },
+                            createOutput = ArchivePlatform::createScratchOutput,
+                            freeBytes = ArchivePlatform::scratchFreeBytes,
+                        )
+                    } else {
+                        null
+                    }
+                null -> null
             }
-            plan.mapping.toVirtualFile(SegmentSource.Remote(url, headers), plan.entryName.substringAfterLast('/'))
-                ?.let { ArchiveServers.serve(it) }
+            if (served == null) rejected += url
+            served
         }
     }
 }

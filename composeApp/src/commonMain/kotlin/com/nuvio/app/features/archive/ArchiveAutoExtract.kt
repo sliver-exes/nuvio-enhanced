@@ -21,10 +21,10 @@ internal object ArchiveAutoExtract {
         scope.launch {
             if (!ArchiveSettings.current().autoExtract) return@launch
             val head = ArchivePlatform.readHead(localFileUri, SNIFF_BYTES)
-            if (sniffContent(head) != ArchiveFormat.Zip) return@launch
+            if (ArchiveExtractors.forHeader(head) == null) return@launch
             val source = ArchivePlatform.openLocalSource(localFileUri) ?: return@launch
             val hasVideo = try {
-                runCatching { peekZip(source).video != null }.getOrDefault(false)
+                runCatching { peekVideoPlan(source) != null }.getOrDefault(false)
             } finally {
                 source.close()
             }

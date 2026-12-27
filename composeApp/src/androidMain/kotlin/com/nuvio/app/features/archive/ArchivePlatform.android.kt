@@ -83,6 +83,24 @@ internal actual object ArchivePlatform {
         }
     }.getOrNull()
 
+    private fun scratchDirectory(): File? = context?.cacheDir?.let { File(it, "archive-scratch") }
+
+    actual fun createScratchOutput(fileName: String): ArchiveOutput? = runCatching {
+        val directory = scratchDirectory() ?: return@runCatching null
+        check(directory.isDirectory || directory.mkdirs()) { "No scratch folder" }
+        // Left over from a player that was killed: nothing reads those files any more.
+        directory.listFiles()?.forEach { it.delete() }
+        val part = File(directory, "$fileName.part")
+        SinkArchiveOutput(
+            sink = FileDownloadSink(part),
+            onCommit = { error("Scratch output is never committed") },
+            onAbort = { part.delete() },
+        )
+    }.getOrNull()
+
+    actual fun scratchFreeBytes(): Long? =
+        runCatching { StatFs((scratchDirectory()?.parentFile ?: return null).path).availableBytes }.getOrNull()
+
     actual fun deleteFile(uri: String): Boolean =
         if (AndroidDownloadExport.isContentUri(uri)) {
             AndroidDownloadExport.delete(uri)
@@ -251,6 +269,8 @@ internal class SinkArchiveOutput(
         closeStream()
         runCatching { onAbort() }
     }
+
+    override fun release() = closeStream()
 
     private fun closeStream() {
         runCatching { stream?.close() }

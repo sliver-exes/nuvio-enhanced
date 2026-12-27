@@ -433,6 +433,18 @@ class WatchProgressIdentityTest {
     }
 
     @Test
+    fun `delta upsert does not resurrect a row with a pending delete`() {
+        val decision = WatchProgressRepository.decideWatchProgressDeltaEvent(
+            current = null,
+            event = deltaEvent(operation = "upsert", progressKey = "opaque"),
+            isLocalDirty = false,
+            isPendingDelete = true,
+        )
+
+        assertEquals(WatchProgressDeltaDecisionType.IGNORE, decision.type)
+    }
+
+    @Test
     fun `causally newer clean delta applies an authoritative rewind`() {
         val decision = WatchProgressRepository.decideWatchProgressDeltaEvent(
             current = entry(

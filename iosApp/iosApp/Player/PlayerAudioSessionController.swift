@@ -8,6 +8,7 @@ final class PlayerAudioSessionController: NSObject, CXCallObserverDelegate {
     private var interruptionObserver: NSObjectProtocol?
     var onConfigurationChanged: (() -> Void)?
     var onRouteChanged: ((_ lostHeadphones: Bool) -> Void)?
+    var onInterruption: ((_ began: Bool, _ shouldResume: Bool) -> Void)?
     private var routeObserver: NSObjectProtocol?
 
     func activate() {
@@ -20,9 +21,15 @@ final class PlayerAudioSessionController: NSObject, CXCallObserverDelegate {
             ) { [weak self] notification in
                 guard let self, self.isActive,
                       let value = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                      AVAudioSession.InterruptionType(rawValue: value) == .ended else { return }
-                // Restore the session, but leave the player's play/pause decision unchanged.
+                      let type = AVAudioSession.InterruptionType(rawValue: value) else { return }
+                if type == .began {
+                    self.onInterruption?(true, false)
+                    return
+                }
+                // Restore the session; the player resumes only if it was playing when the interruption began.
                 self.configure()
+                let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                self.onInterruption?(false, AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume))
             }
         }
         observeRoute()

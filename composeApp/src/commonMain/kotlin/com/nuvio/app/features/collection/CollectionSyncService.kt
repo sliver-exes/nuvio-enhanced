@@ -50,7 +50,7 @@ object CollectionSyncService {
     suspend fun pullFromServer(profileId: Int) {
         if (ProfileRepository.activeProfileId != profileId) return
         runCatching {
-            if (SyncDirtyStorage.isDirty(SYNC_DIRTY_COLLECTIONS, profileId)) {
+            if (SyncDirtyStorage.isDirty(SYNC_DIRTY_COLLECTIONS, profileId) && !CollectionRepository.isLocalUnreadable) {
                 // Local edits that never reached the server win: push them, keep them if the push fails.
                 log.i { "pullFromServer — unsynced local edits, pushing instead of pulling" }
                 pushToRemote(profileId)
@@ -89,7 +89,7 @@ object CollectionSyncService {
 
             if (remoteCollections != null) {
                 if (ProfileRepository.activeProfileId != profileId) return@runCatching
-                if (SyncDirtyStorage.isDirty(SYNC_DIRTY_COLLECTIONS, profileId)) {
+                if (SyncDirtyStorage.isDirty(SYNC_DIRTY_COLLECTIONS, profileId) && !CollectionRepository.isLocalUnreadable) {
                     // Edited while this pull was in flight.
                     pushToRemote(profileId)
                     return
@@ -123,6 +123,7 @@ object CollectionSyncService {
     private suspend fun pushToRemote(profileId: Int): Boolean {
         return try {
             if (ProfileRepository.activeProfileId != profileId) return false
+            if (CollectionRepository.isLocalUnreadable) return false
             val collectionsJson = CollectionRepository.exportToJson()
             if (ProfileRepository.activeProfileId != profileId) return false
             val jsonElement = runCatching {

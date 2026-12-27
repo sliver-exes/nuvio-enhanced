@@ -1,10 +1,10 @@
-name: rclone simulation
-run-name: "rclone-sim: ${{ github.event.head_commit.message }}"
+name: simulation
+run-name: "sim: ${{ github.event.head_commit.message }}"
 
-# Nuvio's real rclone code against a real rclone v1.76.0 rcd with fixture remotes (a combine with hidden upstreams, crypt,
-# alias, an empty folder, archives only, 10 levels, about 5000 files, unicode names), so cloud bugs show up here and not
-# in the app. Scenarios that fail on the current code are KnownBug skips listed in the job summary. One job, under 15 minutes:
-# it restores the Check build state (never saves one) and runs only composeApp's sim tests. See .github/scripts/ci-rclone-sim.sh.
+# Nuvio's real code against real or local servers, in one job: rclone (a real rclone v1.76.0 rcd with fixture remotes),
+# downloads and archives (a local HTTP test server and archives made in CI), and Trakt, addons, search and the web resolver
+# (mock servers the tests start). The log and the job summary list every test with pass, skip or fail. Under 15 minutes:
+# it restores the Check build state (never saves one) and runs only the sim tests. See .github/scripts/ci-sim.sh.
 
 on:
   push:
@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rclone-sim-${{ github.ref }}
+  group: sim-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -27,7 +27,7 @@ defaults:
 
 jobs:
   sim:
-    name: "Real rclone 1.76.0, fixture remotes, host tests"
+    name: "rclone, downloads and archives, Trakt and services: host tests"
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -63,7 +63,7 @@ jobs:
             .gradle
             .kotlin
             ~/.gradle/caches/build-cache-1
-          key: rclone-sim-${{ github.sha }}
+          key: sim-${{ github.sha }}
           restore-keys: |
             check-${{ github.ref }}-
             check-refs/heads/main-
@@ -76,14 +76,14 @@ jobs:
           restore-keys: |
             robolectric-
 
-      - name: Real rclone, fixtures, simulation tests
-        run: ./.github/scripts/ci-rclone-sim.sh
+      - name: Fixtures, servers, simulation tests
+        run: ./.github/scripts/ci-sim.sh
 
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: rclone-sim-test-reports
+          name: sim-test-reports
           path: |
             composeApp/build/reports/tests
             composeApp/build/test-results

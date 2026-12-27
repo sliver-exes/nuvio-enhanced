@@ -110,7 +110,7 @@ class WeTrakrSyncRepository internal constructor(
                         previous.userId == user.id
                     val next = if (unchanged) {
                         previous.copy(
-                            playback = fetchPlayback(scope) ?: previous.playback,
+                            playback = (fetchPlayback(scope) ?: previous.playback).withoutPending(previous.pendingCancels),
                             checkedAtEpochMs = attemptedAt,
                         )
                     } else {
@@ -118,7 +118,7 @@ class WeTrakrSyncRepository internal constructor(
                         checkScope(scope)
                         val episodes = fetchWatchedEpisodes(scope)
                         checkScope(scope)
-                        val playback = fetchPlayback(scope) ?: previous.playback
+                        val playback = (fetchPlayback(scope) ?: previous.playback).withoutPending(previous.pendingCancels)
                         val ratings = fetchRatings(scope) ?: previous.ratings
                         checkScope(scope)
                         val liveShowKeys = entries
@@ -204,6 +204,20 @@ class WeTrakrSyncRepository internal constructor(
         if (playback.isEmpty()) return
         mutate(scope) { snapshot ->
             snapshot.copy(playback = snapshot.playback.filterNot { it in playback }) to Unit
+        }
+    }
+
+    /** Removes the entries' playback rows locally and queues them for a server cancel; returns nothing to re-resolve. */
+    internal suspend fun queueCancels(scope: WeTrakrAuthScope, entries: Collection<WatchProgressEntry>, dismissed: Map<String, Long>) {
+        mutate(scope) { snapshot -> snapshot.withQueuedCancels(entries, dismissed) to Unit }
+    }
+
+    internal suspend fun pendingCancels(scope: WeTrakrAuthScope): List<WeTrakrPlayback> =
+        mutate(scope) { snapshot -> snapshot to snapshot.pendingCancels }
+
+    internal suspend fun cancelDelivered(scope: WeTrakrAuthScope, playback: WeTrakrPlayback) {
+        mutate(scope) { snapshot ->
+            snapshot.copy(pendingCancels = snapshot.pendingCancels.filterNot { it.sameTargetAs(playback) }) to Unit
         }
     }
 

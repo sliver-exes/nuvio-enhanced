@@ -89,6 +89,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -139,7 +140,15 @@ import com.nuvio.app.features.cloud.CloudLibraryItemType
 import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.cloud.CloudLibraryUiState
 import com.nuvio.app.features.cloud.TorboxCloudConnectDialog
+import com.nuvio.app.features.downloads.StoredOfflineMeta
+import com.nuvio.app.features.rclone.CloudCard
+import com.nuvio.app.features.rclone.CloudCardKind
+import com.nuvio.app.features.rclone.RcloneCardMenu
+import com.nuvio.app.features.rclone.RcloneFolderDownloadHost
 import com.nuvio.app.features.rclone.RcloneLibraryRow
+import com.nuvio.app.features.rclone.RcloneMetaStore
+import com.nuvio.app.features.rclone.rememberCloudWatchState
+import com.nuvio.app.features.rclone.rememberRcloneCardActionsHost
 import com.nuvio.app.features.rclone.RcloneLinkRow
 import com.nuvio.app.features.rclone.rememberRcloneConfigured
 import com.nuvio.app.features.rclone.rememberRcloneLinkVisible
@@ -172,6 +181,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -189,12 +199,12 @@ import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.core.poster.withCustomPosterUrl
 import com.nuvio.app.core.ui.rememberScreenActiveInfiniteFloat
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -207,6 +217,8 @@ fun LibraryScreen(
     onCloudFilePlay: ((CloudLibraryItem, CloudLibraryFile) -> Unit)? = null,
     onConnectCloudClick: (() -> Unit)? = null,
     onConnectRcloneClick: (() -> Unit)? = null,
+    /** A Folder card of Library > Cloud was tapped: open the folder browser at [remote]/[folder]. */
+    onCloudFolderClick: ((remote: String, folder: String) -> Unit)? = null,
     disintegrationRequest: DisintegrationRequest<String>? = null,
     onCatalogClick: ((HomeCatalogSection) -> Unit)? = null,
     onPreviewClick: ((MetaPreview) -> Unit)? = null,
@@ -273,6 +285,17 @@ fun LibraryScreen(
     val showRcloneLink = rememberRcloneLinkVisible(enabled = sourceMode == LibraryViewMode.Cloud && onConnectRcloneClick != null)
     val rcloneConfigured = rememberRcloneConfigured(enabled = sourceMode == LibraryViewMode.Cloud)
     val torboxConnected = cloudSettings.apiKeyFor(DebridProviders.TORBOX_ID).isNotBlank()
+    // Library > Cloud grid: the indexed cloud as poster cards, shown once a remote is configured and has cards.
+    val cloudGridEnabled = sourceMode == LibraryViewMode.Cloud && rcloneConfigured
+    val cloudAllCards = rememberCloudCards(enabled = cloudGridEnabled)
+    val cloudSearchCards = rememberCloudSearchCards(enabled = cloudGridEnabled, query = cloudSearchQuery)
+    val cloudGridMode = cloudGridEnabled && (cloudAllCards == null || cloudAllCards.isNotEmpty())
+    val cloudMetaFlow = remember(cloudGridMode) {
+        if (cloudGridMode) RcloneMetaStore.all else MutableStateFlow(emptyMap<String, StoredOfflineMeta>())
+    }
+    val cloudMeta by cloudMetaFlow.collectAsStateWithLifecycle()
+    val cloudWatch = if (cloudGridMode) rememberCloudWatchState() else null
+    var cloudMenuCard by remember { mutableStateOf<CloudCard?>(null) }
     var libraryGenre by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryYear by rememberSaveable { mutableStateOf<String?>(null) }
     var libraryWatchedFilterName by rememberSaveable { mutableStateOf(LibraryWatchedFilter.ALL.name) }
@@ -361,12 +384,76 @@ fun LibraryScreen(
             )
         }
     }
+    val cloudShownCards = cloudSearchCards ?: cloudAllCards.orEmpty()
+    val cloudCardsById = remember(cloudShownCards) { cloudShownCards.associateBy(CloudCard::id) }
+    val cloudSort = effectiveLibrarySortOption(displaySettings.sortOption, LibrarySourceMode.LOCAL)
+    val cloudWatchedKeySet = remember(cloudShownCards, watchedUiState.watchedKeys, cloudWatch) {
+        if (cloudWatch == null) {
+            watchedUiState.watchedKeys
+        } else {
+            cloudWatchedKeys(cloudShownCards, watchedUiState.watchedKeys, cloudWatch::isWatched)
+        }
+    }
+    val cloudProjection = remember(
+        cloudGridMode,
+        cloudShownCards,
+        cloudMeta,
+        displaySettings.selectedType,
+        cloudSort,
+        libraryGenre,
+        libraryYear,
+        libraryWatchedFilter,
+        cloudWatchedKeySet,
+        fullyWatchedSeriesKeys,
+    ) {
+        if (cloudGridMode) {
+            buildCloudProjection(
+                sections = buildCloudSections(cloudShownCards) { id -> cloudMeta[id] },
+                selectedType = displaySettings.selectedType,
+                sortOption = cloudSort,
+                selectedGenre = libraryGenre,
+                selectedYear = libraryYear,
+                watchedFilter = libraryWatchedFilter,
+                isWatched = { item ->
+                    WatchingState.isPosterWatched(
+                        watchedKeys = cloudWatchedKeySet,
+                        item = item.toMetaPreview(),
+                        fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                    )
+                },
+            )
+        } else {
+            LibraryVerticalProjection(
+                availableSections = emptyList(),
+                selectedSectionKey = null,
+                availableTypes = emptyList(),
+                selectedType = null,
+                entries = emptyList(),
+            )
+        }
+    }
     val releaseInfoFor = remember(hydratedReleaseInfo, unknownReleaseLabel) {
         { item: LibraryItem ->
             resolveReleaseInfoForDisplay(
                 stored = item.releaseInfo,
                 hydrated = hydratedReleaseInfo[item.libraryReleaseInfoKey()],
                 fallback = unknownReleaseLabel,
+            )
+        }
+    }
+    // Series cards of the cloud grid carry an episode-count line under the poster, after the year when there is one.
+    val cloudEpisodeCounts = remember(cloudShownCards) {
+        cloudShownCards.filter { it.kind == CloudCardKind.Series && it.episodeCount > 0 }.associate { it.id to it.episodeCount }
+    }
+    val cloudEpisodeLines by produceState(emptyMap<Int, String>(), cloudEpisodeCounts) {
+        value = cloudEpisodeCounts.values.distinct().associateWith { getPluralString(Res.plurals.downloads_episodes, it, it) }
+    }
+    val cloudReleaseInfoFor = remember(releaseInfoFor, cloudEpisodeCounts, cloudEpisodeLines) {
+        { item: LibraryItem ->
+            cloudReleaseLine(
+                base = releaseInfoFor(item),
+                hasYear = !item.releaseInfo.isNullOrBlank(),
+                episodes = cloudEpisodeCounts[item.id]?.let(cloudEpisodeLines::get),
             )
         }
     }
@@ -652,6 +739,26 @@ fun LibraryScreen(
                     null
                 }
 
+            val cloudPosterClick: (LibraryItem) -> Unit = { item ->
+                val card = cloudCardsById[item.id]
+                if (card?.opensFolder == true) {
+                    onCloudFolderClick?.invoke(card.remote, card.path)
+                } else {
+                    onPosterClick?.invoke(item)
+                }
+            }
+            val cloudPosterLongClick: (LibraryItem, LibrarySection) -> Unit = { item, _ ->
+                cloudMenuCard = cloudCardsById[item.id]
+            }
+            if (cloudGridMode) {
+                CloudMetaFeeder(
+                    listState = listState,
+                    entries = remember(cloudProjection.entries) { cloudProjection.entries.map { it.item.type to it.item.id } },
+                    columns = gridColumns,
+                    cardsById = cloudCardsById,
+                )
+            }
+
             val onActiveDownloadTogglePause: (ActiveDownloadCard) -> Unit = { activeItem ->
                 val movie = activeItem.movieDownload
                 if (movie != null) {
@@ -668,7 +775,65 @@ fun LibraryScreen(
                 listState = listState,
             ) {
 
-            if (sourceMode == LibraryViewMode.Cloud) {
+            if (sourceMode == LibraryViewMode.Cloud && cloudGridMode) {
+                cloudGridContent(
+                    cards = cloudAllCards,
+                    projection = cloudProjection,
+                    columns = gridColumns,
+                    sortOption = cloudSort,
+                    watchedFilter = libraryWatchedFilter,
+                    searchActive = cloudSearchCards != null,
+                    searchVisible = cloudSearchVisible,
+                    searchQuery = cloudSearchQuery,
+                    onSearchQueryChange = { cloudSearchQuery = it },
+                    releaseInfoFor = cloudReleaseInfoFor,
+                    watchedKeys = cloudWatchedKeySet,
+                    fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                    onPosterClick = cloudPosterClick,
+                    onPosterLongClick = cloudPosterLongClick,
+                    onGenreSelected = { genre -> libraryGenre = genre },
+                    onYearSelected = { year -> libraryYear = year },
+                    onWatchedFilterSelected = { filter -> libraryWatchedFilterName = filter.name },
+                    debridHeader = cloudGridDebridPlan(cloudUiState.isEnabled, cloudUiState.hasConnectedProvider).header,
+                    debrid = {
+                        cloudLibraryContent(
+                            uiState = cloudUiState,
+                            selectedProviderId = selectedProviderId,
+                            selectedType = selectedType,
+                            selectedCloudItemKey = selectedCloudItemKey,
+                            searchQuery = cloudSearchQuery,
+                            searchVisible = false,
+                            onSearchQueryChange = { cloudSearchQuery = it },
+                            onProviderSelected = {
+                                selectedProviderId = it
+                                selectedTypeName = null
+                                selectedCloudItemKey = null
+                            },
+                            onTypeSelected = {
+                                selectedTypeName = it?.name
+                                selectedCloudItemKey = null
+                            },
+                            onItemSelected = { item ->
+                                val playableFiles = item.playableFiles
+                                when {
+                                    playableFiles.size == 1 -> onCloudFilePlay?.invoke(item, playableFiles.first())
+                                    playableFiles.size > 1 -> selectedCloudItemKey = item.stableKey
+                                }
+                            },
+                            onFileSelected = { item, file -> onCloudFilePlay?.invoke(item, file) },
+                            onBackToItems = { selectedCloudItemKey = null },
+                            onRefresh = { CloudLibraryRepository.refresh() },
+                            onConnectCloudClick = onConnectCloudClick,
+                            rcloneConfigured = true,
+                            showRcloneRow = false,
+                            onConnectTorboxApiKeyClick = if (torboxConnected) null else {
+                                { showTorboxConnectDialog = true }
+                            },
+                        )
+                    },
+                    rcloneRow = { cloudLibraryRcloneLinkItem(onConnectRcloneClick.takeIf { showRcloneLink }, rcloneConfigured) },
+                )
+            } else if (sourceMode == LibraryViewMode.Cloud) {
                 cloudLibraryContent(
                     uiState = cloudUiState,
                     selectedProviderId = selectedProviderId,
@@ -855,6 +1020,17 @@ fun LibraryScreen(
         )
     }
 
+    if (sourceMode == LibraryViewMode.Cloud && cloudGridMode) {
+        RcloneFolderDownloadHost()
+        cloudMenuCard?.let { card ->
+            RcloneCardMenu(
+                card = card,
+                onDismiss = { cloudMenuCard = null },
+                host = rememberRcloneCardActionsHost(),
+            )
+        }
+    }
+
     val pendingDeletionIds = downloadPendingDeletionIds
     if (!pendingDeletionIds.isNullOrEmpty()) {
         DownloadDeleteConfirmation(
@@ -867,6 +1043,119 @@ fun LibraryScreen(
         )
     }
 }
+
+/** Library > Cloud with rclone cards: status row, search, the Downloaded controls and grid, then the Debrid rows below. */
+private fun LazyListScope.cloudGridContent(
+    cards: List<CloudCard>?,
+    projection: LibraryVerticalProjection,
+    columns: Int,
+    sortOption: LibrarySortOption,
+    watchedFilter: LibraryWatchedFilter,
+    searchActive: Boolean,
+    searchVisible: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    releaseInfoFor: (LibraryItem) -> String,
+    watchedKeys: Set<String>,
+    fullyWatchedSeriesKeys: Set<String>,
+    onPosterClick: (LibraryItem) -> Unit,
+    onPosterLongClick: (LibraryItem, LibrarySection) -> Unit,
+    onGenreSelected: (String?) -> Unit,
+    onYearSelected: (String?) -> Unit,
+    onWatchedFilterSelected: (LibraryWatchedFilter) -> Unit,
+    /** Whether the "Debrid" header sits above the Torbox rows (a connected provider); the section itself always shows. */
+    debridHeader: Boolean,
+    debrid: LazyListScope.() -> Unit,
+    rcloneRow: LazyListScope.() -> Unit,
+) {
+    rcloneRow()
+    if (searchVisible) {
+        item(key = "cloud-grid-search") {
+            val focusRequester = remember { FocusRequester() }
+            LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+            CloudLibrarySearchField(
+                query = searchQuery,
+                onQueryChange = onSearchQueryChange,
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .focusRequester(focusRequester),
+            )
+        }
+    }
+    if (cards == null) {
+        libraryVerticalSkeletonItems(columns)
+    } else {
+        stickyHeader(key = "library-saved-controls:cloud:$sortOption") {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .appBackgroundCover(MaterialTheme.colorScheme.background)
+                        .nuvioConsumePointerEvents(),
+                )
+                LibrarySavedControls(
+                    layoutMode = LibraryLayoutMode.VERTICAL,
+                    sourceMode = LibrarySourceMode.LOCAL,
+                    sortOption = sortOption,
+                    verticalProjection = projection,
+                    watchedFilter = watchedFilter,
+                    onSectionSelected = {},
+                    onTypeSelected = LibraryDisplaySettingsRepository::setSelectedType,
+                    onGenreSelected = onGenreSelected,
+                    onYearSelected = onYearSelected,
+                    onWatchedFilterSelected = onWatchedFilterSelected,
+                    onSortSelected = LibraryDisplaySettingsRepository::setSortOption,
+                    modifier = libraryContentTransitionModifier()
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 8.dp, bottom = 14.dp),
+                )
+            }
+        }
+        if (projection.entries.isEmpty() && searchActive) {
+            item(key = "cloud-grid-search-empty") {
+                HomeEmptyStateCard(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    title = stringResource(Res.string.cloudlib_b_search_empty_title),
+                    message = stringResource(Res.string.cloudlib_b_search_empty_message),
+                )
+            }
+        } else {
+            libraryVerticalContent(
+                projection = projection,
+                columns = columns,
+                releaseInfoFor = releaseInfoFor,
+                watchedKeys = watchedKeys,
+                fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                // Custom poster patterns build urls from imdb ids; a cloud card has none.
+                posterPattern = "",
+                onPosterClick = onPosterClick,
+                onPosterLongClick = onPosterLongClick,
+            )
+        }
+    }
+    if (debridHeader) {
+        item(key = "cloud-grid-debrid-header") {
+            Text(
+                text = stringResource(Res.string.cloudlib_b_debrid_header),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
+            )
+        }
+    }
+    // Always below the grid, as 4.1.2 showed it: the Torbox rows, or the "Connect Torbox" prompt when none is connected.
+    debrid()
+}
+
+/** What the Library > Cloud grid shows under the rclone cards. */
+internal data class CloudGridDebridPlan(val showSection: Boolean, val header: Boolean)
+
+/**
+ * The Torbox section is never dropped (4.1.2 always showed it, with its connect prompt); only the "Debrid" header is
+ * tied to a connected provider, because the connect prompt stands alone.
+ */
+internal fun cloudGridDebridPlan(isEnabled: Boolean, hasConnectedProvider: Boolean): CloudGridDebridPlan =
+    CloudGridDebridPlan(showSection = true, header = isEnabled && hasConnectedProvider)
 
 private fun LazyListScope.cloudLibraryContent(
     uiState: CloudLibraryUiState,
@@ -887,6 +1176,8 @@ private fun LazyListScope.cloudLibraryContent(
     /** A config is stored: the rclone row replaces the link, and the empty card does not claim nothing is connected. */
     rcloneConfigured: Boolean = false,
     onConnectTorboxApiKeyClick: (() -> Unit)? = null,
+    /** False under the rclone grid, which already has its own rclone row. */
+    showRcloneRow: Boolean = true,
 ) {
     when {
         !uiState.isLoaded -> {
@@ -904,7 +1195,7 @@ private fun LazyListScope.cloudLibraryContent(
                 )
             }
             cloudLibraryTorboxApiKeyConnectItem(onConnectTorboxApiKeyClick)
-            cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
+            if (showRcloneRow) cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
         }
 
         !uiState.hasConnectedProvider && uiState.isRefreshing -> {
@@ -924,7 +1215,7 @@ private fun LazyListScope.cloudLibraryContent(
                 )
             }
             cloudLibraryTorboxApiKeyConnectItem(onConnectTorboxApiKeyClick)
-            cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
+            if (showRcloneRow) cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
         }
 
         else -> {
@@ -949,7 +1240,7 @@ private fun LazyListScope.cloudLibraryContent(
             }
             val selectedItem = filteredItems.firstOrNull { it.stableKey == selectedCloudItemKey }
 
-            if (selectedItem == null) cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
+            if (selectedItem == null && showRcloneRow) cloudLibraryRcloneLinkItem(onRcloneLinkClick, rcloneConfigured)
 
             if (selectedItem != null) {
                 item {

@@ -52,7 +52,10 @@ internal object RclonePlaylist {
         if (list.hinted) {
             // A folder marked Series or Anime: one show, numbered as the hint reads the names.
             val hints = RcloneBrowsePrefs.state.value.hintsOf(list.remote)
-            val adjusted = hits.map { RcloneHints.adjust(it, RcloneHints.effective(hints, RclonePaths.parent(it.path))) }
+            val adjusted = hits.map {
+                // A hinted ref made by cloud detection has no stored hint: it still reads as a Series folder.
+                RcloneHints.adjust(it, RcloneHints.effective(hints, RclonePaths.parent(it.path)) ?: FolderHint.Series)
+            }
             val entries = RclonePlaylists.seriesEntries("", adjusted)
             if (entries.isNotEmpty()) return ResolvedPlaylist(name, null, entries)
         }

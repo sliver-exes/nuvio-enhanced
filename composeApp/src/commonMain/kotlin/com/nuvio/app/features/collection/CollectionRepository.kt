@@ -53,11 +53,17 @@ object CollectionRepository {
 
     private var hasLoaded = false
 
+    /** True while the stored payload could not be decoded: nothing local may be pushed over the server copy. */
+    @kotlin.concurrent.Volatile
+    internal var isLocalUnreadable = false
+        private set
+
     fun initialize() {
         if (hasLoaded) return
         hasLoaded = true
         val payload = CollectionStorage.loadPayload()
         if (payload.isNullOrBlank()) return
+        isLocalUnreadable = false
 
         runCatching {
             val parsed = json.parseToJsonElement(payload)
@@ -70,17 +76,29 @@ object CollectionRepository {
             }
         }.onFailure { e ->
             log.e(e) { "Failed to load collections from storage" }
+            // Kept once in a side copy; edits made now must not sync over the unread data.
+            isLocalUnreadable = true
+            rawCollectionsJson = JsonArray(emptyList())
+            runCatching {
+                backupUnreadableCollectionsPayload(
+                    payload,
+                    CollectionStorage::loadUnreadableBackup,
+                    CollectionStorage::saveUnreadableBackup,
+                )
+            }
         }
     }
 
     fun onProfileChanged() {
         hasLoaded = false
+        isLocalUnreadable = false
         _collections.value = emptyList()
         rawCollectionsJson = JsonArray(emptyList())
     }
 
     fun clearLocalState() {
         hasLoaded = false
+        isLocalUnreadable = false
         _collections.value = emptyList()
         rawCollectionsJson = JsonArray(emptyList())
     }
@@ -214,6 +232,7 @@ object CollectionRepository {
     }
 
     internal fun applyFromRemote(collections: List<Collection>, rawJson: JsonElement) {
+        isLocalUnreadable = false
         rawCollectionsJson = rawJson
         val normalized = normalizeCollections(collections, source = "remote sync")
         _collections.value = CollectionMobileSettingsRepository.applyToCollections(normalized)
@@ -244,7 +263,7 @@ object CollectionRepository {
     private fun persist(sync: Boolean = true) {
         runCatching {
             CollectionStorage.savePayload(mergedCollectionsJson().toString())
-            if (sync) {
+            if (sync && !isLocalUnreadable) {
                 // Remembered on disk until a push succeeds, so a pull cannot replace this edit.
                 SyncDirtyStorage.setDirty(SYNC_DIRTY_COLLECTIONS, ProfileRepository.activeProfileId, true)
                 _localChangeEvents.tryEmit(Unit)

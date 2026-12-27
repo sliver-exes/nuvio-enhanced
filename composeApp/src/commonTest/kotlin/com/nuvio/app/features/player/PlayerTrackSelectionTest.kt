@@ -281,6 +281,25 @@ class PlayerTrackSelectionTest {
     }
 
     @Test
+    fun fullSubtitleRestoreSkipsForcedTrackWhenIdsChanged() {
+        val tracks = listOf(
+            subtitleTrack(index = 0, language = "en", label = "English forced", isForced = true),
+            subtitleTrack(index = 1, language = "en", label = "English", isForced = false),
+        )
+        val preference = PersistedPlayerTrackPreference(
+            subtitleType = PersistedSubtitleSelectionType.INTERNAL,
+            subtitleLanguage = "en",
+            subtitleName = "English",
+            subtitleTrackId = "old-id",
+            subtitleIsForced = false,
+        )
+        assertEquals(1, findPersistedSubtitleTrackIndex(tracks, preference))
+        assertEquals(1, findPersistedSubtitleTrackIndex(tracks, preference.copy(subtitleLanguage = null)))
+        // Only a forced track exists: still better than nothing.
+        assertEquals(0, findPersistedSubtitleTrackIndex(tracks.take(1), preference))
+    }
+
+    @Test
     fun forcedAddonMatchIgnoresRegularTranslationAddons() {
         val regular = addonSubtitle(id = "english", language = "en")
         val forced = addonSubtitle(

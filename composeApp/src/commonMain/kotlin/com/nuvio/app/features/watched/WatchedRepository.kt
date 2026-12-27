@@ -160,6 +160,9 @@ object WatchedRepository {
     // snapshot or a restart does not bring the item back.
     private val pendingNuvioDeleteLock = SynchronizedObject()
     private val pendingNuvioDeletes = linkedMapOf<String, WatchedItem>()
+    // Same for trackers: a failed tracker un-watch is retried on the next refresh and masks the
+    // provider snapshot meanwhile. Guarded by pendingNuvioDeleteLock.
+    private val pendingProviderDeletes = PendingProviderDeletes()
     private var providerFullyWatchedSeriesKeys: MutableMap<TrackingProviderId, Set<String>> = mutableMapOf()
     private var expandedSiblingKeys: Set<String> = emptySet()
     private var providerExtraWatchedKeys: MutableMap<TrackingProviderId, Set<String>> = mutableMapOf()
@@ -221,7 +224,10 @@ object WatchedRepository {
             dirtyProviderKeys.clear()
         }
         nuvioFullyWatchedSeriesKeys = emptySet()
-        synchronized(pendingNuvioDeleteLock) { pendingNuvioDeletes.clear() }
+        synchronized(pendingNuvioDeleteLock) {
+            pendingNuvioDeletes.clear()
+            pendingProviderDeletes.clear()
+        }
         providerFullyWatchedSeriesKeys.clear()
         expandedSiblingKeys = emptySet()
         providerExtraWatchedKeys.clear()
@@ -261,7 +267,10 @@ object WatchedRepository {
             dirtyProviderKeys.clear()
         }
         nuvioFullyWatchedSeriesKeys = emptySet()
-        synchronized(pendingNuvioDeleteLock) { pendingNuvioDeletes.clear() }
+        synchronized(pendingNuvioDeleteLock) {
+            pendingNuvioDeletes.clear()
+            pendingProviderDeletes.clear()
+        }
         providerFullyWatchedSeriesKeys.clear()
         expandedSiblingKeys = emptySet()
         providerExtraWatchedKeys.clear()
@@ -297,6 +306,9 @@ object WatchedRepository {
             synchronized(pendingNuvioDeleteLock) {
                 storedPayload.pendingDeletes.forEach { item ->
                     pendingNuvioDeletes[watchedItemKey(item.type, item.id, item.season, item.episode)] = item
+                }
+                restoredProviderPayloads.forEach { (providerId, providerPayload) ->
+                    pendingProviderDeletes.add(providerId, providerPayload.pendingDeletes)
                 }
             }
             expandedSiblingKeys = storedPayload.expandedSiblingKeys
@@ -426,6 +438,7 @@ object WatchedRepository {
             }
         }
         return try {
+            retryPendingProviderDeletes(profileId = profileId, operationGeneration = operation.profileGeneration)
             // Marks made while offline could not be uploaded then; do it now.
             if (effectiveSource.providerId == null) {
                 pushDirtyNuvioWatched(profileId = profileId, operationGeneration = operation.profileGeneration)
@@ -506,6 +519,58 @@ object WatchedRepository {
         } catch (error: Throwable) {
             log.w { "Could not upload pending watched removals yet: ${error.message}" }
         }
+    }
+
+    /** Re-sends tracker un-watches whose delete failed earlier (offline, 5xx, 429). */
+    private suspend fun retryPendingProviderDeletes(profileId: Int, operationGeneration: Long) {
+        if (profileId != currentProfileId || operationGeneration != profileGeneration) return
+        val sourceProviderId = activeSource.providerId
+        val presentKeys = itemsStore.read { nuvioItems, providerItems, _, _ ->
+            (sourceProviderId?.let { providerItems[it]?.keys } ?: nuvioItems.keys).toSet()
+        }
+        TrackingProviderRegistry.connectedWatchedProviders().forEach { provider ->
+            val providerId = provider.providerId
+            var dropped = false
+            val pending = synchronized(pendingNuvioDeleteLock) {
+                // Only the active source's own list can show a re-mark; other lists stay queued.
+                if (providerId == sourceProviderId || sourceProviderId == null) {
+                    dropped = pendingProviderDeletes.dropPresent(providerId, presentKeys)
+                }
+                pendingProviderDeletes.items(providerId)
+            }
+            if (dropped) persist()
+            if (pending.isEmpty()) return@forEach
+            try {
+                pending.chunked(DIRTY_PUSH_BATCH_SIZE).forEach { batch ->
+                    provider.delete(profileId = profileId, items = batch)
+                    clearPendingProviderDeletes(profileId, providerId, batch)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                log.w { "Could not upload pending ${providerId.storageId} removals yet: ${error.message}" }
+            }
+        }
+    }
+
+    private fun queuePendingProviderDeletes(
+        profileId: Int,
+        providerId: TrackingProviderId,
+        items: Collection<WatchedItem>,
+    ) {
+        if (profileId != currentProfileId) return
+        synchronized(pendingNuvioDeleteLock) { pendingProviderDeletes.add(providerId, items) }
+        persist()
+    }
+
+    private fun clearPendingProviderDeletes(
+        profileId: Int,
+        providerId: TrackingProviderId,
+        items: Collection<WatchedItem>,
+    ) {
+        if (profileId != currentProfileId) return
+        synchronized(pendingNuvioDeleteLock) { pendingProviderDeletes.remove(providerId, items) }
+        persist()
     }
 
     private fun clearPendingNuvioDeletes(profileId: Int, items: Collection<WatchedItem>) {
@@ -590,10 +655,10 @@ object WatchedRepository {
                 localItems = items.toList(),
                 dirtyKeys = dirtyKeys,
                 acknowledgeDirtyByPresence = source.providerId != null,
-                pendingDeleteKeys = if (source.providerId == null) {
-                    synchronized(pendingNuvioDeleteLock) { pendingNuvioDeletes.keys.toSet() }
-                } else {
-                    emptySet()
+                pendingDeleteKeys = synchronized(pendingNuvioDeleteLock) {
+                    source.providerId
+                        ?.let { providerId -> pendingProviderDeletes.keys(providerId) }
+                        ?: pendingNuvioDeletes.keys.toSet()
                 },
             )
             replaceWatchedItemsForSource(
@@ -1366,6 +1431,7 @@ object WatchedRepository {
                 addAll(providerFullyWatchedSeriesKeys.keys)
                 addAll(providerExtraWatchedKeys.keys)
                 addAll(loadedProviders)
+                addAll(synchronized(pendingNuvioDeleteLock) { pendingProviderDeletes.providerIds() })
             }
             StoredWatchedPayload(
                 items = nuvioItems.values
@@ -1390,6 +1456,7 @@ object WatchedRepository {
                             providerExtraWatchedKeys[providerId].orEmpty(),
                         ),
                         dirtyWatchedKeys = dirtyProviderKeys[providerId].orEmpty().toSet(),
+                        pendingDeletes = synchronized(pendingNuvioDeleteLock) { pendingProviderDeletes.items(providerId) },
                     )
                 },
             )
@@ -1497,10 +1564,12 @@ object WatchedRepository {
         TrackingProviderRegistry.connectedWatchedProviders().forEach { provider ->
             try {
                 provider.delete(profileId = profileId, items = items)
+                clearPendingProviderDeletes(profileId, provider.providerId, items)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 log.e(error) { "Failed to delete watched items from ${provider.providerId.storageId}" }
+                queuePendingProviderDeletes(profileId, provider.providerId, items)
             }
         }
     }

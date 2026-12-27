@@ -568,7 +568,7 @@ internal fun findPersistedSubtitleTrackIndex(
     val forcedFiltered = if (preference.subtitleIsForced == true) {
         languageCandidates.filter { index -> tracks[index].isForced }
     } else {
-        languageCandidates
+        languageCandidates.filterNot { index -> tracks[index].isForced }.ifEmpty { languageCandidates }
     }
     if (forcedFiltered.size == 1) return tracks[forcedFiltered.first()].index
     if (forcedFiltered.size > 1) {
@@ -592,7 +592,7 @@ internal fun findPersistedSubtitleTrackIndex(
         val forcedNameMatches = if (preference.subtitleIsForced == true) {
             nameMatches.filter { it.isForced }
         } else {
-            nameMatches
+            nameMatches.filterNot { it.isForced }.ifEmpty { nameMatches }
         }
         forcedNameMatches.firstOrNull()?.let { return it.index }
     }

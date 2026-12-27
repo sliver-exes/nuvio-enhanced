@@ -1,6 +1,8 @@
 package com.nuvio.app.features.rclone
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,8 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -24,11 +30,11 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -48,18 +54,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nuvio.app.core.ui.Menu
-import com.nuvio.app.core.ui.MenuItem
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.components.HomeEmptyStateCard
 import nuvio.composeapp.generated.resources.Res
-import nuvio.composeapp.generated.resources.action_back
+import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.action_done
 import nuvio.composeapp.generated.resources.action_play
 import nuvio.composeapp.generated.resources.rclone_download_action
-import nuvio.composeapp.generated.resources.rclone_chip_older
 import nuvio.composeapp.generated.resources.rclone_discover_empty
 import nuvio.composeapp.generated.resources.rclone_discover_empty_hidden
 import nuvio.composeapp.generated.resources.rclone_live_failed
@@ -84,7 +88,6 @@ import nuvio.composeapp.generated.resources.rclone_menu_exclude
 import nuvio.composeapp.generated.resources.rclone_menu_mark_as
 import nuvio.composeapp.generated.resources.rclone_menu_play_all
 import nuvio.composeapp.generated.resources.rclone_menu_shuffle
-import nuvio.composeapp.generated.resources.rclone_more_actions
 import nuvio.composeapp.generated.resources.rclone_restore
 import nuvio.composeapp.generated.resources.rclone_series_summary
 import nuvio.composeapp.generated.resources.rclone_titles_summary
@@ -105,6 +108,14 @@ import nuvio.composeapp.generated.resources.rclone_video_count
 import nuvio.composeapp.generated.resources.rclone_view_grid
 import nuvio.composeapp.generated.resources.rclone_view_list
 import nuvio.composeapp.generated.resources.rclone_unavailable_offline
+import nuvio.composeapp.generated.resources.cloudc_add_to_library
+import nuvio.composeapp.generated.resources.cloudc_mark_unwatched
+import nuvio.composeapp.generated.resources.cloudc_mark_watched
+import nuvio.composeapp.generated.resources.cloudc_search_incomplete
+import nuvio.composeapp.generated.resources.cloudc_search_min_chars
+import nuvio.composeapp.generated.resources.cloudc_select
+import nuvio.composeapp.generated.resources.cloudc_select_all
+import nuvio.composeapp.generated.resources.cloudc_selected_count
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -136,6 +147,31 @@ internal class RcloneDiscoverActions(
     val onDownloadFolder: (remote: String, folder: String) -> Unit = RcloneFolderDownloads::open,
     val onFilterOpen: (Boolean) -> Unit = RcloneDiscover::setFilterOpen,
     val onFilter: (String) -> Unit = RcloneDiscover::setFilter,
+    /** A row was ticked or unticked (key from [CloudSelect]); a tap on a row does this while selecting. */
+    val onToggleSelect: (key: String) -> Unit = RcloneDiscover::toggleSelect,
+    val onClearSelection: () -> Unit = RcloneDiscover::clearSelection,
+    val onSelectAll: () -> Unit = RcloneDiscover::selectAll,
+    /** Download of the selection bar: only the ticked files, through the confirm sheet. */
+    val onDownloadSelected: () -> Unit = RcloneDiscover::downloadSelected,
+    val onMarkSelected: (watched: Boolean) -> Unit = RcloneDiscover::markSelected,
+    val onAddSelectedToLibrary: () -> Unit = RcloneDiscover::addSelectedToLibrary,
+    /** A folder row came on screen: resolves whether it is a series folder (one Series card). */
+    val onFolderCard: suspend (remote: String, folder: String) -> Unit = RcloneDiscover::requestFolderCard,
+    /**
+     * The long-press card menu of a row: Part B's RcloneCardMenu (library, watched, download) and then [extraItems]
+     * (Select, Play all, Shuffle, Mark as type, Exclude). It is the only folder menu; the screen supplies it.
+     */
+    val cardMenu: @Composable (card: CloudCard, extraItems: List<CloudMenuExtra>, onDismiss: () -> Unit) -> Unit = { _, _, _ -> },
+)
+
+/** One more item of the long-press menu, as data: the integration renders it in the menu it hosts. */
+internal class CloudMenuExtra(
+    val label: String,
+    val icon: ImageVector? = null,
+    /** Shown ticked (the folder's current type mark). */
+    val selected: Boolean = false,
+    /** Runs after the menu is dismissed. */
+    val onClick: () -> Unit,
 )
 
 /** The content under Discover's filter row while Type is Cloud: a search result list, or the folder view. */
@@ -181,9 +217,11 @@ internal fun LazyListScope.rcloneDiscoverContent(
     }
     item(key = "cloud-modes") { ModeBar(state, scopeRemotes, actions) }
     if (state.searching) {
-        item(key = "cloud-chips") { FilterChips(state.filter, actions) }
-        if (state.titlesMode && state.hits.isNotEmpty()) titleRows(state.titles, actions) else searchRows(state, actions)
+        searchRows(state, actions)
         return
+    }
+    if (state.selecting) {
+        stickyHeader(key = "cloud-select-bar") { SelectionBar(state, actions) }
     }
     if (state.titlesMode) {
         titleRows(state.titles, actions)
@@ -267,19 +305,34 @@ internal fun LazyListScope.rcloneDiscoverContent(
                     ) {
                         for (column in 0 until columns) {
                             val name = view.folders.getOrNull(row * columns + column)
-                            if (name == null) {
+                            if (name == null || here == null) {
                                 Box(modifier = Modifier.weight(1f))
                             } else {
-                                val menuPath = here?.let { RclonePaths.join(it.second, name) }
-                                val hint = here?.let { state.prefs.hintsOf(it.first)[menuPath] }
+                                val folder = RclonePaths.join(here.second, name)
+                                val card = folderCardOf(state, here.first, folder)
+                                val hint = state.prefs.hintsOf(here.first)[folder]
+                                val key = CloudSelect.folderKey(here.first, folder)
+                                LaunchedEffect(key) { actions.onFolderCard(here.first, folder) }
+                                var menuOpen by remember(key) { mutableStateOf(false) }
                                 FolderTile(
-                                    name = name,
-                                    hint = hint?.let { hintLabel(it) },
-                                    onClick = { actions.onEnter(name) },
+                                    icon = if (card.kind == CloudCardKind.Series) Icons.Rounded.Tv else Icons.Rounded.Folder,
+                                    name = card.title.takeIf { card.kind == CloudCardKind.Series && it.isNotBlank() } ?: name,
+                                    hint = cardSubtitle(card, hint),
+                                    selecting = state.selecting,
+                                    selected = key in state.selection,
+                                    onClick = {
+                                        when {
+                                            state.selecting -> actions.onToggleSelect(key)
+                                            card.kind == CloudCardKind.Series -> actions.onPlaylist(card.toPreview())
+                                            else -> actions.onEnter(name)
+                                        }
+                                    },
+                                    onLongClick = { menuOpen = true },
                                     modifier = Modifier.weight(1f),
                                     menu = {
-                                        if (here != null && menuPath != null) {
-                                            FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions)
+                                        if (menuOpen) {
+                                            val dismiss = { menuOpen = false }
+                                            actions.cardMenu(card, rowExtras(dismiss, key, here.first, folder, hint, actions), dismiss)
                                         }
                                     },
                                 )
@@ -290,18 +343,45 @@ internal fun LazyListScope.rcloneDiscoverContent(
             } else {
                 items(count = view.folders.size, key = { "cd:" + state.path + "/" + view.folders[it] }) { position ->
                     val name = view.folders[position]
-                    val menuPath = here?.let { RclonePaths.join(it.second, name) }
-                    val hint = here?.let { state.prefs.hintsOf(it.first)[menuPath] }
+                    if (here == null) {
+                        // The list of remotes: a remote is not a folder card; no menu, no selection.
+                        CloudRow(
+                            icon = Icons.Rounded.Folder,
+                            title = name,
+                            subtitle = null,
+                            trailing = Icons.Rounded.ChevronRight,
+                            trailingDescription = null,
+                            onClick = { actions.onEnter(name) },
+                        )
+                        return@items
+                    }
+                    val folder = RclonePaths.join(here.second, name)
+                    val card = folderCardOf(state, here.first, folder)
+                    val hint = state.prefs.hintsOf(here.first)[folder]
+                    val key = CloudSelect.folderKey(here.first, folder)
+                    LaunchedEffect(key) { actions.onFolderCard(here.first, folder) }
+                    var menuOpen by remember(key) { mutableStateOf(false) }
+                    val series = card.kind == CloudCardKind.Series
                     CloudRow(
-                        icon = Icons.Rounded.Folder,
-                        title = name,
-                        subtitle = hint?.let { hintLabel(it) },
+                        icon = if (series) Icons.Rounded.Tv else Icons.Rounded.Folder,
+                        title = if (series && card.title.isNotBlank()) card.title else name,
+                        subtitle = cardSubtitle(card, hint),
                         trailing = Icons.Rounded.ChevronRight,
                         trailingDescription = null,
-                        onClick = { actions.onEnter(name) },
+                        onClick = {
+                            when {
+                                state.selecting -> actions.onToggleSelect(key)
+                                series -> actions.onPlaylist(card.toPreview())
+                                else -> actions.onEnter(name)
+                            }
+                        },
+                        selecting = state.selecting,
+                        selected = key in state.selection,
+                        onLongClick = { menuOpen = true },
                         extra = {
-                            if (here != null && menuPath != null) {
-                                FolderMenu(remote = here.first, folder = menuPath, hint = hint, actions = actions)
+                            if (menuOpen) {
+                                val dismiss = { menuOpen = false }
+                                actions.cardMenu(card, rowExtras(dismiss, key, here.first, folder, hint, actions), dismiss)
                             }
                         },
                     )
@@ -311,6 +391,8 @@ internal fun LazyListScope.rcloneDiscoverContent(
                 val hit = view.videos[position]
                 val mark = rememberOfflineMarks().of(hit)
                 val subtitle = offlineSubtitle(remember(hit) { hitSubtitle(hit) }, mark)
+                val key = CloudSelect.fileKey(hit)
+                var menuOpen by remember(key) { mutableStateOf(false) }
                 CloudRow(
                     icon = if (RcloneArchiveRows.isArchive(hit.name)) Icons.Rounded.FolderZip else Icons.Rounded.Movie,
                     title = hit.name,
@@ -318,9 +400,18 @@ internal fun LazyListScope.rcloneDiscoverContent(
                     dimmed = mark == OfflineMark.Unavailable,
                     trailing = Icons.Rounded.PlayArrow,
                     trailingDescription = stringResource(Res.string.action_play),
-                    onClick = { actions.onVideo(hit.toMetaPreview()) },
+                    onClick = { if (state.selecting) actions.onToggleSelect(key) else actions.onVideo(hit.toMetaPreview()) },
                     watch = rememberCloudWatchLookup().of(hit),
-                    onDownload = { actions.onDownload(hit) },
+                    onDownload = { actions.onDownload(hit) }.takeIf { !state.selecting },
+                    selecting = state.selecting,
+                    selected = key in state.selection,
+                    onLongClick = { menuOpen = true },
+                    extra = {
+                        if (menuOpen) {
+                            val dismiss = { menuOpen = false }
+                            actions.cardMenu(RcloneCloudLibrary.cardForFile(hit), rowExtras(dismiss, key, null, null, null, actions), dismiss)
+                        }
+                    },
                 )
             }
             if (view.hasMore) {
@@ -337,10 +428,10 @@ internal fun LazyListScope.rcloneDiscoverContent(
 }
 
 private fun LazyListScope.searchRows(state: RcloneDiscoverState, actions: RcloneDiscoverActions) {
-    if (state.hits.isEmpty()) {
-        item(key = "cloud-search-empty") {
+    if (!RcloneCloudSearch.isRunnable(state.query)) {
+        item(key = "cloud-search-short") {
             Text(
-                text = stringResource(Res.string.rclone_discover_no_results),
+                text = stringResource(Res.string.cloudc_search_min_chars, RcloneCloudSearch.MIN_QUERY_LENGTH),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -348,23 +439,179 @@ private fun LazyListScope.searchRows(state: RcloneDiscoverState, actions: Rclone
         }
         return
     }
-    items(count = state.hits.size, key = { "cs:" + state.hits[it].remote + ":" + state.hits[it].path }) { position ->
-        val hit = state.hits[position]
-        val mark = rememberOfflineMarks().of(hit)
+    if (state.searchBusy) {
+        item(key = "cloud-search-busy") {
+            Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+        }
+    }
+    if (state.searchIncomplete) {
+        item(key = "cloud-search-incomplete") {
+            Text(
+                text = stringResource(Res.string.cloudc_search_incomplete),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    if (state.searchCards.isEmpty()) {
+        if (!state.searchBusy) {
+            item(key = "cloud-search-empty") {
+                Text(
+                    text = stringResource(Res.string.rclone_discover_no_results),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
+    items(count = state.searchCards.size, key = { "cs:" + state.searchCards[it].id }) { position ->
+        val card = state.searchCards[position]
+        val hit = card.anchor.takeIf { card.kind == CloudCardKind.Movie }
+        val mark = hit?.let { rememberOfflineMarks().of(it) } ?: OfflineMark.Normal
+        var menuOpen by remember(card.id) { mutableStateOf(false) }
+        val place = card.remote + RclonePaths.parent(card.path).let { if (it.isEmpty()) "" else ":$it" }
         CloudRow(
-            icon = Icons.Rounded.Movie,
-            title = hit.name,
+            icon = when (card.kind) {
+                CloudCardKind.Movie -> Icons.Rounded.Movie
+                CloudCardKind.Series -> Icons.Rounded.Tv
+                CloudCardKind.Folder -> Icons.Rounded.Folder
+            },
+            title = if (hit != null) cloudDisplayName(hit) else card.title,
             dimmed = mark == OfflineMark.Unavailable,
             subtitle = listOfNotNull(
-                hit.remote + RclonePaths.parent(hit.path).let { if (it.isEmpty()) "" else ":$it" },
-                offlineSubtitle(hitSubtitle(hit), mark),
+                place,
+                when (card.kind) {
+                    CloudCardKind.Movie -> hit?.let { offlineSubtitle(hitSubtitle(it), mark) }
+                    CloudCardKind.Series -> cardSubtitle(card, null)
+                    CloudCardKind.Folder -> null
+                },
             ).joinToString(" · "),
-            trailing = Icons.Rounded.PlayArrow,
-            trailingDescription = stringResource(Res.string.action_play),
-            onClick = { actions.onVideo(hit.toMetaPreview()) },
-            watch = rememberCloudWatchLookup().of(hit),
-            onDownload = { actions.onDownload(hit) },
+            trailing = if (card.kind == CloudCardKind.Movie) Icons.Rounded.PlayArrow else Icons.Rounded.ChevronRight,
+            trailingDescription = if (card.kind == CloudCardKind.Movie) stringResource(Res.string.action_play) else null,
+            onClick = {
+                when (card.kind) {
+                    CloudCardKind.Movie -> actions.onVideo(hit?.toMetaPreview() ?: card.toPreview())
+                    CloudCardKind.Series -> actions.onPlaylist(card.toPreview())
+                    CloudCardKind.Folder -> actions.onGoTo(CloudSearchScoping.discoverPath(state.scope, card.remote, card.path))
+                }
+            },
+            watch = hit?.let { rememberCloudWatchLookup().of(it) } ?: CloudWatch.None,
+            onDownload = hit?.let { { actions.onDownload(it) } },
+            onLongClick = { menuOpen = true },
+            extra = {
+                if (menuOpen) {
+                    val dismiss = { menuOpen = false }
+                    val folder = card.path.takeIf { card.kind != CloudCardKind.Movie }
+                    actions.cardMenu(
+                        card,
+                        rowExtras(dismiss, null, card.remote.takeIf { folder != null }, folder, folder?.let { state.prefs.hintsOf(card.remote)[it] }, actions),
+                        dismiss,
+                    )
+                }
+            },
         )
+    }
+}
+
+/** The card a folder row stands for: the resolved one (a Series card for a series folder), else the plain Folder card. */
+private fun folderCardOf(state: RcloneDiscoverState, remote: String, folder: String): CloudCard =
+    state.folderCards[CloudCards.key(remote, folder)] ?: CloudCards.plainFolder(remote, folder)
+
+private fun CloudCard.toPreview(): MetaPreview = MetaPreview(id = id, type = pageType ?: "series", name = title)
+
+/** "2 seasons · 24 episodes" for a Series card, else the folder's type mark (or nothing). */
+@Composable
+private fun cardSubtitle(card: CloudCard, hint: FolderHint?): String? =
+    if (card.kind == CloudCardKind.Series && card.episodes.isNotEmpty()) {
+        stringResource(
+            Res.string.rclone_series_summary,
+            pluralStringResource(Res.plurals.rclone_season_count, card.seasonCount, card.seasonCount),
+            pluralStringResource(Res.plurals.rclone_episode_count, card.episodeCount, card.episodeCount),
+        )
+    } else {
+        hint?.let { hintLabel(it) }
+    }
+
+/**
+ * The items the long-press menu gets as data: Select (a folder or file row of the open folder), and for a folder the
+ * folder items of the old three-dot menu (Play all, Shuffle, Mark as type, Exclude).
+ */
+@Composable
+private fun rowExtras(
+    dismiss: () -> Unit,
+    selectKey: String?,
+    remote: String?,
+    folder: String?,
+    hint: FolderHint?,
+    actions: RcloneDiscoverActions,
+): List<CloudMenuExtra> {
+    val select = stringResource(Res.string.cloudc_select)
+    val playAll = stringResource(Res.string.rclone_menu_play_all)
+    val shuffle = stringResource(Res.string.rclone_menu_shuffle)
+    val clear = stringResource(Res.string.rclone_menu_clear_hint)
+    val exclude = stringResource(Res.string.rclone_menu_exclude)
+    val marks = FolderHint.values().map { it to stringResource(Res.string.rclone_menu_mark_as, hintLabel(it)) }
+    val items = ArrayList<CloudMenuExtra>()
+    if (selectKey != null) {
+        items += CloudMenuExtra(select, Icons.Rounded.Checklist) { dismiss(); actions.onToggleSelect(selectKey) }
+    }
+    if (remote != null && folder != null) {
+        val name = RclonePaths.name(folder)
+        items += CloudMenuExtra(playAll, Icons.Rounded.PlayArrow) {
+            dismiss()
+            actions.onPlaylist(MetaPreview(id = RclonePlaylistRefs.folderRef(remote, folder, null).encode(), type = "series", name = name))
+        }
+        items += CloudMenuExtra(shuffle) {
+            dismiss()
+            val seed = kotlin.random.Random.nextLong()
+            actions.onPlaylist(MetaPreview(id = RclonePlaylistRefs.folderRef(remote, folder, seed).encode(), type = "series", name = name))
+        }
+        for ((kind, label) in marks) {
+            items += CloudMenuExtra(label, selected = hint == kind) { dismiss(); actions.onHint(remote, folder, kind) }
+        }
+        if (hint != null) items += CloudMenuExtra(clear) { dismiss(); actions.onHint(remote, folder, null) }
+        items += CloudMenuExtra(exclude) { dismiss(); actions.onExclude(remote, folder, true) }
+    }
+    return items
+}
+
+/** "N selected" with Close, Select all, Download (the ticked files only), Mark watched / unwatched and Add to library. */
+@Composable
+private fun SelectionBar(state: RcloneDiscoverState, actions: RcloneDiscoverActions) {
+    val hasFiles = CloudSelect.files(state).isNotEmpty()
+    Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = actions.onClearSelection, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(Res.string.action_close), modifier = Modifier.size(20.dp))
+            }
+            Text(
+                text = stringResource(Res.string.cloudc_selected_count, state.selection.size),
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            SelectionAction(Icons.Rounded.SelectAll, stringResource(Res.string.cloudc_select_all), true, actions.onSelectAll)
+            SelectionAction(Icons.Rounded.Download, stringResource(Res.string.rclone_download_action), hasFiles, actions.onDownloadSelected)
+            SelectionAction(Icons.Rounded.Visibility, stringResource(Res.string.cloudc_mark_watched), true) { actions.onMarkSelected(true) }
+            SelectionAction(Icons.Rounded.VisibilityOff, stringResource(Res.string.cloudc_mark_unwatched), true) { actions.onMarkSelected(false) }
+            SelectionAction(Icons.Rounded.VideoLibrary, stringResource(Res.string.cloudc_add_to_library), true, actions.onAddSelectedToLibrary)
+        }
+    }
+}
+
+@Composable
+private fun SelectionAction(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(40.dp)) {
+        Icon(icon, contentDescription = description, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -412,15 +659,6 @@ private fun PathBar(state: RcloneDiscoverState, actions: RcloneDiscoverActions) 
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (state.path.isNotEmpty()) {
-            IconButton(onClick = actions.onUp, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(Res.string.action_back),
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
         Row(
             modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
@@ -466,6 +704,7 @@ private fun Crumb(label: String, onClick: () -> Unit) {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CloudRow(
     icon: ImageVector,
@@ -478,21 +717,25 @@ private fun CloudRow(
     watch: CloudWatch = CloudWatch.None,
     onDownload: (() -> Unit)? = null,
     extra: (@Composable () -> Unit)? = null,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = Modifier
             .alpha(if (dimmed) 0.45f else 1f)
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 3.dp)
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, role = Role.Button),
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (selecting) Checkbox(checked = selected, onCheckedChange = null, modifier = Modifier.size(22.dp))
             Icon(
                 imageVector = icon,
                 contentDescription = null,
@@ -541,13 +784,15 @@ private fun CloudRow(
                     )
                 }
             }
-            extra?.invoke()
-            Icon(
-                imageVector = trailing,
-                contentDescription = trailingDescription,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (!selecting) extra?.invoke()
+            if (!selecting) {
+                Icon(
+                    imageVector = trailing,
+                    contentDescription = trailingDescription,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -555,33 +800,39 @@ private fun CloudRow(
 /** Tiles per row of the folder grid: two on a phone, more as the width allows (a tile wants about 156 dp). */
 internal fun rcloneGridColumns(widthDp: Float): Int = ((widthDp - 24f) / 156f).toInt().coerceIn(2, 8)
 
-/** A folder as a tile: icon and menu on top, the name under them on at most two lines. */
+/** A folder (or series folder) as a tile: icon and menu on top, the name under them on at most two lines. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FolderTile(
+    icon: ImageVector,
     name: String,
     hint: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     menu: @Composable () -> Unit,
 ) {
     Surface(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick, role = Role.Button),
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().heightIn(min = 92.dp).padding(start = 12.dp, top = 8.dp, end = 4.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (selecting) Checkbox(checked = selected, onCheckedChange = null, modifier = Modifier.size(24.dp))
                 Icon(
-                    imageVector = Icons.Rounded.Folder,
+                    imageVector = icon,
                     contentDescription = null,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.padding(start = if (selecting) 8.dp else 0.dp).size(24.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Box(modifier = Modifier.weight(1f))
-                menu()
+                if (!selecting) menu()
             }
             Column(modifier = Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -726,86 +977,6 @@ private fun ModeBar(state: RcloneDiscoverState, scopeRemotes: List<String>, acti
             },
             confirmButton = { TextButton(onClick = { showExcluded = false }) { Text(stringResource(Res.string.action_done)) } },
         )
-    }
-}
-
-@Composable
-private fun FilterChips(filter: IndexFilter, actions: RcloneDiscoverActions) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (chip in FilterChip.values()) {
-            val label = when (chip) {
-                FilterChip.Uhd -> "4K"
-                FilterChip.Fhd -> "1080p"
-                FilterChip.Hdr -> "HDR"
-                FilterChip.Hevc -> "HEVC"
-                FilterChip.H264 -> "H.264"
-                FilterChip.Av1 -> "AV1"
-                FilterChip.Y2020s -> "2020s"
-                FilterChip.Y2010s -> "2010s"
-                FilterChip.YOlder -> stringResource(Res.string.rclone_chip_older)
-                FilterChip.Big -> "10 GB+"
-            }
-            ChipPill(label, selected = chip in filter.chips) { actions.onChip(chip) }
-        }
-    }
-}
-
-/** The menu of a folder row: play it as a queue, leave it out of the index, say what kind of folder it is. */
-@Composable
-private fun FolderMenu(remote: String, folder: String, hint: FolderHint?, actions: RcloneDiscoverActions, playable: Boolean = true) {
-    var open by remember { mutableStateOf(false) }
-    val name = RclonePaths.name(folder)
-    Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.size(32.dp)) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = stringResource(Res.string.rclone_more_actions),
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Menu(expanded = open, onDismissRequest = { open = false }) {
-            // Play all and Shuffle read the index; a folder listed live is not in it yet, so they come back once indexed.
-            if (playable) {
-                MenuItem(text = stringResource(Res.string.rclone_menu_play_all), onClick = {
-                    open = false
-                    actions.onPlaylist(MetaPreview(id = RclonePlaylistRefs.folderRef(remote, folder, null).encode(), type = "series", name = name))
-                })
-                MenuItem(text = stringResource(Res.string.rclone_menu_shuffle), onClick = {
-                    open = false
-                    val seed = kotlin.random.Random.nextLong()
-                    actions.onPlaylist(MetaPreview(id = RclonePlaylistRefs.folderRef(remote, folder, seed).encode(), type = "series", name = name))
-                })
-            }
-            MenuItem(text = stringResource(Res.string.rclone_download_folder), onClick = {
-                open = false
-                actions.onDownloadFolder(remote, folder)
-            })
-            for (kind in FolderHint.values()) {
-                MenuItem(
-                    text = stringResource(Res.string.rclone_menu_mark_as, hintLabel(kind)),
-                    selected = hint == kind,
-                    onClick = {
-                        open = false
-                        actions.onHint(remote, folder, kind)
-                    },
-                )
-            }
-            if (hint != null) {
-                MenuItem(text = stringResource(Res.string.rclone_menu_clear_hint), onClick = {
-                    open = false
-                    actions.onHint(remote, folder, null)
-                })
-            }
-            MenuItem(text = stringResource(Res.string.rclone_menu_exclude), onClick = {
-                open = false
-                actions.onExclude(remote, folder, true)
-            })
-        }
     }
 }
 

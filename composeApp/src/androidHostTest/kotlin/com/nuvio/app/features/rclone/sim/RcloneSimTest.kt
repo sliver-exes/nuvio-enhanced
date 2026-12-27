@@ -32,9 +32,6 @@ class RcloneSimTest {
     }
 
     private companion object {
-        /** RcloneLibrary.listForDownload lists at most MAX_LIST_DEPTH levels and keeps only page.entries. */
-        const val DEPTH_8 = "listForDownload lists MAX_LIST_DEPTH = 8 levels (RcloneRpcPolicy.kt:39, RcloneLibrary.kt:431) and keeps only page.entries (RcloneLibrary.kt:436): files deeper are dropped"
-
         val SERIES_FILES = setOf(
             "Gamma.S01E01.1080p.mkv", "Gamma.S01E02.1080p.mkv", "Gamma.S02E01.1080p.mkv", "05 Pilot.mkv", "06 Second.mkv",
         )
@@ -54,6 +51,26 @@ class RcloneSimTest {
             val names = SimEnv.bridge.remoteNames().toSet()
             val wanted = setOf("sim-plain", "sim-combine", "sim-crypt", "sim-alias", "sim-up1", "sim-up2", "sim-up3")
             assertTrue(names.containsAll(wanted), "remotes: $names")
+        }
+    }
+
+    @Test
+    fun s0b_aBase64ConfImportsAndRcdListsItsRemotes() {
+        val conf = File(SimEnv.configPath).readText()
+        val encoded = kotlin.io.encoding.Base64.Default.encode(conf.toByteArray(Charsets.UTF_8))
+        // A paste box wraps long lines; the wrapped text must read the same.
+        val wrapped = encoded.chunked(76).joinToString("\n")
+        val expected = RcloneRemotes.parse(conf).map { it.name }.toSet()
+        assertTrue(expected.isNotEmpty(), "the sim conf has remotes")
+        for ((label, input) in listOf("base64" to encoded, "wrapped base64" to wrapped)) {
+            val resolved = RcloneConfigText.resolve(input)
+            assertNotNull(resolved, "$label decodes to a conf")
+            assertEquals(conf, resolved, "$label decodes to the same conf text")
+            assertEquals(expected, RcloneRemotes.parse(resolved).map { it.name }.toSet(), "$label remotes")
+        }
+        // What rcd reads from the conf on disk is the same set the app takes from the decoded text.
+        runBlocking {
+            assertEquals(expected, SimEnv.bridge.remoteNames().toSet(), "remotes rcd lists for the config")
         }
     }
 
@@ -272,10 +289,8 @@ class RcloneSimTest {
 
     @Test
     fun s4_aTenLevelFolderIsDownloadedToTheBottom() {
-        KnownBug.expect("RC-DEPTH-8", DEPTH_8) {
-            val names = runBlocking { SimApp.listForDownload("sim-deep", "", true) }.map { it.name }
-            assertEquals(listOf("deep.mkv"), names, "videos of the 10-level folder")
-        }
+        val names = runBlocking { SimApp.listForDownload("sim-deep", "", true) }.map { it.name }
+        assertEquals(listOf("deep.mkv"), names, "videos of the 10-level folder")
     }
 
     // ---- 5. queue rules ---------------------------------------------------------------------------------------------------

@@ -16,7 +16,7 @@ import kotlin.io.encoding.Base64
  * keystream and one Poly1305 pass over the ciphertext.
  */
 internal object RcloneConfigCrypto {
-    enum class Kind { Plain, Encrypted, UnsupportedEncryption }
+    enum class Kind { Plain, Encrypted, UnsupportedEncryption, OpenSsl, NuvioEnc }
 
     enum class PasswordCheck { Correct, Wrong, Unusable, Corrupt }
 
@@ -33,6 +33,8 @@ internal object RcloneConfigCrypto {
         return when {
             line == HEADER -> Kind.Encrypted
             line.startsWith(HEADER_PREFIX) -> Kind.UnsupportedEncryption
+            line.startsWith(NuvioEncConfig.PREFIX) -> Kind.NuvioEnc
+            line.startsWith(OpenSslConfig.BASE64_PREFIX) -> Kind.OpenSsl
             else -> Kind.Plain
         }
     }
@@ -40,7 +42,55 @@ internal object RcloneConfigCrypto {
     /** [plaintext] is set only when [check] is [PasswordCheck.Correct]. It is parsed and dropped, never stored. */
     class Opened(val check: PasswordCheck, val plaintext: String? = null)
 
-    fun decrypt(config: String, password: String): Opened {
+    /**
+     * Opens any of the password formats: rclone's own, `openssl enc -aes-256-cbc -pbkdf2 -a` and `NUVIOENC1:`. Never
+     * throws for a bad password or a damaged text; [Opened.check] says what happened.
+     */
+    fun decrypt(config: String, password: String): Opened = when (kind(config)) {
+        Kind.OpenSsl -> OpenSslConfig.decrypt(config, password)
+        Kind.NuvioEnc -> NuvioEncConfig.decrypt(config, password)
+        else -> decryptRclone(config, password)
+    }
+
+    /**
+     * Seals [conf] in rclone's own format (the writer is fs/config/crypt.go Encrypt, v1.76.0 lines 220-256): the
+     * comment, a blank line, `RCLONE_ENCRYPT_V0:`, then base64 of nonce(24) || secretbox(conf). [password] must be
+     * ASCII (rclone's NFKC step is the identity then).
+     */
+    fun encrypt(conf: String, password: String, nonce: ByteArray): String {
+        require(nonce.size == NONCE_SIZE && password.isNotBlank() && password.all { it.code in 1..127 })
+        val key = Sha256.digest("[$password][rclone-config]".encodeToByteArray())
+        val box = boxSeal(key, nonce, conf.encodeToByteArray())
+        return "# Encrypted rclone configuration File\n\n$HEADER\n" + Base64.encode(nonce + box)
+    }
+
+    /** NaCl secretbox (XSalsa20-Poly1305): tag(16) || ciphertext. */
+    internal fun boxSeal(key: ByteArray, nonce: ByteArray, data: ByteArray): ByteArray {
+        val subKey = hsalsa20(key, nonce.copyOfRange(0, 16))
+        val nonce8 = nonce.copyOfRange(16, 24)
+        val cipher = ByteArray(data.size)
+        var blockIndex = -1L
+        var stream = ByteArray(64)
+        for (i in data.indices) {
+            val pos = 32 + i
+            val index = (pos / 64).toLong()
+            if (index != blockIndex) {
+                stream = salsa20Block(subKey, nonce8, index)
+                blockIndex = index
+            }
+            cipher[i] = (data[i].toInt() xor stream[pos % 64].toInt()).toByte()
+        }
+        val polyKey = salsa20Block(subKey, nonce8, 0L).copyOfRange(0, 32)
+        return poly1305(polyKey, cipher, 0, cipher.size) + cipher
+    }
+
+    /** The plaintext of a [boxSeal] result, or null when the tag does not match. */
+    internal fun boxOpen(key: ByteArray, nonce: ByteArray, sealed: ByteArray): ByteArray? {
+        if (sealed.size < TAG_SIZE || !tagMatches(sealed, nonce, key)) return null
+        return decryptBody(sealed, nonce, key)
+    }
+
+    private fun decryptRclone(config: String, password: String): Opened {
         // rclone normalises the password to NFKC before hashing; that is the identity for ASCII only, and
         // there is no normaliser in common code. Refuse rather than risk a wrong "incorrect password".
         if (password.isBlank() || password.any { it.code > 127 }) return Opened(PasswordCheck.Unusable)
@@ -283,11 +333,41 @@ internal object Sha256 {
         0x90befffa.toInt(), 0xa4506ceb.toInt(), 0xbef9a3f7.toInt(), 0xc67178f2.toInt(),
     )
 
+    internal fun initialState() = intArrayOf(
+        0x6a09e667, 0xbb67ae85.toInt(), 0x3c6ef372, 0xa54ff53a.toInt(),
+        0x510e527f, 0x9b05688c.toInt(), 0x1f83d9ab, 0x5be0cd19,
+    )
+
+    /** One 64 byte block of [data] at [offset] folded into the state [h]; [w] is 64 ints of scratch. */
+    internal fun compress(h: IntArray, w: IntArray, data: ByteArray, offset: Int) {
+        for (i in 0 until 16) {
+            val o = offset + i * 4
+            w[i] = ((data[o].toInt() and 0xff) shl 24) or ((data[o + 1].toInt() and 0xff) shl 16) or
+                ((data[o + 2].toInt() and 0xff) shl 8) or (data[o + 3].toInt() and 0xff)
+        }
+        for (i in 16 until 64) {
+            val s0 = w[i - 15].rotateRight(7) xor w[i - 15].rotateRight(18) xor (w[i - 15] ushr 3)
+            val s1 = w[i - 2].rotateRight(17) xor w[i - 2].rotateRight(19) xor (w[i - 2] ushr 10)
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1
+        }
+        var a = h[0]; var b = h[1]; var c = h[2]; var d = h[3]
+        var e = h[4]; var f = h[5]; var g = h[6]; var hh = h[7]
+        for (i in 0 until 64) {
+            val s1 = e.rotateRight(6) xor e.rotateRight(11) xor e.rotateRight(25)
+            val ch = (e and f) xor (e.inv() and g)
+            val t1 = hh + s1 + ch + k[i] + w[i]
+            val s0 = a.rotateRight(2) xor a.rotateRight(13) xor a.rotateRight(22)
+            val maj = (a and b) xor (a and c) xor (b and c)
+            val t2 = s0 + maj
+            hh = g; g = f; f = e; e = d + t1
+            d = c; c = b; b = a; a = t1 + t2
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d
+        h[4] += e; h[5] += f; h[6] += g; h[7] += hh
+    }
+
     fun digest(message: ByteArray): ByteArray {
-        val h = intArrayOf(
-            0x6a09e667, 0xbb67ae85.toInt(), 0x3c6ef372, 0xa54ff53a.toInt(),
-            0x510e527f, 0x9b05688c.toInt(), 0x1f83d9ab, 0x5be0cd19,
-        )
+        val h = initialState()
         val bitLength = message.size.toLong() * 8
         val paddedSize = ((message.size + 8) / 64 + 1) * 64
         val padded = ByteArray(paddedSize)
@@ -295,32 +375,7 @@ internal object Sha256 {
         padded[message.size] = 0x80.toByte()
         for (i in 0 until 8) padded[paddedSize - 1 - i] = (bitLength ushr (8 * i)).toByte()
         val w = IntArray(64)
-        for (block in 0 until paddedSize step 64) {
-            for (i in 0 until 16) {
-                val o = block + i * 4
-                w[i] = ((padded[o].toInt() and 0xff) shl 24) or ((padded[o + 1].toInt() and 0xff) shl 16) or
-                    ((padded[o + 2].toInt() and 0xff) shl 8) or (padded[o + 3].toInt() and 0xff)
-            }
-            for (i in 16 until 64) {
-                val s0 = w[i - 15].rotateRight(7) xor w[i - 15].rotateRight(18) xor (w[i - 15] ushr 3)
-                val s1 = w[i - 2].rotateRight(17) xor w[i - 2].rotateRight(19) xor (w[i - 2] ushr 10)
-                w[i] = w[i - 16] + s0 + w[i - 7] + s1
-            }
-            var a = h[0]; var b = h[1]; var c = h[2]; var d = h[3]
-            var e = h[4]; var f = h[5]; var g = h[6]; var hh = h[7]
-            for (i in 0 until 64) {
-                val s1 = e.rotateRight(6) xor e.rotateRight(11) xor e.rotateRight(25)
-                val ch = (e and f) xor (e.inv() and g)
-                val t1 = hh + s1 + ch + k[i] + w[i]
-                val s0 = a.rotateRight(2) xor a.rotateRight(13) xor a.rotateRight(22)
-                val maj = (a and b) xor (a and c) xor (b and c)
-                val t2 = s0 + maj
-                hh = g; g = f; f = e; e = d + t1
-                d = c; c = b; b = a; a = t1 + t2
-            }
-            h[0] += a; h[1] += b; h[2] += c; h[3] += d
-            h[4] += e; h[5] += f; h[6] += g; h[7] += hh
-        }
+        for (block in 0 until paddedSize step 64) compress(h, w, padded, block)
         val out = ByteArray(32)
         for (i in 0 until 8) {
             out[i * 4] = (h[i] ushr 24).toByte()

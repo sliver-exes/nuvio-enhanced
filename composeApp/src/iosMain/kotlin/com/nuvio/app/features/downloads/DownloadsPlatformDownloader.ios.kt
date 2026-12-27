@@ -422,7 +422,15 @@ internal actual object DownloadsPlatformDownloader {
 
     actual fun pauseRestoredItem(item: DownloadItem) = Unit
 
-    actual fun clearUnfinishedTransfers() = Unit
+    /** Sign-out wipe: stops every running transfer (in-app and background session) and drops resume data. */
+    actual fun clearUnfinishedTransfers() {
+        // First the session tasks, with a plain cancel that keeps no resume data; the handle cancels then find nothing to save.
+        IosBackgroundDownloadCoordinator.cancelAllTransfers()
+        val handles = synchronized(hybridHandlesLock) { hybridHandles.values.toList() }
+        handles.forEach { it.cancel() }
+        IosBackgroundDownloadCoordinator.cancelStaleLiveTasks(emptySet())
+        IosBackgroundDownloadCoordinator.discardStaleOrphans(emptySet())
+    }
 
     // A lost folder is reported through the access-lost row (isFolderAccessLost); transfers here do not pause for it.
     actual fun downloadFolderAvailable(): Boolean = true
@@ -889,6 +897,17 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
     }
 
     fun hasLiveTask(downloadId: String): Boolean = liveTasks.containsKey(downloadId)
+
+    /** Cancels every task this process started, without keeping resume data. */
+    fun cancelAllTransfers() {
+        (activeDownloads.keys + tasksByDownloadId.keys).toSet().forEach { id ->
+            activeDownloads.remove(id)?.deliberatelyCancelled = true
+            networkDrops.remove(id)
+            dropBudgets.remove(id)
+            DownloadNetworkWait.set(id, false)
+            tasksByDownloadId.remove(id)?.cancel()
+        }
+    }
 
     /** Cancels surviving tasks whose download is no longer queued, so deleted items stop downloading. */
     fun cancelStaleLiveTasks(liveIds: Set<String>) {

@@ -58,7 +58,9 @@ import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioNetworkOfflineCard
+import com.nuvio.app.core.ui.LocalScreenActive
 import com.nuvio.app.core.ui.NuvioScreenHeader
+import com.nuvio.app.core.ui.PlatformBackHandler
 import com.nuvio.app.core.ui.nuvioConsumePointerEvents
 import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
 import com.nuvio.app.core.ui.ScreenActivityEffect
@@ -68,7 +70,10 @@ import com.nuvio.app.features.addons.hasPendingEnabledManifests
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.rclone.RCLONE_DISCOVER_TYPE
 import com.nuvio.app.features.rclone.RcloneDiscover
+import com.nuvio.app.features.rclone.RcloneCardMenu
+import com.nuvio.app.features.rclone.RcloneCardMenuItem
 import com.nuvio.app.features.rclone.RcloneDiscoverActions
+import com.nuvio.app.features.rclone.rememberRcloneCardActionsHost
 import com.nuvio.app.features.rclone.RcloneIndexing
 import com.nuvio.app.features.rclone.RcloneLibrary
 import com.nuvio.app.features.rclone.rcloneDiscoverContent
@@ -158,6 +163,9 @@ fun SearchScreen(
     // Type "Cloud": the folder view and the search read the local index; no addon request is made for it.
     val cloudMode = discoverUiState.selectedType == RCLONE_DISCOVER_TYPE
     if (cloudMode) com.nuvio.app.features.rclone.RcloneFolderDownloadHost()
+    // Cloud: Back leaves selection first, then goes up one folder; at the top it is not taken (the tab handles it).
+    val cloudCanGoBack = cloudMode && cloudState.canGoBack
+    PlatformBackHandler(enabled = LocalScreenActive.current && cloudCanGoBack, onBack = RcloneDiscover::back)
     var query by rememberSaveable { mutableStateOf("") }
     var lastRequestedQuery by rememberSaveable { mutableStateOf<String?>(null) }
     var observedOfflineState by remember { mutableStateOf(false) }
@@ -297,8 +305,11 @@ fun SearchScreen(
             homeSectionHorizontalPaddingForWidth(maxWidth.value)
         }
         val searchShown = isSearchVisible || query.isNotBlank()
+        val cloudFolderName = cloudState.path.substringAfterLast('/').takeIf { cloudMode && it.isNotEmpty() }
         val headerTitle = if (searchShown) {
             stringResource(Res.string.compose_nav_search)
+        } else if (cloudFolderName != null) {
+            cloudFolderName
         } else {
             stringResource(Res.string.compose_search_discover_title)
         }
@@ -315,6 +326,7 @@ fun SearchScreen(
                     NuvioScreenHeader(
                         title = headerTitle,
                         modifier = Modifier.padding(horizontal = 16.dp),
+                        onBack = RcloneDiscover::back.takeIf { cloudCanGoBack },
                         actions = {
                             NuvioIconActionButton(
                                 icon = if (searchShown) Icons.Rounded.Close else Icons.Rounded.Search,
@@ -410,6 +422,14 @@ fun SearchScreen(
                             onMore = RcloneDiscover::loadMore,
                             onRetry = RcloneDiscover::retry,
                             onConnect = onConnectRcloneClick,
+                            cardMenu = { card, extras, dismiss ->
+                                RcloneCardMenu(
+                                    card = card,
+                                    onDismiss = dismiss,
+                                    host = rememberRcloneCardActionsHost(),
+                                    extraItems = extras.map { RcloneCardMenuItem(it.icon, it.label, it.selected, it.onClick) },
+                                )
+                            },
                         ),
                     )
                 } else if (query.isBlank()) {

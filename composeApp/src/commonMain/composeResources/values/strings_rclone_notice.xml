@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rclone_notice_seal_pending">This device couldn't secure the saved config yet. It keeps working and Nuvio will try again at the next start.</string>
+    <string name="rclone_notice_session_only">This device can't save the config securely, so it works for this session only. Import it again next time.</string>
+</resources>

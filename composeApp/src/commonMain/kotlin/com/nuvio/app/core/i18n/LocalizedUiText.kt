@@ -40,6 +40,7 @@ import nuvio.composeapp.generated.resources.date_month_short_oct
 import nuvio.composeapp.generated.resources.date_month_short_sep
 import nuvio.composeapp.generated.resources.media_anime
 import nuvio.composeapp.generated.resources.media_channels
+import nuvio.composeapp.generated.resources.media_folders
 import nuvio.composeapp.generated.resources.media_movie
 import nuvio.composeapp.generated.resources.media_movies
 import nuvio.composeapp.generated.resources.media_series
@@ -65,6 +66,7 @@ fun localizedMediaTypeLabel(type: String): String {
         "anime" -> resourceString("Anime") { getString(Res.string.media_anime) }
         "channel" -> resourceString("Channels") { getString(Res.string.media_channels) }
         "tv" -> resourceString("TV") { getString(Res.string.media_tv) }
+        "folder" -> resourceString("Folders") { getString(Res.string.media_folders) }
         else -> fallback
     }
 }

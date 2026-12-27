@@ -38,6 +38,7 @@ internal data class StoredProviderWatchedPayload(
     val extraWatchedKeys: Set<String> = emptySet(),
     val extraWatchedKeyGroups: List<StoredWatchedAliasGroup> = emptyList(),
     val dirtyWatchedKeys: Set<String> = emptySet(),
+    val pendingDeletes: List<WatchedItem> = emptyList(),
 )
 
 @Serializable

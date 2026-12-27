@@ -42,7 +42,12 @@ internal object SimklIdResolver {
         return "client_id=$clientId&app-name=$appName&app-version=1.0"
     }
 
-    suspend fun resolveIds(source: String, id: String, contentTypeHint: String? = null): ResolvedIds? {
+    suspend fun resolveIds(
+        source: String,
+        id: String,
+        contentTypeHint: String? = null,
+        throwOnError: Boolean = false,
+    ): ResolvedIds? {
         val cacheKey = if (contentTypeHint != null) "$source:$id:$contentTypeHint" else "$source:$id"
         idsCache[cacheKey]?.let { return it }
         if (SimklConfig.CLIENT_ID.isBlank()) return null
@@ -89,7 +94,9 @@ internal object SimklIdResolver {
                 imdb = ids?.get("imdb")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
                 tvdbSeason = details["season"]?.jsonPrimitive?.int?.takeIf { it > 0 }
             ).also { idsCache[cacheKey] = it }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            // Callers that must tell "no match" from "request failed" opt in to the exception.
+            if (throwOnError) throw error
             null
         }
     }

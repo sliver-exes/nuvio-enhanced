@@ -1,5 +1,6 @@
 package com.nuvio.app.features.archive
 
+import com.nuvio.app.features.archive.zip.ZIP_METHOD_STORED
 import com.nuvio.app.features.archive.zip.ZipEntryMapping
 import com.nuvio.app.features.downloads.GrowingConnection
 import kotlin.test.Test
@@ -177,6 +178,22 @@ class ArchiveRangeResponderTest {
         val out = ByteArray(50)
         assertEquals(50, reader.readAt(0, out, 0, 50))
         assertContentEquals(ByteArray(50) { (data[10 + it].toInt() xor 0xFF).toByte() }, out)
+    }
+
+    @Test
+    fun zipMapperAsksForThePasswordOfAnEncryptedVideo() {
+        val payload = patternBytes(3000, 9)
+        val locked = buildZip(listOf(FixtureEntry("a.mkv", ZIP_METHOD_STORED, payload, payload, encrypted = true)))
+        val refused = assertIs<StreamMapResult.Refused>(
+            StreamMappers.map(StreamProbe(MemoryArchiveSource(locked), SegmentSource.LocalFile("a.zip"), "a.zip")),
+        )
+        assertEquals(NotStreamable.Encrypted(needsPassword = true), refused.reason)
+        // Two videos, one locked: still no single video, not a password question.
+        val two = buildZip(listOf(storedEntry("b.mkv", payload), FixtureEntry("a.mkv", ZIP_METHOD_STORED, payload, payload, encrypted = true)))
+        val none = assertIs<StreamMapResult.Refused>(
+            StreamMappers.map(StreamProbe(MemoryArchiveSource(two), SegmentSource.LocalFile("a.zip"), "a.zip")),
+        )
+        assertIs<NotStreamable.Corrupt>(none.reason)
     }
 
     @Test

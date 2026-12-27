@@ -337,6 +337,27 @@ internal object RcloneIndexing {
         }
     }
 
+    /**
+     * [search] inside [folder] of [remotes] ("" = whole remote) and its sub-folders: the same exclusions, chips and
+     * duplicate rule. Index only; the live fallback is [RcloneCloudSearch].
+     */
+    suspend fun searchUnder(
+        query: String,
+        remotes: Collection<String>,
+        folder: String,
+        limit: Int = SEARCH_LIMIT,
+        filter: IndexFilter = IndexFilter(),
+    ): List<IndexHit> {
+        val db = openStore() ?: return emptyList()
+        return withContext(Dispatchers.Default) {
+            val prefs = RcloneBrowsePrefs.state.value
+            val fetch = maxOf(limit, if (filter.isEmpty && prefs.exclude.isEmpty()) limit * 2 else FILTER_FETCH)
+            val kept = db.searchUnder(query, remotes, folder, fetch)
+                .filter { filter.matches(it) && !RcloneExclude.isExcluded(it.path, prefs.excluded(it.remote)) }
+            RcloneIndexDedupe.acrossRemotes(kept, remotes.toList()).take(limit)
+        }
+    }
+
     suspend fun recentVideos(remote: String, offset: Int, limit: Int): List<IndexHit> {
         val db = openStore() ?: return emptyList()
         return withContext(Dispatchers.Default) { db.recentVideos(remote, offset, limit) }

@@ -436,13 +436,11 @@ internal object RcloneLibrary {
         val live = bridge ?: return null
         return try {
             val depth = if (includeSubfolders) RcloneRpcPolicy.MAX_LIST_DEPTH else 1
-            val request = RcloneIndexListing.sliceRequest(remote, folder, depth)
-            val output = live.rpcWithin(RcloneRpcPolicy.LIST, request, RcloneIndexListing.CALL_TIMEOUT_MS)
-            if (output.length > RcloneIndexListing.MAX_JSON_CHARS) return null
-            val page = withContext(Dispatchers.Default) { RcloneIndexListing.parse(output, folder, depth) }
-            page.entries
-                .filter { it.kind == INDEX_KIND_VIDEO }
-                .map { RcloneLiveLogic.hitFor(remote, it.path, it.size) }
+            RcloneDownloadWalk.videos(remote, folder, depth, includeSubfolders, MAX_DOWNLOAD_SLICES) { base ->
+                val request = RcloneIndexListing.sliceRequest(remote, base, depth)
+                live.rpcWithin(RcloneRpcPolicy.LIST, request, RcloneIndexListing.CALL_TIMEOUT_MS)
+                    .takeIf { it.length <= RcloneIndexListing.MAX_JSON_CHARS }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -677,6 +675,9 @@ internal object RcloneLibrary {
 
     private const val MAX_CONFIG_CHARS = 2_000_000
     private const val READY_TIMEOUT_MS = 15_000L
+
+    /** Most slice calls one "Download folder" listing may make (each is MAX_LIST_DEPTH levels of one folder). */
+    private const val MAX_DOWNLOAD_SLICES = 200
 
     /** A folder listing that has not answered by now ends with an error row and a Retry. */
     const val LIST_TIMEOUT_MS = 45_000L

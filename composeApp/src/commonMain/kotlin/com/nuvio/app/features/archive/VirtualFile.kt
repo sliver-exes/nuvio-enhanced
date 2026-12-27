@@ -286,7 +286,13 @@ internal object ZipStreamMapper : StreamMapper {
         val record = if (probe.entryIndex != null) {
             peek.directory.entries.getOrNull(probe.entryIndex) ?: return StreamMapResult.Refused(NotStreamable.Corrupt("No such entry"))
         } else {
-            val plan = peek.video ?: return StreamMapResult.Refused(NotStreamable.Corrupt("No single video"))
+            val plan = peek.video ?: run {
+                // singleVideoEntry (ContentSniffer.kt) drops an encrypted video, so a password zip has no plan: say
+                // Encrypted so the password prompt opens, not "No single video".
+                val only = peek.entries.filter { !it.isDirectory && isVideoFileName(it.name) }.singleOrNull()
+                if (only != null && only.isEncrypted) return StreamMapResult.Refused(NotStreamable.Encrypted(needsPassword = true))
+                return StreamMapResult.Refused(NotStreamable.Corrupt("No single video"))
+            }
             peek.directory.entries[plan.entryIndex]
         }
         if (record.isEncrypted) return StreamMapResult.Refused(NotStreamable.Encrypted(needsPassword = true))

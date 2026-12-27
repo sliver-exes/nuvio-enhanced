@@ -27,7 +27,7 @@ internal class RarStreamMapper(
         val stored: Boolean,
         val encrypted: Boolean,
         val solid: Boolean,
-        val crc32: Long?,
+        var crc32: Long?,
         val fragments: MutableList<Fragment> = ArrayList(),
         var continuesInNextPart: Boolean = false,
     )
@@ -68,9 +68,13 @@ internal class RarStreamMapper(
                     }
                     current.fragments += Fragment(partIndex, f.dataOffset, f.packSize)
                     current.continuesInNextPart = f.splitAfter
+                    // RAR4: the header of a volume that continues (split-after) holds the CRC of that volume's data only;
+                    // the CRC of the whole file is in the header of the last volume (checked against libarchive's
+                    // test_rar_multivolume_uncompressed_files set: the last header's CRC equals crc32 of all fragments).
+                    if (v4 && !f.splitAfter) current.crc32 = f.crc32
                     if (!f.splitAfter) open = null
                 } else {
-                    val file = RarFile(f.name, f.unpackedSize, f.stored, f.encrypted, f.solid, f.crc32)
+                    val file = RarFile(f.name, f.unpackedSize, f.stored, f.encrypted, f.solid, if (v4 && f.splitAfter) null else f.crc32)
                     file.fragments += Fragment(partIndex, f.dataOffset, f.packSize)
                     file.continuesInNextPart = f.splitAfter
                     files += file

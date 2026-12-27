@@ -409,11 +409,11 @@ internal object SimApp {
         index = { store.children(remote, folder, Int.MAX_VALUE) },
     )
 
-    /** RcloneLibrary.listForDownload (RcloneLibrary.kt:427-444): the folder of a remote with no index, one recursive list call. */
+    /** RcloneLibrary.listForDownload: the same slice walk (RcloneDownloadWalk) over the real bridge. */
     suspend fun listForDownload(remote: String, folder: String, includeSubfolders: Boolean): List<IndexHit> {
         val depth = if (includeSubfolders) RcloneRpcPolicy.MAX_LIST_DEPTH else 1
-        val output = SimEnv.bridge.rpcWithin(RcloneRpcPolicy.LIST, RcloneIndexListing.sliceRequest(remote, folder, depth), LIST_TIMEOUT_MS)
-        val page = RcloneIndexListing.parse(output, folder, depth)
-        return page.entries.filter { it.kind == INDEX_KIND_VIDEO }.map { RcloneLiveLogic.hitFor(remote, it.path, it.size) }
+        return RcloneDownloadWalk.videos(remote, folder, depth, includeSubfolders, 200) { base ->
+            SimEnv.bridge.rpcWithin(RcloneRpcPolicy.LIST, RcloneIndexListing.sliceRequest(remote, base, depth), LIST_TIMEOUT_MS)
+        } ?: error("listForDownload failed")
     }
 }

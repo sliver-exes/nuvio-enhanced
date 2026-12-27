@@ -76,6 +76,7 @@ import com.nuvio.app.features.streams.LocalStreamHighlight
 import com.nuvio.app.features.streams.LocalDownloadedStream
 import com.nuvio.app.features.streams.LocalLastUsedStream
 import com.nuvio.app.features.downloads.DownloadedStreamIndex
+import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.downloadedStreamIndexFlow
 import com.nuvio.app.features.streams.matches
 import com.nuvio.app.features.streams.SharedStream

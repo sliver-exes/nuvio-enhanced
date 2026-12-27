@@ -136,7 +136,12 @@ internal object ArchiveBrowse {
             val url = if (file != null) {
                 ArchiveServers.serve(file, onClose = { urlRef[0]?.let(::onPlaybackEnded) })
             } else {
-                ArchivePlayWhileExtracting.start(data.uri, entry.index, { ArchivePlatform.openLocalSource(data.uri) })
+                ArchivePlayWhileExtracting.start(
+                    entryIndex = entry.index,
+                    openArchive = { ArchivePlatform.openLocalSource(data.uri) },
+                    createOutput = { name -> ArchivePlatform.createOutput(data.uri, name) },
+                    freeBytes = { ArchivePlatform.freeBytesNear(data.uri) },
+                )
             }
             if (url == null) {
                 ArchiveSubtitleTemp.release(tempUris)

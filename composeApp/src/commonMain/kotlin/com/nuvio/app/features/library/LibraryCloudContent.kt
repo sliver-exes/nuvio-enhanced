@@ -4,34 +4,16 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.nuvio.app.core.ui.ScreenActivityEffect
 import com.nuvio.app.features.downloads.StoredOfflineMeta
 import com.nuvio.app.features.rclone.CloudCard
-import com.nuvio.app.features.rclone.CloudSearchScope
-import com.nuvio.app.features.rclone.RcloneCloudLibrary
 import com.nuvio.app.features.rclone.RcloneCloudMeta
-import com.nuvio.app.features.rclone.RcloneCloudSearch
-import com.nuvio.app.features.rclone.RcloneIndexing
-import com.nuvio.app.features.rclone.RcloneLibrary
 import com.nuvio.app.features.rclone.toLibraryItem
 import com.nuvio.app.features.watched.watchedItemKeys
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
 
 /*
- * Library > Cloud: the grid of the indexed cloud. Cards come from RcloneCloudLibrary (Part A), become LibraryItems with
+ * Discover > Cloud: the poster grid of the cloud. Cards come from RcloneCloudLibrary (Part A), become LibraryItems with
  * their enriched metadata, and go through the same projection, controls and poster grid as Library > Downloaded. The
  * functions here are pure where they can be, so the host tests cover section building, every filter, the eye badge and
  * the metadata feed without a screen.
@@ -74,6 +56,23 @@ internal fun cloudWatchedKeys(
     return if (extra.isEmpty()) watchedKeys else watchedKeys + extra
 }
 
+/**
+ * The line under a cloud poster: the year when known (with the episode count of a series), else the episode count of a
+ * series, else "N videos"; blank when none is known. Never "Unknown". [episodes] and [videos] are the localised texts.
+ */
+internal fun cloudCardLine(year: String?, episodes: String?, videos: String?, fileInfo: String? = null): String {
+    val y = year?.trim()?.takeIf { it.isNotEmpty() }
+    return when {
+        y != null && episodes != null -> "$y · $episodes"
+        y != null -> y
+        episodes != null -> episodes
+        // A file with no year: what its name and size say ("1080p · 2.1 GB").
+        fileInfo != null -> fileInfo
+        videos != null -> videos
+        else -> ""
+    }
+}
+
 /** The detail line of a cloud card: the release info, then the episode count of a series ("2019 · 24 episodes"); the count alone when there is no year. */
 internal fun cloudReleaseLine(base: String, hasYear: Boolean, episodes: String?): String = when {
     episodes == null -> base
@@ -103,6 +102,87 @@ internal fun buildCloudProjection(
         isWatched = isWatched,
     )
 
+/** Builds each card's [LibraryItem] once and again only when the card or its metadata changed. */
+internal class CloudItemCache {
+    private class Entry(val card: CloudCard, val meta: StoredOfflineMeta?, val item: LibraryItem)
+
+    private val entries = HashMap<String, Entry>()
+
+    /** How many items were built (not served from the cache) so far; for tests. */
+    var built: Int = 0
+        private set
+
+    fun item(card: CloudCard, meta: StoredOfflineMeta?): LibraryItem {
+        val kept = entries[card.id]
+        if (kept != null && kept.card === card && kept.meta == meta) return kept.item
+        built++
+        return card.toLibraryItem(meta).also { entries[card.id] = Entry(card, meta, it) }
+    }
+}
+
+/** [buildCloudSections] over a per-card item function (see [CloudItemCache]). */
+internal fun buildCloudSectionsOf(cards: List<CloudCard>, itemFor: (CloudCard) -> LibraryItem): List<LibrarySection> =
+    cards
+        .map(itemFor)
+        .distinctBy { item -> item.id }
+        .groupBy { item -> item.type }
+        .entries
+        .sortedBy { (type, _) -> CloudSectionOrder.indexOf(type).takeIf { it >= 0 } ?: CloudSectionOrder.size }
+        .map { (type, items) ->
+            LibrarySection(
+                type = type,
+                displayTitle = type.toLibraryDisplayTitle(),
+                items = items.sortedByDescending { item -> item.savedAtEpochMs },
+            )
+        }
+
+/** The part of the metadata store that belongs to [cards]: equal while only other cards' metadata arrives. */
+internal fun cloudRelevantMeta(cards: List<CloudCard>, meta: Map<String, StoredOfflineMeta>): Map<String, StoredOfflineMeta> {
+    if (meta.isEmpty()) return emptyMap()
+    val out = HashMap<String, StoredOfflineMeta>()
+    for (card in cards) meta[card.id]?.let { out[card.id] = it }
+    return out
+}
+
+/**
+ * The rows of the grid keyed once, so that finding the cards on screen costs a few lookups per scroll frame instead
+ * of re-chunking every entry and building a key string per row.
+ */
+internal class CloudRowIndex(private val entries: List<Pair<String, String>>, private val columns: Int) {
+    private val rowOfKey = HashMap<Any, Int>()
+    private val rowCount: Int
+
+    init {
+        if (entries.isEmpty() || columns <= 0) {
+            rowCount = 0
+        } else {
+            rowCount = (entries.size + columns - 1) / columns
+            for (row in 0 until rowCount) {
+                val (type, id) = entries[row * columns]
+                rowOfKey[cloudRowKey(type, id)] = row
+            }
+        }
+    }
+
+    /** Same answer as [cloudVisibleCardIds]. */
+    fun visibleCardIds(visibleKeys: Collection<Any?>, lookahead: Int = 1): List<String> {
+        if (rowCount == 0) return emptyList()
+        var first = Int.MAX_VALUE
+        var last = -1
+        for (key in visibleKeys) {
+            val row = rowOfKey[key ?: continue] ?: continue
+            if (row < first) first = row
+            if (row > last) last = row
+        }
+        if (last < 0) return emptyList()
+        val from = (first - lookahead).coerceAtLeast(0)
+        val to = (last + lookahead).coerceAtMost(rowCount - 1)
+        val ids = ArrayList<String>((to - from + 1) * columns)
+        for (index in from * columns until minOf(entries.size, (to + 1) * columns)) ids += entries[index].second
+        return ids
+    }
+}
+
 /** The lazy-list key [libraryVerticalContent] gives the row that starts with this entry. */
 internal fun cloudRowKey(type: String, id: String): String = "library-vertical:$type:$id"
 
@@ -116,68 +196,7 @@ internal fun cloudVisibleCardIds(
     visibleKeys: Collection<Any?>,
     lookahead: Int = 1,
 ): List<String> {
-    if (entries.isEmpty() || columns <= 0) return emptyList()
-    val rows = entries.chunked(columns)
-    val visibleRows = rows.indices.filter { index ->
-        val (type, id) = rows[index].first()
-        cloudRowKey(type, id) in visibleKeys
-    }
-    if (visibleRows.isEmpty()) return emptyList()
-    val from = (visibleRows.first() - lookahead).coerceAtLeast(0)
-    val to = (visibleRows.last() + lookahead).coerceAtMost(rows.lastIndex)
-    return (from..to).flatMap { index -> rows[index].map { (_, id) -> id } }
-}
-
-/** The cards of the cloud (index only), reloaded when the ON remotes change or an index run ends. Null until the first load. */
-@Composable
-internal fun rememberCloudCards(enabled: Boolean): List<CloudCard>? {
-    val remotes by remember(enabled) {
-        if (enabled) RcloneLibrary.activeRemotes else MutableStateFlow(emptyList<String>())
-    }.collectAsStateWithLifecycle()
-    // Only the finish times: the running index state ticks with every file counted and must not recompose the screen.
-    val finished by remember(enabled) {
-        if (enabled) {
-            RcloneIndexing.state
-                .map { state -> state.status.map { (remote, status) -> remote to status.lastFinishMs } }
-                .distinctUntilChanged()
-        } else {
-            flowOf(emptyList<Pair<String, Long>>())
-        }
-    }.collectAsStateWithLifecycle(initialValue = emptyList<Pair<String, Long>>())
-    var cards by remember { mutableStateOf<List<CloudCard>?>(null) }
-    ScreenActivityEffect(enabled, remotes, finished) { active ->
-        if (!active || !enabled) return@ScreenActivityEffect
-        cards = try {
-            withContext(Dispatchers.Default) { RcloneCloudLibrary.load(remotes) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
-    return cards
-}
-
-/** The cloud-only search of the Cloud root: debounced, never the addon search. Null = no search active (show every card). */
-@Composable
-internal fun rememberCloudSearchCards(enabled: Boolean, query: String): List<CloudCard>? {
-    val remotes by RcloneLibrary.activeRemotes.collectAsStateWithLifecycle()
-    var result by remember { mutableStateOf<List<CloudCard>?>(null) }
-    LaunchedEffect(enabled, query, remotes) {
-        if (!enabled || !RcloneCloudSearch.isRunnable(query)) {
-            result = null
-            return@LaunchedEffect
-        }
-        delay(RcloneCloudSearch.DEBOUNCE_MS)
-        result = try {
-            RcloneCloudSearch.run(CloudSearchScope(remote = null, folder = ""), query.trim()).cards
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
-    return result
+    return CloudRowIndex(entries, columns).visibleCardIds(visibleKeys, lookahead)
 }
 
 /**
@@ -194,9 +213,10 @@ internal fun CloudMetaFeeder(
     val cards by rememberUpdatedState(cardsById)
     LaunchedEffect(entries, columns) {
         var requested = emptySet<String>()
+        val rowIndex = CloudRowIndex(entries, columns)
         try {
             snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { info -> info.key } }.collect { keys ->
-                val ids = cloudVisibleCardIds(entries, columns, keys).toSet()
+                val ids = rowIndex.visibleCardIds(keys).toSet()
                 (requested - ids).forEach { id -> RcloneCloudMeta.cancel(id) }
                 (ids - requested).forEach { id -> cards[id]?.let { card -> RcloneCloudMeta.request(card) } }
                 requested = ids

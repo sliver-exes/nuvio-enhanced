@@ -52,7 +52,16 @@ internal class CloudCard(
     val rank: Int = Int.MAX_VALUE,
     /** Epoch ms the newest file was added or changed, 0 when the index did not say. Wins over [rank] when set. */
     val addedAtEpochMs: Long = 0L,
+    /** Folder only: how many videos sit in it and below it (known once the folder was walked), 0 while unknown. */
+    val videoCount: Int = 0,
 ) {
+    /** The videos the card stands for: 1 for a Movie, the episodes of a Series, [videoCount] for a Folder; 0 = unknown. */
+    val videos: Int get() = when (kind) {
+        CloudCardKind.Movie -> 1
+        CloudCardKind.Series -> episodeCount
+        CloudCardKind.Folder -> videoCount
+    }
+
     val seasonCount: Int get() = episodes.map { it.season }.distinct().size
     val episodeCount: Int get() = episodes.size
 
@@ -193,7 +202,7 @@ internal object RcloneCloudLibrary {
             if (remote !in remotes || RcloneExclude.isExcluded(folder, prefs.excluded(remote))) continue
             if (seriesFolders.any { (r, s) -> r == remote && (s == folder || s.startsWith("$folder/") || folder.isEmpty()) }) continue
             val below = kept.filter { it.remote == remote && (folder.isEmpty() || it.path.startsWith("$folder/")) }
-            cards += folderCard(remote, folder, below.minOfOrNull(::rank) ?: Int.MAX_VALUE)
+            cards += folderCard(remote, folder, below.minOfOrNull(::rank) ?: Int.MAX_VALUE, below.size)
         }
         return cards.sortedBy { it.rank }
     }
@@ -252,6 +261,18 @@ internal object RcloneCloudLibrary {
         )
     }
 
+    /** An archive file (zip, rar, 7z...) as a card of its own: named by its file name, opened like a video. */
+    fun archiveCard(hit: IndexHit, rank: Int = Int.MAX_VALUE): CloudCard = CloudCard(
+        id = RcloneItemRef(hit.remote, hit.path).encode(),
+        kind = CloudCardKind.Movie,
+        remote = hit.remote,
+        path = hit.path,
+        title = hit.name,
+        year = hit.year,
+        anchor = hit,
+        rank = rank,
+    )
+
     private fun movieCard(hit: IndexHit, rank: Int): CloudCard {
         val fromName = hit.title?.takeIf { it.isNotBlank() }
         val folderName = RclonePaths.name(RclonePaths.parent(hit.path))
@@ -271,7 +292,7 @@ internal object RcloneCloudLibrary {
         )
     }
 
-    private fun folderCard(remote: String, folder: String, rank: Int): CloudCard {
+    private fun folderCard(remote: String, folder: String, rank: Int, videoCount: Int = 0): CloudCard {
         val name = RclonePaths.name(folder).ifEmpty { remote }
         return CloudCard(
             id = RcloneCloudIds.folderId(remote, folder),
@@ -281,6 +302,7 @@ internal object RcloneCloudLibrary {
             title = name,
             year = null,
             rank = rank,
+            videoCount = videoCount,
         )
     }
 
@@ -358,7 +380,7 @@ internal object RcloneCloudLibrary {
         val hints = prefs.hintsOf(remote)
         val why = RcloneSeriesFolder.detect(folder, top.folders, tree, RcloneHints.effective(hints, folder))
         val series = if (why != null) seriesFolderCard(remote, folder, tree, hints, 0) else null
-        return series ?: folderCard(remote, folder, Int.MAX_VALUE)
+        return series ?: folderCard(remote, folder, Int.MAX_VALUE, tree.size)
     }
 
     /** True when [id] is a cloud card id (every card id, folder ones included, is an "rclone:" id). */

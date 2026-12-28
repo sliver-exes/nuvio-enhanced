@@ -63,6 +63,8 @@ internal object RcloneArt {
     private const val CORRECTION_RESULTS = 8
     // "No match" is remembered for 7 days so a title the services do not know is not asked about again.
     private const val MISS_TTL_MS = 7L * 24 * 60 * 60 * 1000
+    // When every addon failed, the miss is remembered for one hour only.
+    internal const val SHORT_MISS_TTL_MS = 60L * 60 * 1000
 
     private val lookupLock = Mutex()
 
@@ -76,6 +78,7 @@ internal object RcloneArt {
         val parsed = RcloneNameParser.parse(name)
         val query = RcloneLookupNames.query(path, parsed)
         if (RcloneLookupNames.isWeak(query.title)) return null
+        if (!isLookupWorthy(path, parsed, query)) return null
         val file = fileFor(query)
         readStored(file)?.let { stored ->
             val match = stored.match
@@ -92,6 +95,10 @@ internal object RcloneArt {
                 withTimeoutOrNull(LOOKUP_TIMEOUT_MS) { RcloneArtOnline.candidates(query) }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: AddonSearchFailed) {
+                // Backdated so that the normal 7-day rule expires it after SHORT_MISS_TTL_MS.
+                write(file, StoredLookup(LibraryClock.nowEpochMs() - (MISS_TTL_MS - SHORT_MISS_TTL_MS), null))
+                null
             } catch (e: Exception) {
                 log.w { "lookup failed: ${e.message?.take(120)}" }
                 null
@@ -109,6 +116,15 @@ internal object RcloneArt {
             noteIndex(remote, path, query, match)
             match.info()
         }
+    }
+
+    /**
+     * A plain name ("Recording 1.mp4") inside a folder named by a date or a number ("127--29-Mar") is a course or a
+     * recording, not a film: it needs a year, an episode or release tags to be searched online ([RcloneMatcher.isTitleLike]).
+     */
+    internal fun isLookupWorthy(path: String, parsed: RcloneParsedName, query: ArtQuery): Boolean {
+        val folder = RclonePaths.name(RclonePaths.parent(path))
+        return !RcloneLookupNames.isDatedOrNumbered(folder) || RcloneMatcher.isTitleLike(parsed, query)
     }
 
     /** Titles for the "Not this?" search: the user's own title and year, best fit first. Empty when nothing is found. */

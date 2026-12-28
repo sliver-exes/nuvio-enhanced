@@ -535,7 +535,7 @@ internal object RcloneLibrary {
     /** The indexer's door to rclone, once rclone is up; null when it cannot start (for example a locked config). */
     suspend fun indexSource(): RcloneIndexSource? {
         if (!awaitReady()) return null
-        return bridge?.let(::BridgeIndexSource)
+        return bridge?.let { SlowLaneSource(BridgeIndexSource(it, IndexLane.dispatcher), IndexLane.shared) }
     }
 
     /** The selected remotes once rclone is up, empty when it is not: what a background recheck works on. */

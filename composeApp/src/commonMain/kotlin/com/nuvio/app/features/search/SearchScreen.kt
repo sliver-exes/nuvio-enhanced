@@ -77,6 +77,7 @@ import com.nuvio.app.features.rclone.rememberRcloneCardActionsHost
 import com.nuvio.app.features.rclone.RcloneIndexing
 import com.nuvio.app.features.rclone.RcloneLibrary
 import com.nuvio.app.features.rclone.rcloneDiscoverContent
+import com.nuvio.app.features.rclone.rememberCloudGridModel
 import com.nuvio.app.features.rclone.rcloneGridColumns
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.buildAddonCatalogRefreshSignature
@@ -158,7 +159,12 @@ fun SearchScreen(
     val networkStatusUiState by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
     val cloudRemotes by RcloneLibrary.activeRemotes.collectAsStateWithLifecycle()
     val cloudState by RcloneDiscover.state.collectAsStateWithLifecycle()
-    val cloudIndex by RcloneIndexing.state.collectAsStateWithLifecycle()
+    // Only which remotes have an index (changes rarely): the running state ticks per page and must not recompose Search.
+    val cloudIndexRuns by remember {
+        RcloneIndexing.state
+            .map { state -> state.status.mapValues { it.value.state } }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = emptyMap<String, com.nuvio.app.features.rclone.IndexRunState>())
     val cloudRowHits by CloudSearchRow.hits.collectAsStateWithLifecycle()
     // Type "Cloud": the folder view and the search read the local index; no addon request is made for it.
     val cloudMode = discoverUiState.selectedType == RCLONE_DISCOVER_TYPE
@@ -396,6 +402,30 @@ fun SearchScreen(
                 }
             }
 
+            val cloudActions = RcloneDiscoverActions(
+                onGoTo = RcloneDiscover::goTo,
+                onEnter = RcloneDiscover::enter,
+                onUp = RcloneDiscover::up,
+                onVideo = { preview -> onPosterClick?.invoke(preview) },
+                onTitles = RcloneDiscover::setTitlesMode,
+                onChip = RcloneDiscover::toggleChip,
+                onExclude = RcloneDiscover::setExcluded,
+                onHint = RcloneDiscover::setHint,
+                onPlaylist = { preview -> onPosterClick?.invoke(preview) },
+                onMore = RcloneDiscover::loadMore,
+                onRetry = RcloneDiscover::retry,
+                onConnect = onConnectRcloneClick,
+                cardMenu = { card, extras, dismiss ->
+                    RcloneCardMenu(
+                        card = card,
+                        onDismiss = dismiss,
+                        host = rememberRcloneCardActionsHost(),
+                        extraItems = extras.map { RcloneCardMenuItem(it.icon, it.label, it.selected, it.onClick) },
+                    )
+                },
+            )
+            val cloudGrid = if (cloudMode) rememberCloudGridModel(cloudState, discoverColumns, listState, cloudActions, cloudIndexRuns) else null
+
             NuvioScreen(
                 horizontalPadding = 0.dp,
                 topPadding = 0.dp,
@@ -405,32 +435,10 @@ fun SearchScreen(
                 if (cloudMode) {
                     rcloneDiscoverContent(
                         state = cloudState,
-                        index = cloudIndex,
+                        indexRuns = cloudIndexRuns,
                         gridColumns = cloudGridColumns,
-                        actions = RcloneDiscoverActions(
-                            onGoTo = RcloneDiscover::goTo,
-                            onEnter = RcloneDiscover::enter,
-                            onUp = RcloneDiscover::up,
-                            onIndexNow = { remotes -> RcloneIndexing.start(remotes) },
-                            onVideo = { preview -> onPosterClick?.invoke(preview) },
-                            onTitles = RcloneDiscover::setTitlesMode,
-                            onGridView = RcloneDiscover::setGridView,
-                            onChip = RcloneDiscover::toggleChip,
-                            onExclude = RcloneDiscover::setExcluded,
-                            onHint = RcloneDiscover::setHint,
-                            onPlaylist = { preview -> onPosterClick?.invoke(preview) },
-                            onMore = RcloneDiscover::loadMore,
-                            onRetry = RcloneDiscover::retry,
-                            onConnect = onConnectRcloneClick,
-                            cardMenu = { card, extras, dismiss ->
-                                RcloneCardMenu(
-                                    card = card,
-                                    onDismiss = dismiss,
-                                    host = rememberRcloneCardActionsHost(),
-                                    extraItems = extras.map { RcloneCardMenuItem(it.icon, it.label, it.selected, it.onClick) },
-                                )
-                            },
-                        ),
+                        actions = cloudActions,
+                        grid = cloudGrid,
                     )
                 } else if (query.isBlank()) {
                     if (isSearchFocused && recentSearches.isNotEmpty()) {

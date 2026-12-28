@@ -7,6 +7,7 @@ import com.nuvio.app.features.library.LibrarySection
 import com.nuvio.app.features.library.LibrarySortOption
 import com.nuvio.app.features.library.LibrarySourceMode
 import com.nuvio.app.features.library.buildLibraryVerticalProjection
+import com.nuvio.app.features.library.cloudCardLine
 import com.nuvio.app.features.rclone.*
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -64,6 +65,7 @@ private class FakeServices : AutoCloseable {
     val searches = AtomicInteger()
     val metas = AtomicInteger()
     val metaIds = CopyOnWriteArrayList<String>()
+    val queries = CopyOnWriteArrayList<String>()
     val titles = ConcurrentHashMap<String, FakeTitle>()
     @Volatile var searchStatus = 200
     @Volatile var searchDelayMs = 0L
@@ -79,6 +81,7 @@ private class FakeServices : AutoCloseable {
                         searches.incrementAndGet()
                         if (searchStatus != 200) return MockResponse().setResponseCode(searchStatus)
                         val query = URLDecoder.decode(path.substringAfter("query=").substringBefore("&"), "UTF-8")
+                        queries += query
                         val title = titles[query.lowercase()]
                         val results = if (title == null) "" else {
                             val kind = if (title.tv) "tv" else "movie"
@@ -355,5 +358,122 @@ class RcloneCloudMetaSimTest {
         )
         assertEquals(1, horror.entries.size)
         scenario("M8", "genre and year options list only enriched cards (4 genres, 2 years, the unmatched card adds none); Horror filter leaves 1")
+    }
+}
+
+/**
+ * Cards without a poster and the metadata that fills them, with the folder names of the 4.2.0 report ("127--29-Mar",
+ * "126--29-Mar-Github-Roadmap", "122--15-Mar-Terraform-Workshop", each holding 1 to 3 .mp4 files) and a local server in place
+ * of TMDB and the addon. The real RcloneArt, RcloneArtOnline, RcloneCloudMeta and RcloneMetaStore run.
+ */
+class RcloneCloudCardsSimTest {
+    private lateinit var services: FakeServices
+    private val artStore = MemStore()
+    private val metaStore = MemStore()
+
+    @Before
+    fun setUp() {
+        services = FakeServices()
+        artStore.files.clear()
+        metaStore.files.clear()
+        RcloneArt.testStore = artStore
+        RcloneMetaStore.testStore = metaStore
+        RcloneMetaStore.forgetMemory()
+        RcloneCloudMeta.resetForTests()
+        RcloneCloudMeta.minGapMs = 0
+        installHooks("k")
+        RcloneCloudMeta.fetch = { type, id -> services.meta(type, id) }
+    }
+
+    private fun installHooks(key: String) {
+        RcloneArtOnline.testHooks = ArtOnlineTestHooks(
+            get = { url -> services.tmdb(url) },
+            post = { _, _ -> throw IOException("AniList is not part of these scenarios") },
+            tmdbKey = key,
+            imdbFor = { candidate -> services.imdbOf(candidate.id) },
+        )
+    }
+
+    @After
+    fun tearDown() {
+        RcloneArtOnline.testHooks = null
+        RcloneArt.testStore = null
+        RcloneMetaStore.testStore = null
+        RcloneMetaStore.forgetMemory()
+        RcloneCloudMeta.fetch = { type, id -> MetaDetailsRepository.fetchLightweight(type, id) }
+        RcloneCloudMeta.minGapMs = RcloneCloudMeta.DEFAULT_MIN_GAP_MS
+        services.close()
+    }
+
+    private fun cards(vararg paths: String): List<CloudCard> =
+        RcloneCloudLibrary.build(paths.map { RcloneLiveLogic.hitFor("Nuvio", it, 1) }, emptyList(), listOf("Nuvio"), RcloneBrowseState())
+
+    private val course = arrayOf(
+        "127--29-Mar/Recording 1.mp4", "127--29-Mar/Recording 2.mp4",
+        "126--29-Mar-Github-Roadmap/Github Roadmap.mp4",
+        "122--15-Mar-Terraform-Workshop/Terraform Workshop part 1.mp4",
+        "122--15-Mar-Terraform-Workshop/Terraform Workshop part 2.mp4",
+        "122--15-Mar-Terraform-Workshop/Terraform Workshop part 3.mp4",
+        "127--29-Mar/127--29-Mar.mp4",
+    )
+
+    @Test
+    fun k1_courseFoldersBecomeCardsThatAskNothingOnline() = runBlocking {
+        val list = cards(*course)
+        for (card in list) println("CARD kind=${card.kind} title=\"${card.title}\" year=${card.year} videos=${card.videos} path=${card.path}")
+        assertTrue(list.isNotEmpty())
+        assertTrue(list.all { it.title.isNotBlank() })
+        list.forEach { card ->
+            assertNull(RcloneCloudMeta.enrich(card), "${card.title} must not match anything")
+            val line = cloudCardLine(card.year?.toString(), null, if (card.videos > 0) "${card.videos} videos" else null)
+            assertTrue(line != "Unknown", "the line under ${card.title} is \"$line\"")
+        }
+        println("QUERIES ${services.queries.toList()}")
+        assertEquals(emptyList(), services.queries.toList(), "no search for a folder named by a date or a number")
+        assertEquals(0, services.metas.get())
+        scenario("K1", "course folders: ${list.size} cards (${list.groupBy { it.kind }.mapValues { it.value.size }}), 0 searches, 0 fetches")
+    }
+
+    @Test
+    fun k2_aFilmFolderGetsAPosterCard() = runBlocking {
+        services.add(FakeTitle("dune", 438631, false, "Dune", 2021, "tt1160419", listOf("Sci-Fi", "Adventure")))
+        val card = cards("Dune (2021)/Dune.2021.mkv").single()
+        assertEquals(CloudCardKind.Movie, card.kind)
+        val meta = assertNotNull(RcloneCloudMeta.enrich(card))
+        assertEquals(listOf("Dune"), services.queries.toList())
+        assertNotNull(meta.poster)
+        val item = card.toLibraryItem(meta)
+        assertNotNull(item.poster, "the grid card carries the poster")
+        assertEquals("2021", item.releaseInfo)
+        scenario("K2", "Dune (2021)/Dune.2021.mkv: 1 search for \"Dune\", poster ${meta.poster}")
+    }
+
+    @Test
+    fun k3_aSeriesFolderWithSeasonsGetsASeriesCardWithAPoster() = runBlocking {
+        services.add(FakeTitle("severance", 95396, true, "Severance", 2022, "tt11280740", listOf("Drama"), listOf("s1.jpg", "s2.jpg")))
+        val card = cards(
+            "Severance (2022)/Season 1/Severance.S01E01.mkv", "Severance (2022)/Season 1/Severance.S01E02.mkv",
+            "Severance (2022)/Season 2/Severance.S02E01.mkv",
+        ).single()
+        assertEquals(CloudCardKind.Series, card.kind)
+        val meta = assertNotNull(RcloneCloudMeta.enrich(card))
+        assertNotNull(meta.poster)
+        assertEquals(setOf(1, 2), meta.seasonPosters.keys)
+        assertNotNull(card.toLibraryItem(meta).poster)
+        assertEquals(1, services.searches.get())
+        scenario("K3", "Severance (2022) with 2 season folders: Series card, 1 search, poster and 2 season posters")
+    }
+
+    @Test
+    fun k4_aMissingTmdbKeyIsNotRememberedAsAMiss() = runBlocking {
+        services.add(FakeTitle("dune", 438631, false, "Dune", 2021, "tt1160419", listOf("Sci-Fi")))
+        installHooks("")
+        val card = cards("Dune (2021)/Dune.2021.mkv").single()
+        assertNull(RcloneCloudMeta.enrich(card))
+        assertEquals(0, services.searches.get(), "no key, no request")
+        assertTrue(artStore.files.isEmpty(), "a missing key is not cached as a week-long miss: ${artStore.files.keys}")
+        installHooks("k")
+        assertNotNull(RcloneCloudMeta.enrich(card), "with a key the same card matches at once")
+        scenario("K4", "blank TMDB key: 0 requests, nothing cached; with a key the same card matches")
     }
 }

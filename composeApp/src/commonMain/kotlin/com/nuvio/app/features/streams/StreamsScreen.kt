@@ -95,6 +95,8 @@ import com.nuvio.app.core.ui.rememberArtworkBackdrop
 import com.nuvio.app.features.archive.pick.ArchivePeekFlow
 import com.nuvio.app.features.downloads.DownloadEnqueueResult
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.fork.ForkKeyIndex
+import com.nuvio.app.features.fork.ForkNscHooks
 import com.nuvio.app.features.downloads.isTorrentDownloadCandidate
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -180,7 +182,7 @@ fun StreamsScreen(
         onBack()
     }
     val selectStream: (StreamItem, Long?, Float?) -> Unit =
-        if (pick != null) { stream, _, _ -> pickStream(stream) } else onStreamSelected
+        if (pick != null) { stream, _, _ -> pickStream(stream) } else ForkNscHooks.trackPlayed(videoId, onStreamSelected) // fork:streams:focus-track
     val uiState by StreamsRepository.uiState.collectAsStateWithLifecycle()
     val streamDisplaySettings by remember {
         StreamBadgeSettingsRepository.ensureLoaded()
@@ -249,6 +251,7 @@ fun StreamsScreen(
 
     LaunchedEffect(uiState.groups, storedProgress?.providerAddonId, preferredFilterApplied) {
         if (preferredFilterApplied) return@LaunchedEffect
+        if (ForkNscHooks.holdsFocus(videoId)) return@LaunchedEffect // fork:streams:focus-restore
         val preferredAddonId = storedProgress?.providerAddonId ?: return@LaunchedEffect
         if (uiState.groups.any { it.addonId == preferredAddonId }) {
             StreamsRepository.selectFilter(preferredAddonId)
@@ -947,6 +950,8 @@ internal fun StreamList(
     }
 
     val listState = rememberLazyListState()
+    val forkKeyIndex = remember { ForkKeyIndex() } // fork:streams:focus-restore
+    ForkNscHooks.RestoreFocus(uiState, listState, forkKeyIndex) // fork:streams:focus-restore
     // As on TV, picking another addon filter starts at the top of its results. Only a change of
     // filter does it, so the position kept when coming back from the player stays.
     var shownFilter by remember { mutableStateOf(uiState.selectedFilter) }
@@ -965,7 +970,7 @@ internal fun StreamList(
             vertical = 12.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
+        content = ForkNscHooks.indexKeys(forkKeyIndex) { // fork:streams:focus-restore
         header?.let { listHeader -> // fork:streams:list-header
             item(key = "list_header", contentType = "list_header") { listHeader() }
         }
@@ -1122,7 +1127,7 @@ internal fun StreamList(
                 }
             }
         }
-    }
+    }) // fork:streams:focus-restore
     }
 }
 

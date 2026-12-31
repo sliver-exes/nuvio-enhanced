@@ -77,6 +77,7 @@ import com.nuvio.app.features.streams.LocalDownloadedStream
 import com.nuvio.app.features.streams.LocalLastUsedStream
 import com.nuvio.app.features.downloads.DownloadedStreamIndex
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.fork.ForkNscHooks
 import com.nuvio.app.features.downloads.downloadedStreamIndexFlow
 import com.nuvio.app.features.streams.matches
 import com.nuvio.app.features.streams.SharedStream
@@ -1122,8 +1123,9 @@ internal fun StreamDestination(
     val downloadedMatcher: (StreamItem) -> StreamItem? = remember(downloadedIndex) {
         { stream -> downloadedIndex.match(stream)?.localStream }
     }
-    val streamHighlight: (StreamItem) -> String? = remember(partySource, partySourceLabel) {
-        { stream -> if (partySource?.matches(stream) == true) partySourceLabel else null }
+    val forkDownloadBadge = ForkNscHooks.rememberDownloadBadge(effectiveVideoId) // fork:streams:download-badge
+    val streamHighlight: (StreamItem) -> String? = remember(partySource, partySourceLabel, forkDownloadBadge) {
+        { stream -> (if (partySource?.matches(stream) == true) partySourceLabel else null) ?: forkDownloadBadge(stream) } // fork:streams:download-badge
     }
     val sharedLabel = stringResource(Res.string.party_shared_by, party?.member(party.hostMemberId)?.displayName.orEmpty())
     val isHost = party?.isHost == true

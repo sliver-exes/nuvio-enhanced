@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_banner_started">بدأ التنزيل: %1$s</string>
+    <string name="downloads_banner_start_failed">تعذّر بدء التنزيل: %1$s</string>
+    <string name="downloads_banner_many">التنزيلات التي بدأت: %1$d</string>
+    <string name="downloads_banner_status_starting">جارٍ البدء…</string>
+    <string name="downloads_banner_status_progress">جارٍ التنزيل %1$s</string>
+    <string name="downloads_banner_status_downloading">جارٍ التنزيل</string>
+    <string name="downloads_banner_status_failed">فشل: %1$s</string>
+    <string name="downloads_banner_status_done">تم</string>
+    <string name="downloads_banner_dismiss">إغلاق</string>
+    <string name="downloads_banner_open">فتح التنزيلات</string>
+    <string name="downloads_banner_sum_downloading">%1$d قيد التنزيل</string>
+    <string name="downloads_banner_sum_failed">%1$d فشل</string>
+    <string name="downloads_banner_sum_done">%1$d تم</string>
+    <string name="streams_badge_downloading">جارٍ التنزيل</string>
+</resources>

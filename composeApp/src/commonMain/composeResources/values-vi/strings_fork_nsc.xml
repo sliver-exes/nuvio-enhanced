@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_banner_started">Đã bắt đầu tải xuống: %1$s</string>
+    <string name="downloads_banner_start_failed">Không thể bắt đầu tải xuống: %1$s</string>
+    <string name="downloads_banner_many">Lượt tải xuống đã bắt đầu: %1$d</string>
+    <string name="downloads_banner_status_starting">Đang bắt đầu…</string>
+    <string name="downloads_banner_status_progress">Đang tải xuống %1$s</string>
+    <string name="downloads_banner_status_downloading">Đang tải xuống</string>
+    <string name="downloads_banner_status_failed">Thất bại: %1$s</string>
+    <string name="downloads_banner_status_done">Xong</string>
+    <string name="downloads_banner_dismiss">Đóng</string>
+    <string name="downloads_banner_open">Mở Tải xuống</string>
+    <string name="downloads_banner_sum_downloading">%1$d đang tải</string>
+    <string name="downloads_banner_sum_failed">%1$d thất bại</string>
+    <string name="downloads_banner_sum_done">%1$d xong</string>
+    <string name="streams_badge_downloading">Đang tải xuống</string>
+</resources>

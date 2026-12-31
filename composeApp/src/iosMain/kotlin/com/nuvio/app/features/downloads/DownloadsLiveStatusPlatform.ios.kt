@@ -23,7 +23,7 @@ internal actual object DownloadsLiveStatusPlatform {
         val finished = finishedTransitions(lastStatuses, items)
         // An unpack shown as a download ends as Completed again: that is not a finished download.
         lastStatuses = items.associate { it.id to if (it.extracting) DownloadStatus.Completed else it.status }
-        if (items.any { it.status == DownloadStatus.Downloading }) DownloadFinishNotifier.requestPermissionIfNeeded()
+        if (items.any { it.isActive }) DownloadFinishNotifier.requestPermissionIfNeeded() // fork:downloads:notif-permission (a queued download asks too)
         if (finished.isNotEmpty()) DownloadFinishNotifier.notify(finished)
 
         val primary = items

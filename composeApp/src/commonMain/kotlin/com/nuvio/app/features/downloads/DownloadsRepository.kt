@@ -2,6 +2,8 @@ package com.nuvio.app.features.downloads
 
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.buildP2pMagnetUri
+import com.nuvio.app.features.fork.ForkDownloadBannerHooks
+import com.nuvio.app.features.fork.ForkStreamKeys
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.core.sync.AppForegroundMonitor
 import com.nuvio.app.core.sync.AppVisibility
@@ -333,6 +335,34 @@ object DownloadsRepository {
         stream: StreamItem,
         episodeOverview: String? = null,
         showMeta: MetaDetails? = null,
+        archivePick: ArchivePick? = null,
+    ): DownloadEnqueueResult { // fork:downloads:banner (reports every enqueue to the in-app banner)
+        ensureLoaded()
+        val before = _uiState.value.items.mapTo(HashSet()) { it.id }
+        val result = enqueueFromStreamCore(
+            contentType, videoId, parentMetaId, parentMetaType, title, logo, poster, background,
+            seasonNumber, episodeNumber, episodeTitle, episodeThumbnail, stream, episodeOverview, showMeta, archivePick,
+        )
+        ForkDownloadBannerHooks.enqueued(title, result, before, _uiState.value.items)
+        return result
+    }
+
+    private fun enqueueFromStreamCore(
+        contentType: String,
+        videoId: String,
+        parentMetaId: String,
+        parentMetaType: String,
+        title: String,
+        logo: String?,
+        poster: String?,
+        background: String?,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        episodeTitle: String?,
+        episodeThumbnail: String?,
+        stream: StreamItem,
+        episodeOverview: String? = null,
+        showMeta: MetaDetails? = null,
         /** One video of an archive link: only its bytes are fetched, and the file is named after it. */
         archivePick: ArchivePick? = null,
     ): DownloadEnqueueResult {
@@ -429,6 +459,7 @@ object DownloadsRepository {
             streamSubtitle = stream.streamSubtitle,
             providerName = stream.addonName,
             providerAddonId = stream.addonId,
+            sourceStreamKey = ForkStreamKeys.of(stream), // fork:streams:source-key
             bingeGroup = stream.behaviorHints.bingeGroup?.trim()?.takeIf { it.isNotEmpty() },
             sourceUrl = sourceUrl,
             torrent = torrent,
@@ -483,7 +514,15 @@ object DownloadsRepository {
      * [fileName] (a Content-Disposition or URL name). A finished archive goes through [ArchiveAutoExtract]
      * like any other download.
      */
-    fun enqueueFromUrl(url: String, headers: Map<String, String>, fileName: String?): DownloadEnqueueResult {
+    fun enqueueFromUrl(url: String, headers: Map<String, String>, fileName: String?): DownloadEnqueueResult { // fork:downloads:banner
+        ensureLoaded()
+        val before = _uiState.value.items.mapTo(HashSet()) { it.id }
+        val result = enqueueFromUrlCore(url, headers, fileName)
+        ForkDownloadBannerHooks.enqueued(fileName?.takeIf { it.isNotBlank() } ?: url.trim().substringAfterLast('/').substringBefore('?').ifBlank { url }, result, before, _uiState.value.items)
+        return result
+    }
+
+    private fun enqueueFromUrlCore(url: String, headers: Map<String, String>, fileName: String?): DownloadEnqueueResult {
         ensureLoaded()
         val sourceUrl = url.trim()
         if (!sourceUrl.isSupportedDownloadUrl()) return DownloadEnqueueResult.UnsupportedFormat

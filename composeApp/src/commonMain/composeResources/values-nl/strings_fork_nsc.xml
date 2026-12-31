@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_banner_started">Download gestart: %1$s</string>
+    <string name="downloads_banner_start_failed">Download kon niet starten: %1$s</string>
+    <string name="downloads_banner_many">Gestarte downloads: %1$d</string>
+    <string name="downloads_banner_status_starting">Starten…</string>
+    <string name="downloads_banner_status_progress">Downloaden %1$s</string>
+    <string name="downloads_banner_status_downloading">Downloaden</string>
+    <string name="downloads_banner_status_failed">Mislukt: %1$s</string>
+    <string name="downloads_banner_status_done">Klaar</string>
+    <string name="downloads_banner_dismiss">Sluiten</string>
+    <string name="downloads_banner_open">Downloads openen</string>
+    <string name="downloads_banner_sum_downloading">%1$d bezig</string>
+    <string name="downloads_banner_sum_failed">%1$d mislukt</string>
+    <string name="downloads_banner_sum_done">%1$d klaar</string>
+    <string name="streams_badge_downloading">Downloaden</string>
+</resources>

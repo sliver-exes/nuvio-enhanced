@@ -116,6 +116,8 @@ data class DownloadItem(
     val streamSubtitle: String? = null,
     val providerName: String,
     val providerAddonId: String? = null,
+    /** Stable identity of the stream this came from (url, infoHash and file, or name); Downloads opens the list on it. */
+    val sourceStreamKey: String? = null, // fork:streams:source-key
     val bingeGroup: String? = null,
     val sourceUrl: String,
     /** Set when the file comes from a torrent, which the P2P engine serves while the download runs. */

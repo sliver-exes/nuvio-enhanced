@@ -2,6 +2,8 @@ package com.nuvio.app.features.addons
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.usenet.BuiltInUsenetOrder
+import com.nuvio.app.features.usenet.UsenetRepository
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
@@ -154,6 +156,80 @@ object AddonRepository {
         }
     }
 
+
+    // fork:services:addon-replace - same manifest id installed: the UI asks, then swaps in place (fork file docs: FORK-PATCHES-services.md)
+    private val _pendingReplacement = MutableStateFlow<AddonManifest?>(null)
+    val pendingReplacement: StateFlow<AddonManifest?> = _pendingReplacement.asStateFlow()
+
+    fun requestReplacement(manifest: AddonManifest) {
+        _pendingReplacement.value = manifest
+    }
+
+    fun dismissReplacement() {
+        _pendingReplacement.value = null
+    }
+
+    // fork:services:addon-deeplink - an external link's manifest URL waits for the user's confirmation
+    private val _pendingDeepLinkInstall = MutableStateFlow<String?>(null)
+    val pendingDeepLinkInstall: StateFlow<String?> = _pendingDeepLinkInstall.asStateFlow()
+
+    fun requestDeepLinkInstall(manifestUrl: String) {
+        _pendingDeepLinkInstall.value = manifestUrl
+    }
+
+    fun dismissDeepLinkInstall() {
+        _pendingDeepLinkInstall.value = null
+    }
+
+    /** Foreground pull; upstream's sync pushes queued local edits first, so nothing is lost. */
+    suspend fun refreshFromServer(profileId: Int) = pullFromServer(profileId)
+
+    private fun findInstalledByManifestId(id: String): ManagedAddon? =
+        _uiState.value.addons.firstOrNull { it.manifest?.id == id }
+
+    /** Swaps the installed addon with [manifest]'s id for this manifest in place: same position, enabled state and name. */
+    suspend fun replaceAddon(manifest: AddonManifest): AddAddonResult {
+        _pendingReplacement.value = null
+        val target = synchronized(stateLock) { sync }
+        val error = synchronized(stateLock) {
+            if (!isCurrent(target)) return@synchronized Res.string.addon_load_manifest_failed
+            if (isUsingPrimaryAddonsFromSecondaryProfile()) return@synchronized Res.string.profile_primary_addons_required
+            val addons = _uiState.value.addons
+            val existing = findInstalledByManifestId(manifest.id)
+            if (existing == null) {
+                _uiState.update { it.copy(addons = it.addons + ManagedAddon(manifest.transportUrl, manifest)) }
+                edited(AddonEdit.Install(manifest.transportUrl, manifest.name))
+                return AddAddonResult.Success(manifest)
+            }
+            val newUrl = manifest.transportUrl
+            val oldUrl = existing.manifestUrl
+            if (newUrl != oldUrl && addons.any { it.manifestUrl == newUrl }) {
+                return AddAddonResult.Error(getString(Res.string.addon_already_installed))
+            }
+            val index = addons.indexOfFirst { it.manifestUrl == oldUrl }
+            _uiState.update { state ->
+                state.copy(addons = state.addons.map {
+                    if (it.manifestUrl == oldUrl) it.copy(manifestUrl = newUrl, manifest = manifest, isRefreshing = false, errorMessage = null) else it
+                })
+            }
+            if (newUrl != oldUrl) {
+                edited(AddonEdit.Remove(oldUrl))
+                edited(AddonEdit.Install(newUrl, existing.userSetName ?: manifest.name))
+                addons.getOrNull(index + 1)?.let { next -> edited(AddonEdit.Move(newUrl, next.manifestUrl, false)) }
+                if (!existing.enabled) edited(AddonEdit.SetEnabled(newUrl, false))
+                // Built-in Usenet's place is keyed by addon URL (device-local); follow the addon to its new URL.
+                UsenetRepository.sources().addonsAbove?.let { above ->
+                    val moved = BuiltInUsenetOrder.replaceUrl(above, oldUrl, newUrl)
+                    if (moved != above) UsenetRepository.updateSources { it.copy(addonsAbove = moved) }
+                }
+            } else {
+                persist()
+            }
+            return AddAddonResult.Success(manifest)
+        }
+        return AddAddonResult.Error(getString(error))
+    }
+
     private val _pendingTrackingConsent = MutableStateFlow<AddonManifest?>(null)
     val pendingTrackingConsent: StateFlow<AddonManifest?> = _pendingTrackingConsent.asStateFlow()
 
@@ -168,6 +244,7 @@ object AddonRepository {
     suspend fun installWithTrackingConsent(manifest: AddonManifest): AddAddonResult {
         _pendingTrackingConsent.value = null
         val target = synchronized(stateLock) { sync }
+        findInstalledByManifestId(manifest.id)?.let { return replaceAddon(manifest) } // fork:services:addon-replace
         return installManifest(target, manifest)
     }
 
@@ -200,6 +277,7 @@ object AddonRepository {
             return AddAddonResult.Error(error.message ?: getString(Res.string.addon_load_manifest_failed))
         }
 
+        findInstalledByManifestId(manifest.id)?.let { return AddAddonResult.UpdateExisting(manifest, it.manifestUrl) } // fork:services:addon-replace
         if (manifest.isTrackingAddon) {
             return AddAddonResult.TrackingConsentRequired(manifest)
         }

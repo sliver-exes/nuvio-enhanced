@@ -2,6 +2,7 @@ package com.nuvio.app.features.player
 
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import com.nuvio.app.features.addons.AddonEventDispatcher
 import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules

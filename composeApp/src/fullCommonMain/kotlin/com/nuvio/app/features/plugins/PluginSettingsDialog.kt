@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
@@ -92,12 +94,14 @@ fun PluginSettingsDialog(
                     }
                     "text" -> {
                         val value = currentSettings[key].textOrNull() ?: ""
+                        val isPassword = (field["isPassword"] as? JsonPrimitive)?.booleanOrNull ?: false // fork:services:plugin-password
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(text = label, style = MaterialTheme.typography.labelLarge)
                             NuvioInputField(
                                 value = value,
                                 onValueChange = { currentSettings[key] = JsonPrimitive(it) },
-                                placeholder = field["placeholder"].textOrNull() ?: ""
+                                placeholder = field["placeholder"].textOrNull() ?: "",
+                                visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None, // fork:services:plugin-password
                             )
                             description?.let {
                                 Text(
@@ -206,3 +210,7 @@ fun PluginSettingsDialog(
         }
     }
 }
+
+private fun JsonElement?.asString(): String? = (this as? JsonPrimitive)?.contentOrNull
+
+private fun JsonObject.str(name: String): String? = this[name].asString()

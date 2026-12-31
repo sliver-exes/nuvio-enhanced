@@ -97,6 +97,8 @@ internal class PlayerCastBridge(private val hostContext: Context) {
     private var nowPlaying: PlayerNowPlayingInfo? = null
     private var snapshotSink: (PlayerPlaybackSnapshot) -> Unit = {}
     private var controllerSink: (PlayerEngineController) -> Unit = {}
+    private var sinkBound = false
+    private var wrappedController: PlayerEngineController? = null
     private var latestLocal = PlayerPlaybackSnapshot()
     private var loadedUrl: String? = null
     private var pendingStartMs: Long = 0L
@@ -194,18 +196,24 @@ internal class PlayerCastBridge(private val hostContext: Context) {
         this.source = source
         this.snapshotSink = snapshotSink
         this.controllerSink = controllerSink
+        // The surface can report its controller before the first bind (LaunchedEffect runs ahead of
+        // SideEffect); hand that controller to the sink once it exists.
+        if (!sinkBound) {
+            sinkBound = true
+            wrappedController?.let(controllerSink)
+        }
         if (changed && started) refreshMode()
     }
 
     fun onLocalControllerReady(controller: PlayerEngineController) {
         delegate = controller
-        controllerSink(
-            if (controller is AutoSyncPlayerController) {
-                AutoSyncCastAwareController(controller, this, controller)
-            } else {
-                PlayerCastAwareController(controller, this)
-            },
-        )
+        val wrapped = if (controller is AutoSyncPlayerController) {
+            AutoSyncCastAwareController(controller, this, controller)
+        } else {
+            PlayerCastAwareController(controller, this)
+        }
+        wrappedController = wrapped
+        if (sinkBound) controllerSink(wrapped)
         if (isCasting) controller.pause()
     }
 

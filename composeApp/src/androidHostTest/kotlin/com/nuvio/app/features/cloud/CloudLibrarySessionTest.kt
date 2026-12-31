@@ -5,6 +5,18 @@ import com.nuvio.app.core.storage.LocalAccountDataCleaner
 import com.nuvio.app.core.storage.PlatformLocalAccountDataCleaner
 import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.debrid.DebridSettingsStorage
+import com.nuvio.app.features.anilist.PlatformAniListAuthPersistence
+import com.nuvio.app.features.anilist.PlatformAniListSyncStorage
+import com.nuvio.app.features.publicmetadb.PlatformPublicMetaDbAuthPersistence
+import com.nuvio.app.features.publicmetadb.PlatformPublicMetaDbSyncStorage
+import com.nuvio.app.features.simkl.SimklAuthStorage
+import com.nuvio.app.features.simkl.SimklSyncStorage
+import com.nuvio.app.features.trakt.TraktAuthStorage
+import com.nuvio.app.features.trakt.TraktLibraryStorage
+import com.nuvio.app.features.trakt.TraktSettingsStorage
+import com.nuvio.app.features.trakt.TraktSyncStorage
+import com.nuvio.app.features.wetrakr.PlatformWeTrakrAuthPersistence
+import com.nuvio.app.features.wetrakr.PlatformWeTrakrSyncStorage
 import com.nuvio.app.features.mdblist.PlatformMdbListAuthPersistence
 import com.nuvio.app.features.mdblist.PlatformMdbListSyncStorage
 import com.nuvio.app.features.profiles.ProfileRepository
@@ -40,6 +52,19 @@ class CloudLibrarySessionTest {
         val context = RuntimeEnvironment.getApplication()
         PlatformMdbListAuthPersistence.initialize(context)
         PlatformMdbListSyncStorage.initialize(context)
+        // wipe() clears every tracker's stored profiles, so each store needs its backing preferences.
+        PlatformAniListAuthPersistence.initialize(context)
+        PlatformAniListSyncStorage.initialize(context)
+        PlatformWeTrakrAuthPersistence.initialize(context)
+        PlatformWeTrakrSyncStorage.initialize(context)
+        PlatformPublicMetaDbAuthPersistence.initialize(context)
+        PlatformPublicMetaDbSyncStorage.initialize(context)
+        TraktAuthStorage.initialize(context)
+        TraktLibraryStorage.initialize(context)
+        TraktSettingsStorage.initialize(context)
+        TraktSyncStorage.initialize(context)
+        SimklAuthStorage.initialize(context)
+        SimklSyncStorage.initialize(context)
         ProfileStorage.initialize(context)
         DebridSettingsStorage.initialize(context)
         PlatformLocalAccountDataCleaner.initialize(context)

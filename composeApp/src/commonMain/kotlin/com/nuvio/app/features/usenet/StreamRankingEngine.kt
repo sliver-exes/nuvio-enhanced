@@ -48,7 +48,9 @@ internal val ITUNES_SOURCE_TAG = Regex("(?<![A-Za-z0-9])iT(?![A-Za-z0-9])")
 private object StreamReleaseParser {
     private fun pattern(value: String) = Regex(value, RegexOption.IGNORE_CASE)
     private fun token(value: String) = pattern("(?:^|[^a-z0-9])(?:$value)(?:\\z|[^a-z0-9])")
-    private val resolution = pattern("(?:^|[^0-9])(2160|1440|1080|720|576|480|360|240|144)p?(?:\\z|[^0-9])")
+    // The 1080p tag wins over a bare number, which may be an episode (S01E480, E1080). // fork:streams:usenet-resolution
+    private val resolutionTag = pattern("(?:^|[^0-9])(2160|1440|1080|720|576|480|360|240|144)[pi]")
+    private val resolution = pattern("(?:^|[^0-9e])(2160|1440|1080|720|576|480|360|240|144)(?:\\z|[^0-9])")
     private val uhd = token("4k|uhd")
     private val remux = token("remux")
     private val bluray = token("blu[ ._-]?ray|b[dr]rip|bdremux|b[dr]mv")
@@ -57,7 +59,8 @@ private object StreamReleaseParser {
     private val webRip = token("web[ ._-]?rip")
     private val hdtv = token("hdtv")
     private val dvd = token("dvd|dvdrip|dvdremux")
-    private val cam = token("cam|hdcam|telesync|telecine|hdts|ts|tc|scr|dvdscr")
+    // A film or show named "Cam" or "TS" starts with the same word, so only a tag after a separator counts. // fork:streams:usenet-resolution
+    private val cam = pattern("[^a-z0-9](?:cam|hdcam|telesync|telecine|hdts|ts|tc|scr|dvdscr)(?:\\z|[^a-z0-9])")
     private val hevc = token("hevc|[xh][ ._-]?265|h265")
     private val avc = token("avc|[xh][ ._-]?264|h264")
     private val av1 = token("av1")
@@ -90,7 +93,7 @@ private object StreamReleaseParser {
     fun parse(title: String): StreamRankingFacts {
         // Bound custom/indexer input before applying even linear-time matchers.
         val text = extension.replaceFirst(title.take(2048), "")
-        val pixels = resolution.find(text)?.groupValues?.get(1)?.toInt() ?: if (uhd.has(text)) 2160 else 0
+        val pixels = (resolutionTag.find(text) ?: resolution.find(text))?.groupValues?.get(1)?.toInt() ?: if (uhd.has(text)) 2160 else 0 // fork:streams:usenet-resolution
         val quality = when {
             cam.has(text) -> StreamReleaseQuality.CAM
             remux.has(text) -> StreamReleaseQuality.REMUX

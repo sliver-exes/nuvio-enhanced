@@ -531,11 +531,12 @@ internal fun homeHeroLayout(
         )
         else -> HomeHeroLayout(
             isTablet = false,
-            heroHeight = mobileHeroHeight(
-                maxWidthDp = maxWidthDp,
-                viewportHeightDp = viewportHeightDp,
-                mobileBelowSectionHeightHintDp = mobileBelowSectionHeightHintDp,
-            ),
+            heroHeight = ForkHomeHeroHooks.portraitHeroHeight(maxWidthDp, viewportHeightDp) // fork:home:hero-portrait
+                ?: mobileHeroHeight(
+                    maxWidthDp = maxWidthDp,
+                    viewportHeightDp = viewportHeightDp,
+                    mobileBelowSectionHeightHintDp = mobileBelowSectionHeightHintDp,
+                ),
             contentMaxWidth = 480.dp,
             contentWidthFraction = 1f,
             contentHorizontalPadding = 24.dp,

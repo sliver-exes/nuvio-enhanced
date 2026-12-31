@@ -78,7 +78,7 @@ internal data class UsenetRelease(
     /** The values the category filters read from its name. */
     internal val filterTags: Map<UsenetCriterion, Set<String>> by lazy(LazyThreadSafetyMode.PUBLICATION) { UsenetReleaseLabels.filterTags(this) }
     // Read from the title once: filtering and sorting read these thousands of times per search.
-    val resolution: Int = RESOLUTION.find(title)?.groupValues?.get(1)?.toInt()
+    val resolution: Int = (RESOLUTION_TAG.find(title) ?: RESOLUTION.find(title))?.groupValues?.get(1)?.toInt() // fork:streams:usenet-resolution
         ?: if (FOUR_K.containsMatchIn(title)) 2160 else 0
     val rankingFacts: StreamRankingFacts by lazy(LazyThreadSafetyMode.PUBLICATION) { StreamRankingFacts.parse(title) }
     /** Its result's text, read once: the list is rebuilt as each indexer answers. */
@@ -106,9 +106,12 @@ internal data class UsenetRelease(
     }
 
     private companion object {
-        val RESOLUTION = Regex("(?i)(?<!\\d)(2160|1440|1080|720|576|480|360|240|144)p?(?!\\d)")
+        // The 1080p tag wins over a bare number, which may be an episode (S01E480, E1080). // fork:streams:usenet-resolution
+        val RESOLUTION_TAG = Regex("(?i)(?<!\\d)(2160|1440|1080|720|576|480|360|240|144)[pi]")
+        val RESOLUTION = Regex("(?i)(?<![\\de])(2160|1440|1080|720|576|480|360|240|144)(?!\\d)")
         val FOUR_K = Regex("(?i)\\b4k\\b")
-        val LOW_QUALITY = Regex("(?i)(?:^|[ ._-])(?:cam|hdcam|telesync|telecine|hdts|ts|tc|scr|dvdscr)(?:$|[ ._-])")
+        // A tag needs a separator before it: a film named "Cam" or "TS" starts with the same word. // fork:streams:usenet-resolution
+        val LOW_QUALITY = Regex("(?i)[ ._-](?:cam|hdcam|telesync|telecine|hdts|ts|tc|scr|dvdscr)(?:$|[ ._-])")
         val FULL_DISC = Regex("(?i)(?:^|[ ._(\\[-])(?:complete[ ._-]+(?:uhd[ ._-]+)?(?:blu-?ray|bd|dvd|mpeg)|bd(?:25|50|66|100)|bdmv|dvd[59]|iso)(?:$|[ ._)\\]-])")
         // Remuxes, encodes and rips of a disc are single videos, even when named after it.
         val DVD = Regex("(?i)(?:^|[ ._(\\[-])(?:dvd[59r]?|complete[ ._-]+dvd)(?:$|[ ._)\\]-])")

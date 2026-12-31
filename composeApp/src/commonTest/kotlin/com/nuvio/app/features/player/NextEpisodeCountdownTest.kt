@@ -92,8 +92,10 @@ class NextEpisodeCountdownTest {
         // ED ends 20 s before the file does, the rest is the next-episode preview.
         val ending = SkipInterval(startTime = 42 * 60.0 + 30.0, endTime = 44 * 60.0 + 40.0, type = "ed", provider = "aniskip")
         val triggerMs = duration - 30_000L
+        // The fork showed the card at the trigger point; upstream (b6bd7bf02) waits for the tail to start, 10 s later here.
         assertEquals(false, showCard(triggerMs - 1_000L, listOf(ending)))
-        assertEquals(true, showCard(triggerMs, listOf(ending)))
+        assertEquals(false, showCard(triggerMs, listOf(ending)))
+        assertEquals(true, showCard(duration - 20_000L, listOf(ending)))
         assertEquals(true, showCard(duration - 1_000L, listOf(ending)))
     }
 }

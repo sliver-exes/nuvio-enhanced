@@ -11,6 +11,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -71,7 +72,8 @@ class TraktHistoryServiceTest {
         seed(syncedSnapshot(movies = listOf(shawshank)))
         respond = { response("", status = 503) }
 
-        TraktHistoryService.removeFromHistory(listOf(movieItem()))
+        // fork:sync:push-retry - the write is reported as retryable so the watched sync keeps the mark queued.
+        assertFailsWith<TraktPushRetryException> { TraktHistoryService.removeFromHistory(listOf(movieItem())) }
 
         assertEquals("/sync/history/remove", requests.single().url.substringAfter("api.trakt.tv"))
         assertTrue("tt0111161" in TraktSyncRepository.projection.value.watchedMovieIds)

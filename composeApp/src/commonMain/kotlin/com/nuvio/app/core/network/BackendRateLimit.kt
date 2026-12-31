@@ -20,10 +20,11 @@ internal class BackendRateLimitCoordinator(
 
     fun record(retryAfterHeader: String?) {
         val now = currentTimeMillis()
+        // fork:services:retry-after-cap - a backend cooldown never stalls the app for more than 30 s (Trakt's activity check keeps the full delay)
         val delayMs = retryAfterDelayMillis(
             retryAfterHeader = retryAfterHeader,
             nowEpochMs = now,
-        )
+        ).coerceAtMost(MaximumFallbackDelayMs)
         val candidate = saturatedAdd(now, delayMs)
         while (true) {
             val current = cooldownUntilEpochMs.value
@@ -99,8 +100,7 @@ internal fun retryAfterDelayMillis(
     } else {
         null
     }
-    return (secondsDelay ?: dateDelay ?: fallbackDelayMs.coerceAtLeast(0L))
-        .coerceAtMost(MaximumFallbackDelayMs)
+    return secondsDelay ?: dateDelay ?: fallbackDelayMs.coerceAtLeast(0L)
 }
 
 internal fun backendRetryDelayMillis(
@@ -115,7 +115,7 @@ internal fun backendRetryDelayMillis(
         retryAfterHeader = retryAfterHeader,
         nowEpochMs = nowEpochMs,
         fallbackDelayMs = exponentialDelay,
-    )
+    ).coerceAtMost(MaximumFallbackDelayMs) // fork:services:retry-after-cap
     return saturatedAdd(retryDelay, jitterMs.coerceIn(0L, MaximumJitterMs))
 }
 

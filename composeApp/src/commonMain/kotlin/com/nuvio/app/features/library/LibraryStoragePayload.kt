@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 
 @Serializable
@@ -62,6 +63,7 @@ internal object LibraryStoragePayloadCodec {
             deltaInitialized = (root["deltaInitialized"] as? JsonPrimitive)?.booleanOrNull ?: false,
             pendingUpsertKeys = rows("pendingUpsertKeys") { json.decodeFromJsonElement<LibrarySyncKey>(it) },
             pendingDeleteKeys = rows("pendingDeleteKeys") { json.decodeFromJsonElement<LibrarySyncKey>(it) },
+            snapshotVersion = (root["snapshotVersion"] as? JsonPrimitive)?.intOrNull ?: 0, // fork:library:tolerant-decode
         )
         return LibraryPayloadDecode(decoded, skipped = skipped, unreadable = false)
     }

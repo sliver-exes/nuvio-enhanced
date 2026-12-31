@@ -119,6 +119,12 @@ internal object ForkHomeHeroHooks {
         )
     }
 
+    /** Phones held upright get a hero as tall as 1.5 times the width (a poster crop); null leaves landscape to upstream. */
+    fun portraitHeroHeight(maxWidthDp: Float, viewportHeightDp: Float?): Dp? {
+        val portrait = viewportHeightDp?.let { it >= maxWidthDp } != false
+        return if (portrait) (maxWidthDp * CARD_POSTER_HEIGHT_RATIO).dp else null
+    }
+
     fun shape(config: ForkHomeHeroConfig): Shape =
         if (config.card) RoundedCornerShape(HERO_CARD_CORNER_RADIUS) else RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
 

@@ -217,7 +217,7 @@ class NextUpEpisodeFocusTest {
             .newInstance(meta, null, null)
         val cache = repositoryClass.getDeclaredField("cachedMetaByRequestKey")
             .apply { isAccessible = true }
-            .get(MetaDetailsRepository) as MutableMap<String, Any>
+            .get(MetaDetailsRepository) as MetaCacheLru<Any> // fork:streams:meta-cache-lru (upstream: a plain map)
         cache["${meta.type}:${meta.id}"] = entry
     }
 }

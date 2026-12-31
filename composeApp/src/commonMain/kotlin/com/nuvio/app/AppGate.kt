@@ -225,6 +225,7 @@ internal fun AppGate() {
     }
 
     fun selectProfile(profile: NuvioProfile, sync: Boolean) {
+        ProfileUnlockSession.markSelected() // fork:app:profile-gate (the fork called this from ProfileRepository.selectProfile)
         ProfileRepository.selectProfile(profile.profileIndex)
         if (sync) {
             SyncManager.pullAllForProfile(profile.profileIndex)

@@ -118,7 +118,9 @@ object AddonRepository {
                 afterEdits = afterEdits,
                 local = _uiState.value.addons.map { AddonRow(it.manifestUrl, it.userSetName, it.enabled) },
                 baseline = AddonStorage.loadSyncedAddonUrls(target.profileId),
-                dirty = SyncDirtyStorage.isDirty(SYNC_DIRTY_ADDONS, target.profileId),
+                // A queued edit is replayed on the server's list above, so it cannot be lost or restore a deleted list;
+                // the flag only covers edits made before the queue existed (4.3.1).
+                dirty = SyncDirtyStorage.isDirty(SYNC_DIRTY_ADDONS, target.profileId) && edits.isEmpty(),
                 manifestIdOf = { url -> _uiState.value.addons.firstOrNull { it.manifestUrl == url }?.manifest?.id },
             )
             val merged = plan.rows

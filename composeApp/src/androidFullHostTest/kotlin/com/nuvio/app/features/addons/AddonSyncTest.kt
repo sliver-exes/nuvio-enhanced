@@ -1,5 +1,6 @@
 package com.nuvio.app.features.addons
 
+import com.nuvio.app.features.player.SubtitleDevicePreferencesStorage
 import android.app.Application
 import androidx.startup.AppInitializer
 import com.nuvio.app.core.auth.AuthRepository
@@ -64,6 +65,7 @@ class AddonSyncTest {
         val context = RuntimeEnvironment.getApplication()
         AppInitializer.getInstance(context).initializeComponent(SettingsInitializer::class.java)
         AuthStorage.initialize(context)
+        SubtitleDevicePreferencesStorage.initialize(context)
         AddonStorage.initialize(context)
         ServerConfigurationStorage.initialize(context)
         ProfileRepository.clearInMemory()

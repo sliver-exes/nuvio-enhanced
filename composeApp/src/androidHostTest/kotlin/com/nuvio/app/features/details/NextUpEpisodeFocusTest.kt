@@ -1,5 +1,7 @@
 package com.nuvio.app.features.details
 
+import com.nuvio.app.features.player.SubtitleDevicePreferencesStorage
+import org.robolectric.RuntimeEnvironment
 import android.app.Application
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -81,6 +83,7 @@ class NextUpEpisodeFocusTest {
 
     @Before
     fun initialize() {
+        SubtitleDevicePreferencesStorage.initialize(RuntimeEnvironment.getApplication())
         MetaDetailsRepository.clear()
         MetaScreenSettingsRepository.clearLocalState()
         TmdbSettingsRepository.setEnabled(false)

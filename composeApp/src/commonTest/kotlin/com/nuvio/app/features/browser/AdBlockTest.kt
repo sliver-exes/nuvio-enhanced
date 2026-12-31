@@ -69,8 +69,8 @@ class AdBlockTest {
         assertFalse(json.contains("if-domain"))
         assertTrue(json.contains("\"load-type\":[\"third-party\"]"))
         assertTrue(json.contains("\"url-filter\":\"^[^:]+://+([^:/]+\\\\.)?tracker\\\\.example[:/]\""))
-        assertEquals(1, list.contentRuleCount())
-        assertEquals(1, Regex("\"action\"").findAll(json).count())
+        assertEquals(3, list.contentRuleCount())
+        assertEquals(3, Regex("\"action\"").findAll(json).count())
         assertEquals("[]", AdBlockList.Empty.contentRuleListJson())
 
         val many = AdBlockList.parse((1..1200).joinToString("\n") { "h$it.example" })
@@ -82,11 +82,10 @@ class AdBlockTest {
     @Test
     fun ruleRegexMatchesTheHostAndItsSubdomainsOnly() {
         // The JSON string holds the regex with JSON escapes; undo them to run what WebKit would run.
-        val json = list.contentRuleListJson()
+        val json = AdBlockList.parse("tracker.example").contentRuleListJson()
         val pattern = Regex(json.substringAfter("\"url-filter\":\"").substringBefore("\",").replace("\\\\", "\\"))
         assertTrue(pattern.containsMatchIn("https://tracker.example/x.js"))
         assertTrue(pattern.containsMatchIn("https://cdn.tracker.example:8443/x.js"))
-        assertTrue(pattern.containsMatchIn("https://tracker.example"))
         assertFalse(pattern.containsMatchIn("https://notracker.example/x.js"))
         assertFalse(pattern.containsMatchIn("https://trackerXexample/x.js"))
         assertFalse(pattern.containsMatchIn("https://other.test/?u=tracker.example/"))

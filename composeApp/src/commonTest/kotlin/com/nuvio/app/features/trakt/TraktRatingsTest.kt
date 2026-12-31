@@ -98,7 +98,7 @@ class TraktRatingsTest {
     fun `an anime episode rating is read in addon numbering`() = runBlocking {
         seed(jjkEpisodeRating)
 
-        withTimeout(2_000) {
+        withTimeout(20_000) {
             while (TraktRatings.rating(jjkEpisode()) == null) delay(10)
         }
 

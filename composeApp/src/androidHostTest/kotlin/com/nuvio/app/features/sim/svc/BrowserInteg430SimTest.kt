@@ -2,7 +2,10 @@ package com.nuvio.app.features.sim.svc
 
 import android.content.Context
 import android.os.Looper
+import com.nuvio.app.features.archive.ArchiveExtractors
 import com.nuvio.app.features.archive.ArchiveJobs
+import com.nuvio.app.features.archive.ArchivePlatform
+import com.nuvio.app.features.archive.peekVideoPlan
 import com.nuvio.app.features.archive.ArchiveSettings
 import com.nuvio.app.features.browser.BrowserMirrorController
 import com.nuvio.app.features.browser.BrowserMirrorState
@@ -241,10 +244,18 @@ class BrowserInteg430SimTest {
         val zipName = File(java.net.URI(assertNotNull(done.localFileUri))).name
         // afterDownload runs on its own scope; while it unpacks, the list shows the item as Downloading (DownloadExtraction.kt:15),
         // and when it ends the record points at the video.
+        val sniff = {
+            val uri = item(queued.id)?.localFileUri.orEmpty()
+            val head = runCatching { ArchivePlatform.readHead(uri, 8192) }.getOrNull()
+            val source = runCatching { ArchivePlatform.openLocalSource(uri) }.getOrNull()
+            val plan = source?.let { runCatching { peekVideoPlan(it) }.also { _ -> runCatching { it.close() } } }
+            "fileName='${runCatching { ArchivePlatform.fileName(uri) }.getOrNull()}' headBytes=${head?.size} extractor=${head?.let { ArchiveExtractors.forHeader(it)?.format }} " +
+                "source=${source != null} plan=${plan?.let { it.exceptionOrNull() ?: it.getOrNull() }}"
+        }
         val where = {
             val now = item(queued.id)
             "item status=${now?.status} uri=${now?.localFileUri} file=${now?.fileName} err=${now?.errorMessage}; " +
-                "archive job=${ArchiveJobs.states.value[queued.id]}; settings=${ArchiveSettings.current()}; " +
+                "sniff: ${sniff()}; archive job=${ArchiveJobs.states.value[queued.id]}; settings=${ArchiveSettings.current()}; " +
                 "zip was $zipName; directory=${DownloadsPlatformDownloader.scheduler(context).directory.list()?.toList()}"
         }
         val deadline = System.currentTimeMillis() + 90_000

@@ -18,11 +18,12 @@ internal fun reconcileAddonPull(
     local: List<AddonRow>,
     baseline: List<String>,
     dirty: Boolean,
+    manifestIdOf: (String) -> String? = { null },
 ): AddonPullPlan {
     if (local.isNotEmpty() && dirty) return AddonPullPlan(local, push = true)
     if (afterEdits.isEmpty() && baseline.isEmpty() && local.isNotEmpty()) return AddonPullPlan(local, push = true)
     val remoteUrls = afterEdits.map(AddonRow::manifestUrl)
-    val merged = mergeAddonUrls(remoteUrls, local.map(AddonRow::manifestUrl), baseline)
+    val merged = mergeAddonUrls(remoteUrls, local.map(AddonRow::manifestUrl), baseline, manifestIdOf)
     if (merged == remoteUrls) return AddonPullPlan(afterEdits, push = false)
     val byUrl = (local + afterEdits).associateBy(AddonRow::manifestUrl)
     return AddonPullPlan(merged.mapNotNull(byUrl::get), push = true)
@@ -36,8 +37,26 @@ internal fun mergeAddonUrls(
     remote: List<String>,
     local: List<String>,
     baseline: List<String>,
+    manifestIdOf: (String) -> String? = { null },
 ): List<String> {
     val known = remote.toSet() + baseline.toSet()
     val localOnly = local.filter { it !in known }.distinct()
-    return remote + localOnly
+    val merged = remote + localOnly
+    // One add-on per manifest id: it keeps the first position and takes the newest URL, which is
+    // the one added on this device, else the last listed.
+    val result = mutableListOf<String>()
+    val slotById = mutableMapOf<String, Int>()
+    for (url in merged) {
+        val id = manifestIdOf(url)
+        val slot = id?.let { slotById[it] }
+        if (id == null) {
+            result += url
+        } else if (slot == null) {
+            slotById[id] = result.size
+            result += url
+        } else if (url in localOnly || result[slot] !in localOnly) {
+            result[slot] = url
+        }
+    }
+    return result
 }

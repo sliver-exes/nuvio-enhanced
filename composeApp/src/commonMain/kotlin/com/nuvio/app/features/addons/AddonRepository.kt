@@ -117,6 +117,7 @@ object AddonRepository {
                 local = _uiState.value.addons.map { AddonRow(it.manifestUrl, it.userSetName, it.enabled) },
                 baseline = AddonStorage.loadSyncedAddonUrls(target.profileId),
                 dirty = SyncDirtyStorage.isDirty(SYNC_DIRTY_ADDONS, target.profileId),
+                manifestIdOf = { url -> _uiState.value.addons.firstOrNull { it.manifestUrl == url }?.manifest?.id },
             )
             val merged = plan.rows
             applyRows(merged)

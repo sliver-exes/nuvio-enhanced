@@ -69,6 +69,9 @@ internal class WebResolverBrowserState {
     /** Set by the platform web view; reloads the current page. */
     var reloadAction: (() -> Unit)? = null
 
+    /** Set by the platform web view; true really pauses all media of the page, iframes included, false lets it run again. */
+    var setMediaPaused: ((Boolean) -> Unit)? = null
+
     /** Set by the platform web view; stops a page that is still loading. */
     var stopAction: (() -> Unit)? = null
 

@@ -71,6 +71,13 @@ internal const val MAX_PROBE_REDIRECTS = 5
 
 private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
 
+/** True when a Cookie or Authorization sent to [from] may also go to [to]: the same host, and never https down to http. */
+internal fun credentialsStay(from: String, to: String): Boolean {
+    val fromHost = urlHost(from)
+    if (fromHost == null || fromHost != urlHost(to)) return false
+    return !(from.startsWith("https://", ignoreCase = true) && to.startsWith("http://", ignoreCase = true))
+}
+
 /**
  * Follows redirects by hand over [inner], which must NOT follow them itself. The client's own redirect handling
  * keeps a hand-set Cookie on a cross-host hop; here every hop gets its headers rebuilt with [captureHeaders]: Cookie
@@ -87,7 +94,7 @@ internal fun redirectSafe(inner: MirrorProbeHttp): MirrorProbeHttp = MirrorProbe
         val location = reply.headers["location"]?.takeIf { reply!!.status in REDIRECT_STATUSES && it.isNotBlank() }
         val next = location?.let { resolvePageReference(current, it) }?.takeIf { isHttpUrl(it) }
         if (next == null || hop == MAX_PROBE_REDIRECTS) break
-        if (!leftOrigin && urlHost(next) != urlHost(url)) leftOrigin = true
+        if (!leftOrigin && !credentialsStay(url, next)) leftOrigin = true
         hopHeaders = captureHeaders(headers, null, null, null, sourceUrl = if (leftOrigin) null else url, targetUrl = next)
         current = next
     }
@@ -223,18 +230,20 @@ internal suspend fun probeMirror(
     val type = baseType(got.headers["content-type"])
     val disposition = got.headers["content-disposition"]
     val finalUrl = got.url
+    // Play and Download use this pair: a redirect that left the first host (or dropped to http) takes no credentials along.
+    val finalHeaders = if (credentialsStay(candidate, finalUrl)) headers else captureHeaders(headers, null, null, null)
     val name = mirrorFileName(disposition, finalUrl).ifBlank { mirrorFileName(null, candidate) }
     val kind = signatureKind(got.body)
     if (kind == null) {
         return if (isPageReply(type, got.body)) {
-            ProbedMirror(url = finalUrl, headers = headers, status = MirrorStatus.Page, fileName = name, host = urlHost(finalUrl) ?: host)
+            ProbedMirror(url = finalUrl, headers = finalHeaders, status = MirrorStatus.Page, fileName = name, host = urlHost(finalUrl) ?: host)
         } else {
             dead("not a video or archive")
         }
     }
     return ProbedMirror(
         url = finalUrl,
-        headers = headers,
+        headers = finalHeaders,
         status = MirrorStatus.File,
         sizeBytes = totalSize(got),
         mimeType = type.ifEmpty { null },

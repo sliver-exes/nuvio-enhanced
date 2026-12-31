@@ -177,6 +177,7 @@ internal actual fun WebResolverWebView(
                 state.goForwardAction = { if (canGoForward()) goForward() }
                 state.reloadAction = { reload() }
                 state.stopAction = { stopLoading() }
+                state.setMediaPaused = { paused -> if (paused) onPause() else onResume() }
                 state.loadUrlAction = { target -> loadUrl(target) }
                 state.userAgent = settings.userAgentString
                 state.currentUrl = { this.url }

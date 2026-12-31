@@ -104,6 +104,7 @@ internal object WebResolverHost {
                 })
             }
         }
+        LaunchedEffect(browser.hidden, browser.opening) { browser.watchPlayerStart() }
         browser.opening?.let { opening ->
             BrowserScreen(
                 startUrl = opening.url,

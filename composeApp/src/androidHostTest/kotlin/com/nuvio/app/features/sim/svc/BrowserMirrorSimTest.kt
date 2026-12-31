@@ -187,6 +187,24 @@ class BrowserMirrorSimTest {
             assertNull(request.header("cookie"), "no cookie reaches the other host: ${request.method}")
             assertNull(request.header("authorization"), "no Authorization either")
         }
+        // Play and Download get the probed pair: the final URL with headers that carry no credentials.
+        val probed = result.single()
+        assertEquals("${cdn.base}/final.mkv", probed.url)
+        assertTrue(probed.headers.keys.none { it.equals("Cookie", true) || it.equals("Authorization", true) }, "probed headers: ${probed.headers.keys}")
+        val launches = ArrayList<PlayerLaunch>()
+        val downloads = ArrayList<Map<String, String>>()
+        val actionsController = controller(MirrorActions(
+            play = { launches += it; true },
+            download = { _, headers, _ -> downloads += headers; DownloadEnqueueResult.Started },
+            profileId = { 1 },
+        ))
+        actionsController.play(probed)
+        waitFor("play") { launches.isNotEmpty() }
+        assertEquals("${cdn.base}/final.mkv", launches.single().sourceUrl)
+        assertTrue(launches.single().sourceHeaders.keys.none { it.equals("Cookie", true) || it.equals("Authorization", true) }, "Play headers: ${launches.single().sourceHeaders.keys}")
+        actionsController.download(probed)
+        waitFor("download") { downloads.isNotEmpty() }
+        assertTrue(downloads.single().keys.none { it.equals("Cookie", true) || it.equals("Authorization", true) }, "Download headers: ${downloads.single().keys}")
 
         // Same host: the cookie stays through the hop.
         serve(page, "/in", simFile(fakeMkv(4096), "video/x-matroska", cookie = "sid=abc"))

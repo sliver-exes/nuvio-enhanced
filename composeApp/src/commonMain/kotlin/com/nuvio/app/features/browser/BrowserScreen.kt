@@ -125,6 +125,8 @@ internal fun BrowserScreen(
     // The page stays alive under the player: stop whatever it was playing so two sounds never overlap.
     LaunchedEffect(hidden) {
         if (hidden) state.evaluateScript?.invoke(PAUSE_PAGE_MEDIA_SCRIPT) {}
+        // The script only reaches the top frame; this pauses every frame's media, and resumes it when the browser is back.
+        state.setMediaPaused?.invoke(hidden)
     }
 
     PlatformBackHandler(enabled = !hidden) {

@@ -97,6 +97,8 @@ internal actual fun WebResolverWebView(
             state.goForwardAction = { if (canGoForward) goForward() }
             state.reloadAction = { reload() }
             state.stopAction = { stopLoading() }
+            // iOS 15+; the app's deployment target is 16.1.
+            state.setMediaPaused = { paused -> setAllMediaPlaybackSuspended(paused, null) }
             state.loadUrlAction = { target -> loadWebPage(this, target, emptyMap()) }
             if (request.browser && request.url != BROWSER_BLANK_PAGE) state.typedUrl = request.url
             state.currentUrl = { URL?.absoluteString }

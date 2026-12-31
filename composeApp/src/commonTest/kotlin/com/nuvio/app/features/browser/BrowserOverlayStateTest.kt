@@ -3,6 +3,10 @@ package com.nuvio.app.features.browser
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.components.posterPlaceholderGlyph
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.launch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -74,5 +78,46 @@ class BrowserOverlayStateTest {
         val glyph: ImageVector? = posterPlaceholderGlyph(preview("browser:42"))
         assertNotNull(glyph, "a browser download has a poster glyph")
         assertNull(posterPlaceholderGlyph(preview("tt0000001")))
+    }
+
+    @Test
+    fun aPlayerRouteThatNeverComesBringsTheBrowserBackAfterThreeSeconds() = runTest {
+        val overlay = BrowserOverlayState()
+        overlay.open("https://a")
+        overlay.hideForPlayback()
+        val watch = launch { overlay.watchPlayerStart() }
+        advanceTimeBy(PLAYER_START_TIMEOUT_MS - 1)
+        assertTrue(overlay.hidden, "still waiting for the route")
+        advanceTimeBy(2)
+        watch.join()
+        assertFalse(overlay.hidden, "the browser is back, so Back works")
+        assertEquals(PLAYER_START_TIMEOUT_MS, currentTime)
+    }
+
+    @Test
+    fun aPlayerRouteThatCameAndWentInOneFrameIsNotStuckHidden() = runTest {
+        // The route flips true -> false before the host sees true: onPlayerOpen only ever gets false.
+        val overlay = BrowserOverlayState()
+        overlay.open("https://a")
+        overlay.hideForPlayback()
+        val watch = launch { overlay.watchPlayerStart() }
+        overlay.onPlayerOpen(false)
+        assertTrue(overlay.hidden)
+        watch.join()
+        assertFalse(overlay.hidden)
+    }
+
+    @Test
+    fun aPlayerThatOpenedInTimeKeepsTheBrowserHiddenUntilItLeaves() = runTest {
+        val overlay = BrowserOverlayState()
+        overlay.open("https://a")
+        overlay.hideForPlayback()
+        val watch = launch { overlay.watchPlayerStart() }
+        advanceTimeBy(500)
+        overlay.onPlayerOpen(true)
+        watch.join()
+        assertTrue(overlay.hidden, "the player is up: the timeout does nothing")
+        overlay.onPlayerOpen(false)
+        assertFalse(overlay.hidden)
     }
 }

@@ -3,6 +3,10 @@ package com.nuvio.app.features.browser
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+
+/** How long a hidden browser waits for the player route to show up before it comes back (Back must never be stuck). */
+internal const val PLAYER_START_TIMEOUT_MS = 3_000L
 
 /**
  * Whether the in-app browser is open, and whether it is out of sight because the player sits on top of it.
@@ -51,6 +55,18 @@ internal class BrowserOverlayState {
         } else if (sawPlayer) {
             hidden = false
             sawPlayer = false
+        }
+    }
+
+    /**
+     * Run while [hidden]: when the player route has not appeared within [timeoutMs] of Play (navigation refused, or
+     * the route came and went inside one frame, so [onPlayerOpen] never saw it), the browser is shown again.
+     */
+    suspend fun watchPlayerStart(timeoutMs: Long = PLAYER_START_TIMEOUT_MS) {
+        if (!hidden) return
+        delay(timeoutMs)
+        if (hidden && !sawPlayer) {
+            hidden = false
         }
     }
 }

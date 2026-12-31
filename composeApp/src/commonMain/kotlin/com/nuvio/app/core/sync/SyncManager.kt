@@ -305,7 +305,7 @@ object SyncManager {
         syncMediaServers = { profileId -> MediaServerSync.syncFromRemote(profileId) },
     )
     private val profileActivitySyncOperations = ProfileActivitySyncOperations(
-        pullAddons = { profileId -> AddonRepository.refreshFromServer(profileId) },
+        pullAddons = { profileId -> AddonRepository.pullFromServer(profileId) },
         pullLibrary = { profileId -> LibraryRepository.pullFromServer(profileId) },
         pullWatchActivity = { profileId ->
             val result = WatchProgressSourceCoordinator.refreshActiveSource(profileId = profileId, force = false)

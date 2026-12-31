@@ -120,7 +120,6 @@ internal fun PluginRuntimeResult.toStreamItem(
         addonLogo = scraper.logo?.trim()?.takeIf { it.isNotEmpty() },
         addonName = addonName,
         addonId = addonId,
-        addonLogo = scraper.logo?.trim()?.takeIf { it.isNotEmpty() },
         streamType = normalizeStreamType(type),
         behaviorHints = if (requestHeaders.isEmpty()) {
             StreamBehaviorHints(clearKeys = clearKeys)

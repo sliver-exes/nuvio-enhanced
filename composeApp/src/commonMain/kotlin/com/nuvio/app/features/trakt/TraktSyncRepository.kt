@@ -1,6 +1,7 @@
 package com.nuvio.app.features.trakt
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tracking.TrackingProfileStore
 import com.nuvio.app.features.tracking.TrackingProviderId
@@ -154,6 +155,7 @@ internal object TraktSyncRepository : TrackingProfileStore {
         ) {
             refreshSnapshot(profileId, generation, account)
         }
+        if (isCurrent(profileId, generation)) ForkSyncHooks.traktReplayPending(profileId) // fork:sync:replay-pending
     }
 
     suspend fun clearCurrentProfile() {

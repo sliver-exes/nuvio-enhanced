@@ -1,5 +1,9 @@
 package com.nuvio.app.core.tracking
 
+import com.nuvio.app.features.anilist.AniListTracker
+import com.nuvio.app.features.publicmetadb.PublicMetaDbTracker
+import com.nuvio.app.features.wetrakr.WeTrakrTracker
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.simkl.SimklAuthRepository
 import com.nuvio.app.features.simkl.SimklMutationRepository
 import com.nuvio.app.features.simkl.SimklLibraryRepository
@@ -22,6 +26,10 @@ import com.nuvio.app.features.watching.sync.TraktWatchedSyncAdapter
 
 fun ensureTrackingProvidersRegistered() {
     MdbListTracker.register()
+    AniListTracker.register() // fork:sync:extra-trackers
+    WeTrakrTracker.register() // fork:sync:extra-trackers
+    PublicMetaDbTracker.register() // fork:sync:extra-trackers
+    ForkSyncHooks.install() // fork:sync:install
     TraktAuthRepository.descriptor
     TraktScrobbleRepository.ensureRegistered()
     TraktSyncRepository.state

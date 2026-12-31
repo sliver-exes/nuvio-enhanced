@@ -144,7 +144,9 @@ internal actual fun WebResolverWebView(
                                 if (target != null && isAllowedWebUrl(target) &&
                                     adBlock?.shouldBlock(target, state.typedUrl) != true
                                 ) {
-                                    view.loadUrl(target)
+                                    // The opened link keeps the page it came from as Referer, as a real new window would.
+                                    val from = view.url
+                                    if (from.isNullOrBlank()) view.loadUrl(target) else view.loadUrl(target, mapOf("Referer" to from))
                                 }
                             }
                         }

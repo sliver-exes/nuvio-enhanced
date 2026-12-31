@@ -1,10 +1,13 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.streams.SmartStreamSettingsRepository
 import com.nuvio.app.core.build.AppFeaturePolicy
+import com.nuvio.app.isIos
 import com.nuvio.app.features.player.skip.AutoSkipSegmentType
 import com.nuvio.app.features.player.skip.NextEpisodeThresholdMode
 import com.nuvio.app.features.streams.StreamAutoPlayMode
 import com.nuvio.app.features.streams.StreamAutoPlaySource
+import com.nuvio.app.features.profiles.ProfileRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +37,7 @@ fun snapToAllowedTimeout(value: Int): Int {
 
 data class PlayerSettingsUiState(
     val useLegacyPlayerLayout: Boolean = false,
+    val showPlayerTitleLogo: Boolean = false,
     val showLoadingOverlay: Boolean = true,
     val showPlayerLoadingStatus: Boolean = true,
     val pauseOverlayEnabled: Boolean = true,
@@ -41,7 +45,23 @@ data class PlayerSettingsUiState(
     val resizeMode: PlayerResizeMode = PlayerResizeMode.Fit,
     val holdToSpeedEnabled: Boolean = true,
     val holdToSpeedValue: Float = 2f,
+    val skipBackwardSeconds: Int = PLAYER_SKIP_SECONDS_DEFAULT,
+    val skipForwardSeconds: Int = PLAYER_SKIP_SECONDS_DEFAULT,
+    val toolbarLayout: PlayerToolbarLayout = PlayerToolbarLayout.Default,
+    val legacyBottomButtons: LegacyBottomButtonLayout = LegacyPlayerButtonLayouts.DefaultBottom,
+    val legacyTopButtons: LegacyTopButtonLayout = LegacyPlayerButtonLayouts.DefaultTop,
     val touchGesturesEnabled: Boolean = true,
+    val swipeToSeekEnabled: Boolean = true,
+    /** Round/pill glass backings behind player buttons, time pills and the legacy bottom bar. */
+    val playerControlGlassEnabled: Boolean = true,
+    val avoidDisplayCutout: Boolean = false,
+    val showSkipButtons: Boolean = true,
+    val showEndTime: Boolean = true,
+    val seekPreviewEnabled: Boolean = true,
+    val titleAccentEnabled: Boolean = true,
+    val movieRecommendationsEnabled: Boolean = true,
+    val autoShowSubtitlesOnRewindEnabled: Boolean = true,
+    val autoShowSubtitlesOnMuteEnabled: Boolean = true,
     val rememberBrightness: Boolean = false,
     val externalPlayerEnabled: Boolean = false,
     val externalPlayerForwardSubtitles: Boolean = false,
@@ -53,7 +73,7 @@ data class PlayerSettingsUiState(
     val secondaryPreferredSubtitleLanguage: String? = null,
     val subtitleStyle: SubtitleStyleState = SubtitleStyleState.DEFAULT,
     val assSubtitleStyle: SubtitleStyleState = SubtitleStyleState.DEFAULT,
-    val streamReuseLastLinkEnabled: Boolean = false,
+    val streamReuseLastLinkEnabled: Boolean = true,
     val streamReuseLastLinkCacheHours: Int = 24,
     val androidPlaybackEngine: AndroidPlaybackEngine = AndroidPlaybackEngine.ExoPlayer,
     val autoSwitchPlaybackEngineOnError: Boolean = true,
@@ -63,7 +83,13 @@ data class PlayerSettingsUiState(
     val androidLibmpvVideoOutput: AndroidLibmpvVideoOutput = AndroidLibmpvVideoOutput.GpuNext,
     val androidLibmpvHardwareDecodingEnabled: Boolean = true,
     val androidLibmpvYuv420pEnabled: Boolean = false,
+    val androidAnimeUpscaleEnabled: Boolean = false,
+    val androidAnimeLineSharpenEnabled: Boolean = false,
+    val animePresetIndex: Int = 0,
+    val animeAllMedia: Boolean = false,
+    val videoEnhanceMode: VideoEnhanceMode = VideoEnhanceMode.Off,
     val androidExoChaptersEnabled: Boolean = false,
+    val allowUntrustedHttpsCertificates: Boolean = false,
     val chapterTitleEnabled: Boolean = true,
     val rememberAudioDelayPerDevice: Boolean = true,
     val persistAudioAmplification: Boolean = false,
@@ -76,17 +102,21 @@ data class PlayerSettingsUiState(
     val decoderPriority: Int = 1,
     val mapDV7ToHevc: Boolean = false,
     val tunnelingEnabled: Boolean = false,
+    val androidAudioPassthroughEnabled: Boolean = false,
+    val nightModeButtonEnabled: Boolean = true,
+    val nightModeEnabled: Boolean = false,
+    val hdrEnabled: Boolean = true,
     val exoNativeMemoryEnabled: Boolean = false,
-    val bufferEngineEnabled: Boolean = false,
-    val minBufferMs: Int = PlaybackBufferSettings.DEFAULT_MIN_BUFFER_MS,
-    val maxBufferMs: Int = PlaybackBufferSettings.DEFAULT_MAX_BUFFER_MS,
-    val bufferForPlaybackMs: Int = PlaybackBufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
-    val bufferForPlaybackAfterRebufferMs: Int = PlaybackBufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
-    val backBufferDurationMs: Int = PlaybackBufferSettings.DEFAULT_BACK_BUFFER_MS,
-    val targetBufferSizeMb: Int = PlaybackBufferSettings.DEFAULT_TARGET_BUFFER_MB,
-    val vodCacheEnabled: Boolean = false,
-    val vodCacheSizeMode: VodCacheSizeMode = VodCacheSizeMode.AUTO,
-    val vodCacheSizeMb: Int = VodCacheSizing.DEFAULT_SIZE_MB,
+    val customPlaybackBuffersEnabled: Boolean = false,
+    val vodDiskCacheEnabled: Boolean = false,
+    val vodDiskCacheAutoSize: Boolean = true,
+    val playbackMinBufferSeconds: Int = 50,
+    val playbackMaxBufferSeconds: Int = 50,
+    val playbackStartBufferSeconds: Int = 3,
+    val playbackRebufferSeconds: Int = 5,
+    val playbackBackBufferSeconds: Int = 10,
+    val playbackTargetBufferMb: Int = 256,
+    val vodDiskCacheSizeMb: Int = 2048,
     val streamAutoPlayMode: StreamAutoPlayMode = StreamAutoPlayMode.MANUAL,
     val streamAutoPlaySource: StreamAutoPlaySource = StreamAutoPlaySource.ALL_SOURCES,
     val streamAutoPlaySelectedAddons: Set<String> = emptySet(),
@@ -94,6 +124,7 @@ data class PlayerSettingsUiState(
     val streamAutoPlayRegex: String = "",
     val streamAutoPlayTimeoutSeconds: Int = 3,
     val skipIntroEnabled: Boolean = true,
+    val skipIntroOffsetSeconds: Int = 0,
     val autoSkipSegmentTypes: Set<AutoSkipSegmentType> = emptySet(),
     val animeSkipEnabled: Boolean = false,
     val animeSkipClientId: String = "",
@@ -103,12 +134,16 @@ data class PlayerSettingsUiState(
     val streamAutoPlayNextEpisodeFallbackEnabled: Boolean = true,
     val streamAutoPlayPreferBingeGroup: Boolean = true,
     val streamAutoPlayReuseBingeGroup: Boolean = false,
-    val nextEpisodeThresholdMode: NextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE,
+    val nextEpisodeThresholdMode: NextEpisodeThresholdMode = NextEpisodeThresholdMode.MINUTES_BEFORE_END,
     val nextEpisodeThresholdPercent: Float = 99f,
-    val nextEpisodeThresholdMinutesBeforeEnd: Float = 2f,
+    val nextEpisodeThresholdMinutesBeforeEnd: Float = DEFAULT_NEXT_EPISODE_TAIL_MINUTES,
     val preloadNextEpisodeSources: Boolean = false,
+    val miniPlayerEnabled: Boolean = true,
+    val privateViewingEnabled: Boolean = false,
+    val useLibmpvAss: Boolean = false,
     val stillWatchingEnabled: Boolean = false,
     val stillWatchingEpisodeThreshold: Int = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD,
+    val nextEpisodeCountdownSeconds: Int = DEFAULT_NEXT_EPISODE_COUNTDOWN_SECONDS,
     val useLibass: Boolean = true,
     val libassRenderType: String = "CUES",
     val libassRenderScale: String = "FULL",
@@ -124,6 +159,7 @@ data class PlayerSettingsUiState(
     val iosHdrComputePeakEnabled: Boolean = true,
     val iosDebandEnabled: Boolean = false,
     val iosInterpolationEnabled: Boolean = false,
+    val iosInterpolationAllMedia: Boolean = false,
     val iosBrightness: Int = 0,
     val iosContrast: Int = 0,
     val iosSaturation: Int = 0,
@@ -145,7 +181,8 @@ const val SOURCE_STARTUP_TIMEOUT_SECONDS_STEP = 5
  */
 val PlayerSettingsUiState.streamAutoPlayFallbackActive: Boolean
     get() = streamAutoPlayFallbackOnFailure &&
-        streamAutoPlayMode != StreamAutoPlayMode.MANUAL &&
+        (streamAutoPlayMode != StreamAutoPlayMode.MANUAL ||
+            SmartStreamSettingsRepository.state.value.autoPlay) &&
         !externalPlayerEnabled
 
 object PlayerSettingsRepository {
@@ -154,6 +191,7 @@ object PlayerSettingsRepository {
 
     private var hasLoaded = false
     private var useLegacyPlayerLayout = false
+    private var showPlayerTitleLogo = false
     private var showLoadingOverlay = true
     private var showPlayerLoadingStatus = true
     private var pauseOverlayEnabled = true
@@ -161,7 +199,22 @@ object PlayerSettingsRepository {
     private var resizeMode = PlayerResizeMode.Fit
     private var holdToSpeedEnabled = true
     private var holdToSpeedValue = 2f
+    private var skipBackwardSeconds = PLAYER_SKIP_SECONDS_DEFAULT
+    private var skipForwardSeconds = PLAYER_SKIP_SECONDS_DEFAULT
+    private var toolbarLayout = PlayerToolbarLayout.Default
+    private var legacyBottomButtons = LegacyPlayerButtonLayouts.DefaultBottom
+    private var legacyTopButtons = LegacyPlayerButtonLayouts.DefaultTop
     private var touchGesturesEnabled = true
+    private var swipeToSeekEnabled = true
+    private var playerControlGlassEnabled = true
+    private var avoidDisplayCutout = false
+    private var showSkipButtons = true
+    private var showEndTime = true
+    private var seekPreviewEnabled = true
+    private var titleAccentEnabled = true
+    private var movieRecommendationsEnabled = true
+    private var autoShowSubtitlesOnRewindEnabled = true
+    private var autoShowSubtitlesOnMuteEnabled = true
     private var rememberBrightness = false
     private var externalPlayerEnabled = false
     private var externalPlayerForwardSubtitles = false
@@ -173,7 +226,7 @@ object PlayerSettingsRepository {
     private var secondaryPreferredSubtitleLanguage: String? = null
     private var subtitleStyle = SubtitleStyleState.DEFAULT
     private var assSubtitleStyle = SubtitleStyleState.DEFAULT
-    private var streamReuseLastLinkEnabled = false
+    private var streamReuseLastLinkEnabled = true
     private var streamReuseLastLinkCacheHours = 24
     private var androidPlaybackEngine = AndroidPlaybackEngine.ExoPlayer
     private var autoSwitchPlaybackEngineOnError = true
@@ -183,7 +236,13 @@ object PlayerSettingsRepository {
     private var androidLibmpvVideoOutput = AndroidLibmpvVideoOutput.GpuNext
     private var androidLibmpvHardwareDecodingEnabled = true
     private var androidLibmpvYuv420pEnabled = false
+    private var androidAnimeUpscaleEnabled = false
+    private var androidAnimeLineSharpenEnabled = false
+    private var animePresetIndex = 0
+    private var animeAllMedia = false
+    private var videoEnhanceMode = VideoEnhanceMode.Off
     private var androidExoChaptersEnabled = false
+    private var allowUntrustedHttpsCertificates = false
     private var chapterTitleEnabled = true
     private var rememberAudioDelayPerDevice = true
     private var persistAudioAmplification = false
@@ -196,17 +255,21 @@ object PlayerSettingsRepository {
     private var decoderPriority = 1
     private var mapDV7ToHevc = false
     private var tunnelingEnabled = false
+    private var androidAudioPassthroughEnabled = false
+    private var nightModeButtonEnabled = true
+    private var nightModeEnabled = false
+    private var hdrEnabled = true
     private var exoNativeMemoryEnabled = false
-    private var bufferEngineEnabled = false
-    private var minBufferMs = PlaybackBufferSettings.DEFAULT_MIN_BUFFER_MS
-    private var maxBufferMs = PlaybackBufferSettings.DEFAULT_MAX_BUFFER_MS
-    private var bufferForPlaybackMs = PlaybackBufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_MS
-    private var bufferForPlaybackAfterRebufferMs = PlaybackBufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
-    private var backBufferDurationMs = PlaybackBufferSettings.DEFAULT_BACK_BUFFER_MS
-    private var targetBufferSizeMb = PlaybackBufferSettings.DEFAULT_TARGET_BUFFER_MB
-    private var vodCacheEnabled = false
-    private var vodCacheSizeMode = VodCacheSizeMode.AUTO
-    private var vodCacheSizeMb = VodCacheSizing.DEFAULT_SIZE_MB
+    private var customPlaybackBuffersEnabled = false
+    private var vodDiskCacheEnabled = false
+    private var vodDiskCacheAutoSize = true
+    private var playbackMinBufferSeconds = 50
+    private var playbackMaxBufferSeconds = 50
+    private var playbackStartBufferSeconds = 3
+    private var playbackRebufferSeconds = 5
+    private var playbackBackBufferSeconds = 10
+    private var playbackTargetBufferMb = 256
+    private var vodDiskCacheSizeMb = 2048
     private var streamAutoPlayMode = StreamAutoPlayMode.MANUAL
     private var streamAutoPlaySource = StreamAutoPlaySource.ALL_SOURCES
     private var streamAutoPlaySelectedAddons: Set<String> = emptySet()
@@ -214,6 +277,7 @@ object PlayerSettingsRepository {
     private var streamAutoPlayRegex = ""
     private var streamAutoPlayTimeoutSeconds = 3
     private var skipIntroEnabled = true
+    private var skipIntroOffsetSeconds = 0
     private var autoSkipSegmentTypes: Set<AutoSkipSegmentType> = emptySet()
     private var animeSkipEnabled = false
     private var animeSkipClientId = ""
@@ -223,12 +287,16 @@ object PlayerSettingsRepository {
     private var streamAutoPlayNextEpisodeFallbackEnabled = true
     private var streamAutoPlayPreferBingeGroup = true
     private var streamAutoPlayReuseBingeGroup = false
-    private var nextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE
+    private var nextEpisodeThresholdMode = NextEpisodeThresholdMode.MINUTES_BEFORE_END
     private var nextEpisodeThresholdPercent = 99f
-    private var nextEpisodeThresholdMinutesBeforeEnd = 2f
+    private var nextEpisodeThresholdMinutesBeforeEnd = DEFAULT_NEXT_EPISODE_TAIL_MINUTES
     private var preloadNextEpisodeSources = false
+    private var miniPlayerEnabled = true
+    private var privateViewingEnabled = false
+    private var useLibmpvAss = false
     private var stillWatchingEnabled = false
     private var stillWatchingEpisodeThreshold = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
+    private var nextEpisodeCountdownSeconds = DEFAULT_NEXT_EPISODE_COUNTDOWN_SECONDS
     private var useLibass = true
     private var libassRenderType = "OVERLAY_OPEN_GL"
     private var libassRenderScale = "FULL"
@@ -244,6 +312,7 @@ object PlayerSettingsRepository {
     private var iosHdrComputePeakEnabled = true
     private var iosDebandEnabled = false
     private var iosInterpolationEnabled = false
+    private var iosInterpolationAllMedia = false
     private var iosBrightness = 0
     private var iosContrast = 0
     private var iosSaturation = 0
@@ -261,6 +330,7 @@ object PlayerSettingsRepository {
     fun clearLocalState() {
         hasLoaded = false
         useLegacyPlayerLayout = false
+        showPlayerTitleLogo = false
         showLoadingOverlay = true
         showPlayerLoadingStatus = true
         pauseOverlayEnabled = true
@@ -268,7 +338,22 @@ object PlayerSettingsRepository {
         resizeMode = PlayerResizeMode.Fit
         holdToSpeedEnabled = true
         holdToSpeedValue = 2f
+        skipBackwardSeconds = PLAYER_SKIP_SECONDS_DEFAULT
+        skipForwardSeconds = PLAYER_SKIP_SECONDS_DEFAULT
+        toolbarLayout = PlayerToolbarLayout.Default
+        legacyBottomButtons = LegacyPlayerButtonLayouts.DefaultBottom
+        legacyTopButtons = LegacyPlayerButtonLayouts.DefaultTop
         touchGesturesEnabled = true
+        swipeToSeekEnabled = true
+        playerControlGlassEnabled = true
+        avoidDisplayCutout = false
+        showSkipButtons = true
+        showEndTime = true
+        seekPreviewEnabled = true
+        titleAccentEnabled = true
+        movieRecommendationsEnabled = true
+        autoShowSubtitlesOnRewindEnabled = true
+        autoShowSubtitlesOnMuteEnabled = true
         rememberBrightness = false
         externalPlayerEnabled = false
         externalPlayerForwardSubtitles = false
@@ -280,7 +365,7 @@ object PlayerSettingsRepository {
         secondaryPreferredSubtitleLanguage = null
         subtitleStyle = SubtitleStyleState.DEFAULT
         assSubtitleStyle = SubtitleStyleState.DEFAULT
-        streamReuseLastLinkEnabled = false
+        streamReuseLastLinkEnabled = true
         streamReuseLastLinkCacheHours = 24
         androidPlaybackEngine = AndroidPlaybackEngine.ExoPlayer
         autoSwitchPlaybackEngineOnError = true
@@ -290,7 +375,13 @@ object PlayerSettingsRepository {
         androidLibmpvVideoOutput = AndroidLibmpvVideoOutput.GpuNext
         androidLibmpvHardwareDecodingEnabled = true
         androidLibmpvYuv420pEnabled = false
+        androidAnimeUpscaleEnabled = false
+        androidAnimeLineSharpenEnabled = false
+        animePresetIndex = 0
+        animeAllMedia = false
+        videoEnhanceMode = VideoEnhanceMode.Off
         androidExoChaptersEnabled = false
+        allowUntrustedHttpsCertificates = false
         chapterTitleEnabled = true
         rememberAudioDelayPerDevice = true
         persistAudioAmplification = false
@@ -303,18 +394,21 @@ object PlayerSettingsRepository {
         decoderPriority = 1
         mapDV7ToHevc = false
         tunnelingEnabled = false
+        androidAudioPassthroughEnabled = false
+        nightModeButtonEnabled = true
+        nightModeEnabled = false
+        hdrEnabled = true
         exoNativeMemoryEnabled = false
-        bufferEngineEnabled = false
-        minBufferMs = PlaybackBufferSettings.DEFAULT_MIN_BUFFER_MS
-        maxBufferMs = PlaybackBufferSettings.DEFAULT_MAX_BUFFER_MS
-        bufferForPlaybackMs = PlaybackBufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_MS
-        bufferForPlaybackAfterRebufferMs = PlaybackBufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
-        backBufferDurationMs = PlaybackBufferSettings.DEFAULT_BACK_BUFFER_MS
-        targetBufferSizeMb = PlaybackBufferSettings.DEFAULT_TARGET_BUFFER_MB
-        vodCacheEnabled = false
-        vodCacheSizeMode = VodCacheSizeMode.AUTO
-        vodCacheSizeMb = VodCacheSizing.DEFAULT_SIZE_MB
-        applyExoPlayerNativeMemory(false)
+        customPlaybackBuffersEnabled = false
+        vodDiskCacheEnabled = false
+        vodDiskCacheAutoSize = true
+        playbackMinBufferSeconds = 50
+        playbackMaxBufferSeconds = 50
+        playbackStartBufferSeconds = 3
+        playbackRebufferSeconds = 5
+        playbackBackBufferSeconds = 10
+        playbackTargetBufferMb = 256
+        vodDiskCacheSizeMb = 2048
         streamAutoPlayMode = StreamAutoPlayMode.MANUAL
         streamAutoPlaySource = StreamAutoPlaySource.ALL_SOURCES
         streamAutoPlaySelectedAddons = emptySet()
@@ -322,6 +416,7 @@ object PlayerSettingsRepository {
         streamAutoPlayRegex = ""
         streamAutoPlayTimeoutSeconds = 3
         skipIntroEnabled = true
+        skipIntroOffsetSeconds = 0
         autoSkipSegmentTypes = emptySet()
         animeSkipEnabled = false
         animeSkipClientId = ""
@@ -331,12 +426,16 @@ object PlayerSettingsRepository {
         streamAutoPlayNextEpisodeFallbackEnabled = true
         streamAutoPlayPreferBingeGroup = true
         streamAutoPlayReuseBingeGroup = false
-        nextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE
+        nextEpisodeThresholdMode = NextEpisodeThresholdMode.MINUTES_BEFORE_END
         nextEpisodeThresholdPercent = 99f
-        nextEpisodeThresholdMinutesBeforeEnd = 2f
+        nextEpisodeThresholdMinutesBeforeEnd = DEFAULT_NEXT_EPISODE_TAIL_MINUTES
         preloadNextEpisodeSources = false
+        miniPlayerEnabled = true
+        privateViewingEnabled = false
+        useLibmpvAss = false
         stillWatchingEnabled = false
         stillWatchingEpisodeThreshold = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
+        nextEpisodeCountdownSeconds = DEFAULT_NEXT_EPISODE_COUNTDOWN_SECONDS
         useLibass = true
         libassRenderType = "OVERLAY_OPEN_GL"
         libassRenderScale = "FULL"
@@ -352,6 +451,7 @@ object PlayerSettingsRepository {
         iosHdrComputePeakEnabled = true
         iosDebandEnabled = false
         iosInterpolationEnabled = false
+        iosInterpolationAllMedia = false
         iosBrightness = 0
         iosContrast = 0
         iosSaturation = 0
@@ -362,6 +462,7 @@ object PlayerSettingsRepository {
     private fun loadFromDisk() {
         hasLoaded = true
         useLegacyPlayerLayout = PlayerSettingsStorage.loadUseLegacyPlayerLayout() ?: false
+        showPlayerTitleLogo = PlayerSettingsStorage.loadShowPlayerTitleLogo() ?: false
         showLoadingOverlay = PlayerSettingsStorage.loadShowLoadingOverlay() ?: true
         showPlayerLoadingStatus = PlayerSettingsStorage.loadShowPlayerLoadingStatus() ?: true
         pauseOverlayEnabled = PlayerSettingsStorage.loadPauseOverlayEnabled() ?: true
@@ -371,7 +472,22 @@ object PlayerSettingsRepository {
             ?: PlayerResizeMode.Fit
         holdToSpeedEnabled = PlayerSettingsStorage.loadHoldToSpeedEnabled() ?: true
         holdToSpeedValue = PlayerSettingsStorage.loadHoldToSpeedValue() ?: 2f
+        skipBackwardSeconds = normalizePlayerSkipSeconds(PlayerSettingsStorage.loadSkipBackwardSeconds())
+        skipForwardSeconds = normalizePlayerSkipSeconds(PlayerSettingsStorage.loadSkipForwardSeconds())
+        toolbarLayout = PlayerToolbarLayout.decode(PlayerSettingsStorage.loadToolbarLayout())
+        legacyBottomButtons = LegacyPlayerButtonLayouts.decodeBottom(PlayerSettingsStorage.loadLegacyBottomButtons())
+        legacyTopButtons = LegacyPlayerButtonLayouts.decodeTop(PlayerSettingsStorage.loadLegacyTopButtons())
         touchGesturesEnabled = PlayerSettingsStorage.loadTouchGesturesEnabled() ?: true
+        swipeToSeekEnabled = PlayerSettingsStorage.loadSwipeToSeekEnabled() ?: true
+        playerControlGlassEnabled = PlayerSettingsStorage.loadPlayerControlGlassEnabled() ?: true
+        avoidDisplayCutout = PlayerSettingsStorage.loadAvoidDisplayCutout() ?: false
+        showSkipButtons = PlayerSettingsStorage.loadShowSkipButtons() ?: true
+        showEndTime = PlayerSettingsStorage.loadShowEndTime() ?: true
+        seekPreviewEnabled = PlayerSettingsStorage.loadSeekPreviewEnabled() ?: true
+        titleAccentEnabled = PlayerSettingsStorage.loadTitleAccentEnabled() ?: true
+        movieRecommendationsEnabled = PlayerSettingsStorage.loadMovieRecommendationsEnabled() ?: true
+        autoShowSubtitlesOnRewindEnabled = PlayerSettingsStorage.loadAutoShowSubtitlesOnRewindEnabled() ?: true
+        autoShowSubtitlesOnMuteEnabled = PlayerSettingsStorage.loadAutoShowSubtitlesOnMuteEnabled() ?: true
         rememberBrightness = PlayerSettingsStorage.loadRememberBrightness() ?: false
         externalPlayerEnabled = PlayerSettingsStorage.loadExternalPlayerEnabled() ?: false
         externalPlayerForwardSubtitles = PlayerSettingsStorage.loadExternalPlayerForwardSubtitles() ?: false
@@ -388,7 +504,7 @@ object PlayerSettingsRepository {
                 ?: SubtitleLanguageOption.NONE
         secondaryPreferredSubtitleLanguage =
             normalizeLanguageCode(PlayerSettingsStorage.loadSecondaryPreferredSubtitleLanguage())
-        subtitleStyle = SubtitleStyleState(
+        val legacySubtitleStyle = SubtitleStyleState(
             textColor = subtitleColorFromStorage(PlayerSettingsStorage.loadSubtitleTextColor())
                 ?: SubtitleStyleState.DEFAULT.textColor,
             backgroundColor = subtitleColorFromStorage(PlayerSettingsStorage.loadSubtitleBackgroundColor())
@@ -417,8 +533,12 @@ object PlayerSettingsRepository {
                 else saved.copy(fontId = fontId).also { PlayerSettingsStorage.saveSubtitleAppearance(it.encode()) }
             },
         )
+        subtitleStyle = SubtitleDevicePreferencesRepository.loadOrMigrate(
+            profileId = ProfileRepository.activeProfileId,
+            legacyStyle = legacySubtitleStyle,
+        )
         assSubtitleStyle = decodeAssSubtitleStyle(PlayerSettingsStorage.loadAssSubtitleStyle())
-        streamReuseLastLinkEnabled = PlayerSettingsStorage.loadStreamReuseLastLinkEnabled() ?: false
+        streamReuseLastLinkEnabled = PlayerSettingsStorage.loadStreamReuseLastLinkEnabled() ?: true
         streamReuseLastLinkCacheHours = PlayerSettingsStorage.loadStreamReuseLastLinkCacheHours() ?: 24
         androidPlaybackEngine = PlayerSettingsStorage.loadAndroidPlaybackEngine()
             ?.let { runCatching { AndroidPlaybackEngine.valueOf(it) }.getOrNull() }
@@ -436,7 +556,13 @@ object PlayerSettingsRepository {
             ?: AndroidLibmpvVideoOutput.GpuNext
         androidLibmpvHardwareDecodingEnabled = PlayerSettingsStorage.loadAndroidLibmpvHardwareDecodingEnabled() ?: true
         androidLibmpvYuv420pEnabled = PlayerSettingsStorage.loadAndroidLibmpvYuv420pEnabled() ?: false
+        androidAnimeUpscaleEnabled = PlayerSettingsStorage.loadAndroidAnimeUpscaleEnabled() ?: false
+        androidAnimeLineSharpenEnabled = PlayerSettingsStorage.loadAndroidAnimeLineSharpenEnabled() ?: false
+        animePresetIndex = PlayerSettingsStorage.loadAnimePresetIndex() ?: 0
+        animeAllMedia = PlayerSettingsStorage.loadAnimeAllMedia() ?: false
+        videoEnhanceMode = VideoEnhanceMode.fromStorage(PlayerSettingsStorage.loadVideoEnhanceMode())
         androidExoChaptersEnabled = PlayerSettingsStorage.loadAndroidExoChaptersEnabled() ?: false
+        allowUntrustedHttpsCertificates = PlayerSettingsStorage.loadAllowUntrustedHttpsCertificates() ?: false
         chapterTitleEnabled = PlayerSettingsStorage.loadChapterTitleEnabled() ?: true
         rememberAudioDelayPerDevice = PlayerSettingsStorage.loadRememberAudioDelayPerDevice() ?: true
         persistAudioAmplification = PlayerSettingsStorage.loadPersistAudioAmplification() ?: false
@@ -451,27 +577,21 @@ object PlayerSettingsRepository {
         decoderPriority = PlayerSettingsStorage.loadDecoderPriority() ?: 1
         mapDV7ToHevc = PlayerSettingsStorage.loadMapDV7ToHevc() ?: false
         tunnelingEnabled = PlayerSettingsStorage.loadTunnelingEnabled() ?: false
-        exoNativeMemoryEnabled = (PlayerSettingsStorage.loadExoNativeMemoryEnabled() ?: false) &&
-            isExoNativeMemorySupported()
-        vodCacheEnabled = PlayerSettingsStorage.loadVodCacheEnabled() ?: false
-        vodCacheSizeMode = PlayerSettingsStorage.loadVodCacheSizeMode()
-            ?.let { runCatching { VodCacheSizeMode.valueOf(it) }.getOrNull() }
-            ?: VodCacheSizeMode.AUTO
-        vodCacheSizeMb = (PlayerSettingsStorage.loadVodCacheSizeMb() ?: VodCacheSizing.DEFAULT_SIZE_MB)
-            .coerceIn(VodCacheSizing.MIN_SIZE_MB, VodCacheSizing.MAX_SIZE_MB)
-        applyExoPlayerNativeMemory(exoNativeMemoryEnabled)
-        bufferEngineEnabled = PlayerSettingsStorage.loadBufferEngineEnabled() ?: false
-        minBufferMs = PlayerSettingsStorage.loadMinBufferMs() ?: PlaybackBufferSettings.DEFAULT_MIN_BUFFER_MS
-        maxBufferMs = (PlayerSettingsStorage.loadMaxBufferMs() ?: PlaybackBufferSettings.DEFAULT_MAX_BUFFER_MS)
-            .coerceAtLeast(minBufferMs)
-        bufferForPlaybackMs = PlayerSettingsStorage.loadBufferForPlaybackMs()
-            ?: PlaybackBufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_MS
-        bufferForPlaybackAfterRebufferMs = PlayerSettingsStorage.loadBufferForPlaybackAfterRebufferMs()
-            ?: PlaybackBufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
-        backBufferDurationMs = PlayerSettingsStorage.loadBackBufferDurationMs()
-            ?: PlaybackBufferSettings.DEFAULT_BACK_BUFFER_MS
-        targetBufferSizeMb = PlayerSettingsStorage.loadTargetBufferSizeMb()
-            ?: PlaybackBufferSettings.DEFAULT_TARGET_BUFFER_MB
+        androidAudioPassthroughEnabled = PlayerSettingsStorage.loadAndroidAudioPassthroughEnabled() ?: false
+        nightModeButtonEnabled = PlayerSettingsStorage.loadNightModeButtonEnabled() ?: true
+        nightModeEnabled = PlayerSettingsStorage.loadNightModeEnabled() ?: false
+        hdrEnabled = PlayerSettingsStorage.loadHdrEnabled() ?: true
+        exoNativeMemoryEnabled = PlayerSettingsStorage.loadExoNativeMemoryEnabled() ?: false
+        customPlaybackBuffersEnabled = PlayerSettingsStorage.loadCustomPlaybackBuffersEnabled() ?: false
+        vodDiskCacheEnabled = PlayerSettingsStorage.loadVodDiskCacheEnabled() ?: false
+        vodDiskCacheAutoSize = PlayerSettingsStorage.loadVodDiskCacheAutoSize() ?: true
+        playbackMinBufferSeconds = PlayerSettingsStorage.loadPlaybackMinBufferSeconds() ?: 50
+        playbackMaxBufferSeconds = PlayerSettingsStorage.loadPlaybackMaxBufferSeconds() ?: 50
+        playbackStartBufferSeconds = PlayerSettingsStorage.loadPlaybackStartBufferSeconds() ?: 3
+        playbackRebufferSeconds = PlayerSettingsStorage.loadPlaybackRebufferSeconds() ?: 5
+        playbackBackBufferSeconds = PlayerSettingsStorage.loadPlaybackBackBufferSeconds() ?: 10
+        playbackTargetBufferMb = PlayerSettingsStorage.loadPlaybackTargetBufferMb() ?: 256
+        vodDiskCacheSizeMb = PlayerSettingsStorage.loadVodDiskCacheSizeMb() ?: 2048
         streamAutoPlayMode = PlayerSettingsStorage.loadStreamAutoPlayMode()
             ?.let { runCatching { StreamAutoPlayMode.valueOf(it) }.getOrNull() }
             ?: StreamAutoPlayMode.MANUAL
@@ -502,6 +622,7 @@ object PlayerSettingsRepository {
             PlayerSettingsStorage.saveStreamAutoPlayTimeoutSeconds(streamAutoPlayTimeoutSeconds)
         }
         skipIntroEnabled = PlayerSettingsStorage.loadSkipIntroEnabled() ?: true
+        skipIntroOffsetSeconds = normalizeSkipIntroOffsetSeconds(PlayerSettingsStorage.loadSkipIntroOffsetSeconds())
         autoSkipSegmentTypes = PlayerSettingsStorage.loadAutoSkipSegmentTypes()
             ?.mapNotNull(AutoSkipSegmentType::fromStoredValue)?.toSet() ?: buildSet {
                 if (PlayerSettingsStorage.loadAutoSkipMovieCredits() == true) add(AutoSkipSegmentType.MOVIE_CREDITS)
@@ -516,14 +637,20 @@ object PlayerSettingsRepository {
         streamAutoPlayReuseBingeGroup = PlayerSettingsStorage.loadStreamAutoPlayReuseBingeGroup() ?: false
         nextEpisodeThresholdMode = PlayerSettingsStorage.loadNextEpisodeThresholdMode()
             ?.let { runCatching { NextEpisodeThresholdMode.valueOf(it) }.getOrNull() }
-            ?: NextEpisodeThresholdMode.PERCENTAGE
+            ?: NextEpisodeThresholdMode.MINUTES_BEFORE_END
         nextEpisodeThresholdPercent = PlayerSettingsStorage.loadNextEpisodeThresholdPercent() ?: 99f
-        nextEpisodeThresholdMinutesBeforeEnd = PlayerSettingsStorage.loadNextEpisodeThresholdMinutesBeforeEnd() ?: 2f
+        nextEpisodeThresholdMinutesBeforeEnd = PlayerSettingsStorage.loadNextEpisodeThresholdMinutesBeforeEnd() ?: DEFAULT_NEXT_EPISODE_TAIL_MINUTES
         preloadNextEpisodeSources = PlayerSettingsStorage.loadPreloadNextEpisodeSources() ?: false
+        miniPlayerEnabled = PlayerSettingsStorage.loadMiniPlayerEnabled() ?: true
+        privateViewingEnabled = PlayerSettingsStorage.loadPrivateViewingEnabled() ?: false
+        useLibmpvAss = PlayerSettingsStorage.loadUseLibmpvAss() ?: false
         stillWatchingEnabled = PlayerSettingsStorage.loadStillWatchingEnabled() ?: false
         stillWatchingEpisodeThreshold = (
             PlayerSettingsStorage.loadStillWatchingEpisodeThreshold() ?: DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
         ).coerceIn(MIN_STILL_WATCHING_EPISODE_THRESHOLD, MAX_STILL_WATCHING_EPISODE_THRESHOLD)
+        nextEpisodeCountdownSeconds = (
+            PlayerSettingsStorage.loadNextEpisodeCountdownSeconds() ?: DEFAULT_NEXT_EPISODE_COUNTDOWN_SECONDS
+        ).coerceIn(MIN_NEXT_EPISODE_COUNTDOWN_SECONDS, MAX_NEXT_EPISODE_COUNTDOWN_SECONDS)
         useLibass = PlayerSettingsStorage.loadUseLibass() ?: true
         libassRenderType = PlayerSettingsStorage.loadLibassRenderType() ?: "CUES"
         libassRenderScale = PlayerSettingsStorage.loadLibassRenderScale() ?: "FULL"
@@ -549,6 +676,7 @@ object PlayerSettingsRepository {
         iosHdrComputePeakEnabled = PlayerSettingsStorage.loadIosHdrComputePeakEnabled() ?: true
         iosDebandEnabled = PlayerSettingsStorage.loadIosDebandEnabled() ?: false
         iosInterpolationEnabled = PlayerSettingsStorage.loadIosInterpolationEnabled() ?: false
+        iosInterpolationAllMedia = PlayerSettingsStorage.loadIosInterpolationAllMedia() ?: false
         iosBrightness = PlayerSettingsStorage.loadIosBrightness() ?: 0
         iosContrast = PlayerSettingsStorage.loadIosContrast() ?: 0
         iosSaturation = PlayerSettingsStorage.loadIosSaturation() ?: 0
@@ -562,6 +690,14 @@ object PlayerSettingsRepository {
         useLegacyPlayerLayout = enabled
         publish()
         PlayerSettingsStorage.saveUseLegacyPlayerLayout(enabled)
+    }
+
+    fun setShowPlayerTitleLogo(enabled: Boolean) {
+        ensureLoaded()
+        if (showPlayerTitleLogo == enabled) return
+        showPlayerTitleLogo = enabled
+        publish()
+        PlayerSettingsStorage.saveShowPlayerTitleLogo(enabled)
     }
 
     fun setShowLoadingOverlay(enabled: Boolean) {
@@ -621,12 +757,134 @@ object PlayerSettingsRepository {
         PlayerSettingsStorage.saveHoldToSpeedValue(normalized)
     }
 
+    fun setSkipBackwardSeconds(seconds: Int) {
+        ensureLoaded()
+        val normalized = normalizePlayerSkipSeconds(seconds)
+        if (skipBackwardSeconds == normalized) return
+        skipBackwardSeconds = normalized
+        publish()
+        PlayerSettingsStorage.saveSkipBackwardSeconds(normalized)
+    }
+
+    fun setSkipForwardSeconds(seconds: Int) {
+        ensureLoaded()
+        val normalized = normalizePlayerSkipSeconds(seconds)
+        if (skipForwardSeconds == normalized) return
+        skipForwardSeconds = normalized
+        publish()
+        PlayerSettingsStorage.saveSkipForwardSeconds(normalized)
+    }
+
+    fun setToolbarLayout(layout: PlayerToolbarLayout) {
+        ensureLoaded()
+        if (toolbarLayout == layout) return
+        toolbarLayout = layout
+        publish()
+        PlayerSettingsStorage.saveToolbarLayout(layout.encode())
+    }
+
+    fun setLegacyBottomButtons(layout: LegacyBottomButtonLayout) {
+        ensureLoaded()
+        if (legacyBottomButtons == layout) return
+        legacyBottomButtons = layout
+        publish()
+        PlayerSettingsStorage.saveLegacyBottomButtons(LegacyPlayerButtonLayouts.encodeBottom(layout))
+    }
+
+    fun setLegacyTopButtons(layout: LegacyTopButtonLayout) {
+        ensureLoaded()
+        if (legacyTopButtons == layout) return
+        legacyTopButtons = layout
+        publish()
+        PlayerSettingsStorage.saveLegacyTopButtons(LegacyPlayerButtonLayouts.encodeTop(layout))
+    }
+
     fun setTouchGesturesEnabled(enabled: Boolean) {
         ensureLoaded()
         if (touchGesturesEnabled == enabled) return
         touchGesturesEnabled = enabled
         publish()
         PlayerSettingsStorage.saveTouchGesturesEnabled(enabled)
+    }
+
+    fun setSwipeToSeekEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (swipeToSeekEnabled == enabled) return
+        swipeToSeekEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveSwipeToSeekEnabled(enabled)
+    }
+
+    fun setPlayerControlGlassEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (playerControlGlassEnabled == enabled) return
+        playerControlGlassEnabled = enabled
+        publish()
+        PlayerSettingsStorage.savePlayerControlGlassEnabled(enabled)
+    }
+
+    fun setAvoidDisplayCutout(enabled: Boolean) {
+        ensureLoaded()
+        if (avoidDisplayCutout == enabled) return
+        avoidDisplayCutout = enabled
+        publish()
+        PlayerSettingsStorage.saveAvoidDisplayCutout(enabled)
+    }
+
+    fun setShowSkipButtons(enabled: Boolean) {
+        ensureLoaded()
+        if (showSkipButtons == enabled) return
+        showSkipButtons = enabled
+        publish()
+        PlayerSettingsStorage.saveShowSkipButtons(enabled)
+    }
+
+    fun setShowEndTime(enabled: Boolean) {
+        ensureLoaded()
+        if (showEndTime == enabled) return
+        showEndTime = enabled
+        publish()
+        PlayerSettingsStorage.saveShowEndTime(enabled)
+    }
+
+    fun setSeekPreviewEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (seekPreviewEnabled == enabled) return
+        seekPreviewEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveSeekPreviewEnabled(enabled)
+    }
+
+    fun setTitleAccentEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (titleAccentEnabled == enabled) return
+        titleAccentEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveTitleAccentEnabled(enabled)
+    }
+
+    fun setMovieRecommendationsEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (movieRecommendationsEnabled == enabled) return
+        movieRecommendationsEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveMovieRecommendationsEnabled(enabled)
+    }
+
+    fun setAutoShowSubtitlesOnRewindEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (autoShowSubtitlesOnRewindEnabled == enabled) return
+        autoShowSubtitlesOnRewindEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveAutoShowSubtitlesOnRewindEnabled(enabled)
+    }
+
+    fun setAutoShowSubtitlesOnMuteEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (autoShowSubtitlesOnMuteEnabled == enabled) return
+        autoShowSubtitlesOnMuteEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveAutoShowSubtitlesOnMuteEnabled(enabled)
     }
 
     fun setRememberBrightness(enabled: Boolean) {
@@ -734,18 +992,7 @@ object PlayerSettingsRepository {
         if (subtitleStyle == normalized) return
         subtitleStyle = normalized
         publish()
-        PlayerSettingsStorage.saveSubtitleTextColor(normalized.textColor.toStorageHexString())
-        PlayerSettingsStorage.saveSubtitleBackgroundColor(normalized.backgroundColor.toStorageHexString())
-        PlayerSettingsStorage.saveSubtitleAppearance(normalized.appearance.encode())
-        PlayerSettingsStorage.saveSubtitleOutlineColor(normalized.outlineColor.toStorageHexString())
-        PlayerSettingsStorage.saveSubtitleOutlineEnabled(normalized.outlineEnabled)
-        PlayerSettingsStorage.saveSubtitleOutlineWidth(normalized.outlineWidth)
-        PlayerSettingsStorage.saveSubtitleBold(normalized.bold)
-        PlayerSettingsStorage.saveSubtitleFontSizeSp(normalized.fontSizeSp)
-        PlayerSettingsStorage.saveSubtitleBottomOffset(normalized.bottomOffset)
-        PlayerSettingsStorage.saveSubtitleStripSdh(normalized.stripSdh)
-        PlayerSettingsStorage.saveSubtitleUseForcedSubtitles(normalized.useForcedSubtitles)
-        PlayerSettingsStorage.saveSubtitleShowOnlyPreferredLanguages(normalized.showOnlyPreferredLanguages)
+        SubtitleDevicePreferencesRepository.save(ProfileRepository.activeProfileId, normalized)
     }
 
     fun setAssSubtitleStyle(style: SubtitleStyleState) {
@@ -851,12 +1098,61 @@ object PlayerSettingsRepository {
         PlayerSettingsStorage.saveAndroidLibmpvYuv420pEnabled(enabled)
     }
 
+    fun setAndroidAnimeUpscaleEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (androidAnimeUpscaleEnabled == enabled) return
+        androidAnimeUpscaleEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveAndroidAnimeUpscaleEnabled(enabled)
+    }
+
+    fun setAndroidAnimeLineSharpenEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (androidAnimeLineSharpenEnabled == enabled) return
+        androidAnimeLineSharpenEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveAndroidAnimeLineSharpenEnabled(enabled)
+    }
+
+    fun setAnimePresetIndex(index: Int) {
+        ensureLoaded()
+        val coerced = index.coerceIn(0, 3)
+        if (animePresetIndex == coerced) return
+        animePresetIndex = coerced
+        publish()
+        PlayerSettingsStorage.saveAnimePresetIndex(coerced)
+    }
+
+    fun setAnimeAllMedia(enabled: Boolean) {
+        ensureLoaded()
+        if (animeAllMedia == enabled) return
+        animeAllMedia = enabled
+        publish()
+        PlayerSettingsStorage.saveAnimeAllMedia(enabled)
+    }
+
+    fun setVideoEnhanceMode(mode: VideoEnhanceMode) {
+        ensureLoaded()
+        if (videoEnhanceMode == mode) return
+        videoEnhanceMode = mode
+        publish()
+        PlayerSettingsStorage.saveVideoEnhanceMode(mode.storageValue)
+    }
+
     fun setAndroidExoChaptersEnabled(enabled: Boolean) {
         ensureLoaded()
         if (androidExoChaptersEnabled == enabled) return
         androidExoChaptersEnabled = enabled
         publish()
         PlayerSettingsStorage.saveAndroidExoChaptersEnabled(enabled)
+    }
+
+    fun setAllowUntrustedHttpsCertificates(enabled: Boolean) {
+        ensureLoaded()
+        if (allowUntrustedHttpsCertificates == enabled) return
+        allowUntrustedHttpsCertificates = enabled
+        publish()
+        PlayerSettingsStorage.saveAllowUntrustedHttpsCertificates(enabled)
     }
 
     fun setChapterTitleEnabled(enabled: Boolean) {
@@ -957,127 +1253,142 @@ object PlayerSettingsRepository {
         PlayerSettingsStorage.saveTunnelingEnabled(enabled)
     }
 
-    fun setExoNativeMemoryEnabled(enabled: Boolean) {
+    fun setAndroidAudioPassthroughEnabled(enabled: Boolean) {
         ensureLoaded()
-        val supported = enabled && isExoNativeMemorySupported()
-        if (exoNativeMemoryEnabled == supported) return
-        exoNativeMemoryEnabled = supported
-        resetBufferSettingsToDefaults()
-        applyExoPlayerNativeMemory(supported)
+        if (androidAudioPassthroughEnabled == enabled) return
+        androidAudioPassthroughEnabled = enabled
         publish()
-        PlayerSettingsStorage.saveExoNativeMemoryEnabled(supported)
+        PlayerSettingsStorage.saveAndroidAudioPassthroughEnabled(enabled)
     }
 
-    private fun resetBufferSettingsToDefaults() {
-        minBufferMs = PlaybackBufferSettings.DEFAULT_MIN_BUFFER_MS
-        maxBufferMs = PlaybackBufferSettings.DEFAULT_MAX_BUFFER_MS
-        bufferForPlaybackMs = PlaybackBufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_MS
-        bufferForPlaybackAfterRebufferMs = PlaybackBufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
-        backBufferDurationMs = PlaybackBufferSettings.DEFAULT_BACK_BUFFER_MS
-        targetBufferSizeMb = PlaybackBufferSettings.DEFAULT_TARGET_BUFFER_MB
-        PlayerSettingsStorage.saveMinBufferMs(minBufferMs)
-        PlayerSettingsStorage.saveMaxBufferMs(maxBufferMs)
-        PlayerSettingsStorage.saveBufferForPlaybackMs(bufferForPlaybackMs)
-        PlayerSettingsStorage.saveBufferForPlaybackAfterRebufferMs(bufferForPlaybackAfterRebufferMs)
-        PlayerSettingsStorage.saveBackBufferDurationMs(backBufferDurationMs)
-        PlayerSettingsStorage.saveTargetBufferSizeMb(targetBufferSizeMb)
-    }
-
-    fun setBufferEngineEnabled(enabled: Boolean) {
+    fun setNightModeButtonEnabled(enabled: Boolean) {
         ensureLoaded()
-        if (bufferEngineEnabled == enabled) return
-        bufferEngineEnabled = enabled
+        if (nightModeButtonEnabled == enabled) return
+        nightModeButtonEnabled = enabled
         publish()
-        PlayerSettingsStorage.saveBufferEngineEnabled(enabled)
+        PlayerSettingsStorage.saveNightModeButtonEnabled(enabled)
     }
 
-    fun setMinBufferMs(value: Int) {
+    fun setNightModeEnabled(enabled: Boolean) {
         ensureLoaded()
-        val coerced = value.coerceAtLeast(PlaybackBufferSettings.MIN_DURATION_SEC * 1_000)
-        if (minBufferMs == coerced && maxBufferMs >= coerced) return
-        minBufferMs = coerced
-        if (maxBufferMs < coerced) {
-            maxBufferMs = coerced
-            PlayerSettingsStorage.saveMaxBufferMs(coerced)
+        if (nightModeEnabled == enabled) return
+        nightModeEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveNightModeEnabled(enabled)
+    }
+
+    /**
+     * The in-player HDR switch. On iPhone it also moves the video output preset, so playback
+     * and the Video settings screen agree; Android engines read [PlayerSettingsUiState.hdrEnabled] directly.
+     */
+    fun setHdrEnabled(enabled: Boolean) {
+        ensureLoaded()
+        val current = if (isIos) iosVideoOutputPreset != IosVideoOutputPreset.SdrToneMapped else hdrEnabled
+        if (current == enabled) return
+        hdrEnabled = enabled
+        if (isIos) {
+            if (enabled) {
+                val remembered = PlayerSettingsStorage.loadHdrRestorePreset()
+                    ?.let { runCatching { IosVideoOutputPreset.valueOf(it) }.getOrNull() }
+                setIosVideoOutputPreset(
+                    remembered?.takeIf { it != IosVideoOutputPreset.SdrToneMapped } ?: IosVideoOutputPreset.NativeEdr,
+                )
+            } else {
+                PlayerSettingsStorage.saveHdrRestorePreset(iosVideoOutputPreset.name)
+                setIosVideoOutputPreset(IosVideoOutputPreset.SdrToneMapped)
+            }
+        } else {
+            publish()
         }
-        publish()
-        PlayerSettingsStorage.saveMinBufferMs(coerced)
+        PlayerSettingsStorage.saveHdrEnabled(enabled)
     }
 
-    fun setMaxBufferMs(value: Int) {
+    fun setExoNativeMemoryEnabled(value: Boolean) {
         ensureLoaded()
-        val coerced = value.coerceAtLeast(minBufferMs)
-        if (maxBufferMs == coerced) return
-        maxBufferMs = coerced
+        if (exoNativeMemoryEnabled == value) return
+        exoNativeMemoryEnabled = value
         publish()
-        PlayerSettingsStorage.saveMaxBufferMs(coerced)
+        PlayerSettingsStorage.saveExoNativeMemoryEnabled(value)
     }
 
-    fun setBufferForPlaybackMs(value: Int) {
+    fun setCustomPlaybackBuffersEnabled(value: Boolean) {
         ensureLoaded()
-        val coerced = value.coerceIn(
-            PlaybackBufferSettings.MIN_START_SEC * 1_000,
-            PlaybackBufferSettings.MAX_START_SEC * 1_000,
-        )
-        if (bufferForPlaybackMs == coerced) return
-        bufferForPlaybackMs = coerced
+        if (customPlaybackBuffersEnabled == value) return
+        customPlaybackBuffersEnabled = value
         publish()
-        PlayerSettingsStorage.saveBufferForPlaybackMs(coerced)
+        PlayerSettingsStorage.saveCustomPlaybackBuffersEnabled(value)
     }
 
-    fun setBufferForPlaybackAfterRebufferMs(value: Int) {
+    fun setVodDiskCacheEnabled(value: Boolean) {
         ensureLoaded()
-        val coerced = value.coerceIn(
-            PlaybackBufferSettings.MIN_START_SEC * 1_000,
-            PlaybackBufferSettings.MAX_REBUFFER_SEC * 1_000,
-        )
-        if (bufferForPlaybackAfterRebufferMs == coerced) return
-        bufferForPlaybackAfterRebufferMs = coerced
+        if (vodDiskCacheEnabled == value) return
+        vodDiskCacheEnabled = value
         publish()
-        PlayerSettingsStorage.saveBufferForPlaybackAfterRebufferMs(coerced)
+        PlayerSettingsStorage.saveVodDiskCacheEnabled(value)
     }
 
-    fun setBackBufferDurationMs(value: Int) {
+    fun setVodDiskCacheAutoSize(value: Boolean) {
         ensureLoaded()
-        val coerced = value.coerceIn(0, PlaybackBufferSettings.MAX_BACK_SEC * 1_000)
-        if (backBufferDurationMs == coerced) return
-        backBufferDurationMs = coerced
+        if (vodDiskCacheAutoSize == value) return
+        vodDiskCacheAutoSize = value
         publish()
-        PlayerSettingsStorage.saveBackBufferDurationMs(coerced)
+        PlayerSettingsStorage.saveVodDiskCacheAutoSize(value)
     }
 
-    fun setTargetBufferSizeMb(value: Int) {
+    fun setPlaybackMinBufferSeconds(value: Int) {
         ensureLoaded()
-        val coerced = value.coerceAtLeast(PlaybackBufferSettings.MIN_TARGET_MB)
-        if (targetBufferSizeMb == coerced) return
-        targetBufferSizeMb = coerced
+        if (playbackMinBufferSeconds == value) return
+        playbackMinBufferSeconds = value
         publish()
-        PlayerSettingsStorage.saveTargetBufferSizeMb(coerced)
+        PlayerSettingsStorage.savePlaybackMinBufferSeconds(value)
     }
 
-    fun setVodCacheEnabled(enabled: Boolean) {
+    fun setPlaybackMaxBufferSeconds(value: Int) {
         ensureLoaded()
-        if (vodCacheEnabled == enabled) return
-        vodCacheEnabled = enabled
+        if (playbackMaxBufferSeconds == value) return
+        playbackMaxBufferSeconds = value
         publish()
-        PlayerSettingsStorage.saveVodCacheEnabled(enabled)
+        PlayerSettingsStorage.savePlaybackMaxBufferSeconds(value)
     }
 
-    fun setVodCacheSizeMode(mode: VodCacheSizeMode) {
+    fun setPlaybackStartBufferSeconds(value: Int) {
         ensureLoaded()
-        if (vodCacheSizeMode == mode) return
-        vodCacheSizeMode = mode
+        if (playbackStartBufferSeconds == value) return
+        playbackStartBufferSeconds = value
         publish()
-        PlayerSettingsStorage.saveVodCacheSizeMode(mode.name)
+        PlayerSettingsStorage.savePlaybackStartBufferSeconds(value)
     }
 
-    fun setVodCacheSizeMb(sizeMb: Int) {
+    fun setPlaybackRebufferSeconds(value: Int) {
         ensureLoaded()
-        val coerced = sizeMb.coerceIn(VodCacheSizing.MIN_SIZE_MB, VodCacheSizing.MAX_SIZE_MB)
-        if (vodCacheSizeMb == coerced) return
-        vodCacheSizeMb = coerced
+        if (playbackRebufferSeconds == value) return
+        playbackRebufferSeconds = value
         publish()
-        PlayerSettingsStorage.saveVodCacheSizeMb(coerced)
+        PlayerSettingsStorage.savePlaybackRebufferSeconds(value)
+    }
+
+    fun setPlaybackBackBufferSeconds(value: Int) {
+        ensureLoaded()
+        if (playbackBackBufferSeconds == value) return
+        playbackBackBufferSeconds = value
+        publish()
+        PlayerSettingsStorage.savePlaybackBackBufferSeconds(value)
+    }
+
+    fun setPlaybackTargetBufferMb(value: Int) {
+        ensureLoaded()
+        if (playbackTargetBufferMb == value) return
+        playbackTargetBufferMb = value
+        publish()
+        PlayerSettingsStorage.savePlaybackTargetBufferMb(value)
+    }
+
+    fun setVodDiskCacheSizeMb(value: Int) {
+        ensureLoaded()
+        if (vodDiskCacheSizeMb == value) return
+        vodDiskCacheSizeMb = value
+        publish()
+        PlayerSettingsStorage.saveVodDiskCacheSizeMb(value)
     }
 
     fun setStreamAutoPlayMode(mode: StreamAutoPlayMode) {
@@ -1128,6 +1439,15 @@ object PlayerSettingsRepository {
         streamAutoPlayTimeoutSeconds = seconds
         publish()
         PlayerSettingsStorage.saveStreamAutoPlayTimeoutSeconds(seconds)
+    }
+
+    fun setSkipIntroOffsetSeconds(seconds: Int) {
+        ensureLoaded()
+        val normalized = normalizeSkipIntroOffsetSeconds(seconds)
+        if (skipIntroOffsetSeconds == normalized) return
+        skipIntroOffsetSeconds = normalized
+        publish()
+        PlayerSettingsStorage.saveSkipIntroOffsetSeconds(normalized)
     }
 
     fun setSkipIntroEnabled(enabled: Boolean) {
@@ -1243,12 +1563,37 @@ object PlayerSettingsRepository {
         PlayerSettingsStorage.savePreloadNextEpisodeSources(enabled)
     }
 
+    fun setMiniPlayerEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (miniPlayerEnabled == enabled) return
+        miniPlayerEnabled = enabled
+        publish()
+        PlayerSettingsStorage.saveMiniPlayerEnabled(enabled)
+    }
+
+    fun setPrivateViewingEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (privateViewingEnabled == enabled) return
+        privateViewingEnabled = enabled
+        publish()
+        PlayerSettingsStorage.savePrivateViewingEnabled(enabled)
+    }
+
     fun setStillWatchingEnabled(enabled: Boolean) {
         ensureLoaded()
         if (stillWatchingEnabled == enabled) return
         stillWatchingEnabled = enabled
         publish()
         PlayerSettingsStorage.saveStillWatchingEnabled(enabled)
+    }
+
+    fun setNextEpisodeCountdownSeconds(seconds: Int) {
+        ensureLoaded()
+        val clamped = seconds.coerceIn(MIN_NEXT_EPISODE_COUNTDOWN_SECONDS, MAX_NEXT_EPISODE_COUNTDOWN_SECONDS)
+        if (nextEpisodeCountdownSeconds == clamped) return
+        nextEpisodeCountdownSeconds = clamped
+        publish()
+        PlayerSettingsStorage.saveNextEpisodeCountdownSeconds(clamped)
     }
 
     fun setStillWatchingEpisodeThreshold(threshold: Int) {
@@ -1274,6 +1619,14 @@ object PlayerSettingsRepository {
         libassRenderType = renderType
         publish()
         PlayerSettingsStorage.saveLibassRenderType(renderType)
+    }
+
+    fun setUseLibmpvAss(enabled: Boolean) {
+        ensureLoaded()
+        if (useLibmpvAss == enabled) return
+        useLibmpvAss = enabled
+        publish()
+        PlayerSettingsStorage.saveUseLibmpvAss(enabled)
     }
 
     fun setLibassRenderScale(scale: String) {
@@ -1402,6 +1755,13 @@ object PlayerSettingsRepository {
         PlayerSettingsStorage.saveIosInterpolationEnabled(enabled)
     }
 
+    fun setIosInterpolationAllMedia(enabled: Boolean) {
+        ensureLoaded()
+        iosInterpolationAllMedia = enabled
+        publish()
+        PlayerSettingsStorage.saveIosInterpolationAllMedia(enabled)
+    }
+
     fun setIosBrightness(value: Int) {
         ensureLoaded()
         iosBrightness = value.coerceIn(-50, 50)
@@ -1460,6 +1820,7 @@ object PlayerSettingsRepository {
     private fun publish() {
         _uiState.value = PlayerSettingsUiState(
             useLegacyPlayerLayout = useLegacyPlayerLayout,
+            showPlayerTitleLogo = showPlayerTitleLogo,
             showLoadingOverlay = showLoadingOverlay,
             showPlayerLoadingStatus = showPlayerLoadingStatus,
             pauseOverlayEnabled = pauseOverlayEnabled,
@@ -1467,7 +1828,22 @@ object PlayerSettingsRepository {
             resizeMode = resizeMode,
             holdToSpeedEnabled = holdToSpeedEnabled,
             holdToSpeedValue = holdToSpeedValue,
+            skipBackwardSeconds = skipBackwardSeconds,
+            skipForwardSeconds = skipForwardSeconds,
+            toolbarLayout = toolbarLayout,
+            legacyBottomButtons = legacyBottomButtons,
+            legacyTopButtons = legacyTopButtons,
             touchGesturesEnabled = touchGesturesEnabled,
+            swipeToSeekEnabled = swipeToSeekEnabled,
+            playerControlGlassEnabled = playerControlGlassEnabled,
+            avoidDisplayCutout = avoidDisplayCutout,
+            showSkipButtons = showSkipButtons,
+            showEndTime = showEndTime,
+            seekPreviewEnabled = seekPreviewEnabled,
+            titleAccentEnabled = titleAccentEnabled,
+            movieRecommendationsEnabled = movieRecommendationsEnabled,
+            autoShowSubtitlesOnRewindEnabled = autoShowSubtitlesOnRewindEnabled,
+            autoShowSubtitlesOnMuteEnabled = autoShowSubtitlesOnMuteEnabled,
             rememberBrightness = rememberBrightness,
             externalPlayerEnabled = externalPlayerEnabled,
             externalPlayerForwardSubtitles = externalPlayerForwardSubtitles,
@@ -1493,7 +1869,13 @@ object PlayerSettingsRepository {
             androidLibmpvVideoOutput = androidLibmpvVideoOutput,
             androidLibmpvHardwareDecodingEnabled = androidLibmpvHardwareDecodingEnabled,
             androidLibmpvYuv420pEnabled = androidLibmpvYuv420pEnabled,
+            androidAnimeUpscaleEnabled = androidAnimeUpscaleEnabled,
+            androidAnimeLineSharpenEnabled = androidAnimeLineSharpenEnabled,
+            animePresetIndex = animePresetIndex,
+            animeAllMedia = animeAllMedia,
+            videoEnhanceMode = videoEnhanceMode,
             androidExoChaptersEnabled = androidExoChaptersEnabled,
+            allowUntrustedHttpsCertificates = allowUntrustedHttpsCertificates,
             chapterTitleEnabled = chapterTitleEnabled,
             rememberAudioDelayPerDevice = rememberAudioDelayPerDevice,
             persistAudioAmplification = persistAudioAmplification,
@@ -1506,17 +1888,21 @@ object PlayerSettingsRepository {
             decoderPriority = decoderPriority,
             mapDV7ToHevc = mapDV7ToHevc,
             tunnelingEnabled = tunnelingEnabled,
+            androidAudioPassthroughEnabled = androidAudioPassthroughEnabled,
+            nightModeButtonEnabled = nightModeButtonEnabled,
+            nightModeEnabled = nightModeEnabled,
+            hdrEnabled = if (isIos) iosVideoOutputPreset != IosVideoOutputPreset.SdrToneMapped else hdrEnabled,
             exoNativeMemoryEnabled = exoNativeMemoryEnabled,
-            bufferEngineEnabled = bufferEngineEnabled,
-            minBufferMs = minBufferMs,
-            maxBufferMs = maxBufferMs,
-            bufferForPlaybackMs = bufferForPlaybackMs,
-            bufferForPlaybackAfterRebufferMs = bufferForPlaybackAfterRebufferMs,
-            backBufferDurationMs = backBufferDurationMs,
-            targetBufferSizeMb = targetBufferSizeMb,
-            vodCacheEnabled = vodCacheEnabled,
-            vodCacheSizeMode = vodCacheSizeMode,
-            vodCacheSizeMb = vodCacheSizeMb,
+            customPlaybackBuffersEnabled = customPlaybackBuffersEnabled,
+            vodDiskCacheEnabled = vodDiskCacheEnabled,
+            vodDiskCacheAutoSize = vodDiskCacheAutoSize,
+            playbackMinBufferSeconds = playbackMinBufferSeconds,
+            playbackMaxBufferSeconds = playbackMaxBufferSeconds,
+            playbackStartBufferSeconds = playbackStartBufferSeconds,
+            playbackRebufferSeconds = playbackRebufferSeconds,
+            playbackBackBufferSeconds = playbackBackBufferSeconds,
+            playbackTargetBufferMb = playbackTargetBufferMb,
+            vodDiskCacheSizeMb = vodDiskCacheSizeMb,
             streamAutoPlayMode = streamAutoPlayMode,
             streamAutoPlaySource = streamAutoPlaySource,
             streamAutoPlaySelectedAddons = streamAutoPlaySelectedAddons,
@@ -1524,6 +1910,7 @@ object PlayerSettingsRepository {
             streamAutoPlayRegex = streamAutoPlayRegex,
             streamAutoPlayTimeoutSeconds = streamAutoPlayTimeoutSeconds,
             skipIntroEnabled = skipIntroEnabled,
+            skipIntroOffsetSeconds = skipIntroOffsetSeconds,
             autoSkipSegmentTypes = autoSkipSegmentTypes,
             animeSkipEnabled = animeSkipEnabled,
             animeSkipClientId = animeSkipClientId,
@@ -1537,10 +1924,14 @@ object PlayerSettingsRepository {
             nextEpisodeThresholdPercent = nextEpisodeThresholdPercent,
             nextEpisodeThresholdMinutesBeforeEnd = nextEpisodeThresholdMinutesBeforeEnd,
             preloadNextEpisodeSources = preloadNextEpisodeSources,
+            miniPlayerEnabled = miniPlayerEnabled,
+            privateViewingEnabled = privateViewingEnabled,
             stillWatchingEnabled = stillWatchingEnabled,
             stillWatchingEpisodeThreshold = stillWatchingEpisodeThreshold,
+            nextEpisodeCountdownSeconds = nextEpisodeCountdownSeconds,
             useLibass = useLibass,
             libassRenderType = libassRenderType,
+            useLibmpvAss = useLibmpvAss,
             libassRenderScale = libassRenderScale,
             libassRenderMode = libassRenderMode,
             iosVideoOutputPreset = iosVideoOutputPreset,
@@ -1554,6 +1945,7 @@ object PlayerSettingsRepository {
             iosHdrComputePeakEnabled = iosHdrComputePeakEnabled,
             iosDebandEnabled = iosDebandEnabled,
             iosInterpolationEnabled = iosInterpolationEnabled,
+            iosInterpolationAllMedia = iosInterpolationAllMedia,
             iosBrightness = iosBrightness,
             iosContrast = iosContrast,
             iosSaturation = iosSaturation,
@@ -1569,3 +1961,15 @@ object PlayerSettingsRepository {
         }
     }
 }
+
+val PlayerSkipSecondsOptions = listOf(5, 10, 15, 30)
+const val PLAYER_SKIP_SECONDS_DEFAULT = 10
+
+const val SKIP_INTRO_OFFSET_SLIDER_SECONDS = 30
+const val SKIP_INTRO_OFFSET_MAX_SECONDS = 60
+
+internal fun normalizeSkipIntroOffsetSeconds(seconds: Int?): Int =
+    (seconds ?: 0).coerceIn(-SKIP_INTRO_OFFSET_MAX_SECONDS, SKIP_INTRO_OFFSET_MAX_SECONDS)
+
+internal fun normalizePlayerSkipSeconds(seconds: Int?): Int =
+    seconds?.takeIf { it in PlayerSkipSecondsOptions } ?: PLAYER_SKIP_SECONDS_DEFAULT

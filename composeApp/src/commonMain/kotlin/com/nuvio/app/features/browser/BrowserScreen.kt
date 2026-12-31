@@ -66,7 +66,7 @@ private const val PAUSE_PAGE_MEDIA_SCRIPT =
 private var cachedAdBlockList: AdBlockList? = null
 
 /** The bundled ad host list, read once; an unreadable asset leaves blocking off instead of failing the browser. */
-private suspend fun bundledAdBlockList(): AdBlockList =
+internal suspend fun bundledAdBlockList(): AdBlockList =
     cachedAdBlockList ?: runCatching { AdBlockList.parse(Res.readBytes(ADBLOCK_LIST_RESOURCE).decodeToString()) }
         .getOrDefault(AdBlockList.Empty)
         .also { cachedAdBlockList = it }

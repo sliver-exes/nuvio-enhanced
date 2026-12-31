@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Stop
@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.AppIconResource
+import com.nuvio.app.fork.ForkStreamsHooks // fork:streams:detail-actions
 import com.nuvio.app.core.ui.appIconPainter
 import com.nuvio.app.core.ui.backdropControlColor
 import nuvio.composeapp.generated.resources.Res
@@ -56,7 +57,9 @@ import nuvio.composeapp.generated.resources.hero_mark_watched
 import nuvio.composeapp.generated.resources.hero_remove_from_library
 import nuvio.composeapp.generated.resources.playback_unavailable
 import nuvio.composeapp.generated.resources.random_episode_title
+import nuvio.composeapp.generated.resources.sidebar_library
 import nuvio.composeapp.generated.resources.shuffle_stop
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 data class DetailSecondaryAction(
@@ -70,7 +73,7 @@ data class DetailSecondaryAction(
 
 @Composable
 internal fun libraryActionPainter(isSaved: Boolean): Painter =
-    if (isSaved) rememberVectorPainter(Icons.Default.Bookmark) else appIconPainter(AppIconResource.LibraryAddPlus)
+    if (isSaved) painterResource(Res.drawable.sidebar_library) else rememberVectorPainter(Icons.Default.Add) // fork:streams:library-icon
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -259,6 +262,7 @@ fun DetailActions(
     onWatchedClick: () -> Unit,
     onSaveClick: () -> Unit,
     onSaveLongClick: (() -> Unit)?,
+    extraActions: List<DetailSecondaryAction> = ForkStreamsHooks.LocalDetailActions.current, // fork:streams:detail-actions
 ) {
     val shuffleAction = onShuffleClick?.let { onClick ->
         DetailSecondaryAction(
@@ -274,6 +278,7 @@ fun DetailActions(
         pinnedAction = shuffleAction?.takeIf { shuffleEnabled },
         secondaryActions = buildList {
             if (!shuffleEnabled) shuffleAction?.let(::add)
+            addAll(extraActions) // fork:streams:detail-actions
             add(
                 DetailSecondaryAction(
                     label = stringResource(if (isWatched) Res.string.hero_mark_unwatched else Res.string.hero_mark_watched),

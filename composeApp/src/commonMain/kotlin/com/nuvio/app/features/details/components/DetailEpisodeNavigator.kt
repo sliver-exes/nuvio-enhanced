@@ -1,5 +1,10 @@
 package com.nuvio.app.features.details.components
 
+import com.nuvio.app.navigation.LocalUseNativeNavigation
+import com.nuvio.app.core.ui.platformPhysicalTopInset
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
@@ -570,6 +575,7 @@ internal fun LazyListScope.detailEpisodeListItems(
     preferredEpisodeNumber: Int? = null,
     progressByVideoId: Map<String, WatchProgressEntry>,
     watchedKeys: Set<String>,
+    episodeRatings: Map<Pair<Int, Int>, Double> = emptyMap(),
     episodeRatingsVisibility: EpisodeRatingsVisibility,
     blurUnwatchedEpisodes: Boolean,
     onEpisodeClick: (MetaVideo) -> Unit,
@@ -650,7 +656,7 @@ internal fun LazyListScope.detailEpisodeListItems(
                     episode = episode,
                     progressByVideoId = progressByVideoId,
                     watchedKeys = watchedKeys,
-                    episodeRatings = emptyMap(),
+                    episodeRatings = episodeRatings,
                     episodeDownloadFor = episodeDownloadFor,
                     episodeRatingsVisibility = episodeRatingsVisibility,
                     blurUnwatchedEpisodes = blurUnwatchedEpisodes,
@@ -695,6 +701,17 @@ private fun EpisodeSectionContainer(
             content()
         }
     }
+}
+
+/** Height of the floating details header (status bar inset + bar), where the sticky episode bar parks under it. */
+@Composable
+internal fun detailFloatingHeaderHeight(): Dp {
+    val safeAreaTop = if (LocalUseNativeNavigation.current) {
+        platformPhysicalTopInset()
+    } else {
+        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    }
+    return (safeAreaTop - 6.dp).coerceAtLeast(safeAreaTop * 0.8f) + 56.dp
 }
 
 @Composable

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_links_open_in_title">Apri i link web in</string>
+    <string name="web_links_open_in_nuvio">Browser di Nuvio</string>
+    <string name="web_links_open_in_external">Browser esterno</string>
+</resources>

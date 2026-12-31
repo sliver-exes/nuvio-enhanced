@@ -95,6 +95,8 @@ import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.NuvioToastHost
 import com.nuvio.app.features.browser.BrowserPlayRequests
+import com.nuvio.app.features.browser.WebLinkSettings
+import com.nuvio.app.features.browser.openStreamWebLink
 import com.nuvio.app.features.webresolver.WebResolverHost
 import com.nuvio.app.core.ui.PosterZoomAnchor
 import com.nuvio.app.core.ui.PosterZoomAnchorHolder
@@ -1023,15 +1025,20 @@ internal fun MainAppContent(
             coroutineScope.launch { openDownloadedItemResolved(item) }
         }
 
-        fun openExternalStreamUrl(url: String): Boolean {
-            val opened = runCatching {
-                uriHandler.openUri(url)
-            }.isSuccess
-            if (!opened) {
-                NuvioToastController.show(failedOpenBrowserText)
-            }
-            return opened
-        }
+        // A stream's web link opens in the in-app browser (the default), where its Download button is captured and
+        // offered as Play or Download; "Open web links in: External browser" and non-web schemes go to the system.
+        fun openExternalStreamUrl(url: String): Boolean = openStreamWebLink(
+            url = url,
+            target = WebLinkSettings.current(),
+            openInBrowser = { link -> WebResolverHost.findDirectLink(link) },
+            openExternal = { link ->
+                val opened = runCatching { uriHandler.openUri(link) }.isSuccess
+                if (!opened) {
+                    NuvioToastController.show(failedOpenBrowserText)
+                }
+                opened
+            },
+        )
 
         suspend fun launchCloudLibraryFile(
             item: CloudLibraryItem,

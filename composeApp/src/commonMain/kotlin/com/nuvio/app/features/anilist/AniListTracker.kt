@@ -1,6 +1,7 @@
 package com.nuvio.app.features.anilist
 
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.tracking.ForkRatingAdapter
 import com.nuvio.app.features.tracking.TrackingAuthProvider
 import com.nuvio.app.features.tracking.TrackingCapability
 import com.nuvio.app.features.tracking.TrackingProviderDescriptor
@@ -68,7 +69,7 @@ object AniListTracker : TrackingAuthProvider {
         TrackingProviderRegistry.registerProgressProvider(progressProvider)
         TrackingProviderRegistry.registerWatchedProvider(watchedProvider)
         TrackingProviderRegistry.registerLibraryProvider(libraryProvider)
-        TrackingProviderRegistry.registerRatingProvider(ratingProvider)
+        TrackingProviderRegistry.registerRatingProvider(ForkRatingAdapter(ratingProvider)) // fork:sync:rating-adapter
     }
 
     fun hasRequiredCredentials(): Boolean = AniListConfig.isConfigured

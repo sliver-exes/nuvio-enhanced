@@ -26,6 +26,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -73,7 +74,10 @@ class PluginSyncTest {
     @Test
     fun emptyRemoteRemovesCachedPluginsWithoutUploadingAndStaysEmptyAfterReload(): Unit = runBlocking {
         seedPlugins()
+        respondPluginRefresh()
         PluginRepository.initialize()
+        awaitRefreshes()
+        drainRequests(2)
         assertEquals(1, PluginRepository.uiState.value.repositories.size)
         respond("[]")
 
@@ -85,7 +89,6 @@ class PluginSyncTest {
         assertTrue(stored.repositories.isEmpty())
         assertTrue(stored.scrapers.isEmpty())
         PluginRepository.clearLocalState()
-        PluginRepository.initialize()
         respond("[]")
         PluginRepository.pullFromServer(1)
 
@@ -164,12 +167,13 @@ class PluginSyncTest {
     @Test
     fun explicitRemovalStillUploadsTheUpdatedPlugins(): Unit = runBlocking {
         seedPlugins()
+        respondPluginRefresh()
         respond("{}")
 
         PluginRepository.removeRepository(manifestUrl)
 
-        val request = assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-        assertEquals("POST", request.method)
+        val requests = List(3) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+        val request = requests.single { it.method == "POST" }
         assertEquals("/rest/v1/rpc/sync_push_plugins", request.requestUrl?.encodedPath)
         assertTrue(request.body.readUtf8().contains("\"p_plugins\":[]"))
         assertTrue(PluginRepository.uiState.value.repositories.isEmpty())
@@ -178,6 +182,7 @@ class PluginSyncTest {
     @Test
     fun emptyRemoteRemovesCachedAddonsWithoutUploadingAndStaysEmptyAfterReload(): Unit = runBlocking {
         AddonStorage.saveInstalledAddonUrls(1, listOf(manifestUrl))
+        AddonStorage.saveSyncedAddonUrls(1, listOf(manifestUrl))
         AddonStorage.saveAddonEnabledStates(1, mapOf(manifestUrl to false))
         AddonRepository.initialize()
         assertEquals(1, AddonRepository.uiState.value.addons.size)
@@ -230,6 +235,26 @@ class PluginSyncTest {
 
     private fun respond(body: String) {
         server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(body))
+    }
+
+    private fun respondPluginRefresh(name: String = "Refreshed plugin") {
+        respond(
+            """{"name":"$name","version":"1","scrapers":[{"id":"scraper","name":"Scraper","version":"1","filename":"scraper.js"}]}""",
+        )
+        respond("module.exports = {}")
+    }
+
+    private suspend fun awaitRefreshes() {
+        withTimeout(5_000) {
+            PluginRepository.uiState.first { state -> state.repositories.none { it.isRefreshing } }
+        }
+    }
+
+    private fun drainRequests(count: Int) {
+        repeat(count) {
+            val request = assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            assertEquals("no-cache", request.getHeader("Cache-Control"))
+        }
     }
 
     private fun assertPullsOnly(table: String, count: Int = 1) {

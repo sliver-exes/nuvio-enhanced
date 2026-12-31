@@ -6,6 +6,7 @@ import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.features.tracking.TrackingRefreshIntent
 import com.nuvio.app.features.watched.WatchedItem
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.watched.normalizeWatchedMarkedAtEpochMs
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
@@ -52,7 +53,8 @@ internal object TraktHistoryService {
         val targets = if (items.size > 1) resolved.withoutWatchedEpisodes() else resolved
         if (targets.isEmpty()) return
         val body = json.encodeToString(TraktHistoryRequestDto.from(targets, withWatchedAt = true))
-        val response = post("/sync/history", body) ?: return
+        val response = post("/sync/history", body)
+            ?: run { ForkSyncHooks.traktHistoryPushFailed(null); return } // fork:sync:push-retry
         val result = response.decode<TraktHistoryResultDto>()
         val added = result?.added
         val confirmed = response.status in 200..299 && result?.notFound.isEmpty() &&
@@ -60,8 +62,10 @@ internal object TraktHistoryService {
         if (!confirmed) {
             log.w { "Trakt did not confirm the watched items (${response.status})" }
             TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
+            ForkSyncHooks.traktHistoryPushFailed(response.status) // fork:sync:push-retry
             return
         }
+        ForkSyncHooks.traktHistoryPushAccepted() // fork:sync:push-retry
         commitAndRefresh(
             TraktMutationReceipt.HistoryAdded(
                 movies = targets.filter { it.episode == null }.map { it.media },
@@ -76,7 +80,8 @@ internal object TraktHistoryService {
         if (targets.size < items.size) TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
         if (targets.isEmpty()) return
         val body = json.encodeToString(TraktHistoryRequestDto.from(targets, withWatchedAt = false))
-        val response = post("/sync/history/remove", body) ?: return
+        val response = post("/sync/history/remove", body)
+            ?: run { ForkSyncHooks.traktHistoryPushFailed(null); return } // fork:sync:push-retry
         val result = response.decode<TraktHistoryResultDto>()
         val deleted = result?.deleted
         val confirmed = response.status in 200..299 && result?.notFound.isEmpty() &&
@@ -84,8 +89,10 @@ internal object TraktHistoryService {
         if (!confirmed) {
             log.w { "Trakt did not confirm removing the watched items (${response.status})" }
             TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
+            ForkSyncHooks.traktHistoryPushFailed(response.status) // fork:sync:push-retry
             return
         }
+        ForkSyncHooks.traktHistoryPushAccepted() // fork:sync:push-retry
         commitAndRefresh(
             TraktMutationReceipt.HistoryRemoved(
                 movies = targets.filter { it.episode == null }.map { it.media.ids },
@@ -124,6 +131,7 @@ internal object TraktHistoryService {
         }
         val authorization = headers() ?: return
         val removed = linkedSetOf<Long>()
+        var retryLater = false // fork:sync:removal-queue
         matches.forEach { item ->
             if (item.id <= 0L) return@forEach
             val response = try {
@@ -134,8 +142,13 @@ internal object TraktHistoryService {
                 log.w { "Failed to delete Trakt playback ${item.id}: ${error.message}" }
                 null
             }
-            if (response != null && (response.status in 200..299 || response.status == 404)) removed += item.id
+            if (response != null && (response.status in 200..299 || response.status == 404)) {
+                removed += item.id
+            } else if (response == null || isTransientTraktWatchedStatus(response.status)) {
+                retryLater = true // fork:sync:removal-queue
+            }
         }
+        ForkSyncHooks.traktPlaybackRemoval(contentId, season, episode, complete = !retryLater) // fork:sync:removal-queue
         if (removed.isNotEmpty()) commitAndRefresh(TraktMutationReceipt.PlaybackRemoved(removed))
     }
 

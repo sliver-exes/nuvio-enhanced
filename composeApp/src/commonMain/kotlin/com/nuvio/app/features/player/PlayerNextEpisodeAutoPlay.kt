@@ -1,5 +1,10 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.fork.knownOutroStartMs
+import com.nuvio.app.features.downloads.DownloadsSettingsRepository
+import com.nuvio.app.features.streams.SmartStreamRanking
+import com.nuvio.app.features.streams.SmartStreamSettingsRepository
+import com.nuvio.app.features.streams.currentSmartDeviceProfile
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.enabledAddons
@@ -14,9 +19,12 @@ import com.nuvio.app.features.player.skip.NextEpisodeInfo
 import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
 import com.nuvio.app.features.streams.AddonStreamGroup
 import com.nuvio.app.features.streams.StreamAutoPlayMode
+import com.nuvio.app.features.streams.AnimePreferredAddonRepository
 import com.nuvio.app.features.streams.StreamAutoPlaySelector
+import com.nuvio.app.features.streams.preferringAddon
 import com.nuvio.app.features.streams.StreamAutoPlaySource
 import com.nuvio.app.features.streams.StreamItem
+import com.nuvio.app.features.rclone.RclonePreload
 import com.nuvio.app.features.usenet.UsenetPlayback
 import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 import kotlinx.coroutines.CompletableDeferred
@@ -26,14 +34,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.TimeSource
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.downloads_section_downloaded
+import org.jetbrains.compose.resources.getString
 
 internal fun PlayerScreenRuntime.isAtNextEpisodeThreshold(): Boolean {
     if (playbackSnapshotKey != activePlaybackKey || playbackSnapshot.isLoading ||
         !initialSeekApplied || isScrubbingTimeline || errorMessage != null ||
         isShortPlaceholderDuration(playbackSnapshot.durationMs)
     ) return false
+    // A cloud file: open the next one on the local server while this one ends (no-op for anything else).
+    RclonePreload.onPlaybackProgress(activeVideoId, playbackSnapshot.positionMs, playbackSnapshot.durationMs, knownOutroStartMs())
     // Preload: trigger source fetch before the button appears
-    if (playerSettingsUiState.preloadNextEpisodeSources && !nextEpisodePreloadTriggered && nextEpisodeInfo != null && !isNetworkOffline()) {
+    if (playerSettingsUiState.preloadNextEpisodeSources && !DownloadsSettingsRepository.smartDownloads.value.autoDownloadNext &&
+        !nextEpisodePreloadTriggered && nextEpisodeInfo != null && !isNetworkOffline()
+    ) {
         val preloadLeadMs = maxOf(playerSettingsUiState.streamAutoPlayTimeoutSeconds.toLong() * 1_000L, 10_000L)
             .coerceAtMost(30_000L)
         val shouldPreloadByCard = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
@@ -94,7 +110,18 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
     onSourceNameChanged: (String?) -> Unit,
     onCountdownChanged: (Int?) -> Unit,
     onNextEpisodeCardVisibleChanged: (Boolean) -> Unit,
+    /** Auto-play waits out the card countdown; a tap on Play keeps the short one. */
+    automatic: Boolean = false,
 ): Job? {
+    val countdownStart = TimeSource.Monotonic.markNow()
+    val countdownSeconds = if (automatic) settings.nextEpisodeCountdownSeconds else MANUAL_NEXT_EPISODE_COUNTDOWN_SECONDS
+    suspend fun runCountdown() {
+        val elapsedMs = if (automatic) countdownStart.elapsedNow().inWholeMilliseconds else 0L
+        for (i in nextEpisodeCountdownStartSeconds(countdownSeconds, elapsedMs) downTo 1) {
+            onCountdownChanged(i)
+            delay(1000)
+        }
+    }
     val nextVideoId = nextEpisodeInfo?.videoId ?: return null
     val nextVideo = allEpisodes.firstOrNull { video -> video.id == nextVideoId } ?: return null
     if (nextEpisodeInfo.hasAired != true) return null
@@ -106,8 +133,19 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         videoId = nextVideo.id,
     )
     if (downloadedNextEpisode != null) {
-        onDownloadedEpisodeSelected(downloadedNextEpisode, nextVideo)
-        return null
+        if (!automatic) {
+            onDownloadedEpisodeSelected(downloadedNextEpisode, nextVideo)
+            return null
+        }
+        previousJob?.cancel()
+        return launch {
+            onSourceNameChanged(getString(Res.string.downloads_section_downloaded))
+            runCountdown()
+            onDownloadedEpisodeSelected(downloadedNextEpisode, nextVideo)
+            onNextEpisodeCardVisibleChanged(false)
+            onCountdownChanged(null)
+            onSourceNameChanged(null)
+        }
     }
 
     // Offline: the auto-play fan-out is a network search, so skip it entirely.
@@ -119,11 +157,15 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
     onCountdownChanged(null)
 
     val type = contentType ?: parentMetaType
+    // Mirrors StreamAutoPlayPolicy.isEffectivelyEnabled: a user whose initial-playback source
+    // gets auto-picked via "reuse last link" (or a reused binge group) shouldn't be prompted to
+    // choose a source again just because they hit Next Episode instead of starting fresh.
     val shouldAutoSelectInManualMode =
         settings.streamAutoPlayMode == StreamAutoPlayMode.MANUAL &&
             (
                 settings.streamAutoPlayNextEpisodeEnabled ||
-                    settings.streamAutoPlayPreferBingeGroup
+                    settings.streamAutoPlayPreferBingeGroup ||
+                    settings.streamReuseLastLinkEnabled
                 )
 
     val bingeGroupOnlyManualMode =
@@ -180,7 +222,8 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             episode = nextVideo.episode,
         )
 
-        if (effectiveMode == StreamAutoPlayMode.MANUAL) {
+        val smartSettings = SmartStreamSettingsRepository.state.value
+        if (effectiveMode == StreamAutoPlayMode.MANUAL && !smartSettings.autoPlay) {
             onSearchingChanged(false)
             onNextEpisodeCardVisibleChanged(false)
             onManualSelectionRequired(nextVideo)
@@ -192,6 +235,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             .map { it.displayTitle }
             .toSet() + UsenetPlayback.autoPlayAddonNames()
         val debridSettings = DebridSettingsRepository.snapshot()
+        val animeMatcher = AnimePreferredAddonRepository.matcherFor(type, nextVideo.id, parentMetaId)
 
         val timeoutSeconds = settings.streamAutoPlayTimeoutSeconds
         val watchedPassesFilters = currentAddonName != null && if (currentAddonName in installedAddonNames) {
@@ -228,8 +272,17 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         }
 
         fun trySelectStream(streams: List<StreamItem>): StreamItem? =
-            StreamAutoPlaySelector.selectAutoPlayStream(
-                streams = streams,
+            if (smartSettings.autoPlay) {
+                SmartStreamRanking.rankForAutoPlay(
+                    streams = streams,
+                    settings = smartSettings,
+                    device = currentSmartDeviceProfile(),
+                    debridEnabled = debridSettings.canResolvePlayableLinks,
+                    isEpisode = true,
+                    preferredBingeGroup = currentStreamBingeGroup,
+                ).ranked.firstOrNull()?.stream
+            } else StreamAutoPlaySelector.selectAutoPlayStream(
+                streams = streams.preferringAddon(animeMatcher),
                 mode = effectiveMode,
                 regexPattern = effectiveRegex,
                 source = effectiveSource,
@@ -244,12 +297,12 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             )
 
         fun watchedAddonStreams(groups: List<AddonStreamGroup>): List<StreamItem> =
-            groups.filter { it.addonId == watchedAddonId }.flatMap { it.streams }
+            groups.filter { it.addonId == watchedAddonId }.flatMap { it.streams }.filterNot { it.otherSeason } // fork:player:in-season-only
 
         fun orderedStreams(groups: List<AddonStreamGroup>): List<StreamItem> {
-            if (watchedAddonId == null) return groups.flatMap { it.streams }
+            if (watchedAddonId == null) return groups.flatMap { it.streams }.filterNot { it.otherSeason } // fork:player:in-season-only
             val (watched, rest) = groups.partition { it.addonId == watchedAddonId }
-            return (watched + rest).flatMap { it.streams }
+            return (watched + rest).flatMap { it.streams }.filterNot { it.otherSeason } // fork:player:in-season-only
         }
 
         fun tryFinalSelect(groups: List<AddonStreamGroup>): StreamItem? {
@@ -366,6 +419,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
                         triedKeys = triedKeys,
                         failedAddonId = failed.addonId,
                         failedInfoHash = failed.p2pInfoHash,
+                        isEpisode = true,
                     )
                 },
             )
@@ -385,10 +439,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         onSearchingChanged(false)
         if (selected != null) {
             onSourceNameChanged((selected.name?.takeIf { it.isNotBlank() } ?: selected.addonName).trim())
-            for (i in 3 downTo 1) {
-                onCountdownChanged(i)
-                delay(1000)
-            }
+            runCountdown()
             onEpisodeStreamSelected(selected, nextVideo, resolveRun.tried)
             onNextEpisodeCardVisibleChanged(false)
             onCountdownChanged(null)
@@ -402,9 +453,12 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
 
 internal fun PlayerScreenRuntime.preloadNextEpisodeSources() {
     if (nextEpisodePreloadTriggered) return
+    if (DownloadsSettingsRepository.smartDownloads.value.autoDownloadNext) return
     val nextEp = nextEpisodeInfo ?: return
     if (nextEp.hasAired != true) return
     val type = contentType ?: return
+    // Already on the device: it plays from the file, so a source search would only cost requests.
+    if (DownloadsRepository.findPlayableDownload(parentMetaId, nextEp.season, nextEp.episode, nextEp.videoId) != null) return
     // Offline: preloading streams is a network search; retry once connectivity returns.
     if (isNetworkOffline()) return
 

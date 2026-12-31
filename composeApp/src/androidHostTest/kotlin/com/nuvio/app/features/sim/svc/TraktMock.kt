@@ -2,9 +2,9 @@ package com.nuvio.app.features.sim.svc
 
 /**
  * The Trakt endpoints the app calls, with quiet defaults (empty lists, one fresh activity stamp). Paths are copied from the
- * code: TraktProgressRepository.kt:280,696,697,754,774,678; TraktLibraryRepository.kt:473,604,634,642,666,674;
- * TraktWatchedShowSnapshotRepository.kt:191; TraktAuthRepository.kt:283,655; TraktScrobbleRepository.kt:238;
- * TraktWatchedSyncAdapter.kt:301,494. A test replaces the routes it cares about with [SimServer.on].
+ * code: TraktSyncRemote.kt (activities, watched, playback, dropped, ratings: the snapshot engine's reads);
+ * TraktLibraryRepository.kt (lists, watchlist); TraktAuthRepository.kt (settings, token); TraktScrobbleRepository.kt
+ * (scrobble); TraktHistoryService.kt (history writes, playback delete). A test replaces the routes it cares about with [SimServer.on].
  */
 internal object TraktMock {
     private const val STAMP = "2026-12-01T00:00:00.000Z"
@@ -19,8 +19,9 @@ internal object TraktMock {
         listOf(
             "/sync/playback/movies",
             "/sync/playback/episodes",
-            "/sync/history/episodes",
-            "/sync/history/movies",
+            "/sync/ratings/movies",
+            "/sync/ratings/shows",
+            "/sync/ratings/episodes",
             "/sync/watched/shows",
             "/sync/watched/movies",
             "/users/hidden/dropped",

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_links_open_in_title">Otvaraj web-poveznice u</string>
+    <string name="web_links_open_in_nuvio">Nuvio preglednik</string>
+    <string name="web_links_open_in_external">Vanjski preglednik</string>
+</resources>

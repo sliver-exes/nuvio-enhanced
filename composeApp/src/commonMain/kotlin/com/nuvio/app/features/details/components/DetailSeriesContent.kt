@@ -81,9 +81,7 @@ import com.nuvio.app.core.ui.NuvioProgressBar
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.nuvioCardDepth
-import com.nuvio.app.features.ratings.episodeUserRatingTarget
-import com.nuvio.app.features.ratings.rememberUserRating
-import com.nuvio.app.features.tracking.TrackingRatingTarget
+import com.nuvio.app.features.tracking.TrackingMediaReference // fork:streams:episode-ratings
 import com.nuvio.app.core.ui.nuvioHorizontalScrollBleed
 import com.nuvio.app.core.ui.posterCardClickable
 import com.nuvio.app.features.details.MetaDetails
@@ -148,9 +146,10 @@ fun DetailSeriesContent(
     onEpisodeClick: ((MetaVideo) -> Unit)? = null,
     onEpisodeLongPress: ((MetaVideo) -> Unit)? = null,
     onSeasonLongPress: ((Int) -> Unit)? = null,
-    selectedSeason: Int?,
-    onSeasonSelected: (Int) -> Unit,
+    selectedSeason: Int? = null, // fork:streams:episode-navigator
+    onSeasonSelected: ((Int) -> Unit)? = null, // fork:streams:episode-navigator
 ) {
+    var localSelectedSeason by rememberSaveable(meta.id) { mutableStateOf<Int?>(null) } // fork:streams:episode-navigator
     val hasVideos = meta.videos.isNotEmpty()
     if (meta.type != "series" && !hasVideos) return
 
@@ -206,7 +205,7 @@ fun DetailSeriesContent(
     val defaultSeason = (focusedSeason ?: preferredSeasonNumber)
         ?.takeIf { it in groupedEpisodes }
         ?: seasons.first()
-    val currentSeason = selectedSeason
+    val currentSeason = (selectedSeason ?: localSelectedSeason)
         ?.takeIf { it in groupedEpisodes }
         ?: defaultSeason
 
@@ -226,7 +225,7 @@ fun DetailSeriesContent(
                 sizing = sizing,
                 horizontalScrollPadding = horizontalScrollPadding,
                 onSelect = {
-                    onSeasonSelected(it)
+                    if (onSeasonSelected != null) onSeasonSelected(it) else localSelectedSeason = it // fork:streams:episode-navigator
                 },
                 onLongPress = onSeasonLongPress,
             )
@@ -324,7 +323,7 @@ fun DetailSeriesContent(
                             metaType = meta.type,
                             watchedKeys = watchedKeys,
                             fallbackImage = meta.background ?: meta.poster,
-                            userRatingTargetFor = meta::episodeUserRatingTarget,
+                            userRatingMediaFor = { episode -> meta.ratingReference(episode) }, // fork:streams:episode-ratings
                             progressByVideoId = progressByVideoId,
                             episodeRatings = episodeRatings,
                             episodeRatingsVisibility = episodeRatingsVisibility,
@@ -359,10 +358,9 @@ fun DetailSeriesContent(
                                     episodeNumber = episode.episode,
                                     fallbackVideoId = episode.id,
                                 )
-                                val userRatingTarget = remember(meta, episode) { meta.episodeUserRatingTarget(episode) }
                                 EpisodeListCard(
                                     video = episode,
-                                    userRating = rememberUserRating(userRatingTarget),
+                                    userRating = rememberEpisodeUserRating(remember(meta, episode) { meta.ratingReference(episode) }), // fork:streams:episode-ratings
                                     fallbackImage = meta.background ?: meta.poster,
                                     progressEntry = progressByVideoId[episodeVideoId],
                                     tmdbRating = episode.tmdbRating ?: episode.rating,
@@ -469,11 +467,10 @@ internal fun DetailSeriesListEpisode(
             episodeNumber = episode.episode,
             fallbackVideoId = episode.id,
         )
-        val userRatingTarget = remember(meta, episode) { meta.episodeUserRatingTarget(episode) }
         val downloadItem = episodeDownloadFor(episode)
         EpisodeListCard(
             video = episode,
-            userRating = rememberUserRating(userRatingTarget),
+            userRating = rememberEpisodeUserRating(remember(meta, episode) { meta.ratingReference(episode) }), // fork:streams:episode-ratings
             fallbackImage = meta.background ?: meta.poster,
             progressEntry = progressByVideoId[episodeVideoId],
             tmdbRating = episode.tmdbRating ?: episode.rating,
@@ -889,7 +886,7 @@ private fun EpisodeHorizontalRow(
     episodeRatingsVisibility: EpisodeRatingsVisibility,
     blurUnwatchedEpisodes: Boolean,
     rewatchedEpisodes: Set<Pair<Int, Int>> = emptySet(),
-    userRatingTargetFor: (MetaVideo) -> TrackingRatingTarget? = { null }, // fork:streams:episode-ratings
+    userRatingMediaFor: (MetaVideo) -> TrackingMediaReference? = { null }, // fork:streams:episode-ratings
     preferredEpisodeNumber: Int? = null,
     focusedEpisode: MetaVideo? = null,
     listState: LazyListState = rememberLazyListState(), // fork:streams:episode-navigator
@@ -940,11 +937,11 @@ private fun EpisodeHorizontalRow(
                 episodeNumber = episode.episode,
                 fallbackVideoId = episode.id,
             )
-            val userRatingTarget = remember(episode) { userRatingTargetFor(episode) }
+            val userRatingMedia = remember(episode) { userRatingMediaFor(episode) }
             Box(modifier = Modifier.episodeJumpHighlight(episode.navigatorKey() == highlightedKey)) {
             EpisodeHorizontalCard(
                 video = episode,
-                userRating = rememberUserRating(userRatingTarget),
+                userRating = rememberEpisodeUserRating(userRatingMedia), // fork:streams:episode-ratings
                 fallbackImage = fallbackImage,
                 progressEntry = progressByVideoId[episodeVideoId],
                 tmdbRating = episode.tmdbRating ?: episode.rating,
@@ -1963,4 +1960,11 @@ private fun rememberEpisodeImageState(thumbnail: String?, fallbackImage: String?
     return EpisodeImageState(url) {
         if (primary != null && url == primary && fallback != null && fallback != primary) primaryFailed = true
     }
+}
+
+/** The user's own rating of an episode, through upstream's tracking ratings. */
+@Composable
+private fun rememberEpisodeUserRating(media: TrackingMediaReference?): Int? { // fork:streams:episode-ratings
+    if (media == null) return null
+    return rememberRatingState(media).value.rating?.roundToInt()
 }

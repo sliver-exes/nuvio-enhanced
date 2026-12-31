@@ -774,6 +774,9 @@ fun MetaDetailsScreen(
                 var heroTrailerReady by remember(meta.id, heroTrailerCandidate?.id) { mutableStateOf(false) }
                 var heroTrailerFinished by remember(meta.id, heroTrailerCandidate?.id) { mutableStateOf(false) }
                 val heroTrailerMuted by HeroTrailerAudioState.muted.collectAsStateWithLifecycle()
+                LaunchedEffect(metaScreenSettingsUiState.heroTrailerStartUnmuted) { // fork:streams:trailer-unmuted
+                    HeroTrailerAudioState.applyStartMuted(HeroTrailerSurface.Details, !metaScreenSettingsUiState.heroTrailerStartUnmuted)
+                }
                 LaunchedEffect(
                     heroTrailerPlaybackEnabled,
                     heroTrailerCandidate?.id,
@@ -1298,6 +1301,7 @@ fun MetaDetailsScreen(
                                         if (useTabletLayout) {
                                             TabletDetailHero(
                                                 meta = meta,
+                                                viewportHeight = screenHeight, // fork:streams:tablet-viewport
                                                 showOverview = isSectionEnabled(MetaScreenSectionKey.OVERVIEW),
                                                 showOverallRatings = metaScreenSettingsUiState.showOverallRatings,
                                                 isMdbListActive = mdbListSettings.isActive,
@@ -2293,6 +2297,7 @@ private fun LazyListScope.configuredMetaSectionItems(
                 contentMaxWidth = contentMaxWidth,
             ) {
                 ConfiguredMetaSections(
+                    forkEpisodes = forkEpisodes, // fork:streams:episode-navigator
                     settings = settings,
                     sections = group.sections,
                     isMdbListActive = isMdbListActive,
@@ -2499,6 +2504,7 @@ private fun metaSectionHasContent(
 @Composable
 @OptIn(ExperimentalSharedTransitionApi::class)
 private fun ConfiguredMetaSections(
+    forkEpisodes: ForkStreamsHooks.EpisodeListHost? = null, // fork:streams:episode-navigator
     settings: MetaScreenSettingsUiState,
     sections: List<MetaScreenSectionItem>,
     isMdbListActive: Boolean,
@@ -2626,6 +2632,8 @@ private fun ConfiguredMetaSections(
             MetaScreenSectionKey.EPISODES -> {
                 if (hasEpisodes) {
                     DetailSeriesContent(
+                        selectedSeason = forkEpisodes?.navigator?.selectedSeason, // fork:streams:episode-navigator
+                        onSeasonSelected = forkEpisodes?.navigator?.let { nav -> nav::selectSeason }, // fork:streams:episode-navigator
                         meta = meta,
                         showHeader = showHeader,
                         horizontalScrollPadding = horizontalScrollPadding,

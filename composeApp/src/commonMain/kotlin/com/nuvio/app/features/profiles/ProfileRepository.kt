@@ -319,7 +319,7 @@ object ProfileRepository {
         profileBackgroundId: String? = null,
         profileBackgroundUrl: String? = null,
         usesPrimaryAddons: Boolean = false,
-    ) {
+    ): Boolean { // fork:profiles:save-result - the editor stays open on a failed save
         val allPayloads = _state.value.profiles.map { profile ->
             if (profile.profileIndex == profileIndex) {
                 ProfilePushPayload(
@@ -347,11 +347,12 @@ object ProfileRepository {
             }
         }
 
-        pushProfiles(allPayloads)
+        return pushProfiles(allPayloads)
     }
 
-    suspend fun deleteProfile(profileIndex: Int) {
+    suspend fun deleteProfile(profileIndex: Int): Boolean { // fork:profiles:save-result
         val wasActive = profileIndex == activeProfileIndex
+        val deletedUserId = _state.value.profiles.firstOrNull { it.profileIndex == profileIndex }?.userId.orEmpty()
         if (AuthRepository.state.value.isAnonymous) {
             val remaining = _state.value.profiles.filter { it.profileIndex != profileIndex }
             ProfilePinCacheStorage.removePayload(profileIndex)
@@ -365,8 +366,8 @@ object ProfileRepository {
                 activeProfileIndex = _state.value.activeProfile!!.profileIndex
             }
             persist()
-            ForkSyncHooks.profileDeleted(profileIndex, wasActive) // fork:sync:profile-delete
-            return
+            ForkSyncHooks.profileDeleted(profileIndex, wasActive, deletedUserId) // fork:sync:profile-delete
+            return true
         }
         try {
             val params = buildJsonObject {
@@ -377,10 +378,14 @@ object ProfileRepository {
             ServerRepository.removeProfile(profileIndex)
             UsenetRepository.removeProfile(profileIndex)
             pullProfiles()
-            ForkSyncHooks.profileDeleted(profileIndex, wasActive) // fork:sync:profile-delete
+            ForkSyncHooks.profileDeleted(profileIndex, wasActive, deletedUserId) // fork:sync:profile-delete
+            return true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
-            if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return
+            if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return false
             log.e(e) { "Failed to delete profile $profileIndex" }
+            return false
         }
     }
 
@@ -449,8 +454,12 @@ object ProfileRepository {
             }
             SupabaseProvider.client.postgrest.rpc("clear_profile_pin", params)
             pullProfiles()
-            ProfilePinCacheStorage.removePayload(profileIndex)
-            PinVerifyResult(unlocked = true)
+            val profileUserId = _state.value.profiles.firstOrNull { it.profileIndex == profileIndex }?.userId.orEmpty()
+            val cleaned = ForkSyncHooks.pinCleared(profileIndex, profileUserId) // fork:sync:pin-cleared
+            PinVerifyResult(
+                unlocked = true,
+                message = if (cleaned) null else getString(Res.string.profile_pin_clear_cleanup_failed),
+            )
         }.onFailure { e ->
             log.e(e) { "Failed to clear pin" }
         }.getOrElse {

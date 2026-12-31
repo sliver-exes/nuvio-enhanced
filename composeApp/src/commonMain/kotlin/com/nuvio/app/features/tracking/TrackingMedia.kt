@@ -67,6 +67,8 @@ data class TrackingMediaReference(
     val episode: TrackingEpisode? = null,
     val catalog: TrackingCatalogReference? = null,
     val posterUrl: String? = null,
+    /** fork:tracking:season-rating - set when the reference stands for a whole season (rating only). */
+    val ratingSeason: Int? = null,
 ) {
     val hasResolvableIdentity: Boolean
         get() = ids.hasAny || !title.isNullOrBlank()

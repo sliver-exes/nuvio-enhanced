@@ -13,6 +13,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.nuvio.app.features.streams.epochMs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -46,6 +49,24 @@ internal object ProfilePinLockout {
 
     fun clear(profileIndex: Int) = ProfilePinCacheStorage.removePayload(key(profileIndex))
 }
+
+/**
+ * Removes the device-local lock data of a profile: the offline PIN verifier (Keystore/Keychain
+ * backed) and the primary profile's biometric key. Returns false when either could not be
+ * confirmed removed. Fork-only; called through `ForkSyncHooks`.
+ */
+internal suspend fun forgetLocalProfileLock(profileIndex: Int, userId: String, clearPinCache: Boolean): Boolean =
+    withContext(NonCancellable) {
+        withContext(Dispatchers.IO) {
+            val cacheRemoved = if (clearPinCache) {
+                runCatching { ProfilePinCacheStorage.removePayload(profileIndex) }.getOrDefault(false)
+            } else {
+                true
+            }
+            val biometricRemoved = runCatching { ProfileBiometricAuth.disable(profileIndex, userId) }.getOrDefault(false)
+            cacheRemoved && biometricRemoved
+        }
+    }
 
 /**
  * Hides a locked profile's edit screen behind its PIN (or biometric on the primary profile) for

@@ -85,6 +85,8 @@ fun ProfileEditScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showPinSetup by remember { mutableStateOf(false) }
     var showPinClear by remember { mutableStateOf(false) }
+    var customBackgroundUrlInput by rememberSaveable { mutableStateOf(currentProfile?.profileBackgroundUrl.orEmpty()) } // fork:profiles:background-url
+    var pinClearNotice by remember { mutableStateOf<String?>(null) } // fork:profiles:pin-notice
     val memberAccess by remember {
         MemberAccessRepository.ensureStarted()
         MemberAccessRepository.access
@@ -107,6 +109,8 @@ fun ProfileEditScreen(
 
     val customAvatarUrl = remember(avatarUrl) { normalizedAvatarUrl(avatarUrl) }
     val avatarUrlIsInvalid = avatarUrl.isNotBlank() && customAvatarUrl == null
+    val customBackgroundUrl = if (canChooseBackground) normalizedAvatarUrl(customBackgroundUrlInput) else null // fork:profiles:background-url
+    val customBackgroundUrlIsInvalid = canChooseBackground && customBackgroundUrlInput.isNotBlank() && customBackgroundUrl == null // fork:profiles:background-url
     val selectedAvatarItem = remember(selectedAvatarId, avatars) {
         selectedAvatarId?.let { id -> avatars.find { it.id == id } }
     }
@@ -201,10 +205,31 @@ fun ProfileEditScreen(
                             onSelectionChange = { id, url ->
                                 selectedBackgroundId = id
                                 selectedBackgroundUrl = url
+                                customBackgroundUrlInput = "" // fork:profiles:background-url
                             },
                         )
                     }
                 }
+            }
+        }
+
+        if (canChooseBackground) { // fork:profiles:background-url
+            item {
+                ForkProfileBackgroundUrlCard(
+                    input = customBackgroundUrlInput,
+                    invalid = customBackgroundUrlIsInvalid,
+                    onInputChange = { value ->
+                        customBackgroundUrlInput = value
+                        val normalized = normalizedAvatarUrl(value)
+                        if (normalized != null) {
+                            selectedBackgroundId = null
+                            selectedBackgroundUrl = normalized
+                        } else if (value.isBlank()) {
+                            selectedBackgroundId = null
+                            selectedBackgroundUrl = null
+                        }
+                    },
+                )
             }
         }
 
@@ -272,6 +297,7 @@ fun ProfileEditScreen(
                                 onClick = { showPinSetup = true },
                             )
                         }
+                        ForkProfileBiometricSection(currentProfile) // fork:profiles:biometric
                     }
                 }
             }
@@ -295,7 +321,7 @@ fun ProfileEditScreen(
                 } else {
                     stringResource(Res.string.collections_editor_save_changes)
                 },
-                enabled = name.isNotBlank() && !avatarUrlIsInvalid && !isSaving,
+                enabled = name.isNotBlank() && !avatarUrlIsInvalid && !customBackgroundUrlIsInvalid && !isSaving, // fork:profiles:background-url
                 onClick = {
                     isSaving = true
                     createError = null
@@ -311,7 +337,7 @@ fun ProfileEditScreen(
                                     usesPrimaryAddons = usesPrimaryAddons,
                                 )
                             } else {
-                                ProfileRepository.updateProfile(
+                                val saved = ProfileRepository.updateProfile( // fork:profiles:save-result
                                     profileIndex = currentProfile!!.profileIndex,
                                     name = name,
                                     avatarColorHex = avatarColorHex,
@@ -321,14 +347,14 @@ fun ProfileEditScreen(
                                     profileBackgroundUrl = selectedBackgroundUrl,
                                     usesPrimaryAddons = usesPrimaryAddons,
                                 )
-                                ProfileCreationResult.Created
+                                if (saved) ProfileCreationResult.Created else ProfileCreationResult.Failed // fork:profiles:save-result
                             }
                         } finally {
                             isSaving = false
                         }
                         when (result) {
                             ProfileCreationResult.Created -> onSaved()
-                            ProfileCreationResult.Failed -> createError = Res.string.profile_create_failed
+                            ProfileCreationResult.Failed -> createError = if (isNew) Res.string.profile_create_failed else Res.string.profile_save_failed // fork:profiles:save-result
                             ProfileCreationResult.LimitReached -> createError = Res.string.profile_create_limit_reached
                             ProfileCreationResult.SignInRequired -> createError = Res.string.profile_create_sign_in_required
                         }
@@ -374,8 +400,8 @@ fun ProfileEditScreen(
         onConfirm = {
             showDeleteConfirm = false
             scope.launch {
-                currentProfile?.let { ProfileRepository.deleteProfile(it.profileIndex) }
-                onBack()
+                val deleted = currentProfile?.let { ProfileRepository.deleteProfile(it.profileIndex) } ?: true // fork:profiles:save-result
+                if (deleted) onBack() else createError = Res.string.profile_delete_failed // fork:profiles:save-result
             }
         },
         onDismiss = { showDeleteConfirm = false },
@@ -395,7 +421,11 @@ fun ProfileEditScreen(
     if (showPinClear && currentProfile != null) {
         PinEntryDialog(
             profileName = stringResource(Res.string.profile_remove_pin_for, currentProfile.name),
-            onVerify = { pin -> ProfileRepository.clearPin(currentProfile.profileIndex, pin) },
+            onVerify = { pin ->
+                ProfileRepository.clearPin(currentProfile.profileIndex, pin).also { result ->
+                    if (result.unlocked && result.message != null) pinClearNotice = result.message // fork:profiles:pin-notice
+                }
+            },
             onVerified = {
                 showPinClear = false
             },
@@ -404,6 +434,8 @@ fun ProfileEditScreen(
             },
         )
     }
+
+    ForkProfileSecurityNotice(pinClearNotice) { pinClearNotice = null } // fork:profiles:pin-notice
 }
 
 @Composable
@@ -593,6 +625,7 @@ fun PinSetupDialog(
 ) {
     var step by remember { mutableStateOf(if (hasExistingPin) "current" else "new") }
     var currentPin by remember { mutableStateOf("") }
+    var firstNewPin by remember { mutableStateOf("") } // fork:profiles:confirm-pin
     val scope = rememberCoroutineScope()
 
     when (step) {
@@ -606,19 +639,36 @@ fun PinSetupDialog(
             onDismiss = onDismiss,
         )
 
-        "new" -> PinEntryDialog(
+        "new" -> PinEntryDialog( // fork:profiles:confirm-pin - enter twice before the PIN is saved
             profileName = stringResource(Res.string.profile_enter_new_pin),
-            onVerify = { pin ->
-                ProfileRepository.setPin(
-                    profileIndex = profileIndex,
-                    pin = pin,
-                    currentPin = currentPin.ifEmpty { null },
-                )
-            },
-            onVerified = {
-                onDone()
+            onVerify = { PinVerifyResult(unlocked = true) },
+            onVerified = { pin ->
+                firstNewPin = pin
+                step = "confirm"
             },
             onDismiss = onDismiss,
         )
+
+        "confirm" -> {
+            val mismatch = stringResource(Res.string.profile_pin_mismatch)
+            PinEntryDialog(
+                profileName = stringResource(Res.string.profile_confirm_new_pin),
+                onVerify = { pin ->
+                    if (pin == firstNewPin) {
+                        ProfileRepository.setPin(
+                            profileIndex = profileIndex,
+                            pin = pin,
+                            currentPin = currentPin.ifEmpty { null },
+                        )
+                    } else {
+                        PinVerifyResult(unlocked = false, message = mismatch)
+                    }
+                },
+                onVerified = {
+                    onDone()
+                },
+                onDismiss = onDismiss,
+            )
+        }
     }
 }

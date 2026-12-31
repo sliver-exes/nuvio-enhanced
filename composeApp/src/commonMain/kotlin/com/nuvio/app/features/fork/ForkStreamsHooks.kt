@@ -13,6 +13,7 @@ import nuvio.composeapp.generated.resources.detail_tab_trailer
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
@@ -30,7 +31,9 @@ import com.nuvio.app.features.details.EpisodeRatingsVisibility
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.details.components.BatchDownloadDialog
+import com.nuvio.app.features.details.components.DetailEpisodeRatingMap
 import com.nuvio.app.features.details.components.DetailSecondaryAction
+import com.nuvio.app.features.details.components.hasEpisodeRatingMap
 import com.nuvio.app.features.details.components.EpisodeNavigatorState
 import com.nuvio.app.features.details.components.detailEpisodeListItems
 import com.nuvio.app.features.details.components.rememberEpisodeDownloadLookup
@@ -96,6 +99,44 @@ internal object ForkStreamsHooks {
      * highlighted jump). Returns how many lazy items it emitted, 0 when [host] is null so the caller
      * keeps upstream's list.
      */
+    /**
+     * `// fork:streams:rating-map` - the per-episode rating heat map under the episode list
+     * (chrisk325 ae535226b). Emits nothing when the setting is off or fewer than two episodes
+     * carry a rating.
+     */
+    fun LazyListScope.episodeRatingMapItem(
+        meta: MetaDetails,
+        episodeRatingsVisibility: EpisodeRatingsVisibility,
+        enabled: Boolean,
+        horizontalPadding: Dp,
+        contentMaxWidth: Dp,
+        isEpisodeWatched: (MetaVideo) -> Boolean,
+        onEpisodeClick: (MetaVideo) -> Unit,
+        onEpisodeLongPress: (MetaVideo) -> Unit,
+    ) {
+        if (!enabled || !episodeRatingsVisibility.showRatings || !meta.hasEpisodeRatingMap()) return
+        item(key = "detail-rating-map") {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding).padding(bottom = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().then(
+                        if (contentMaxWidth == Dp.Unspecified) Modifier else Modifier.widthIn(max = contentMaxWidth),
+                    ),
+                ) {
+                    DetailEpisodeRatingMap(
+                        meta = meta,
+                        episodeRatingsVisibility = episodeRatingsVisibility,
+                        isEpisodeWatched = isEpisodeWatched,
+                        onEpisodeClick = onEpisodeClick,
+                        onEpisodeLongPress = onEpisodeLongPress,
+                    )
+                }
+            }
+        }
+    }
+
     fun LazyListScope.episodeNavigatorList(
         host: EpisodeListHost?,
         firstItemIndex: Int,

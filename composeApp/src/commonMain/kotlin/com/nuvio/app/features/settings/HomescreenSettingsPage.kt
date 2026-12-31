@@ -55,7 +55,13 @@ import nuvio.composeapp.generated.resources.settings_homescreen_addon_catalog_co
 import nuvio.composeapp.generated.resources.settings_homescreen_follow_addons_order
 import nuvio.composeapp.generated.resources.settings_homescreen_follow_addons_order_description
 import nuvio.composeapp.generated.resources.settings_homescreen_keep_home_focused
+import nuvio.composeapp.generated.resources.settings_homescreen_hidden_count
+import nuvio.composeapp.generated.resources.settings_homescreen_hidden_rows_title
+import nuvio.composeapp.generated.resources.settings_homescreen_hide_hidden
 import nuvio.composeapp.generated.resources.settings_homescreen_limit_reached
+import nuvio.composeapp.generated.resources.settings_homescreen_no_visible_rows_message
+import nuvio.composeapp.generated.resources.settings_homescreen_no_visible_rows_title
+import nuvio.composeapp.generated.resources.settings_homescreen_show_hidden
 import nuvio.composeapp.generated.resources.settings_homescreen_load_failed_title
 import nuvio.composeapp.generated.resources.settings_homescreen_no_sources_selected
 import nuvio.composeapp.generated.resources.settings_homescreen_pin_to_move_toast
@@ -139,6 +145,8 @@ internal fun LazyListScope.catalogsSettingsContent(
     items: List<HomeCatalogSettingsItem>,
     isCatalogLoading: Boolean,
     catalogErrorMessage: String?,
+    hiddenRowsExpanded: Boolean = false, // fork:settings:hidden-rows
+    onHiddenRowsExpandedChange: (Boolean) -> Unit = {}, // fork:settings:hidden-rows
 ) {
     item {
         HomescreenSummaryCard(
@@ -207,15 +215,67 @@ internal fun LazyListScope.catalogsSettingsContent(
                 }
             }
         }
-        val entries = homescreenCatalogListEntries(items, followAddonsOrder)
-        itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
-            HomescreenCatalogListEntry(
-                entry = entry,
-                isFirst = index == 0,
-                isLast = index == entries.lastIndex,
-                isTablet = isTablet,
-            )
+        // fork:settings:hidden-rows - disabled rows sit in their own collapsed section
+        val visibleItems = items.filter { it.enabled }
+        val hiddenItems = items.filterNot { it.enabled }
+        if (visibleItems.isNotEmpty()) {
+            homescreenCatalogEntryItems(visibleItems, followAddonsOrder, isTablet)
+        } else {
+            item {
+                HomeEmptyStateCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    title = stringResource(Res.string.settings_homescreen_no_visible_rows_title),
+                    message = stringResource(Res.string.settings_homescreen_no_visible_rows_message),
+                )
+            }
         }
+        if (hiddenItems.isNotEmpty()) {
+            item(key = HOMESCREEN_HIDDEN_ROWS_KEY) {
+                SettingsSection(
+                    title = stringResource(Res.string.settings_homescreen_hidden_rows_title),
+                    isTablet = isTablet,
+                    actions = {
+                        NuvioActionLabel(
+                            text = stringResource(
+                                if (hiddenRowsExpanded) Res.string.settings_homescreen_hide_hidden
+                                else Res.string.settings_homescreen_show_hidden,
+                            ),
+                            onClick = { onHiddenRowsExpandedChange(!hiddenRowsExpanded) },
+                        )
+                    },
+                ) {
+                    SettingsGroup(isTablet = isTablet) {
+                        Text(
+                            text = stringResource(Res.string.settings_homescreen_hidden_count, hiddenItems.size),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        )
+                    }
+                }
+            }
+            if (hiddenRowsExpanded) {
+                homescreenCatalogEntryItems(hiddenItems, followAddonsOrder, isTablet)
+            }
+        }
+    }
+}
+
+private const val HOMESCREEN_HIDDEN_ROWS_KEY = "hidden_home_rows" // fork:settings:hidden-rows
+
+private fun LazyListScope.homescreenCatalogEntryItems(
+    items: List<HomeCatalogSettingsItem>,
+    followAddonsOrder: Boolean,
+    isTablet: Boolean,
+) {
+    val entries = homescreenCatalogListEntries(items, followAddonsOrder)
+    itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
+        HomescreenCatalogListEntry(
+            entry = entry,
+            isFirst = index == 0,
+            isLast = index == entries.lastIndex,
+            isTablet = isTablet,
+        )
     }
 }
 

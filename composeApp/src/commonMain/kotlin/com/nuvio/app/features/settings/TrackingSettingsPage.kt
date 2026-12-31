@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.features.tracking.TrackingProviderRegistry
+import com.nuvio.app.features.tracking.ForkRatingPrefs // fork:tracking:rating-prefs
 import com.nuvio.app.features.tracking.TrackingRatings
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.nuvio
@@ -444,6 +445,7 @@ private fun TrackingDataSources(
                 onClick = { activePickerName = TrackingDataPicker.RATINGS.name },
             )
         }
+        ForkRatingPrefs.SettingsRows(isTablet = isTablet, connected = connectedProviders) // fork:tracking:rating-prefs
     }
 
     when (activePicker) {

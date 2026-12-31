@@ -33,3 +33,21 @@ internal fun mergeDuplicateAddons(addons: List<ManagedAddon>): List<ManagedAddon
     return result
 }
 
+
+/** The folded list plus the edits that keep the server's copy folded too (a local-only fold would return on the next pull). */
+internal data class AddonFold(val addons: List<ManagedAddon>, val edits: List<AddonEdit>)
+
+/**
+ * 4.3.1 folded after every refresh and replace; upstream's pending-edit sync needs the same fold as edits.
+ * Each URL that no longer has an entry is removed on the server, the surviving URL is installed (a no-op when present).
+ */
+internal fun foldDuplicateAddons(addons: List<ManagedAddon>): AddonFold {
+    val folded = mergeDuplicateAddons(addons)
+    if (folded.size == addons.size) return AddonFold(addons, emptyList())
+    val kept = folded.map { it.manifestUrl }.toSet()
+    val dropped = addons.map { it.manifestUrl }.filter { it !in kept }.distinct()
+    val installs = folded
+        .filter { f -> addons.count { it.manifest?.id != null && it.manifest?.id == f.manifest?.id } > 1 }
+        .map { AddonEdit.Install(it.manifestUrl, it.userSetName ?: it.manifest?.name ?: it.manifestUrl) }
+    return AddonFold(folded, installs + dropped.map { AddonEdit.Remove(it) })
+}

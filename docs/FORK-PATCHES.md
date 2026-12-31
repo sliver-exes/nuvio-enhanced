@@ -201,3 +201,10 @@ Each change below was made to satisfy a failing test or a lost fork behaviour; m
 
 ## part/up110-fix3 and notif-scroll
 See FIX3-440.md in the integration notes; markers: fork:player:rating, fork:services:addon-sync, fork:services:addon-url-redaction, fork:trakt:partial-failure, fork:trakt:list-isolation, fork:trakt:cache-migrate, fork:trakt:batch-removal, fork:trakt:watched-threshold, fork:trakt:defer-playback, fork:player:heuristic-tail, fork:streams:episode-scroll, ForkNscHooks (download banner, scroll back to the played stream, DownloadItem.sourceStreamKey).
+
+## 4.4.0 final-review fixes (part/up110-fix4)
+- services:addon-fold (AddonRepository.refreshAddon / replaceAddon -> foldDuplicates, ForkAddonMerge.foldDuplicateAddons): addons sharing a manifest id fold again; the dropped URL gets a Remove edit (and the kept one an Install) so the server's list folds too.
+- streams:details-tint (details/MetaDetailsScreen.kt, `dominantColorEnabled` and the Normal/DominantColor background branch): Normal mode tints with the dominant colour again (sx e9f498999).
+- tracking:rating-prefs (TrackingRatings.kt, TrackingSettingsPage.kt, tracking/ForkRatingPrefs.kt, ForkRatingPrefsStorage android/ios): in-app rating switch and per-tracker switches; same `nuvio_user_ratings` / `user_ratings_*` keys as 4.3.1. Off hides the rating UI and stops writes; a tracker switched off is skipped.
+- sync:profile-clear / sync:profile-delete (ForkSyncHooks.kt): profile switch clears MetaDetailsRepository, SmartDownloadsManager and BatchDownloadCoordinator; deleting a profile removes its subtitle style.
+- ui:glass (DetailActionButtons.kt, LibraryScreen.kt, ForkStreamsHooks.glass*): glass look on the details action buttons and the Library header background.

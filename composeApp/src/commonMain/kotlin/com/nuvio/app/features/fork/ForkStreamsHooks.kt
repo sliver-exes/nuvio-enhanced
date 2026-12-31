@@ -21,6 +21,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import com.nuvio.app.core.ui.glass.ambientLiquidGlass
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.Dp
@@ -68,6 +69,25 @@ import org.jetbrains.compose.resources.stringResource
  * FORK-PATCHES-streams.md.
  */
 internal object ForkStreamsHooks {
+    // ---- fork:ui:glass - the glass look of 4.3.1 on the details action buttons (sx ambientLiquidGlass) ----
+    @Composable
+    internal fun glassActive(eligible: Boolean): Boolean =
+        eligible && com.nuvio.app.core.ui.glass.isAmbientLiquidGlassActive()
+
+    @Composable
+    internal fun glassModifier(active: Boolean, shape: androidx.compose.ui.graphics.Shape, tintAlpha: Float): Modifier =
+        if (active) {
+            Modifier.ambientLiquidGlass(
+                shape = shape,
+                tint = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = tintAlpha),
+                fallback = Color.Transparent,
+            )
+        } else {
+            Modifier
+        }
+
+    internal fun glassColor(active: Boolean, normal: Color): Color = if (active) Color.Transparent else normal
+
 
     // ---- Details: episode navigator for the list episode style -------------------------------
 

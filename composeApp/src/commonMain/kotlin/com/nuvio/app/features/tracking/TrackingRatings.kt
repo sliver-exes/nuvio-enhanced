@@ -41,7 +41,7 @@ object TrackingRatings {
 
     fun observe(media: TrackingMediaReference): Flow<TrackingRatingState> =
         combine(
-            listOf(TrackingSettingsRepository.uiState, TrackingProviderRegistry.connectedProviderIds, recent) +
+            listOf(TrackingSettingsRepository.uiState, TrackingProviderRegistry.connectedProviderIds, recent, ForkRatingPrefs.state) + // fork:tracking:rating-prefs
                 TrackingProviderRegistry.ratingProviders().map(TrackingRatingProvider::changes),
         ) { current(media) }.distinctUntilChanged()
 
@@ -75,6 +75,7 @@ object TrackingRatings {
             val connected = TrackingProviderRegistry.connectedProviderIds.value
             TrackingProviderRegistry.ratingProviders()
                 .filter { it.providerId != provider.providerId && it.providerId in connected }
+                .filter { ForkRatingPrefs.providerEnabled(it.providerId) } // fork:tracking:rating-prefs
                 .filter { media.ratingSeason == null || it.supportsSeasonRatings }
                 .filter { it.supports(media) }
                 .forEach { other ->
@@ -97,6 +98,7 @@ object TrackingRatings {
 
     private fun provider(media: TrackingMediaReference): TrackingRatingProvider? {
         val source = TrackingSettingsRepository.uiState.value.ratingSource ?: return null
+        if (!ForkRatingPrefs.inAppEnabled() || !ForkRatingPrefs.providerEnabled(source)) return null // fork:tracking:rating-prefs
         if (source !in TrackingProviderRegistry.connectedProviderIds.value) return null
         return TrackingProviderRegistry.ratingProvider(source)
             ?.takeIf { media.ratingSeason == null || it.supportsSeasonRatings } // fork:tracking:season-rating

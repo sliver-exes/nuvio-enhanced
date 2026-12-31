@@ -1198,7 +1198,7 @@ fun MetaDetailsScreen(
                         imageUrl = backdropUrl.takeIf { cinematicBackground },
                         enabled = deferredMetaWorkAllowed,
                     )
-                    val dominantColorEnabled = backgroundMode == MetaScreenBackgroundMode.DominantColor &&
+                    val dominantColorEnabled = backgroundMode != MetaScreenBackgroundMode.Cinematic && // fork:streams:details-tint (sx e9f498999): Normal tints too
                         deferredMetaWorkAllowed &&
                         !backdropUrl.isNullOrBlank()
                     var dominantBackdropPainter by remember(meta.id, backdropUrl) {
@@ -1340,11 +1340,12 @@ fun MetaDetailsScreen(
                                     onHeroTrailerFinished = onHeroTrailerFinished,
                                 )
                             } else when (backgroundMode) {
-                                MetaScreenBackgroundMode.Normal -> Unit
                                 MetaScreenBackgroundMode.Cinematic -> if (cinematicBackground) {
                                     ArtworkBackdrop(image = cinematicBackdrop)
                                 }
-                                MetaScreenBackgroundMode.DominantColor -> if (deferredMetaWorkAllowed) {
+                                MetaScreenBackgroundMode.Normal, // fork:streams:details-tint
+                                MetaScreenBackgroundMode.DominantColor,
+                                -> if (deferredMetaWorkAllowed) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()

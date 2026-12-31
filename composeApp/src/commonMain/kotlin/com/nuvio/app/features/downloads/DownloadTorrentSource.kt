@@ -2,16 +2,6 @@ package com.nuvio.app.features.downloads
 
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.features.streams.StreamItem
-import kotlinx.serialization.Serializable
-
-/** What the P2P engine needs to fetch a download's file; the item's own source URL is a placeholder. */
-@Serializable
-data class DownloadTorrentSource(
-    val infoHash: String,
-    val fileIdx: Int? = null,
-    val filename: String? = null,
-    val trackers: List<String> = emptyList(),
-)
 
 internal fun StreamItem.torrentDownloadSource(): DownloadTorrentSource? {
     if (playableDirectUrl != null || !isTorrentStream) return null

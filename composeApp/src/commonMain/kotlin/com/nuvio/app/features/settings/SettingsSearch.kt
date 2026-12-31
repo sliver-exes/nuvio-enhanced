@@ -16,6 +16,21 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +62,8 @@ internal sealed class SettingsSearchTarget {
     object Collections : SettingsSearchTarget()
     object SwitchProfile : SettingsSearchTarget()
     object CheckForUpdates : SettingsSearchTarget()
+    /** Account settings, scrolled to the Cloud (rclone) section. */
+    object RcloneSection : SettingsSearchTarget()
 }
 
 internal val SettingsSearchTarget.icon: ImageVector
@@ -55,6 +72,7 @@ internal val SettingsSearchTarget.icon: ImageVector
         SettingsSearchTarget.Collections -> Icons.Default.CollectionsBookmark
         SettingsSearchTarget.SwitchProfile -> Icons.Default.People
         SettingsSearchTarget.CheckForUpdates -> Icons.Default.CloudDownload
+        SettingsSearchTarget.RcloneSection -> SettingsPage.Debrid.icon
     }
 
 internal data class SettingsSearchEntry(
@@ -84,7 +102,6 @@ internal fun settingsSearchEntries(
     supportersContributorsPageEnabled: Boolean,
     accountDeletionEnabled: Boolean,
     personalMediaAddonCopyEnabled: Boolean,
-    liquidGlassNativeTabBarSupported: Boolean,
     switchProfileAvailable: Boolean,
     checkForUpdatesAvailable: Boolean,
 ): List<SettingsSearchEntry> {
@@ -105,16 +122,19 @@ internal fun settingsSearchEntries(
     val notificationsPage = stringResource(Res.string.compose_settings_page_notifications)
     val supportersPage = stringResource(Res.string.compose_settings_page_supporters_contributors)
     val licensesPage = stringResource(Res.string.compose_settings_page_licenses_attributions)
+    val whatsNewPage = stringResource(Res.string.compose_settings_page_whats_new)
     val homeLayoutPage = stringResource(Res.string.compose_settings_page_homescreen)
     val detailPage = stringResource(Res.string.compose_settings_page_meta_screen)
     val continueWatchingPage = stringResource(Res.string.compose_settings_page_continue_watching)
     val posterStylePage = stringResource(Res.string.compose_settings_page_poster_customization)
+    val downloadsPage = stringResource(Res.string.compose_settings_root_downloads_title)
     val addonsPage = stringResource(Res.string.compose_settings_page_addons)
     val pluginsPage = stringResource(Res.string.compose_settings_page_plugins)
     val collectionsPage = stringResource(Res.string.collections_header)
     val catalogsPage = stringResource(Res.string.compose_settings_page_catalogs)
     val tmdbPage = stringResource(Res.string.compose_settings_page_tmdb_enrichment)
     val mdbListPage = stringResource(Res.string.compose_settings_page_mdblist_ratings)
+    val omdbPage = stringResource(Res.string.compose_settings_page_omdb)
 
     val categories = SettingsCategory.entries.associateWith { stringResource(it.labelRes) }
     val pageTitles = SettingsPage.entries.associateWith { stringResource(it.titleRes) }
@@ -258,6 +278,54 @@ internal fun settingsSearchEntries(
         pageLabel = contentDiscoveryPage,
         section = stringResource(Res.string.settings_content_discovery_section_search),
     )
+    addRow(
+        page = SettingsPage.Downloads,
+        key = "download-location",
+        title = stringResource(Res.string.settings_downloads_location_title),
+        description = stringResource(Res.string.compose_settings_root_downloads_description),
+        pageLabel = downloadsPage,
+        section = downloadsPage,
+    )
+    addRow(
+        page = SettingsPage.Downloads,
+        key = "preferred-resolution",
+        title = stringResource(Res.string.downloads_preferred_resolution_title),
+        description = stringResource(Res.string.downloads_preferred_resolution_description),
+        pageLabel = downloadsPage,
+        section = downloadsPage,
+    )
+    addRow(
+        page = SettingsPage.Downloads,
+        key = "seek-cache",
+        title = stringResource(Res.string.downloads_seek_cache_title),
+        description = stringResource(Res.string.downloads_seek_cache_description),
+        pageLabel = downloadsPage,
+        section = downloadsPage,
+    )
+    addRow(
+        page = SettingsPage.Downloads,
+        key = "max-concurrent-downloads",
+        title = stringResource(Res.string.downloads_max_concurrent_title),
+        description = stringResource(Res.string.downloads_max_concurrent_description),
+        pageLabel = downloadsPage,
+        section = downloadsPage,
+    )
+    addRow(
+        page = SettingsPage.Downloads,
+        key = "max-episodes-per-show",
+        title = stringResource(Res.string.downloads_max_series_episode_concurrent_title),
+        description = stringResource(Res.string.downloads_max_series_episode_concurrent_description),
+        pageLabel = downloadsPage,
+        section = downloadsPage,
+    )
+    addRow(
+        page = SettingsPage.Downloads,
+        key = "max-concurrent-shows",
+        title = stringResource(Res.string.downloads_max_concurrent_shows_title),
+        description = stringResource(Res.string.downloads_max_concurrent_shows_description),
+        pageLabel = downloadsPage,
+        section = downloadsPage,
+    )
     addPage(
         page = SettingsPage.Playback,
         key = "playback",
@@ -296,6 +364,13 @@ internal fun settingsSearchEntries(
         key = "licenses-attributions",
         title = licensesPage,
         description = stringResource(Res.string.about_licenses_attributions_subtitle),
+        category = aboutCategory,
+    )
+    addPage(
+        page = SettingsPage.WhatsNew,
+        key = "whats-new",
+        title = whatsNewPage,
+        description = stringResource(Res.string.whats_new_root_description),
         category = aboutCategory,
     )
     listOf(
@@ -360,6 +435,15 @@ internal fun settingsSearchEntries(
         section = accountPage,
         category = accountCategory,
     )
+    add(
+        key = "account-rclone",
+        title = stringResource(Res.string.rclone_section_title),
+        description = stringResource(Res.string.rclone_search_description),
+        page = stringResource(Res.string.compose_settings_page_debrid),
+        section = stringResource(Res.string.compose_settings_page_debrid),
+        category = stringResource(SettingsCategory.Services.labelRes),
+        target = SettingsSearchTarget.RcloneSection,
+    )
     if (accountDeletionEnabled) {
         addRow(
             page = SettingsPage.Account,
@@ -381,22 +465,43 @@ internal fun settingsSearchEntries(
     )
     addRow(
         page = SettingsPage.Appearance,
+        key = "app-background",
+        title = stringResource(Res.string.settings_app_background),
+        pageLabel = appearancePage,
+        section = stringResource(Res.string.settings_glass_ui_section),
+    )
+    addRow(
+        page = SettingsPage.Appearance,
+        key = "glass-ui",
+        title = stringResource(Res.string.settings_glass_ui),
+        description = stringResource(Res.string.settings_glass_ui_description),
+        pageLabel = appearancePage,
+        section = stringResource(Res.string.settings_glass_ui_section),
+    )
+    addRow(
+        page = SettingsPage.Appearance,
         key = "amoled",
         title = stringResource(Res.string.settings_appearance_amoled_black),
         description = stringResource(Res.string.settings_appearance_amoled_description),
         pageLabel = appearancePage,
         section = stringResource(Res.string.settings_appearance_section_display),
     )
-    if (liquidGlassNativeTabBarSupported) {
-        addRow(
-            page = SettingsPage.Layout,
-            key = "liquid-glass",
-            title = stringResource(Res.string.settings_appearance_liquid_glass),
-            description = stringResource(Res.string.settings_appearance_liquid_glass_description),
-            pageLabel = layoutPage,
-            section = stringResource(Res.string.settings_appearance_nav_bar_style),
-        )
-    }
+    addRow(
+        page = SettingsPage.Layout,
+        key = "dynamic-artwork-background",
+        title = stringResource(Res.string.settings_appearance_dynamic_artwork_background),
+        description = stringResource(Res.string.settings_appearance_dynamic_artwork_background_description),
+        pageLabel = layoutPage,
+        section = stringResource(Res.string.settings_appearance_section_home),
+    )
+    addRow(
+        page = SettingsPage.Layout,
+        key = "catalog-accent",
+        title = stringResource(Res.string.settings_appearance_catalog_accent),
+        description = stringResource(Res.string.settings_appearance_catalog_accent_description),
+        pageLabel = layoutPage,
+        section = stringResource(Res.string.settings_appearance_section_home),
+    )
     addRow(
         page = SettingsPage.Appearance,
         key = "app-icon",
@@ -404,15 +509,13 @@ internal fun settingsSearchEntries(
         pageLabel = appearancePage,
         section = stringResource(Res.string.settings_appearance_section_display),
     )
-    if (!isIos) {
-        addRow(
-            page = SettingsPage.Layout,
-            key = "navigation-bar",
-            title = stringResource(Res.string.settings_appearance_nav_bar_style),
-            pageLabel = layoutPage,
-            section = stringResource(Res.string.settings_appearance_nav_bar_style),
-        )
-    }
+    addRow(
+        page = SettingsPage.Layout,
+        key = "navigation-bar",
+        title = stringResource(Res.string.settings_appearance_nav_bar_style),
+        pageLabel = layoutPage,
+        section = stringResource(Res.string.settings_appearance_nav_bar_style),
+    )
     addRow(
         page = SettingsPage.Appearance,
         key = "app-language",
@@ -445,6 +548,15 @@ internal fun settingsSearchEntries(
         key = "clear-cw-cache",
         title = stringResource(Res.string.settings_advanced_clear_cw_cache),
         description = stringResource(Res.string.settings_advanced_clear_cw_cache_subtitle),
+        pageLabel = advancedPage,
+        section = stringResource(Res.string.settings_advanced_section_cache),
+        category = advancedCategory,
+    )
+    addRow(
+        page = SettingsPage.Advanced,
+        key = "clear-metadata-cache",
+        title = stringResource(Res.string.settings_advanced_clear_metadata_cache),
+        description = stringResource(Res.string.settings_advanced_clear_metadata_cache_subtitle),
         pageLabel = advancedPage,
         section = stringResource(Res.string.settings_advanced_section_cache),
         category = advancedCategory,
@@ -578,6 +690,21 @@ internal fun settingsSearchEntries(
                 stringResource(Res.string.settings_playback_legacy_layout_description),
             ),
             PlaybackSearchRow(
+                "player-title-logo",
+                stringResource(Res.string.settings_playback_show_title_logo),
+                stringResource(Res.string.settings_playback_show_title_logo_description),
+            ),
+            PlaybackSearchRow(
+                "player-control-glass",
+                stringResource(Res.string.settings_playback_control_glass),
+                stringResource(Res.string.settings_playback_control_glass_description),
+            ),
+            PlaybackSearchRow(
+                "player-skip-buttons",
+                stringResource(Res.string.settings_playback_show_skip_buttons),
+                stringResource(Res.string.settings_playback_show_skip_buttons_description),
+            ),
+            PlaybackSearchRow(
                 "loading-overlay",
                 stringResource(Res.string.settings_playback_show_loading_overlay),
                 stringResource(Res.string.settings_playback_show_loading_overlay_description),
@@ -590,18 +717,32 @@ internal fun settingsSearchEntries(
             PlaybackSearchRow(
                 "external-player",
                 stringResource(Res.string.settings_playback_external_player),
-                stringResource(Res.string.settings_playback_external_player_description_android),
+                if (isIos) {
+                    stringResource(Res.string.settings_playback_external_player_description_ios)
+                } else {
+                    stringResource(Res.string.settings_playback_external_player_description_android)
+                },
                 page = SettingsPage.PlaybackPlayer,
             ),
-            if (isIos) PlaybackSearchRow(
+            PlaybackSearchRow(
                 "external-player-app",
                 stringResource(Res.string.settings_playback_external_player_app),
                 page = SettingsPage.PlaybackPlayer,
-            ) else null,
+            ),
             PlaybackSearchRow(
                 "hold-to-speed",
                 stringResource(Res.string.settings_playback_hold_to_speed),
                 stringResource(Res.string.settings_playback_hold_to_speed_description),
+            ),
+            PlaybackSearchRow(
+                "seek-preview",
+                stringResource(Res.string.settings_playback_seek_preview),
+                stringResource(Res.string.settings_playback_seek_preview_description),
+            ),
+            PlaybackSearchRow(
+                "title-accent",
+                stringResource(Res.string.settings_playback_title_accent),
+                stringResource(Res.string.settings_playback_title_accent_description),
             ),
             PlaybackSearchRow(
                 "touch-gestures",
@@ -626,6 +767,8 @@ internal fun settingsSearchEntries(
         rows = listOf(
             PlaybackSearchRow("preferred-audio", stringResource(Res.string.settings_playback_preferred_audio_language), page = SettingsPage.PlaybackAudio),
             PlaybackSearchRow("secondary-audio", stringResource(Res.string.settings_playback_secondary_audio_language), page = SettingsPage.PlaybackAudio),
+            PlaybackSearchRow("night-mode-button", stringResource(Res.string.settings_playback_night_mode_button), stringResource(Res.string.settings_playback_night_mode_button_description), page = SettingsPage.PlaybackAudio),
+            PlaybackSearchRow("night-mode", stringResource(Res.string.settings_playback_night_mode), stringResource(Res.string.settings_playback_night_mode_description), page = SettingsPage.PlaybackAudio),
             PlaybackSearchRow("subtitle-font", stringResource(Res.string.subtitle_font), stringResource(Res.string.subtitle_font_import_hint)),
             PlaybackSearchRow("subtitle-background-opacity", stringResource(Res.string.subtitle_background_opacity)),
             PlaybackSearchRow("subtitle-background-roundness", stringResource(Res.string.subtitle_background_roundness)),
@@ -673,10 +816,13 @@ internal fun settingsSearchEntries(
                 PlaybackSearchRow("decoder-priority", stringResource(Res.string.settings_playback_decoder_priority)),
                 PlaybackSearchRow("dv7-hevc", stringResource(Res.string.settings_playback_map_dv7_to_hevc), stringResource(Res.string.settings_playback_map_dv7_to_hevc_description)),
                 PlaybackSearchRow("tunneled-playback", stringResource(Res.string.settings_playback_tunneled_playback), stringResource(Res.string.settings_playback_tunneled_playback_description)),
+                PlaybackSearchRow("audio-passthrough", stringResource(Res.string.settings_playback_audio_passthrough), stringResource(Res.string.settings_playback_audio_passthrough_description)),
+                PlaybackSearchRow("anime-upscale", stringResource(Res.string.settings_playback_anime_upscale), stringResource(Res.string.settings_playback_anime_upscale_description), sectionOverride = stringResource(Res.string.settings_playback_section_anime_enhancement)),
+                PlaybackSearchRow("anime-line-sharpen", stringResource(Res.string.settings_playback_anime_line_sharpen), stringResource(Res.string.settings_playback_anime_line_sharpen_description), sectionOverride = stringResource(Res.string.settings_playback_section_anime_enhancement)),
+                PlaybackSearchRow("video-enhance", stringResource(Res.string.player_video_enhance_title), stringResource(Res.string.player_video_enhance_description), sectionOverride = stringResource(Res.string.settings_playback_section_video_enhance)),
                 PlaybackSearchRow("exo-native-memory", stringResource(Res.string.settings_playback_exo_native_memory), stringResource(Res.string.settings_playback_exo_native_memory_description), page = SettingsPage.PlaybackBuffer),
-                PlaybackSearchRow("custom-buffers", stringResource(Res.string.settings_playback_buffer_custom), stringResource(Res.string.settings_playback_buffer_custom_description), page = SettingsPage.PlaybackBuffer),
-                PlaybackSearchRow("vod-cache", stringResource(Res.string.settings_playback_vod_cache), stringResource(Res.string.settings_playback_vod_cache_description), page = SettingsPage.PlaybackBuffer),
-                PlaybackSearchRow("night-mode", stringResource(Res.string.settings_playback_night_mode), stringResource(Res.string.settings_playback_night_mode_description), page = SettingsPage.PlaybackAudio),
+                PlaybackSearchRow("custom-buffers", stringResource(Res.string.settings_playback_custom_buffers), stringResource(Res.string.settings_playback_custom_buffers_description), page = SettingsPage.PlaybackBuffer),
+                PlaybackSearchRow("vod-cache", stringResource(Res.string.settings_playback_vod_disk_cache), stringResource(Res.string.settings_playback_vod_disk_cache_description), page = SettingsPage.PlaybackBuffer),
                 PlaybackSearchRow("remember-audio-delay", stringResource(Res.string.settings_playback_remember_audio_delay), stringResource(Res.string.settings_playback_remember_audio_delay_description), page = SettingsPage.PlaybackAudio),
                 PlaybackSearchRow("downmix", stringResource(Res.string.settings_playback_downmix), stringResource(Res.string.settings_playback_downmix_description), page = SettingsPage.PlaybackAudio),
             ),
@@ -690,6 +836,26 @@ internal fun settingsSearchEntries(
                 PlaybackSearchRow("libass", stringResource(Res.string.settings_playback_enable_libass), stringResource(Res.string.settings_playback_enable_libass_description)),
                 PlaybackSearchRow("libass-render-mode", stringResource(Res.string.settings_playback_render_mode), stringResource(Res.string.settings_playback_render_mode_description)),
                 PlaybackSearchRow("libass-render", stringResource(Res.string.settings_playback_render_scale)),
+                PlaybackSearchRow("libmpv-ass", stringResource(Res.string.settings_playback_enable_libmpv_ass), stringResource(Res.string.settings_playback_enable_libmpv_ass_description)),
+            ),
+        )
+    } else {
+        addPlaybackRows(
+            addRow = ::addRow,
+            pageLabel = playbackPage,
+            section = stringResource(Res.string.settings_playback_page_buffer),
+            page = SettingsPage.PlaybackBuffer,
+            rows = listOf(
+                PlaybackSearchRow("custom-buffers", stringResource(Res.string.settings_playback_custom_buffers), stringResource(Res.string.settings_playback_custom_buffers_description_mpv)),
+            ),
+        )
+        addPlaybackRows(
+            addRow = ::addRow,
+            pageLabel = playbackPage,
+            section = stringResource(Res.string.settings_playback_section_video_enhance),
+            page = SettingsPage.PlaybackVideo,
+            rows = listOf(
+                PlaybackSearchRow("video-enhance", stringResource(Res.string.player_video_enhance_title), stringResource(Res.string.player_video_enhance_description)),
             ),
         )
     }
@@ -892,6 +1058,12 @@ internal fun settingsSearchEntries(
         title = mdbListPage,
         description = stringResource(Res.string.settings_integrations_mdblist_description),
     )
+    addPage(
+        page = SettingsPage.Omdb,
+        key = "omdb",
+        title = omdbPage,
+        description = stringResource(Res.string.settings_integrations_omdb_description),
+    )
     if (UsenetRepository.isSupported) {
         addPage(
             page = SettingsPage.Usenet,
@@ -949,6 +1121,19 @@ internal fun settingsSearchEntries(
         )
     }
 
+    listOf(
+        PlaybackSearchRow("omdb-api-key", stringResource(Res.string.settings_omdb_personal_api_key), stringResource(Res.string.settings_omdb_enter_api_key), stringResource(Res.string.settings_omdb_section_title)),
+    ).forEach { row ->
+        addRow(
+            page = SettingsPage.Omdb,
+            key = row.key,
+            title = row.title,
+            description = row.description,
+            pageLabel = omdbPage,
+            section = row.sectionOverride ?: stringResource(Res.string.settings_omdb_section_title),
+        )
+    }
+
     val notificationsAlerts = stringResource(Res.string.settings_notifications_section_alerts)
     addRow(
         page = SettingsPage.Notifications,
@@ -959,6 +1144,14 @@ internal fun settingsSearchEntries(
         section = notificationsAlerts,
     )
 
+    addRow(
+        page = SettingsPage.TraktAuthentication,
+        key = "private-viewing",
+        title = stringResource(Res.string.settings_playback_private_viewing),
+        description = stringResource(Res.string.settings_playback_private_viewing_description),
+        pageLabel = trackingPage,
+        section = stringResource(Res.string.settings_tracking_privacy_section),
+    )
     addRow(
         page = SettingsPage.TraktAuthentication,
         key = "trakt-authentication",
@@ -1037,7 +1230,7 @@ private fun addPlaybackRows(
             row.title,
             row.description,
             pageLabel,
-            section,
+            row.sectionOverride ?: section,
             "",
         )
     }

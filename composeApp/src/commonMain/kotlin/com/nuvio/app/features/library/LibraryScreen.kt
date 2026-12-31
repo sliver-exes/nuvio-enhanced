@@ -71,6 +71,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewAgenda
 import com.nuvio.app.features.downloads.DownloadsQueueDialog
 import com.nuvio.app.features.downloads.DownloadItem
+import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.DownloadDeleteConfirmation
 import com.nuvio.app.features.downloads.OpenDownloadsFolderButton
@@ -624,8 +625,12 @@ fun LibraryScreen(
 
             val effectivePosterClick: ((LibraryItem) -> Unit)? = if (sourceMode == LibraryViewMode.Downloaded) {
                 { item ->
-                    if (item.isSeries) {
-                        onPosterClick?.invoke(item)
+                    // A browser download has no catalogue page to open: it plays like a row of the Downloads list.
+                    val browserFile = downloadsUiState.items.firstOrNull {
+                        it.status == DownloadStatus.Completed && it.parentMetaId == item.id && item.id.startsWith(BROWSER_DOWNLOAD_ID_PREFIX)
+                    }
+                    if (browserFile != null && onOpenDownload != null) {
+                        onOpenDownload(browserFile)
                     } else {
                         onPosterClick?.invoke(item)
                     }

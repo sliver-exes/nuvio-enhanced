@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">Linki: %1$d</string>
+    <string name="browser_mirror_title">Pliki na tej stronie</string>
+    <string name="browser_mirror_checking">Sprawdzanie linków…</string>
+    <string name="browser_mirror_none">Nie znaleziono działającego linku</string>
+    <string name="browser_mirror_play">Odtwórz</string>
+    <string name="browser_mirror_download">Pobierz</string>
+    <string name="browser_mirror_archive_no_range">Archiwum: tylko pobieranie</string>
+    <string name="browser_mirror_started">Pobieranie rozpoczęte</string>
+    <string name="browser_mirror_queued">Pobieranie w kolejce</string>
+    <string name="browser_mirror_failed">Tego linku nie można pobrać</string>
+    <string name="browser_mirror_cannot_play">Tego pliku nie można odtworzyć z linku. Pobierz go zamiast tego.</string>
+    <string name="browser_mirror_other_links">Inne działające linki (%1$d)</string>
+    <string name="browser_mirror_open_page">Otwórz stronę</string>
+    <string name="browser_mirror_page_hint">%1$s wymaga kliknięcia lub weryfikacji z Twojej strony</string>
+    <string name="browser_mirror_fell_back">Ten link przestał działać. Użyto następnego.</string>
+    <string name="browser_mirror_all_died">Linki przestały działać.</string>
+</resources>

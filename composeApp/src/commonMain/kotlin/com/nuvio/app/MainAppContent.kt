@@ -88,6 +88,7 @@ import com.nuvio.app.core.ui.NuvioPosterZoomActionOverlay
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.NuvioToastHost
+import com.nuvio.app.features.browser.BrowserPlayRequests
 import com.nuvio.app.features.webresolver.WebResolverHost
 import com.nuvio.app.core.ui.PosterZoomAnchor
 import com.nuvio.app.core.ui.PosterZoomAnchorHolder
@@ -1083,6 +1084,16 @@ internal fun MainAppContent(
                 navController.navigate(PlayerRoute(launchId = launchId, title = playerLaunch.title))
             }
             return true
+        }
+
+        // Play from the in-app browser's file sheet: the browser sits above the app, so it closes and the player opens.
+        DisposableEffect(navController) {
+            BrowserPlayRequests.handler = { launch ->
+                WebResolverHost.closeBrowser()
+                val launchId = PlayerLaunchStore.put(launch)
+                navController.navigate(PlayerRoute(launchId = launchId, title = launch.title))
+            }
+            onDispose { BrowserPlayRequests.handler = null }
         }
 
         val batchPickRequest by BatchDownloadCoordinator.pickRequest.collectAsStateWithLifecycle()

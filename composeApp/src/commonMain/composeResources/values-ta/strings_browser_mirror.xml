@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d இணைப்புகள்</string>
+    <string name="browser_mirror_title">இந்தப் பக்கத்தில் உள்ள கோப்புகள்</string>
+    <string name="browser_mirror_checking">இணைப்புகளைச் சரிபார்க்கிறது…</string>
+    <string name="browser_mirror_none">வேலை செய்யும் இணைப்பு கிடைக்கவில்லை</string>
+    <string name="browser_mirror_play">இயக்கு</string>
+    <string name="browser_mirror_download">பதிவிறக்கு</string>
+    <string name="browser_mirror_archive_no_range">காப்பகம்: பதிவிறக்கம் மட்டும்</string>
+    <string name="browser_mirror_started">பதிவிறக்கம் தொடங்கியது</string>
+    <string name="browser_mirror_queued">பதிவிறக்கம் வரிசையில் உள்ளது</string>
+    <string name="browser_mirror_failed">இந்த இணைப்பைப் பதிவிறக்க முடியாது</string>
+    <string name="browser_mirror_cannot_play">இந்தக் கோப்பை இணைப்பிலிருந்து இயக்க முடியாது. பதிவிறக்குங்கள்.</string>
+    <string name="browser_mirror_other_links">வேலை செய்யும் பிற இணைப்புகள் (%1$d)</string>
+    <string name="browser_mirror_open_page">பக்கத்தைத் திற</string>
+    <string name="browser_mirror_page_hint">%1$s க்கு உங்கள் கிளிக் அல்லது சரிபார்ப்பு தேவை</string>
+    <string name="browser_mirror_fell_back">அந்த இணைப்பு வேலை செய்வதை நிறுத்தியது. அடுத்ததைப் பயன்படுத்தினோம்.</string>
+    <string name="browser_mirror_all_died">இணைப்புகள் வேலை செய்வதை நிறுத்தின.</string>
+</resources>

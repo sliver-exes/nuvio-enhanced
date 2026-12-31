@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d 个链接</string>
+    <string name="browser_mirror_title">此页面上的文件</string>
+    <string name="browser_mirror_checking">正在检查链接…</string>
+    <string name="browser_mirror_none">未找到可用链接</string>
+    <string name="browser_mirror_play">播放</string>
+    <string name="browser_mirror_download">下载</string>
+    <string name="browser_mirror_archive_no_range">压缩包：仅可下载</string>
+    <string name="browser_mirror_started">已开始下载</string>
+    <string name="browser_mirror_queued">下载已排队</string>
+    <string name="browser_mirror_failed">此链接无法下载</string>
+    <string name="browser_mirror_cannot_play">无法通过该链接播放此文件，请改为下载。</string>
+    <string name="browser_mirror_other_links">其他可用链接（%1$d）</string>
+    <string name="browser_mirror_open_page">打开页面</string>
+    <string name="browser_mirror_page_hint">%1$s 需要你点击或验证</string>
+    <string name="browser_mirror_fell_back">该链接已失效，已改用下一个。</string>
+    <string name="browser_mirror_all_died">这些链接已失效。</string>
+</resources>

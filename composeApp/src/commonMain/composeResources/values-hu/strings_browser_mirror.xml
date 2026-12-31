@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d link</string>
+    <string name="browser_mirror_title">Fájlok ezen az oldalon</string>
+    <string name="browser_mirror_checking">Linkek ellenőrzése…</string>
+    <string name="browser_mirror_none">Nem található működő link</string>
+    <string name="browser_mirror_play">Lejátszás</string>
+    <string name="browser_mirror_download">Letöltés</string>
+    <string name="browser_mirror_archive_no_range">Archívum: csak letöltés</string>
+    <string name="browser_mirror_started">A letöltés elindult</string>
+    <string name="browser_mirror_queued">A letöltés sorba került</string>
+    <string name="browser_mirror_failed">Ez a link nem tölthető le</string>
+    <string name="browser_mirror_cannot_play">Ez a fájl nem játszható le a linkről. Töltsd le inkább.</string>
+    <string name="browser_mirror_other_links">További működő linkek (%1$d)</string>
+    <string name="browser_mirror_open_page">Oldal megnyitása</string>
+    <string name="browser_mirror_page_hint">A(z) %1$s kattintást vagy ellenőrzést kér tőled</string>
+    <string name="browser_mirror_fell_back">Ez a link megszűnt működni. A következőt használtam.</string>
+    <string name="browser_mirror_all_died">A linkek megszűntek működni.</string>
+</resources>

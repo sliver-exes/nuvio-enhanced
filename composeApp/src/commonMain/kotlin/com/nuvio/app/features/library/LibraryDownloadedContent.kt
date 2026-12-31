@@ -136,6 +136,16 @@ private fun LibraryItem.withReleaseInfoFallback(offlineMeta: StoredOfflineMeta?)
     return if (releaseInfo.isNullOrBlank() && fallback != null) copy(releaseInfo = fallback) else this
 }
 
+/** Content ids of downloads started from the in-app browser (DownloadsRepository.enqueueFromUrl): no catalogue page exists for them. */
+internal const val BROWSER_DOWNLOAD_ID_PREFIX = "browser:"
+
+/** "MKV", "MP4" ... for a browser download's card, null for every other download. */
+internal fun DownloadItem.browserFileTypeLabel(): String? {
+    if (!parentMetaId.startsWith(BROWSER_DOWNLOAD_ID_PREFIX)) return null
+    val extension = (localFileUri ?: fileName).substringBefore('?').substringAfterLast('.', "")
+    return extension.takeIf { it.length in 2..4 && it.all(Char::isLetterOrDigit) }?.uppercase()
+}
+
 /** A library entry for a downloaded title that isn't saved, built from what the downloads know. */
 private fun List<DownloadItem>.toLibraryItem(
     contentId: String,
@@ -151,7 +161,8 @@ private fun List<DownloadItem>.toLibraryItem(
         banner = offlineMeta?.background ?: first.background,
         logo = offlineMeta?.logo ?: first.logo,
         description = offlineMeta?.description,
-        releaseInfo = offlineMeta?.releaseInfo?.takeIf { it.isNotBlank() },
+        // A file saved from the in-app browser has no metadata to hydrate: its file type stands in for the year.
+        releaseInfo = offlineMeta?.releaseInfo?.takeIf { it.isNotBlank() } ?: first.browserFileTypeLabel(),
         imdbRating = offlineMeta?.imdbRating,
         genres = offlineMeta?.genres.orEmpty(),
         posterShape = PosterShape.Poster,

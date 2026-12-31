@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d links</string>
+    <string name="browser_mirror_title">Bestanden op deze pagina</string>
+    <string name="browser_mirror_checking">Links controleren…</string>
+    <string name="browser_mirror_none">Geen werkende link gevonden</string>
+    <string name="browser_mirror_play">Afspelen</string>
+    <string name="browser_mirror_download">Downloaden</string>
+    <string name="browser_mirror_archive_no_range">Archief: alleen downloaden</string>
+    <string name="browser_mirror_started">Download gestart</string>
+    <string name="browser_mirror_queued">Download in de wachtrij</string>
+    <string name="browser_mirror_failed">Deze link kan niet worden gedownload</string>
+    <string name="browser_mirror_cannot_play">Dit bestand kan niet vanaf de link worden afgespeeld. Download het in plaats daarvan.</string>
+    <string name="browser_mirror_other_links">Andere werkende links (%1$d)</string>
+    <string name="browser_mirror_open_page">Pagina openen</string>
+    <string name="browser_mirror_page_hint">%1$s heeft een klik of controle van jou nodig</string>
+    <string name="browser_mirror_fell_back">Die link werkt niet meer. De volgende is gebruikt.</string>
+    <string name="browser_mirror_all_died">De links werken niet meer.</string>
+</resources>

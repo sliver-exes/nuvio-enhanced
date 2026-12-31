@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d 件のリンク</string>
+    <string name="browser_mirror_title">このページのファイル</string>
+    <string name="browser_mirror_checking">リンクを確認中…</string>
+    <string name="browser_mirror_none">使えるリンクが見つかりません</string>
+    <string name="browser_mirror_play">再生</string>
+    <string name="browser_mirror_download">ダウンロード</string>
+    <string name="browser_mirror_archive_no_range">アーカイブ: ダウンロードのみ</string>
+    <string name="browser_mirror_started">ダウンロードを開始しました</string>
+    <string name="browser_mirror_queued">ダウンロードを待機中</string>
+    <string name="browser_mirror_failed">このリンクはダウンロードできません</string>
+    <string name="browser_mirror_cannot_play">このファイルはリンクから再生できません。代わりにダウンロードしてください。</string>
+    <string name="browser_mirror_other_links">ほかの使えるリンク (%1$d)</string>
+    <string name="browser_mirror_open_page">ページを開く</string>
+    <string name="browser_mirror_page_hint">%1$s はクリックまたは確認が必要です</string>
+    <string name="browser_mirror_fell_back">そのリンクは使えなくなりました。次のリンクを使いました。</string>
+    <string name="browser_mirror_all_died">リンクが使えなくなりました。</string>
+</resources>

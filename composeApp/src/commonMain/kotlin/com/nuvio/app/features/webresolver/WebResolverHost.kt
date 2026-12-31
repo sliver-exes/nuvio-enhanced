@@ -39,6 +39,11 @@ internal object WebResolverHost {
         browser = BrowserOpening(url)
     }
 
+    /** Closes the in-app browser (the player opens above nothing else, so Play leaves the page). */
+    fun closeBrowser() {
+        browser = null
+    }
+
     /**
      * Runs the automatic tiers (plain HTTP, then a hidden page view) behind a compact "Resolving
      * link..." indicator. [onResult] gets the file, or null when no tier found it and the caller should

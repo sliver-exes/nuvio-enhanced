@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d bağlantı</string>
+    <string name="browser_mirror_title">Bu sayfadaki dosyalar</string>
+    <string name="browser_mirror_checking">Bağlantılar kontrol ediliyor…</string>
+    <string name="browser_mirror_none">Çalışan bağlantı bulunamadı</string>
+    <string name="browser_mirror_play">Oynat</string>
+    <string name="browser_mirror_download">İndir</string>
+    <string name="browser_mirror_archive_no_range">Arşiv: yalnızca indirme</string>
+    <string name="browser_mirror_started">İndirme başladı</string>
+    <string name="browser_mirror_queued">İndirme sıraya alındı</string>
+    <string name="browser_mirror_failed">Bu bağlantı indirilemiyor</string>
+    <string name="browser_mirror_cannot_play">Bu dosya bağlantıdan oynatılamıyor. Bunun yerine indirin.</string>
+    <string name="browser_mirror_other_links">Diğer çalışan bağlantılar (%1$d)</string>
+    <string name="browser_mirror_open_page">Sayfayı aç</string>
+    <string name="browser_mirror_page_hint">%1$s senden bir tıklama veya doğrulama istiyor</string>
+    <string name="browser_mirror_fell_back">Bu bağlantı çalışmayı bıraktı. Sonrakisi kullanıldı.</string>
+    <string name="browser_mirror_all_died">Bağlantılar çalışmayı bıraktı.</string>
+</resources>

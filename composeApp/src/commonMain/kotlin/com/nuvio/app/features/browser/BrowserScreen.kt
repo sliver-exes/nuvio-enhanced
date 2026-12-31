@@ -31,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,10 +90,17 @@ internal fun BrowserScreen(
         )
     }
     val state = remember(request) { WebResolverBrowserState() }
-    val controller = remember(state) { BrowserMirrorController(state) }
+    val scope = rememberCoroutineScope()
+    val controller = remember(state) { BrowserMirrorController(scope).also { it.attach(state) } }
     DisposableEffect(state, controller) {
         state.onPageFinished = { controller.scanPage() }
-        onDispose { state.onPageFinished = null }
+        // "Open page" on a mirror row loads that page in this visible browser.
+        BrowserPlayRequests.openPage = { url -> state.loadUrl(url) }
+        onDispose {
+            state.onPageFinished = null
+            controller.dismiss()
+            BrowserPlayRequests.openPage = null
+        }
     }
 
     var address by remember(request) { mutableStateOf(startUrl.orEmpty()) }
@@ -194,7 +202,7 @@ internal fun BrowserScreen(
                 Box(modifier = Modifier.fillMaxWidth().weight(1f))
             }
         }
-        BrowserMirrorPill(controller)
+        BrowserMirrorPill(controller, Modifier.align(Alignment.BottomCenter))
         BrowserMirrorSheet(controller)
     }
 }

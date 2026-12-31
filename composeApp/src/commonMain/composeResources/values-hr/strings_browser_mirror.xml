@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">Poveznica: %1$d</string>
+    <string name="browser_mirror_title">Datoteke na ovoj stranici</string>
+    <string name="browser_mirror_checking">Provjera poveznica…</string>
+    <string name="browser_mirror_none">Nije pronađena ispravna poveznica</string>
+    <string name="browser_mirror_play">Reproduciraj</string>
+    <string name="browser_mirror_download">Preuzmi</string>
+    <string name="browser_mirror_archive_no_range">Arhiva: samo preuzimanje</string>
+    <string name="browser_mirror_started">Preuzimanje je započelo</string>
+    <string name="browser_mirror_queued">Preuzimanje je u redu čekanja</string>
+    <string name="browser_mirror_failed">Ova se poveznica ne može preuzeti</string>
+    <string name="browser_mirror_cannot_play">Ova se datoteka ne može reproducirati s poveznice. Preuzmite je.</string>
+    <string name="browser_mirror_other_links">Ostale ispravne poveznice (%1$d)</string>
+    <string name="browser_mirror_open_page">Otvori stranicu</string>
+    <string name="browser_mirror_page_hint">%1$s traži vaš klik ili provjeru</string>
+    <string name="browser_mirror_fell_back">Ta je poveznica prestala raditi. Korištena je sljedeća.</string>
+    <string name="browser_mirror_all_died">Poveznice su prestale raditi.</string>
+</resources>

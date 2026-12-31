@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -59,6 +60,9 @@ import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
 import coil3.compose.AsyncImage
 import com.kyant.backdrop.Backdrop
+import dev.chrisbanes.haze.HazeInputScale
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeEffect
 import com.nuvio.app.core.ui.glass.liquidGlassBlur
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -149,7 +153,9 @@ fun NuvioPosterZoomActionOverlay(
     depthSurface: NuvioCardDepthSurface = NuvioCardDepthSurface.Posters,
     anchor: PosterZoomAnchor?,
     actions: List<PosterZoomOverlayAction>,
-    backdrop: Backdrop,
+    // fork:app:poster-zoom-backdrop: the fork blurs with a kyant backdrop; upstream callers still pass a HazeState.
+    hazeState: HazeState? = null,
+    backdrop: Backdrop? = null,
     onDismissed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -253,10 +259,26 @@ fun NuvioPosterZoomActionOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .liquidGlassBlur(
-                    backdrop = backdrop,
-                    radius = 36.dp,
-                    alphaProvider = { scrim.value.coerceIn(0f, 1f) },
+                .then(
+                    if (backdrop != null) {
+                        Modifier.liquidGlassBlur(
+                            backdrop = backdrop,
+                            radius = 36.dp,
+                            alphaProvider = { scrim.value.coerceIn(0f, 1f) },
+                        )
+                    } else if (hazeState != null) {
+                        Modifier.hazeEffect(state = hazeState) {
+                            blurRadius = 36.dp
+                            inputScale = HazeInputScale.Auto
+                            noiseFactor = 0f
+                            blurredEdgeTreatment = BlurredEdgeTreatment.Rectangle
+                            clipToAreasBounds = false
+                            expandLayerBounds = true
+                            alpha = scrim.value.coerceIn(0f, 1f)
+                        }
+                    } else {
+                        Modifier
+                    },
                 ),
         )
         Box(

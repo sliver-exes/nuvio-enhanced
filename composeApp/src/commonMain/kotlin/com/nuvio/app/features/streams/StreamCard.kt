@@ -56,7 +56,7 @@ import org.jetbrains.compose.resources.stringResource
 
 internal val LocalStreamHighlight = staticCompositionLocalOf<(StreamItem) -> String?> { { null } }
 
-/** The local copy of a downloaded stream, or null when this stream was not downloaded. */
+/** The local copy of a downloaded stream, or null when this stream was not downloaded. */ // fork:streams:downloaded-copy
 internal val LocalDownloadedStream = staticCompositionLocalOf<(StreamItem) -> StreamItem?> { { null } }
 
 internal val LocalLastUsedStream = staticCompositionLocalOf<(StreamItem) -> Boolean> { { false } }
@@ -84,7 +84,7 @@ internal fun StreamCard(
     outlined: Boolean = false,
 ) {
     val partyLabel = if (isCurrent) null else LocalStreamHighlight.current(stream)
-    val lastUsed = !isCurrent && LocalLastUsedStream.current(stream)
+    val lastUsed = !isCurrent && LocalLastUsedStream.current(stream) // fork:streams:downloaded-copy
     val downloaded = !isCurrent && LocalDownloadedStream.current(stream) != null
     val cardShape = RoundedCornerShape(12.dp)
     val badgeImages = stream.badges.filter { it.imageURL.isNotBlank() }
@@ -102,7 +102,7 @@ internal fun StreamCard(
                 spotColor = Color.Black.copy(alpha = 0.04f),
             )
             .clip(cardShape)
-            .ambientLiquidGlass(
+            .ambientLiquidGlass( // fork:streams:glass-card
                 shape = cardShape,
                 tint = if (isCurrent) {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
@@ -115,7 +115,7 @@ internal fun StreamCard(
                 } else {
                     Color.White.copy(alpha = 0.05f)
                 },
-                blurRadius = 18.dp,
+                blurRadius = 18.dp, // fork:streams:glass-card
                 staticFromBackdrop = true,
             )
             .then(
@@ -156,7 +156,7 @@ internal fun StreamCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     CurrentStreamBadge(label = currentLabel)
                 }
-                if (downloaded) {
+                if (downloaded) { // fork:streams:downloaded-copy
                     Spacer(modifier = Modifier.width(8.dp))
                     DownloadedStreamBadge()
                 }
@@ -185,9 +185,9 @@ internal fun StreamCard(
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
-                        shadow = streamGlassTextShadow(),
+                        shadow = streamGlassTextShadow(), // fork:streams:glass-text
                     ),
-                    color = Color.White,
+                    color = Color.White, // fork:streams:glass-text
                 )
             }
 
@@ -210,7 +210,7 @@ internal fun StreamCard(
                 if (!stream.addonLogo.isNullOrBlank()) {
                     AsyncImage(
                         model = stream.addonLogo,
-                        contentDescription = stream.displayAddonName(),
+                        contentDescription = stream.displayAddonName(), // fork:streams:glass-text
                         modifier = Modifier
                             .size(28.dp)
                             .clip(RoundedCornerShape(6.dp)),
@@ -219,7 +219,7 @@ internal fun StreamCard(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = stream.usenetLabel ?: stream.displayAddonName(),
+                    text = stream.usenetLabel ?: stream.displayAddonName(), // fork:streams:glass-text
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, shadow = streamGlassTextShadow()),
                     color = Color.White,
                     maxLines = 1,
@@ -282,7 +282,7 @@ private fun StreamNameWithInstantService(
         fontWeight = FontWeight.Bold,
         lineHeight = 20.sp,
         letterSpacing = 0.sp,
-        shadow = streamGlassTextShadow(),
+        shadow = streamGlassTextShadow(), // fork:streams:glass-text
     )
     val instantLabel = if (appendInstantServiceToDefaultName) {
         stream.instantServiceLabel()
@@ -303,7 +303,7 @@ private fun StreamNameWithInstantService(
             text = stream.streamLabel,
             modifier = Modifier.weight(1f, fill = false),
             style = nameStyle,
-            color = Color.White,
+            color = Color.White, // fork:streams:glass-text
         )
         AnimatedVisibility(
             visibleState = visibleState,
@@ -322,7 +322,7 @@ private fun StreamNameWithInstantService(
             Text(
                 text = " ${instantLabel.orEmpty()}",
                 style = nameStyle,
-                color = Color.White,
+                color = Color.White, // fork:streams:glass-text
             )
         }
         trailingContent()
@@ -348,7 +348,7 @@ private fun CurrentStreamBadge(label: String) {
     }
 }
 
-@Composable
+@Composable // fork:streams:last-used-badge
 private fun LastUsedStreamBadge() {
     Box(
         modifier = Modifier

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_links_open_in_title">Отваряне на уеб връзки в</string>
+    <string name="web_links_open_in_nuvio">Браузър на Nuvio</string>
+    <string name="web_links_open_in_external">Външен браузър</string>
+</resources>

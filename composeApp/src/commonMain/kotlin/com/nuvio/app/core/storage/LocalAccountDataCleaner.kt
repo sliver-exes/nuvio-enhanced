@@ -20,8 +20,6 @@ import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.details.OmdbSettingsRepository
-import com.nuvio.app.features.cloud.CloudLibraryRepository
-import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.BatchDownloadCoordinator
 import com.nuvio.app.features.downloads.SmartDownloadsManager
@@ -142,7 +140,7 @@ internal object LocalAccountDataCleaner {
         P2pSettingsRepository.clearLocalState()
         UsenetRepository.clearLocalState()
         DebridSettingsRepository.clearLocalState()
-        CloudLibraryRepository.onProfileChanged()
+        CloudLibraryRepository.clearLocalState() // fork:app:cleaner: no zero-arg onProfileChanged after upstream 1.1.0
         LiveTvRepository.onProfileChanged()
         CatalogRepository.clear()
         StreamsRepository.clear()

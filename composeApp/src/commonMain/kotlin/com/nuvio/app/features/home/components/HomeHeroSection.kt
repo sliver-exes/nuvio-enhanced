@@ -108,6 +108,7 @@ fun HomeHeroSection(
     showMdbListRatings: Boolean = false,
     ratingOrder: List<String> = emptyList(),
     onItemClick: ((MetaPreview) -> Unit)? = null,
+    onActiveArtworkChange: ((String?) -> Unit)? = null, // fork:streams:home-dynamic-bg
 ) {
     if (items.isEmpty()) return
 
@@ -197,6 +198,11 @@ fun HomeHeroSection(
             ?.itemIndex
             ?.let(items::get)
             ?: items[currentPage % items.size]
+
+        val activeArtworkUrl = currentItem.banner ?: currentItem.poster // fork:streams:home-dynamic-bg
+        LaunchedEffect(onActiveArtworkChange, activeArtworkUrl) { // fork:streams:home-dynamic-bg
+            onActiveArtworkChange?.invoke(activeArtworkUrl)
+        }
 
         Box(
             modifier = Modifier

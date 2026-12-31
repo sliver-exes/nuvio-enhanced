@@ -42,6 +42,7 @@ internal suspend fun recordExternalPlaybackProgress(
     startPositionMs: Long = 0L,
     contentEndSeconds: Double? = null,
 ) {
+    if (PlayerSettingsRepository.uiState.value.privateViewingEnabled) return // fork:player:incognito
     val session = result.playbackSession ?: fallbackSession ?: return
     // A completed playback may carry no position at all (MX Player), so only drop position-less
     // results that were not reported as played to the end.

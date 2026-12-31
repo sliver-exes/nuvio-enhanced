@@ -2,6 +2,9 @@ package com.nuvio.app.features.webresolver
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.features.browser.BrowserOverlayState
+import com.nuvio.app.features.browser.BrowserMirrorController
+import com.nuvio.app.features.browser.BrowserMirrorSheet
 import com.nuvio.app.features.browser.BrowserScreen
 
 private class PendingWebResolver(
@@ -38,6 +43,16 @@ internal object WebResolverHost {
     /** Opens the general in-app browser, on [url] when given and on a blank page otherwise. */
     fun openBrowser(url: String? = null) {
         browser.open(url)
+    }
+
+    private var finding by mutableStateOf<String?>(null)
+
+    /**
+     * A web page link (a file host's page): the app first looks for the direct file by itself behind a
+     * "Finding direct link..." sheet, and only when that fails offers the visible browser.
+     */
+    fun findDirectLink(url: String) {
+        finding = url
     }
 
     /** Closes the in-app browser for good. */
@@ -103,6 +118,13 @@ internal object WebResolverHost {
                     job.onCancel()
                 })
             }
+        }
+        finding?.let { url ->
+            val scope = rememberCoroutineScope()
+            val finder = remember(url) { BrowserMirrorController(scope).also { it.findDirectLink(url) } }
+            val finderState by finder.state.collectAsState()
+            BrowserMirrorSheet(finder)
+            if (!finderState.sheetOpen) LaunchedEffect(finder) { if (finding == url) finding = null }
         }
         LaunchedEffect(browser.hidden, browser.opening) { browser.watchPlayerStart() }
         browser.opening?.let { opening ->

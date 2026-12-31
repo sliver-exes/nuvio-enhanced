@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -22,6 +23,12 @@ private class PendingHiddenResolve(
     val result: CompletableDeferred<WebResolverCapture?>,
 )
 
+/** A hidden page the automatic link search drives: [ready] gets its state once it is composed; downloads arrive on [captures]. */
+internal class HiddenSession(val request: WebResolverRequest) {
+    val ready = CompletableDeferred<WebResolverBrowserState>()
+    val captures = Channel<WebResolverCapture>(Channel.UNLIMITED)
+}
+
 /**
  * Tier 2: the page loaded in an invisible 1x1 web view that stays attached to the window (a detached
  * view stops running timers). No clicks happen. The view's own navigation capture (the shared
@@ -30,6 +37,18 @@ private class PendingHiddenResolve(
  */
 internal object HiddenWebResolverHost {
     private var pending by mutableStateOf<PendingHiddenResolve?>(null)
+    private var session by mutableStateOf<HiddenSession?>(null)
+
+    /** Loads [request] in the hidden view and runs [block] on it (it clicks and scans); the view is removed afterwards. */
+    suspend fun <T> withSession(request: WebResolverRequest, block: suspend (WebResolverBrowserState, Channel<WebResolverCapture>) -> T): T {
+        val job = HiddenSession(request)
+        session = job
+        try {
+            return block(job.ready.await(), job.captures)
+        } finally {
+            if (session === job) session = null
+        }
+    }
 
     /** Loads [request] hidden until a file shows up; returns null if the caller's time runs out first (it cancels this). */
     suspend fun resolve(request: WebResolverRequest, http: WebResolverHttp): WebResolverCapture? {
@@ -44,6 +63,16 @@ internal object HiddenWebResolverHost {
 
     @Composable
     fun Content() {
+        session?.let { job ->
+            val sessionState = remember(job) { WebResolverBrowserState() }
+            WebResolverWebView(
+                request = job.request,
+                state = sessionState,
+                onCapture = { job.captures.trySend(it) },
+                modifier = Modifier.size(1.dp),
+            )
+            LaunchedEffect(job) { job.ready.complete(sessionState) }
+        }
         val current = pending ?: return
         val state = remember(current) { WebResolverBrowserState() }
         WebResolverWebView(

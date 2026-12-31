@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import coil3.compose.AsyncImage
+import com.kyant.backdrop.Backdrop // fork:streams:header-glass
 import com.nuvio.app.core.ui.ArtworkBackdrop
+import com.nuvio.app.core.ui.glass.liquidGlassSurface // fork:streams:header-glass
 import com.nuvio.app.core.ui.NuvioBackButton
 import com.nuvio.app.core.ui.platformPhysicalTopInset
 import com.nuvio.app.features.details.MetaDetails
@@ -57,6 +59,7 @@ fun DetailFloatingHeader(
     progress: Float,
     backgroundColor: Color? = null,
     background: (@Composable () -> Unit)? = null,
+    glassBackdrop: Backdrop? = null, // fork:streams:header-glass
     onBack: () -> Unit,
     onToggleSaved: () -> Unit,
     modifier: Modifier = Modifier,
@@ -106,7 +109,20 @@ fun DetailFloatingHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .clipToBounds()
-                .then(if (background == null) Modifier.background(surfaceColor) else Modifier),
+                .then(
+                    when {
+                        background != null -> Modifier
+                        glassBackdrop != null -> Modifier.liquidGlassSurface( // fork:streams:header-glass
+                            backdrop = glassBackdrop,
+                            shape = RectangleShape,
+                            tint = surfaceColor.copy(alpha = surfaceColor.alpha * 0.7f),
+                            fallback = surfaceColor,
+                            blurRadius = 24.dp,
+                            withHighlight = false,
+                        )
+                        else -> Modifier.background(surfaceColor)
+                    },
+                ),
         ) {
             if (background != null) {
                 Box(modifier = Modifier.matchParentSize()) { background() }

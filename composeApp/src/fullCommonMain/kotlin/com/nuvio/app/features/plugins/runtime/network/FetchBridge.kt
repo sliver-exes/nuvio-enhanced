@@ -2,10 +2,16 @@ package com.nuvio.app.features.plugins.runtime.network
 
 import co.touchlab.kermit.Logger
 import com.dokar.quickjs.QuickJs
-import com.dokar.quickjs.binding.asyncFunction
+import com.dokar.quickjs.binding.function
 import com.nuvio.app.core.build.appUserAgent
+import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.features.addons.RawHttpResponse
 import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.plugins.runtime.host.HostModule
+import com.nuvio.app.features.plugins.runtime.PLUGIN_TIMEOUT_MS
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.time.TimeMark
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -15,14 +21,19 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 private const val MAX_FETCH_HEADER_VALUE_CHARS = 8 * 1024
+// Provider indexes can pass the 1 MiB default; larger bodies are still cut at this cap.
+private const val FETCH_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+private const val NUL_CHAR = '\u0000'
 private const val FETCH_TRUNCATION_SUFFIX = "\n...[truncated]"
 
-internal class FetchBridge : HostModule {
+internal class FetchBridge(
+    private val deadline: TimeMark? = null,
+) : HostModule {
     private val log = Logger.withTag("PluginRuntime")
     private val json = Json { ignoreUnknownKeys = true }
 
     override fun register(runtime: QuickJs) {
-        runtime.asyncFunction("__native_fetch") { args ->
+        runtime.function("__native_fetch") { args ->
             val url = args.getOrNull(0)?.toString() ?: ""
             val method = args.getOrNull(1)?.toString() ?: "GET"
             val headersJson = args.getOrNull(2)?.toString() ?: "{}"
@@ -31,10 +42,12 @@ internal class FetchBridge : HostModule {
             val followRedirects = args.getOrNull(5) as? Boolean ?: true
             try {
                 performNativeFetch(url, method, headersJson, bodyKind, body, followRedirects)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
             } catch (t: Throwable) {
-                log.e(t) { "Fetch bridge error for $method $url" }
+                log.e(t) { "Fetch bridge error for $method ${InAppLogger.redactUrl(url)}" }
+                InAppLogger.error(
+                    "PluginRuntime/Fetch",
+                    "$method ${InAppLogger.redactUrl(url)} failed: ${InAppLogger.throwableSummary(t)}",
+                )
                 JsonObject(
                     mapOf(
                         "ok" to JsonPrimitive(false),
@@ -50,7 +63,7 @@ internal class FetchBridge : HostModule {
         }
     }
 
-    private suspend fun performNativeFetch(
+    private fun performNativeFetch(
         url: String,
         method: String,
         headersJson: String,
@@ -64,25 +77,50 @@ internal class FetchBridge : HostModule {
                 " $appUserAgent"
         }
 
-        val response = httpRequestRaw(
-            method = method,
-            url = url,
-            headers = headers,
-            body = if (bodyKind == "text") body else "",
-            followRedirects = followRedirects,
-            bodyBytes = decodeBinaryBody(bodyKind, body),
+        InAppLogger.info(
+            "PluginRuntime/Fetch",
+            "$method ${InAppLogger.redactUrl(url)} headers=${InAppLogger.headerKeys(headers)} " +
+                "bodyKind=$bodyKind bodyChars=${body.length} followRedirects=$followRedirects",
         )
+
+        val remainingMs = deadline?.let { -it.elapsedNow().inWholeMilliseconds }
+        if (remainingMs != null && remainingMs <= 0L) {
+            error("Scraper time limit reached")
+        }
+        val response = runBlocking {
+            withTimeout(remainingMs ?: PLUGIN_TIMEOUT_MS) {
+                httpRequestRaw(
+                    method = method,
+                    url = url,
+                    headers = headers,
+                    body = if (bodyKind == "text") body else "",
+                    followRedirects = followRedirects,
+                    maxResponseBodyBytes = FETCH_MAX_RESPONSE_BYTES,
+                    bodyBytes = decodeBinaryBody(bodyKind, body),
+                )
+            }
+        }
+
+        val responseLogMessage = "$method ${InAppLogger.redactUrl(url)} -> ${response.status} ${response.statusText} " +
+            "responseUrl=${InAppLogger.redactUrl(response.url)} bodyChars=${response.body.length} " +
+            "responseHeaders=${responseHeaderKeys(response.headers)}"
+        if (response.status in 200..299) {
+            InAppLogger.info("PluginRuntime/Fetch", responseLogMessage)
+        } else {
+            InAppLogger.warn("PluginRuntime/Fetch", responseLogMessage)
+        }
 
         val responseHeaders = response.headers.mapKeys { (key, _) -> key.lowercase() }
             .mapValues { (_, value) -> truncateString(value, MAX_FETCH_HEADER_VALUE_CHARS) }
+        val bodyBase64: String? = if (response.isPlainUtf8Body()) null else encodeBase64(response.bodyBytes)
         val result = JsonObject(
             mapOf(
                 "ok" to JsonPrimitive(response.status in 200..299),
                 "status" to JsonPrimitive(response.status),
-                "url" to JsonPrimitive(response.url),
                 "statusText" to JsonPrimitive(response.statusText),
+                "url" to JsonPrimitive(response.url),
                 "body" to JsonPrimitive(response.body),
-                "bodyBase64" to JsonPrimitive(encodeBase64(response.bodyBytes)),
+                "bodyBase64" to JsonPrimitive(bodyBase64),
                 "headers" to JsonObject(responseHeaders.mapValues { JsonPrimitive(it.value) }),
             ),
         )
@@ -95,6 +133,9 @@ internal class FetchBridge : HostModule {
         "none", "text" -> null
         else -> error("Unsupported fetch body kind: $bodyKind")
     }
+
+    private fun RawHttpResponse.isPlainUtf8Body(): Boolean =
+        body.indexOf(NUL_CHAR) < 0 && body.encodeToByteArray().contentEquals(bodyBytes)
 
     @OptIn(ExperimentalEncodingApi::class)
     private fun encodeBase64(bytes: ByteArray): String = Base64.encode(bytes)
@@ -116,4 +157,12 @@ internal class FetchBridge : HostModule {
         if (end <= 0) return FETCH_TRUNCATION_SUFFIX.take(maxChars)
         return value.substring(0, end) + FETCH_TRUNCATION_SUFFIX
     }
+
+    private fun responseHeaderKeys(headers: Map<String, String>): String =
+        headers.keys
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .sortedBy { it.lowercase() }
+            .joinToString(separator = ",")
+            .ifBlank { "none" }
 }

@@ -135,7 +135,7 @@ object AddonRepository {
                 ManagedAddon(
                     manifestUrl = row.manifestUrl,
                     manifest = manifest,
-                    userSetName = row.name?.takeIf { it.isNotBlank() },
+                    userSetName = customAddonName(row.name, existing[row.manifestUrl]?.userSetName, manifest?.name), // fork:services:addon-merge
                     enabled = row.enabled,
                     isRefreshing = row.enabled && manifest == null,
                 )

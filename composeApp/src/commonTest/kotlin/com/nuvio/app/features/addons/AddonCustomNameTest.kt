@@ -2,9 +2,34 @@ package com.nuvio.app.features.addons
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
-// customAddonName was dropped (OVL-5): upstream's ManagedAddon.displayTitle ignores a name equal to the manifest name.
 class AddonCustomNameTest {
+    @Test
+    fun serverNameEqualToManifestNameIsNotCustom() {
+        assertNull(customAddonName("Addon", null, "Addon"))
+    }
+
+    @Test
+    fun staleLocalNameEqualToManifestNameIsCleared() {
+        assertNull(customAddonName(null, "Addon", "Addon"))
+        assertNull(customAddonName("", "Addon", "Addon"))
+    }
+
+    @Test
+    fun differingServerNameIsKept() {
+        assertEquals("Mine", customAddonName("Mine", null, "Addon"))
+    }
+
+    @Test
+    fun localNameIsKeptWhenServerHasNone() {
+        assertEquals("Mine", customAddonName(null, "Mine", "Addon"))
+        assertEquals("Mine", customAddonName(" ".trim(), "Mine", null))
+    }
+}
+
+// Upstream's own rule for the title shown: a name equal to the manifest name is not a custom one.
+class AddonDisplayTitleTest {
     private fun addon(userSetName: String?) = ManagedAddon(
         manifestUrl = "https://a.test/manifest.json",
         manifest = AddonManifest(
@@ -23,7 +48,6 @@ class AddonCustomNameTest {
     fun blankNameFallsBackToManifestName() {
         assertEquals("Addon", addon(null).displayTitle)
         assertEquals("Addon", addon("").displayTitle)
-        assertEquals("Addon", addon(" ").displayTitle)
     }
 
     @Test

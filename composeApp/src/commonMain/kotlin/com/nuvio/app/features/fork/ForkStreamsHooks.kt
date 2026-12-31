@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -41,9 +43,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.details_action_start_from_beginning
 import nuvio.composeapp.generated.resources.details_download_action
 import nuvio.composeapp.generated.resources.downloads_enqueue_queued_multiple
 import nuvio.composeapp.generated.resources.season_download_no_source_found
+import nuvio.composeapp.generated.resources.streams_open_external_player
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
@@ -161,30 +165,42 @@ internal object ForkStreamsHooks {
 
     /** Extra entries for the details action menu; empty when the downloads setting hides the button. */
     @Composable
-    fun detailExtraActions(meta: MetaDetails, season: Int?, onBeforeOpen: () -> Unit): List<DetailSecondaryAction> {
+    fun detailExtraActions(
+        meta: MetaDetails,
+        season: Int?,
+        onBeforeOpen: () -> Unit,
+        onPlayFromStart: (() -> Unit)? = null,
+        onPlayExternally: (() -> Unit)? = null,
+    ): List<DetailSecondaryAction> {
         val show by remember {
             DownloadsSettingsRepository.ensureLoaded()
             DownloadsSettingsRepository.showDownloadButton
         }.collectAsStateWithLifecycle()
         val label = stringResource(Res.string.details_download_action)
         val icon = rememberVectorPainter(Icons.Rounded.Download)
-        return remember(show, meta, season, label, icon) {
-            if (!show) {
-                emptyList()
-            } else {
-                listOf(
-                    DetailSecondaryAction(
-                        label = label,
-                        icon = icon,
-                        onClick = {
-                            onBeforeOpen()
-                            val target = season
-                                ?: meta.videos.mapNotNull { it.season }.firstOrNull { it > 0 }
-                                ?: 1
-                            BatchDownloadCoordinator.openPlan(meta = meta, season = target)
-                        },
-                    ),
-                )
+        val startLabel = stringResource(Res.string.details_action_start_from_beginning)
+        val startIcon = rememberVectorPainter(Icons.Rounded.Replay)
+        val externalLabel = stringResource(Res.string.streams_open_external_player)
+        val externalIcon = rememberVectorPainter(Icons.AutoMirrored.Rounded.OpenInNew)
+        return remember(show, meta, season, label, icon, onPlayFromStart != null, onPlayExternally != null) {
+            buildList {
+                if (show) {
+                    add(
+                        DetailSecondaryAction(
+                            label = label,
+                            icon = icon,
+                            onClick = {
+                                onBeforeOpen()
+                                val target = season
+                                    ?: meta.videos.mapNotNull { it.season }.firstOrNull { it > 0 }
+                                    ?: 1
+                                BatchDownloadCoordinator.openPlan(meta = meta, season = target)
+                            },
+                        ),
+                    )
+                }
+                onPlayFromStart?.let { add(DetailSecondaryAction(label = startLabel, icon = startIcon, onClick = it)) }
+                onPlayExternally?.let { add(DetailSecondaryAction(label = externalLabel, icon = externalIcon, onClick = it)) }
             }
         }
     }

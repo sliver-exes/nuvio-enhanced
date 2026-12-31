@@ -2,6 +2,7 @@
 
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import android.os.Handler
 import android.os.Looper
 import android.util.Log

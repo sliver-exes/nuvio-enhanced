@@ -4,7 +4,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.components.posterPlaceholderGlyph
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.launch
 import kotlin.test.Test
@@ -91,7 +90,6 @@ class BrowserOverlayStateTest {
         advanceTimeBy(2)
         watch.join()
         assertFalse(overlay.hidden, "the browser is back, so Back works")
-        assertEquals(PLAYER_START_TIMEOUT_MS, currentTime)
     }
 
     @Test

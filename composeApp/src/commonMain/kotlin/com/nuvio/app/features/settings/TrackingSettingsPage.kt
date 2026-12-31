@@ -425,7 +425,7 @@ private fun TrackingDataSources(
                 onClick = { activePickerName = TrackingDataPicker.MORE_LIKE_THIS.name },
             )
         }
-        if (simklConnected || mdblistConnected) {
+        if (simklConnected || mdblistConnected || anilistConnected || wetrakrConnected || publicMetaDbConnected) { // fork:sync:rating-sources
             val effectiveRatingSource = settingsUiState.ratingSource?.takeIf { it in connectedProviders }
             val ratingsFallback = settingsUiState.ratingSource?.takeIf { effectiveRatingSource == null }?.let { source ->
                 stringResource(
@@ -489,7 +489,8 @@ private fun TrackingDataSources(
             title = stringResource(Res.string.settings_tracking_ratings),
             subtitle = stringResource(Res.string.settings_tracking_ratings_picker_subtitle),
             selectedValue = settingsUiState.ratingSource?.takeIf { it in connectedProviders },
-            options = ratingSourceOptions(traktConnected, simklConnected, mdblistConnected),
+            options = ratingSourceOptions(traktConnected, simklConnected, mdblistConnected) +
+                forkRatingSourceOptions(anilistConnected, wetrakrConnected, publicMetaDbConnected), // fork:sync:rating-sources
             onSelected = TrackingRatings::setSource,
             onDismiss = { activePickerName = null },
         )

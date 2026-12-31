@@ -34,10 +34,12 @@ import com.nuvio.app.features.trakt.TraktCommentsSettings
 import com.nuvio.app.features.trakt.TraktSettingsStorage
 import com.nuvio.app.features.tracking.TrackingSettingsRepository
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesStorage
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -47,6 +49,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -80,6 +83,14 @@ object ProfileSettingsSync {
     @Volatile
     private var skipNextPushSignature: String? = null
 
+    /** Signature of the last state known to match the server; moves only after a successful push or pull. */ // fork:sync:dirty-marker
+    @Volatile
+    private var lastSyncedSignature: String? = null
+
+    /** Profile whose unsynced marker the observer set itself, so a publish without a real edit can take it back. */ // fork:sync:dirty-marker
+    @Volatile
+    private var observerDirtyProfileId: Int? = null
+
     private var observeJob: Job? = null
 
     fun startObserving() {
@@ -94,6 +105,8 @@ object ProfileSettingsSync {
         observeJob?.cancel()
         observeJob = null
         skipNextPushSignature = null
+        lastSyncedSignature = null // fork:sync:dirty-marker
+        observerDirtyProfileId = null // fork:sync:dirty-marker
         ProviderCredentialSync.clearAccountState()
         MediaServerSync.clearAccountState()
     }
@@ -101,6 +114,8 @@ object ProfileSettingsSync {
     fun onProfileChanged() {
         if (observeJob?.isActive != true) return
         skipNextPushSignature = currentObservedStateSignature()
+        lastSyncedSignature = null // fork:sync:dirty-marker
+        clearObserverDirty() // fork:sync:dirty-marker
         ProviderCredentialSync.onProfileChanged()
     }
 
@@ -117,6 +132,20 @@ object ProfileSettingsSync {
                 if (ProfileRepository.activeProfileId != profileId) return@withLock false
                 val localSignature = buildSignature(localBlob)
 
+                if (SyncDirtyStorage.isDirty(SYNC_DIRTY_SETTINGS, profileId)) { // fork:sync:dirty-marker
+                    // Local edits that never reached the server win: push them, and only pull once that worked.
+                    try {
+                        pushToRemoteLocked(profileId, localBlob)
+                        markPushed(profileId, localSignature)
+                        log.i { "pull(profileId=$profileId) — pushed unsynced local settings instead of pulling" }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        log.e(error) { "pull(profileId=$profileId) — unsynced local settings could not be pushed, keeping them" }
+                    }
+                    return@withLock false
+                }
+
                 val params = buildJsonObject {
                     put("p_profile_id", profileId)
                     put("p_platform", MOBILE_SYNC_PLATFORM)
@@ -128,6 +157,16 @@ object ProfileSettingsSync {
 
                 if (remoteJson == null) {
                     log.i { "pull(profileId=$profileId) — no remote settings blob found" }
+                    return@withLock false
+                }
+                if ((remoteJson["features"] as? JsonObject)?.isEmpty() != false) { // fork:sync:empty-blob
+                    // A bare {} decodes to all defaults and would wipe every synced setting.
+                    log.i { "pull(profileId=$profileId) — remote settings blob is empty, keeping local settings" }
+                    return@withLock false
+                }
+                if (currentObservedStateSignature() != localSignature) { // fork:sync:dirty-marker
+                    // Edited while the request ran: that edit is marked unsynced and is pushed instead of overwritten.
+                    log.i { "pull(profileId=$profileId) — local settings changed during the pull, not applying remote" }
                     return@withLock false
                 }
 
@@ -148,6 +187,7 @@ object ProfileSettingsSync {
                     if (ProfileRepository.activeProfileId != profileId) return@withLock false
                     applyRemoteBlob(remoteBlob)
                     skipNextPushSignature = currentObservedStateSignature()
+                    lastSyncedSignature = skipNextPushSignature // fork:sync:dirty-marker
                 } finally {
                     isApplyingRemoteBlob = false
                 }
@@ -170,7 +210,9 @@ object ProfileSettingsSync {
                 val profileId = ProfileRepository.activeProfileId
                 val blob = exportSettingsBlob()
                 if (ProfileRepository.activeProfileId != profileId) return@runCatching false
+                val pushedSignature = buildSignature(blob)
                 pushToRemoteLocked(profileId, blob)
+                markPushed(profileId, pushedSignature) // fork:sync:dirty-marker
                 true
             }.onFailure { error ->
                 log.e(error) { "pushCurrentProfileToRemote() — FAILED" }
@@ -207,19 +249,25 @@ object ProfileSettingsSync {
             TrackingSettingsRepository.uiState.map { "trakt_settings" },
             TraktCommentsSettings.enabled.map { "trakt_comments" },
             EpisodeReleaseNotificationsRepository.uiState.map { "episode_release_alerts" },
+            ForkSyncHooks.pluginChoicesChanged(), // fork:sync:plugin-sync
         )
 
         observeJob = scope.launch {
-            var lastSyncedSignature = currentObservedStateSignature()
+            lastSyncedSignature = currentObservedStateSignature()
             combine(signatureFlows) { }
                 .drop(1)
+                .onEach { markUnsyncedIfEdit() } // fork:sync:dirty-marker
                 .debounce(PUSH_DEBOUNCE_MS)
                 .collect {
                     val signature = currentObservedStateSignature()
-                    if (signature == lastSyncedSignature) return@collect
+                    if (signature == lastSyncedSignature) {
+                        clearObserverDirty() // fork:sync:dirty-marker
+                        return@collect
+                    }
                     if (signature == skipNextPushSignature) {
                         skipNextPushSignature = null
                         lastSyncedSignature = signature
+                        clearObserverDirty() // fork:sync:dirty-marker
                         return@collect
                     }
                     val authState = AuthRepository.state.value
@@ -228,6 +276,35 @@ object ProfileSettingsSync {
                     if (pushCurrentProfileToRemote()) lastSyncedSignature = signature
                 }
         }
+    }
+
+    // fork:sync:dirty-marker - an edit is remembered on disk before the debounce, so it survives a
+    // killed app or a failed push and is pushed ahead of the next pull
+    private fun markUnsyncedIfEdit() {
+        val authState = AuthRepository.state.value
+        if (authState !is AuthState.Authenticated || authState.isAnonymous || isApplyingRemoteBlob) return
+        val profileId = ProfileRepository.activeProfileId
+        // Right after a pull or a profile switch the repositories publish what was just loaded.
+        val skipSignature = skipNextPushSignature
+        if (skipSignature != null && skipSignature == currentObservedStateSignature()) return
+        if (!SyncDirtyStorage.isDirty(SYNC_DIRTY_SETTINGS, profileId)) {
+            SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, true)
+            observerDirtyProfileId = profileId
+        }
+    }
+
+    private fun clearObserverDirty() {
+        val profileId = observerDirtyProfileId ?: return
+        observerDirtyProfileId = null
+        SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
+    }
+
+    private fun markPushed(profileId: Int, pushedSignature: String) {
+        // An edit made while the push ran keeps the marker so it is pushed next.
+        if (ProfileRepository.activeProfileId != profileId || currentObservedStateSignature() != pushedSignature) return
+        SyncDirtyStorage.setDirty(SYNC_DIRTY_SETTINGS, profileId, false)
+        lastSyncedSignature = pushedSignature
+        observerDirtyProfileId = null
     }
 
     private suspend fun pushToRemoteLocked(profileId: Int, blob: MobileProfileSettingsBlob) {
@@ -276,6 +353,7 @@ object ProfileSettingsSync {
                 notificationsSettings = NotificationsSettingsPayload(
                     episodeReleaseAlertsEnabled = EpisodeReleaseNotificationsRepository.uiState.value.isEnabled,
                 ),
+                pluginSettings = ForkSyncHooks.pluginSyncState(), // fork:sync:plugin-sync
             ),
         )
     }
@@ -358,6 +436,8 @@ object ProfileSettingsSync {
         TraktCommentsSettings.onProfileChanged()
 
         EpisodeReleaseNotificationsRepository.applyFromSyncEnabled(blob.features.notificationsSettings.episodeReleaseAlertsEnabled)
+
+        ForkSyncHooks.applyPluginSyncState(blob.features.pluginSettings) // fork:sync:plugin-sync
     }
 
     private fun ensureRepositoriesLoaded() {
@@ -409,6 +489,7 @@ private data class MobileProfileSettingsFeatures(
     @SerialName("trakt_settings_payload") val traktSettingsPayload: String = "",
     @SerialName("trakt_comments_settings") val traktCommentsSettings: JsonObject = JsonObject(emptyMap()),
     @SerialName("notifications_settings") val notificationsSettings: NotificationsSettingsPayload = NotificationsSettingsPayload(),
+    @SerialName("plugin_settings") val pluginSettings: JsonObject = JsonObject(emptyMap()), // fork:sync:plugin-sync
 )
 
 @Serializable

@@ -261,7 +261,7 @@ object FolderDetailRepository {
     }
 
     fun selectTab(index: Int) {
-        _uiState.value = _uiState.value.copy(selectedTabIndex = index)
+        _uiState.update { it.copy(selectedTabIndex = index) } // fork:library:folder-tab-atomic
     }
 
     fun clear() {

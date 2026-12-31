@@ -6,8 +6,16 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.runtime.Composable
+import nuvio.composeapp.generated.resources.detail_tab_trailer
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -163,6 +171,25 @@ internal object ForkStreamsHooks {
     /** Read by DetailActions, provided once by MetaDetailsScreen so no parameter is threaded through the section builders. */
     val LocalDetailActions = compositionLocalOf<List<DetailSecondaryAction>> { emptyList() }
 
+    /** Resume fraction (0..1) of what Play would continue; null draws no bar. */
+    val LocalDetailPlayProgress = compositionLocalOf<Float?> { null }
+
+    /** Thin resume bar along the bottom of the Play button. */
+    @Composable
+    fun PlayProgressBar(buttonHeight: Dp, enabled: Boolean) {
+        val progress = LocalDetailPlayProgress.current
+        if (!enabled || progress == null) return
+        val barColor = MaterialTheme.colorScheme.background
+        Box(
+            modifier = Modifier.fillMaxWidth().height(buttonHeight),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Box(Modifier.fillMaxWidth().height(3.dp).background(barColor.copy(alpha = 0.2f))) {
+                Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp).background(barColor))
+            }
+        }
+    }
+
     /** Extra entries for the details action menu; empty when the downloads setting hides the button. */
     @Composable
     fun detailExtraActions(
@@ -171,6 +198,7 @@ internal object ForkStreamsHooks {
         onBeforeOpen: () -> Unit,
         onPlayFromStart: (() -> Unit)? = null,
         onPlayExternally: (() -> Unit)? = null,
+        onTrailer: (() -> Unit)? = null,
     ): List<DetailSecondaryAction> {
         val show by remember {
             DownloadsSettingsRepository.ensureLoaded()
@@ -182,8 +210,11 @@ internal object ForkStreamsHooks {
         val startIcon = rememberVectorPainter(Icons.Rounded.Replay)
         val externalLabel = stringResource(Res.string.streams_open_external_player)
         val externalIcon = rememberVectorPainter(Icons.AutoMirrored.Rounded.OpenInNew)
-        return remember(show, meta, season, label, icon, onPlayFromStart != null, onPlayExternally != null) {
+        val trailerLabel = stringResource(Res.string.detail_tab_trailer)
+        val trailerIcon = rememberVectorPainter(Icons.Rounded.PlayCircleOutline)
+        return remember(show, meta, season, label, icon, onPlayFromStart != null, onPlayExternally != null, onTrailer != null) {
             buildList {
+                onTrailer?.let { add(DetailSecondaryAction(label = trailerLabel, icon = trailerIcon, onClick = it)) }
                 if (show) {
                     add(
                         DetailSecondaryAction(

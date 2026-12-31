@@ -1,6 +1,25 @@
 package com.nuvio.app.fork
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import com.nuvio.app.features.cloud.CloudLibraryContentType
+import com.nuvio.app.features.livetv.LiveTvRepository
+import com.nuvio.app.features.party.PartyAutoplaySettings
+import com.nuvio.app.features.plugins.PluginRepository
+import com.nuvio.app.features.plugins.toSyncState
+import com.nuvio.app.features.profiles.NuvioProfile
+import com.nuvio.app.features.profiles.ProfileEditLockGate
+import com.nuvio.app.features.profiles.ProfilePinLockout
+import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.streams.AnimePreferredAddonRepository
+import com.nuvio.app.features.streams.PinnedStreamSourcesRepository
+import com.nuvio.app.features.streams.StreamLanguagePreference
+import com.nuvio.app.features.tracking.TrackingProviderRegistry
+import com.nuvio.app.features.watchprogress.ContinueWatchingCardDisplayRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.JsonObject
 import com.nuvio.app.features.rclone.RcloneTracking
 import com.nuvio.app.features.tracking.TrackingAnimeIdMapper
 import com.nuvio.app.features.tracking.TrackingMediaReference
@@ -94,4 +113,44 @@ object ForkSyncHooks {
     // fork:sync:anime-ids - anime ids (kitsu, mal, anilist...) resolved to the IMDb id Trakt knows
     internal suspend fun animeImdbReference(media: TrackingMediaReference): TrackingMediaReference =
         TrackingAnimeIdMapper.toImdbReference(media)
+
+    // fork:sync:profile-reload - fork-only per-profile repositories reload for the profile just selected
+    internal fun profileSelected() {
+        AnimePreferredAddonRepository.onProfileChanged()
+        StreamLanguagePreference.onProfileChanged()
+        PartyAutoplaySettings.onProfileChanged()
+        PinnedStreamSourcesRepository.onProfileChanged()
+        LiveTvRepository.onProfileChanged()
+        ContinueWatchingCardDisplayRepository.onProfileChanged()
+    }
+
+    // fork:sync:profile-delete - the deleted profile's tracker logins and lockout state go, and a
+    // deleted active profile hands over to the profile the list now points at
+    internal fun profileDeleted(profileIndex: Int, wasActive: Boolean) {
+        ProfilePinLockout.clear(profileIndex)
+        com.nuvio.app.core.tracking.ensureTrackingProvidersRegistered()
+        TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
+        if (!wasActive) return
+        val fallback = ProfileRepository.state.value.activeProfile ?: return
+        // A PIN-protected fallback is left to the profile switcher so its PIN is never skipped.
+        if (fallback.profileIndex == profileIndex || fallback.pinEnabled) return
+        ProfileRepository.selectProfile(fallback.profileIndex)
+    }
+
+    // fork:sync:pin-throttle - offline PIN checks lock out after repeated misses
+    internal fun pinLockedSeconds(profileIndex: Int): Int = ProfilePinLockout.lockedSeconds(profileIndex)
+    internal fun pinRejected(profileIndex: Int): Int = ProfilePinLockout.recordFailure(profileIndex)
+    internal fun pinAccepted(profileIndex: Int) = ProfilePinLockout.clear(profileIndex)
+
+    // fork:sync:edit-gate - a locked profile's edit screen needs its PIN first; true while the gate shows
+    @Composable
+    internal fun profileEditLocked(profile: NuvioProfile?, isNew: Boolean, onCancel: () -> Unit, modifier: Modifier): Boolean =
+        ProfileEditLockGate(profile, isNew, onCancel, modifier)
+
+    // fork:sync:plugin-sync - plugin on/off choices ride the profile settings blob
+    internal fun pluginSyncState(): JsonObject = PluginRepository.exportSyncState()
+    internal fun applyPluginSyncState(state: JsonObject) = PluginRepository.applySyncState(state)
+    internal fun pluginChoicesChanged(): Flow<String> =
+        // The plugin state also changes while repositories refresh; only the synced choices count.
+        PluginRepository.uiState.map { it.toSyncState() }.distinctUntilChanged().map { "plugins" }
 }

@@ -66,10 +66,6 @@ import com.nuvio.app.features.streams.streamAddonInstanceId
 import com.nuvio.app.features.usenet.UsenetPlayback
 import kotlinx.coroutines.launch
 import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
-import com.nuvio.app.features.ratings.UserRatingPlayerOverlay
-import com.nuvio.app.features.ratings.rememberCanRate
-import com.nuvio.app.features.ratings.rememberUserRating
-import com.nuvio.app.features.ratings.toUserRatingTarget
 import com.nuvio.app.features.tracking.TrackingRatingTarget
 import com.nuvio.app.features.livetv.LiveTvRepository
 import com.nuvio.app.features.livetv.currentProgram
@@ -570,9 +566,9 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     LaunchedEffect(seekPreview, playbackSnapshot.isLoading) {
         seekPreview?.playbackBuffering = playbackSnapshot.isLoading
     }
-    val userRatingTarget = currentUserRatingTarget()
-    val canRate = rememberCanRate(userRatingTarget)
-    val userRating = rememberUserRating(userRatingTarget.takeIf { canRate })
+    // The fork's own in-player rating went with its ratings package; 1.1.0 has no in-player rating (dropped, fork:player:rating).
+    val canRate = false
+    val userRating: Int? = null
     val liveTvEpgNowMillis = rememberLiveTvEpgNowMillis()
     LaunchedEffect(isLiveTvPlayback) {
         if (isLiveTvPlayback) LiveTvRepository.ensureChannelsLoaded()
@@ -1322,26 +1318,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         onStreamInfoModalDismissed = { showStreamInfoModal = false },
     )
 
-    if (showUserRatingSheet) {
-        currentUserRatingTarget()?.let { target ->
-            UserRatingPlayerOverlay(
-                target = target,
-                title = activeEpisodeTitle?.takeIf { target.episode != null && it.isNotBlank() } ?: title,
-                subtitle = if (target.episode != null) {
-                    listOfNotNull(
-                        title,
-                        localizedSeasonEpisodeCode(target.season, target.episode),
-                    ).joinToString(" · ")
-                } else {
-                    null
-                },
-                onDismiss = {
-                    showUserRatingSheet = false
-                    controlsVisible = true
-                },
-            )
-        }
-    }
+
     LaunchedEffect(showSubtitleModal) {
         if (!showSubtitleModal) subtitleSyncPanel = null
     }
@@ -1404,12 +1381,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
     }
 }
 
-/** The movie or episode currently playing, for in-player rating. */
-@Composable
-private fun PlayerScreenRuntime.currentUserRatingTarget(): TrackingRatingTarget? =
-    remember(parentMetaId, contentType, parentMetaType, activeVideoId, activeSeasonNumber, activeEpisodeNumber) {
-        if (isLiveTvPlayback) null else currentTrackingMedia().toUserRatingTarget()
-    }
+
 
 private const val MOVIE_RECOMMENDATION_LIMIT = 10
 

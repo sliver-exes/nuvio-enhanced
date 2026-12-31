@@ -53,8 +53,11 @@ internal fun PosterGridRow(
     modifier: Modifier = Modifier,
     watchedKeys: Set<String> = emptySet(),
     fullyWatchedSeriesKeys: Set<String> = emptySet(),
+    selectedIds: Set<String> = emptySet(), // fork:library:poster-grid (ticked cloud cards)
+    dimmedIds: Set<String> = emptySet(), // fork:library:poster-grid (cloud files that cannot play offline)
     onPosterClick: ((MetaPreview) -> Unit)? = null,
     onPosterLongClick: ((MetaPreview) -> Unit)? = null,
+    cellOverride: (@Composable (index: Int, modifier: Modifier) -> (@Composable () -> Unit)?)? = null, // fork:library:poster-grid
 ) {
     val posterCardStyle = rememberPosterCardStyleUiState()
 
@@ -63,12 +66,16 @@ internal fun PosterGridRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        items.forEach { item ->
-            PosterGridTile(
+        items.forEachIndexed { index, item ->
+            val overrideContent = forkPosterGridCell(cellOverride, index, Modifier.weight(1f)) // fork:library:poster-grid
+            if (overrideContent != null) {
+                overrideContent()
+            } else PosterGridTile(
                 item = item,
                 cornerRadiusDp = posterCardStyle.cornerRadiusDp,
                 hideLabels = posterCardStyle.hideLabelsEnabled,
-                modifier = Modifier.weight(1f),
+                modifier = forkPosterGridDim(Modifier.weight(1f), item.id in dimmedIds), // fork:library:poster-grid
+                isSelected = item.id in selectedIds, // fork:library:poster-grid
                 isWatched = WatchingState.isPosterWatched(
                     watchedKeys = watchedKeys,
                     item = item,
@@ -113,6 +120,7 @@ private fun PosterGridTile(
     hideLabels: Boolean,
     modifier: Modifier = Modifier,
     isWatched: Boolean = false,
+    isSelected: Boolean = false, // fork:library:poster-grid
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -159,6 +167,7 @@ private fun PosterGridTile(
                     contentScale = ContentScale.Crop,
                 )
             }
+            ForkPosterGridDecor(item, isSelected) // fork:library:poster-grid (glyph, selection tick, release badge)
             NuvioPosterWatchedOverlay(
                 isWatched = isWatched,
                 isInLibrary = LocalLibraryMembershipLookup.current.contains(item.id, item.type),
@@ -172,7 +181,7 @@ private fun PosterGridTile(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            val detail = item.releaseInfo?.let { formatReleaseDateForDisplay(it) }
+            val detail = item.releaseInfo?.takeIf { it.isNotBlank() }?.let { formatReleaseDateForDisplay(it) } // fork:library:poster-grid (blank = none)
             if (detail != null) {
                 Text(
                     text = detail,

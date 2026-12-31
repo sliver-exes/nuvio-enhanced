@@ -15,6 +15,7 @@ import com.nuvio.app.features.library.sync.librarySnapshotPageSize
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.features.servers.ServerItemRef
+import com.nuvio.app.fork.ForkLibraryHooks // fork:library
 import com.nuvio.app.features.tracking.TrackingLibraryProvider
 import com.nuvio.app.features.tracking.TrackingLibraryTab
 import com.nuvio.app.features.tracking.TrackingListStatus
@@ -131,6 +132,7 @@ object LibraryRepository {
         }
         TrackingProviderRegistry.connectedLibraryProviders().forEach(TrackingLibraryProvider::prepare)
         activeLibraryProvider()?.let(::refreshLibraryProviderAsync)
+        ForkLibraryHooks.onLibraryLoaded() // fork:library:tracker-mirror (one-time copy to the trackers)
     }
 
     fun onProfileChanged(profileId: Int) {
@@ -186,7 +188,8 @@ object LibraryRepository {
     private fun completeLoadFromDisk(token: LibraryProfileToken): Boolean {
         val payload = LibraryStorage.loadPayload(token.profileId).orEmpty().trim()
         val storedPayload = if (payload.isNotEmpty()) {
-            LibraryStoragePayloadCodec.decode(payload)
+            // fork:library:payload-decode (row-by-row decode, one bad row never drops the library)
+            ForkLibraryHooks.decodePayload(token.profileId, payload)
         } else {
             StoredLibraryPayload()
         }
@@ -249,6 +252,8 @@ object LibraryRepository {
                     }
                 }
                 pullLibraryDelta(serializedToken, profileId)
+                // fork:library:retry-pending-push (retry changes left pending by an offline, failed or interrupted push)
+                if (isActiveOperation(serializedToken)) ForkLibraryHooks.retryPendingPush(localState.snapshot()) { pushToServer(it, delayMs = 0L) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -351,6 +356,7 @@ object LibraryRepository {
         persist(result.snapshot)
         publish()
         pushToServer(result.snapshot)
+        ForkLibraryHooks.mirrorToTrackers(item, result.isSaved, result.snapshot.token.profileId) // fork:library:tracker-mirror
         return TrackingMembershipApplyResult(addedStatus = initialStatus.takeIf { result.isSaved })
     }
 
@@ -361,6 +367,10 @@ object LibraryRepository {
             watched = WatchedRepository.uiState.value.items,
             fullyWatchedSeriesKeys = WatchedRepository.fullyWatchedSeriesKeys.value,
         )
+
+    /** fork:library:tracker-mirror: the local items and profile id, for the one-time copy to the trackers. */
+    internal fun localItemsSnapshot(): Pair<List<LibraryItem>, Int> =
+        localState.snapshot().let { it.items to it.token.profileId }
 
     fun save(item: LibraryItem) {
         ensureLoaded()
@@ -668,9 +678,9 @@ object LibraryRepository {
                     }
                     val upsertItems = snapshot.pendingUpsertKeys.mapNotNull { key ->
                         itemsByKey[libraryItemKey(key.contentId, key.contentType)]
-                    }.filterNot { ServerItemRef.isServerId(it.id) }
+                    }.syncableToServer() // fork:library:local-only-ids (server and rclone ids never sync)
                     syncAdapter.pushItems(profileId, upsertItems)
-                    syncAdapter.deleteItems(profileId, snapshot.pendingDeleteKeys.filterNot { ServerItemRef.isServerId(it.contentId) })
+                    syncAdapter.deleteItems(profileId, snapshot.pendingDeleteKeys.syncableKeysToServer()) // fork:library:local-only-ids
                     localState.markPushCompleted(snapshot)?.let(::persist)
                     log.i {
                         "Library delta push completed profile=$profileId " +
@@ -799,7 +809,7 @@ object LibraryRepository {
         sourceMode.providerId?.let(TrackingProviderRegistry::libraryProvider)
 }
 
-private val LibraryItem.isServerItem: Boolean
+internal val LibraryItem.isServerItem: Boolean // fork:library:server-item (LibraryTrackerMirror reads it)
     get() = ServerItemRef.isServerId(id)
 
 internal fun libraryTabsWithLocal(providerTabs: List<TrackingLibraryTab>): List<TrackingLibraryTab> =

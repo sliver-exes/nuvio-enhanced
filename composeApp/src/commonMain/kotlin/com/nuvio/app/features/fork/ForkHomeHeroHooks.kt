@@ -3,6 +3,24 @@ package com.nuvio.app.fork
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.RectangleShape
+import com.nuvio.app.core.ui.SkeletonBlock
+import com.nuvio.app.core.ui.skeleton
+import com.nuvio.app.features.home.components.heroPageForItem
+import com.nuvio.app.features.home.components.homeHeroLayout
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -78,6 +96,7 @@ internal class ForkHomeHeroTrailerState(val itemKey: String) {
     var muted by mutableStateOf(true)
 }
 
+private val CARD_DOTS_GAP = 12.dp
 private const val CARD_WIDE_MAX_VIEWPORT_FRACTION = 0.72f
 private const val CARD_POSTER_HEIGHT_RATIO = 1.5f
 private const val CARD_BACKDROP_HEIGHT_RATIO = 9f / 16f
@@ -117,6 +136,60 @@ internal object ForkHomeHeroHooks {
             start = HERO_CARD_HORIZONTAL_PADDING,
             end = HERO_CARD_HORIZONTAL_PADDING,
         )
+    }
+
+    /** The page dots of the card style sit under the card, as in 4.3.1; the other style keeps them inside the hero. */
+    @Composable
+    fun CardDots(config: ForkHomeHeroConfig, itemCount: Int, pagerState: PagerState, scope: CoroutineScope, content: @Composable () -> Unit) {
+        if (!config.card) {
+            content()
+            return
+        }
+        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            content()
+            if (itemCount > 1) {
+                Spacer(modifier = Modifier.height(CARD_DOTS_GAP))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    repeat(itemCount) { index ->
+                        val activeFraction = dotActiveFraction(pagerState.currentPage, pagerState.currentPageOffsetFraction, index, itemCount)
+                        Box(
+                            modifier = Modifier
+                                .clickable { scope.launch { pagerState.animateScrollToPage(heroPageForItem(pagerState.currentPage, index, itemCount)) } }
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onBackground)
+                                .graphicsLayer { alpha = 0.35f + (0.57f * activeFraction) }
+                                .width(8.dp + (24.dp * activeFraction))
+                                .height(8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** 1 for the dot of the page in view, fading to 0 as the pager moves a full page away. */
+    fun dotActiveFraction(currentPage: Int, offsetFraction: Float, index: Int, itemCount: Int): Float {
+        val page = heroPageForItem(currentPage, index, itemCount)
+        return (1f - abs((currentPage - page) + offsetFraction)).coerceIn(0f, 1f)
+    }
+
+    /** The loading skeleton in the card style: same inset, shape and height as the loaded card, bare block, dots placeholder. Returns false for the full-bleed style. */
+    @Composable
+    fun SkeletonCard(config: ForkHomeHeroConfig, modifier: Modifier, viewportHeight: Dp?): Boolean {
+        if (!config.card) return false
+        Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth().then(cardInset(config)).clip(shape(config))) {
+                val layout = layout(homeHeroLayout(maxWidth.value, viewportHeight?.value, null), config, maxWidth, viewportHeight)
+                Box(modifier = Modifier.fillMaxWidth().height(layout.heroHeight).skeleton(RectangleShape))
+            }
+            Spacer(modifier = Modifier.height(CARD_DOTS_GAP))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SkeletonBlock(width = 32.dp, height = 8.dp, cornerRadius = 4.dp)
+                SkeletonBlock(width = 8.dp, height = 8.dp, cornerRadius = 4.dp)
+                SkeletonBlock(width = 8.dp, height = 8.dp, cornerRadius = 4.dp)
+            }
+        }
+        return true
     }
 
     /** Phones held upright get a hero as tall as 1.5 times the width (a poster crop); null leaves landscape to upstream. */

@@ -1144,6 +1144,7 @@ fun HomeScreen(
                                 modifier = Modifier,
                                 viewportHeight = maxHeight,
                                 mobileBelowSectionHeightHint = mobileHeroBelowSectionHeightHint,
+                                forkHero = ForkHomeHeroHooks.config(), // fork:home:hero-config
                             )
 
                             homeUiState.heroItems.isNotEmpty() -> HomeHeroSection(

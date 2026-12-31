@@ -109,18 +109,27 @@ internal object StreamLanguages {
     fun nameOf(code: String): String = names[code] ?: code.uppercase()
 
     /** Languages named by [stream], in the order first found. Empty when it names none. */
-    fun detect(stream: StreamItem): Set<String> = detect(
+    fun detect(stream: StreamItem, titles: List<String> = emptyList()): Set<String> = detectIn(
+        titles,
         stream.name,
         stream.title,
         stream.description,
         stream.behaviorHints.filename,
     )
 
-    fun detect(vararg texts: String?): Set<String> {
+    fun detect(vararg texts: String?): Set<String> = detectIn(emptyList(), *texts)
+
+    /**
+     * Languages named by [texts] once the movie or episode [titles] are blanked out of them, so
+     * "The French Connection 1971 1080p Hindi" is Hindi only.
+     */
+    fun detectIn(titles: List<String>, vararg texts: String?): Set<String> {
         val found = linkedSetOf<String>()
         var indiaFlag = false
-        for (text in texts) {
-            if (text.isNullOrBlank()) continue
+        val titleWords = titles.map(::wordsOf).filter { it.isNotEmpty() }
+        for (raw in texts) {
+            if (raw.isNullOrBlank()) continue
+            val text = if (titleWords.isEmpty()) raw else blankTitles(raw, titleWords)
             val tokens = tokenize(text)
             val wordFound = scanWords(tokens, found)
             val flagCodes = scanFlags(text)
@@ -131,6 +140,40 @@ internal object StreamLanguages {
     }
 
     private val INDIAN = setOf("hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "gu", "ur")
+
+    private class Word(val lower: String, val start: Int, val end: Int)
+
+    /** Letter and digit runs of [text] with their positions; punctuation and dots only separate. */
+    private fun wordsOf(text: String): List<Word> {
+        val out = ArrayList<Word>()
+        var start = -1
+        for (i in 0..text.length) {
+            val inWord = i < text.length && text[i].isLetterOrDigit()
+            if (inWord && start < 0) start = i
+            if (!inWord && start >= 0) {
+                out += Word(text.substring(start, i).lowercase(), start, i)
+                start = -1
+            }
+        }
+        return out
+    }
+
+    private fun blankTitles(text: String, titleWords: List<List<Word>>): String {
+        val words = wordsOf(text)
+        val chars = text.toCharArray()
+        for (title in titleWords) {
+            var i = 0
+            while (i + title.size <= words.size) {
+                if (title.indices.all { words[i + it].lower == title[it].lower }) {
+                    for (c in words[i].start until words[i + title.size - 1].end) chars[c] = ' '
+                    i += title.size
+                } else {
+                    i++
+                }
+            }
+        }
+        return String(chars)
+    }
 
     private class Token(val raw: String, val lower: String)
 
@@ -237,9 +280,9 @@ internal object StreamLanguages {
 internal data class StreamLanguageOption(val code: String, val count: Int)
 
 /** Languages found in [streams], most streams first, then by code. */
-internal fun streamLanguageOptions(streams: List<StreamItem>): List<StreamLanguageOption> {
+internal fun streamLanguageOptions(streams: List<StreamItem>, titles: List<String> = emptyList()): List<StreamLanguageOption> {
     val counts = LinkedHashMap<String, Int>()
-    streams.forEach { stream -> StreamLanguages.detect(stream).forEach { counts[it] = (counts[it] ?: 0) + 1 } }
+    streams.forEach { stream -> StreamLanguages.detect(stream, titles).forEach { counts[it] = (counts[it] ?: 0) + 1 } }
     return counts.map { StreamLanguageOption(it.key, it.value) }
         .sortedWith(compareByDescending<StreamLanguageOption> { it.count }.thenBy { it.code })
 }
@@ -248,23 +291,28 @@ internal fun streamLanguageOptions(streams: List<StreamItem>): List<StreamLangua
 internal const val MIN_LANGUAGE_CHIPS = 2
 
 /** Streams carrying any of [selected]; all of them when nothing is selected. */
-internal fun List<StreamItem>.filterByLanguages(selected: Set<String>): List<StreamItem> =
-    if (selected.isEmpty()) this else filter { stream -> StreamLanguages.detect(stream).any { it in selected } }
+internal fun List<StreamItem>.filterByLanguages(selected: Set<String>, titles: List<String> = emptyList()): List<StreamItem> =
+    if (selected.isEmpty()) this else filter { stream -> StreamLanguages.detect(stream, titles).any { it in selected } }
 
 /**
  * Splits [groups] by the picked [selected] languages. `matching` keeps the streams that carry one
  * of them. `unlisted` keeps the streams whose text names no language at all, so no playable link is
  * lost: the screen shows them in a collapsed section. Streams that name only other languages are the
- * ones the filter hides. With nothing selected, everything is `matching`.
+ * ones the filter hides. Own sources (downloaded, rclone) are left exactly as they are. With nothing selected, everything is `matching`.
  */
 internal data class LanguageSplit(val matching: List<AddonStreamGroup>, val unlisted: List<AddonStreamGroup>)
 
-internal fun splitByLanguages(groups: List<AddonStreamGroup>, selected: Set<String>): LanguageSplit {
+internal fun splitByLanguages(groups: List<AddonStreamGroup>, selected: Set<String>, titles: List<String> = emptyList()): LanguageSplit {
     if (selected.isEmpty()) return LanguageSplit(groups, emptyList())
     val matching = ArrayList<AddonStreamGroup>(groups.size)
     val unlisted = ArrayList<AddonStreamGroup>()
     groups.forEach { group ->
-        val detected = group.streams.map { it to StreamLanguages.detect(it) }
+        // The user's own copies (downloaded, rclone) are never filtered or moved: they stay in their place.
+        if (group.isLocalDownload || group.isRcloneSource) {
+            matching += group
+            return@forEach
+        }
+        val detected = group.streams.map { it to StreamLanguages.detect(it, titles) }
         matching += group.copy(streams = detected.filter { (_, langs) -> langs.any { it in selected } }.map { it.first })
         val rest = detected.filter { (_, langs) -> langs.isEmpty() }.map { it.first }
         if (rest.isNotEmpty()) unlisted += group.copy(streams = rest, isLoading = false)

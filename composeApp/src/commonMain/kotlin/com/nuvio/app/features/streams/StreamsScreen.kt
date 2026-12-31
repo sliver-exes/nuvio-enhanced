@@ -592,12 +592,12 @@ private fun MobileStreamsLayout(
                         onRefresh = onRefresh,
                         keepEmptyTabs = true,
                     )
-                    val languageFilter = rememberStreamLanguageFilter(uiState)
+                    val languageFilter = rememberStreamLanguageFilter(uiState, listOfNotNull(title, episodeTitle).filter { it.isNotBlank() })
                     StreamLanguageRow(languageFilter)
                     val smartSettings by SmartStreamSettingsRepository.state.collectAsStateWithLifecycle()
                     val smartStreams = if (smartSettings.smartSorting) {
                         rememberSmartStreams(
-                            listState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active).uiState,
+                            listState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles).uiState,
                             allState = uiState,
                             debridEnabled = debridEnabled,
                             isEpisode = isEpisode,
@@ -620,7 +620,7 @@ private fun MobileStreamsLayout(
                         )
                     }
 
-                    val listUiState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active)
+                    val listUiState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles)
                     if (listUiState.isEmptyBecauseOfSearch) {
                         StreamSearchEmptyBlock(modifier = Modifier.weight(1f))
                         return@Column
@@ -1765,13 +1765,14 @@ internal fun rememberStreamSearchResult(
     query: String,
     enabled: Boolean,
     languages: Set<String> = emptySet(),
-): StreamSearchResult = remember(uiState, query, enabled, languages) {
+    languageTitles: List<String> = emptyList(),
+): StreamSearchResult = remember(uiState, query, enabled, languages, languageTitles) {
     val terms = if (enabled) query.trim().lowercase().split(' ').filter { it.isNotEmpty() } else emptyList()
     if (terms.isEmpty() && languages.isEmpty()) return@remember StreamSearchResult(uiState, isEmptyBecauseOfSearch = false)
     val searched = if (terms.isEmpty()) uiState.groups else uiState.groups.map { group ->
         group.copy(streams = group.streams.filter { it.matchesSearchTerms(terms) })
     }
-    val split = splitByLanguages(searched, languages)
+    val split = splitByLanguages(searched, languages, languageTitles)
     val filtered = uiState.copy(groups = split.matching)
     StreamSearchResult(
         uiState = filtered,

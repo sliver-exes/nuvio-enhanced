@@ -62,26 +62,32 @@ internal data class StreamLanguageFilterState(
     val saved: Set<String> = emptySet(),
     /** What filters the list: the saved languages the current list has, none when the row is hidden. */
     val active: Set<String>,
+    /** Movie and episode titles blanked out of stream text before languages are read. */
+    val titles: List<String> = emptyList(),
 ) {
     val visible: Boolean get() = options.size >= MIN_LANGUAGE_CHIPS
 }
 
 /** The language options of the streams now listed, and which of the remembered picks apply to them. */
-internal fun streamLanguageFilterState(streams: List<StreamItem>, saved: Set<String>): StreamLanguageFilterState {
-    val options = streamLanguageOptions(streams)
-    val state = StreamLanguageFilterState(options, saved, restoredLanguageSelection(saved, options))
+internal fun streamLanguageFilterState(
+    streams: List<StreamItem>,
+    saved: Set<String>,
+    titles: List<String> = emptyList(),
+): StreamLanguageFilterState {
+    val options = streamLanguageOptions(streams, titles)
+    val state = StreamLanguageFilterState(options, saved, restoredLanguageSelection(saved, options), titles)
     return if (state.visible) state else state.copy(active = emptySet())
 }
 
 @Composable
-internal fun rememberStreamLanguageFilter(uiState: StreamsUiState): StreamLanguageFilterState {
+internal fun rememberStreamLanguageFilter(uiState: StreamsUiState, titles: List<String> = emptyList()): StreamLanguageFilterState {
     LaunchedEffect(Unit) { StreamLanguagePreference.ensureLoaded() }
     val saved by StreamLanguagePreference.saved.collectAsStateWithLifecycle()
     val streams = remember(uiState) { uiState.allStreams }
     // Chip order is per tab and per request: counted once, then only appended to while streams load.
     val order = remember(uiState.requestToken, uiState.selectedFilter) { StreamLanguageOrder() }
-    return remember(streams, saved) {
-        val state = streamLanguageFilterState(streams, saved)
+    return remember(streams, saved, titles) {
+        val state = streamLanguageFilterState(streams, saved, titles)
         val ordered = stableLanguageOrder(order.codes, state.options)
         if (state.visible) order.codes = ordered.map { it.code }
         state.copy(options = ordered)

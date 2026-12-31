@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">Több hangsáv</string>
+    <string name="streams_language_unlisted">Nyelv nincs megadva (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Elrejtés: nyelv nincs megadva (%1$d)</string>
+</resources>

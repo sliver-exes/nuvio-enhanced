@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">একাধিক অডিও</string>
+    <string name="streams_language_unlisted">ভাষা উল্লেখ নেই (%1$d)</string>
+    <string name="streams_language_unlisted_hide">লুকান: ভাষা উল্লেখ নেই (%1$d)</string>
+</resources>

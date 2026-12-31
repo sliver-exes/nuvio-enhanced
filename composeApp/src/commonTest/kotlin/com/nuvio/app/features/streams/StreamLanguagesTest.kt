@@ -231,6 +231,56 @@ class StreamLanguagesTest {
     }
 
     @Test
+    fun `own sources stay visible in place when a language filter is on`() {
+        val ownDownloaded = stream(title = "Movie.2020.1080p.mkv", addonId = DOWNLOADED_ADDON_ID)
+        val ownRclone = listOf(
+            stream(title = "Movie 2020 remux", addonId = RCLONE_ADDON_ID),
+            stream(title = "Movie 2020 English", addonId = RCLONE_ADDON_ID),
+        )
+        val addon = listOf(stream(title = "Movie Hindi"), stream(title = "Movie 1080p"), stream(title = "Movie Tamil"))
+        val groups = listOf(
+            AddonStreamGroup(addonName = "Downloaded", addonId = DOWNLOADED_ADDON_ID, streams = listOf(ownDownloaded)),
+            AddonStreamGroup(addonName = "Rclone", addonId = RCLONE_ADDON_ID, streams = ownRclone),
+            AddonStreamGroup(addonName = "A", addonId = "a", streams = addon),
+        )
+
+        val split = splitByLanguages(groups, setOf("hi"))
+        // Both own groups are kept whole and in their place, ahead of the addon.
+        assertEquals(listOf(DOWNLOADED_ADDON_ID, RCLONE_ADDON_ID, "a"), split.matching.map { it.addonId })
+        assertEquals(listOf(ownDownloaded), split.matching[0].streams)
+        assertEquals(ownRclone, split.matching[1].streams)
+        assertEquals(listOf(addon[0]), split.matching[2].streams)
+        // Only the addon's language-less stream is in "not listed"; none of the own copies.
+        assertEquals(listOf("a"), split.unlisted.map { it.addonId })
+        assertEquals(listOf(addon[1]), split.unlisted.single().streams)
+    }
+
+    @Test
+    fun `the movie title is not read as a language`() {
+        val titles = listOf("The French Connection")
+        assertEquals(setOf("hi"), StreamLanguages.detect(stream(title = "The French Connection 1971 1080p Hindi"), titles))
+        assertEquals(setOf("hi"), StreamLanguages.detect(stream(title = "The.French.Connection.1971.1080p.BluRay.Hindi"), titles))
+        assertEquals(setOf("fr", "hi"), StreamLanguages.detect(stream(title = "The French Connection 1971 1080p Hindi")))
+        // A title that is not in the text takes nothing away.
+        assertEquals(setOf("hi"), StreamLanguages.detect(stream(title = "Dune 2021 Hindi"), listOf("Dune Part Two")))
+        // The language is still read when it is outside the title.
+        assertEquals(setOf("fr"), StreamLanguages.detect(stream(title = "The French Connection 1971 FRENCH"), titles))
+    }
+
+    @Test
+    fun `episode title is blanked too and chips follow`() {
+        val titles = listOf("Money Heist", "The Spanish Prisoner")
+        val streams = listOf(
+            stream(title = "Money.Heist.S01E02.The.Spanish.Prisoner.1080p.Hindi"),
+            stream(title = "Money Heist S01E02 The Spanish Prisoner 1080p English"),
+        )
+        assertEquals(listOf("en" to 1, "hi" to 1), streamLanguageOptions(streams, titles).map { it.code to it.count })
+        val withTitle = streamLanguageOptions(streams).map { it.code }.toSet()
+        assertTrue("es" in withTitle)
+        assertFalse("es" in streamLanguageOptions(streams, titles).map { it.code })
+    }
+
+    @Test
     fun `remembered picks round trip`() {
         assertEquals("hi,ta", StreamLanguagePreference.encode(setOf("ta", "hi")))
         assertEquals(setOf("hi", "ta"), StreamLanguagePreference.decode("hi, ta,"))

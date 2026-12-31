@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_links_open_in_title">Web bağlantılarını şurada aç</string>
+    <string name="web_links_open_in_nuvio">Nuvio tarayıcısı</string>
+    <string name="web_links_open_in_external">Harici tarayıcı</string>
+</resources>

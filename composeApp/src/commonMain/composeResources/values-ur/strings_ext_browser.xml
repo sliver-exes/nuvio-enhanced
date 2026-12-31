@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_links_open_in_title">ویب لنکس کھولیں</string>
+    <string name="web_links_open_in_nuvio">Nuvio براؤزر</string>
+    <string name="web_links_open_in_external">بیرونی براؤزر</string>
+</resources>

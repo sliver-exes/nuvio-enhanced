@@ -52,6 +52,12 @@ import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.browser_mirror_archive_no_range
 import nuvio.composeapp.generated.resources.browser_mirror_checking
+import nuvio.composeapp.generated.resources.browser_find_cancel
+import nuvio.composeapp.generated.resources.browser_find_challenge
+import nuvio.composeapp.generated.resources.browser_find_nothing
+import nuvio.composeapp.generated.resources.browser_find_open
+import nuvio.composeapp.generated.resources.browser_find_timeout
+import nuvio.composeapp.generated.resources.browser_find_title
 import nuvio.composeapp.generated.resources.browser_mirror_download
 import nuvio.composeapp.generated.resources.browser_mirror_none
 import nuvio.composeapp.generated.resources.browser_mirror_notice_cannot_play
@@ -135,10 +141,51 @@ internal fun BrowserMirrorSheet(controller: BrowserMirrorController) {
                     modifier = Modifier.padding(horizontal = tokens.spacing.screenHorizontal, vertical = NuvioTokens.Space.s4),
                 )
             }
+            if (state.finding) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = tokens.spacing.screenHorizontal, vertical = NuvioTokens.Space.s8),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s8),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.browser_find_title),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.colors.textSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = stringResource(Res.string.browser_find_cancel),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tokens.colors.accent,
+                        modifier = Modifier.clickable { controller.dismiss() }.padding(NuvioTokens.Space.s8),
+                    )
+                }
+            }
+            state.findFailure?.let { failure ->
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = tokens.spacing.screenHorizontal, vertical = NuvioTokens.Space.s8)) {
+                    Text(
+                        text = stringResource(
+                            when (failure) {
+                                FindFailure.Challenge -> Res.string.browser_find_challenge
+                                FindFailure.TimedOut -> Res.string.browser_find_timeout
+                                FindFailure.NothingFound -> Res.string.browser_find_nothing
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.colors.textSecondary,
+                    )
+                    Text(
+                        text = stringResource(Res.string.browser_find_open),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tokens.colors.accent,
+                        modifier = Modifier.clickable { controller.openInBrowser() }.padding(vertical = NuvioTokens.Space.s12),
+                    )
+                }
+            }
             val files = state.files
             val pages = state.pages
             var expanded by remember { mutableStateOf(false) }
-            if (files.isEmpty() && pages.isEmpty()) {
+            if (files.isEmpty() && pages.isEmpty() && !state.finding && state.findFailure == null) {
                 Text(
                     text = stringResource(if (state.probing) Res.string.browser_mirror_checking else Res.string.browser_mirror_none),
                     style = MaterialTheme.typography.bodyMedium,
@@ -149,7 +196,7 @@ internal fun BrowserMirrorSheet(controller: BrowserMirrorController) {
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
                 files.firstOrNull()?.let { best ->
                     item(key = "best ${best.url}") {
-                        MirrorRow(best, onPlay = { controller.play(best) }, onDownload = { controller.download(best) })
+                        MirrorRow(best, primary = state.primary, onPlay = { controller.play(best) }, onDownload = { controller.download(best) })
                     }
                 }
                 if (files.size > 1) {
@@ -172,7 +219,7 @@ internal fun BrowserMirrorSheet(controller: BrowserMirrorController) {
                     }
                     if (expanded) {
                         itemsIndexed(files.drop(1), key = { index, mirror -> "other $index ${mirror.url}" }) { _, mirror ->
-                            MirrorRow(mirror, onPlay = { controller.play(mirror) }, onDownload = { controller.download(mirror) })
+                            MirrorRow(mirror, primary = state.primary, onPlay = { controller.play(mirror) }, onDownload = { controller.download(mirror) })
                         }
                     }
                 }
@@ -200,8 +247,10 @@ private fun kindIcon(kind: MirrorKind): ImageVector = when (kind) {
 }
 
 @Composable
-private fun MirrorRow(mirror: ProbedMirror, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun MirrorRow(mirror: ProbedMirror, primary: MirrorAction, onPlay: () -> Unit, onDownload: () -> Unit) {
     val tokens = MaterialTheme.nuvio
+    // The button for what the person did last (or the default) is the one with the tinted disc.
+    val leadingMark = Modifier.background(tokens.colors.accent.copy(alpha = 0.16f), CircleShape)
     val detail = listOfNotNull(
         mirror.sizeBytes?.let { formatBytes(it) },
         mirror.mimeType,
@@ -241,11 +290,11 @@ private fun MirrorRow(mirror: ProbedMirror, onPlay: () -> Unit, onDownload: () -
         }
         if (mirror.alive) {
             if (mirror.canPlay()) {
-                IconButton(onClick = onPlay, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onPlay, modifier = Modifier.size(40.dp).then(if (primary == MirrorAction.Play) leadingMark else Modifier)) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(Res.string.browser_mirror_play), tint = tokens.colors.accent)
                 }
             }
-            IconButton(onClick = onDownload, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = onDownload, modifier = Modifier.size(40.dp).then(if (primary == MirrorAction.Download) leadingMark else Modifier)) {
                 Icon(Icons.Rounded.Download, contentDescription = stringResource(Res.string.browser_mirror_download), tint = tokens.colors.textPrimary)
             }
         }

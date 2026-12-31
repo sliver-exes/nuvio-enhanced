@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_links_open_in_title">Open web links in</string>
+    <string name="web_links_open_in_nuvio">Nuvio browser</string>
+    <string name="web_links_open_in_external">External browser</string>
+    <string name="browser_find_title">Finding direct link…</string>
+    <string name="browser_find_cancel">Cancel</string>
+    <string name="browser_find_challenge">This page asks you to verify you are human or sign in, so Nuvio cannot get the link by itself.</string>
+    <string name="browser_find_timeout">The page took too long to give a link.</string>
+    <string name="browser_find_nothing">No direct link was found on this page.</string>
+    <string name="browser_find_open">Open in browser</string>
+</resources>

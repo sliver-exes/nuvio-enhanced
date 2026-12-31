@@ -13,6 +13,7 @@ import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,15 +35,29 @@ import kotlin.math.roundToInt
 actual fun LockPlayerToLandscape() {
     val activity = LocalContext.current.findActivity() ?: return
     if (!activity.shouldForceLandscapePlayer()) return
+    val portrait = PlayerOrientationPreference.portrait.collectAsState().value
+    val target = if (portrait) {
+        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    } else {
+        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
 
     DisposableEffect(activity) {
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-
         onDispose {
-            // Not the previous value: if Android killed the app during playback, that is this lock itself.
+            // Not the value read on entry: after a process or activity restart that is the lock itself.
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            PlayerOrientationPreference.reset()
         }
     }
+    SideEffect {
+        if (activity.requestedOrientation != target) activity.requestedOrientation = target
+    }
+}
+
+@Composable
+actual fun rememberPlayerOrientationToggleSupported(): Boolean {
+    val activity = LocalContext.current.findActivity() ?: return false
+    return activity.shouldForceLandscapePlayer()
 }
 
 @Composable

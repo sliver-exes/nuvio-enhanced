@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_links_open_in_title">இணைய இணைப்புகளைத் திறக்க</string>
+    <string name="web_links_open_in_nuvio">Nuvio உலாவி</string>
+    <string name="web_links_open_in_external">வெளிப்புற உலாவி</string>
+</resources>

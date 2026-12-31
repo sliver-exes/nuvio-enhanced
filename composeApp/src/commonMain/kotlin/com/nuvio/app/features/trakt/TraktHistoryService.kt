@@ -101,8 +101,15 @@ internal object TraktHistoryService {
         )
     }
 
-    suspend fun removePlayback(contentId: String, season: Int?, episode: Int?) {
-        TraktSyncRepository.refresh(TrackingRefreshIntent.INVALIDATED)
+    /** [refreshBefore] and [refreshAfter] let a batch of removals refresh once (fork:trakt:batch-removal). */
+    suspend fun removePlayback(
+        contentId: String,
+        season: Int?,
+        episode: Int?,
+        refreshBefore: Boolean = true,
+        refreshAfter: Boolean = true,
+    ) {
+        if (refreshBefore) TraktSyncRepository.refresh(TrackingRefreshIntent.INVALIDATED)
         val target = parseTraktContentIds(contentId).toSyncIds() ?: return
         val canonical = traktCanonicalContentId(contentId)
         val contentType = if (season != null) {
@@ -149,7 +156,13 @@ internal object TraktHistoryService {
             }
         }
         ForkSyncHooks.traktPlaybackRemoval(contentId, season, episode, complete = !retryLater) // fork:sync:removal-queue
-        if (removed.isNotEmpty()) commitAndRefresh(TraktMutationReceipt.PlaybackRemoved(removed))
+        if (removed.isNotEmpty()) {
+            if (refreshAfter) {
+                commitAndRefresh(TraktMutationReceipt.PlaybackRemoved(removed))
+            } else {
+                TraktSyncRepository.commit(TraktMutationReceipt.PlaybackRemoved(removed))
+            }
+        }
     }
 
     private suspend fun commitAndRefresh(receipt: TraktMutationReceipt) {

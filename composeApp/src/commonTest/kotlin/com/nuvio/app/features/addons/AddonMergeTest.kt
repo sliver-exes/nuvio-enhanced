@@ -52,3 +52,45 @@ class AddonMergeTest {
         )
     }
 }
+
+class AddonPullPlanTest {
+    private fun row(url: String) = AddonRow(url)
+
+    @Test
+    fun `an unsynced local add-on survives the first pull after the upgrade`() {
+        val plan = reconcileAddonPull(
+            afterEdits = listOf(row("https://a/manifest.json")),
+            local = listOf(row("https://a/manifest.json"), row("https://local/manifest.json")),
+            baseline = listOf("https://a/manifest.json"),
+            dirty = false,
+        )
+        assertEquals(listOf("https://a/manifest.json", "https://local/manifest.json"), plan.rows.map { it.manifestUrl })
+        assertEquals(true, plan.push)
+    }
+
+    @Test
+    fun `an empty server never wipes a never-synced local list`() {
+        val plan = reconcileAddonPull(emptyList(), listOf(row("https://x/manifest.json")), emptyList(), dirty = false)
+        assertEquals(listOf("https://x/manifest.json"), plan.rows.map { it.manifestUrl })
+        assertEquals(true, plan.push)
+    }
+
+    @Test
+    fun `the dirty flag makes the local list win`() {
+        val plan = reconcileAddonPull(
+            afterEdits = listOf(row("https://a/manifest.json"), row("https://b/manifest.json")),
+            local = listOf(row("https://a/manifest.json")),
+            baseline = listOf("https://a/manifest.json", "https://b/manifest.json"),
+            dirty = true,
+        )
+        assertEquals(listOf("https://a/manifest.json"), plan.rows.map { it.manifestUrl })
+        assertEquals(true, plan.push)
+    }
+
+    @Test
+    fun `a synced device follows the server including an empty list`() {
+        val plan = reconcileAddonPull(emptyList(), listOf(row("https://a/manifest.json")), listOf("https://a/manifest.json"), dirty = false)
+        assertEquals(emptyList(), plan.rows)
+        assertEquals(false, plan.push)
+    }
+}

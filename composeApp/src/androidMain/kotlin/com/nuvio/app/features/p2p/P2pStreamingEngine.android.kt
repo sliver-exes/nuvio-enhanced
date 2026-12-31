@@ -230,9 +230,7 @@ actual object P2pStreamingEngine {
                     torrentHash
                 } else {
                     withP2pMetadataTimeout {
-                        activeEngine.addMagnet(
-                            buildP2pMagnetUri(request.infoHash, (DEFAULT_TRACKERS + request.trackers).distinct()),
-                        )
+                        activeEngine.addMagnet(magnetForRequest(request)) // fork:p2p:tracker-cap
                     }.also { knownTorrentIds += it }
                 }
                 val stream = activeEngine.prepareStream(
@@ -299,10 +297,7 @@ actual object P2pStreamingEngine {
         var startupStatsJob: Job? = null
         return try {
             phase.set("build_magnet")
-            val magnetUri = buildP2pMagnetUri(
-                request.infoHash,
-                (DEFAULT_TRACKERS + request.trackers).distinct(),
-            )
+            val magnetUri = magnetForRequest(request) // fork:p2p:tracker-cap
             logPhase(requestSequence, startedAtMs, phase.get())
 
             phase.set("ensure_engine")
@@ -330,7 +325,7 @@ actual object P2pStreamingEngine {
             val torrentId = if (reusedTorrent) {
                 canonicalHash
             } else {
-                resolvedEngine.addMagnet(magnetUri).also { knownTorrentIds += it }
+                resolvedEngine.addMagnetRacingCache(request.infoHash, magnetUri).also { knownTorrentIds += it } // fork:p2p:bep9-race
             }
             ensureCurrentGeneration(generation)
             Log.i(

@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 internal data class CachedProfilePinPayload(
     val salt: String,
     val digest: String,
+    val profileUserId: String = "", // fork:profiles:pin-account
     val profileUpdatedAt: String = "",
 )
 

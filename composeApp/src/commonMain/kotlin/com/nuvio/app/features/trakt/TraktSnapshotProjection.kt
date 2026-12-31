@@ -7,6 +7,7 @@ import com.nuvio.app.features.watching.sync.TraktWatchedProjectionCandidate
 import com.nuvio.app.features.watching.sync.ambiguousTraktWatchedShowIds
 import com.nuvio.app.features.watching.sync.buildTraktWatchedProjection
 import com.nuvio.app.features.watching.sync.traktWatchedContentIds
+import com.nuvio.app.features.watchprogress.WatchProgressCompletionPercentThreshold
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import com.nuvio.app.features.watchprogress.WatchProgressSourceTraktHistory
 import com.nuvio.app.features.watchprogress.WatchProgressSourceTraktPlayback
@@ -162,7 +163,7 @@ private fun mergedProgress(
     .sortedByDescending(WatchProgressEntry::lastUpdatedEpochMs)
 
 internal const val AMBIGUOUS_SIBLING = "__ambiguous__"
-private const val TRAKT_PLAYBACK_COMPLETION_PERCENT = 90f
+
 
 internal fun traktCanonicalContentId(contentId: String): String {
     val parsed = parseTraktContentIds(contentId)
@@ -374,7 +375,7 @@ private fun completedEpisodeEntry(
 
 private fun TraktSyncPlayback.toProgressEntry(): WatchProgressEntry? {
     if (progress <= 0f) return null
-    val completed = progress >= TRAKT_PLAYBACK_COMPLETION_PERCENT
+    val completed = progress >= WatchProgressCompletionPercentThreshold // fork:trakt:watched-threshold (the user setting, not a fixed 90)
     movie?.let { media ->
         val contentId = media.ids.contentId().takeIf(String::isNotBlank) ?: return null
         return WatchProgressEntry(

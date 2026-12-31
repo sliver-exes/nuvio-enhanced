@@ -77,6 +77,20 @@ class ReachedPlaybackPositionTest {
         assertEquals(120_000L, reached.resolve(seeking.copy(positionMs = DURATION_MS)).positionMs)
     }
 
+    @Test
+    fun aStreamThatDiesNinetySecondsBeforeTheEndIsEarlyEvenPastEightyPercent() {
+        reached.resolve(playing(510_000L))
+
+        assertEndsEarlyAt(510_000L)
+    }
+
+    @Test
+    fun anEndWithinSixtySecondsOfTheDurationIsAnEnd() {
+        reached.resolve(playing(545_000L))
+
+        assertTrue(reached.resolve(ended(DURATION_MS)).isEnded)
+    }
+
     private fun assertEndsEarlyAt(positionMs: Long, reported: Long = DURATION_MS) {
         val snapshot = reached.resolve(ended(reported))
         assertFalse(snapshot.isEnded)

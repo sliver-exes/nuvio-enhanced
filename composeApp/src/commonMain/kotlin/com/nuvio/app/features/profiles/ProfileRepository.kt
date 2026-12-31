@@ -85,6 +85,7 @@ object ProfileRepository {
     val state: StateFlow<ProfileState> = _state.asStateFlow()
 
     private var activeProfileIndex: Int = 1
+    private var lastPullFailed = false // fork:profiles:pull-guard
     private var loadedCacheForUserId: String? = null
 
     val activeProfileId: Int get() = activeProfileIndex
@@ -125,8 +126,19 @@ object ProfileRepository {
         }
 
         if (stored.userId != userId) {
+            // fork:profiles:account-swap - a snapshot from a previous account must not leave its PIN verifier,
+            // attempt counters or biometric key behind
             _state.value = ProfileState()
             activeProfileIndex = 1
+            (1..MAX_PROFILES).forEach {
+                runCatching {
+                    ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + it)
+                    ProfilePinCacheStorage.removePayload(it)
+                }
+            }
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                runCatching { ProfileBiometricAuth.disable(1, stored.userId) }
+            }
             return
         }
 
@@ -152,6 +164,7 @@ object ProfileRepository {
             val profiles = result.decodeList<NuvioProfile>().sortedBy { it.profileIndex }
                 .ifEmpty { listOf(defaultPrimaryProfile()) }
             if (AuthRepository.state.value != authState) return null
+            lastPullFailed = false // fork:profiles:pull-guard
             _state.value = _state.value.copy(
                 profiles = profiles,
                 isLoaded = true,
@@ -169,6 +182,7 @@ object ProfileRepository {
             if (AuthRepository.state.value != authState) return null
             if (AuthRepository.signOutIfSessionInvalid(e, "Profile pull")) return null
             log.e(e) { "Failed to pull profiles" }
+            lastPullFailed = true // fork:profiles:pull-guard
             if (!_state.value.isLoaded) {
                 _state.value = _state.value.copy(isLoaded = true)
             }
@@ -242,6 +256,11 @@ object ProfileRepository {
         if (AuthRepository.state.value.isAnonymous) {
             applyPayloadsLocally(profiles)
             return true
+        }
+        // fork:profiles:pull-guard - never push a list built from a cache the server did not confirm
+        if (lastPullFailed) {
+            pullProfiles()
+            if (lastPullFailed) return false
         }
         try {
             val params = buildJsonObject {
@@ -327,6 +346,7 @@ object ProfileRepository {
                     name = name,
                     avatarColorHex = avatarColorHex,
                     usesPrimaryAddons = usesPrimaryAddons,
+                    usesPrimaryPlugins = profile.usesPrimaryPlugins, // fork:profiles:keep-primary-plugins (an edit never pushes false)
                     avatarId = avatarId,
                     avatarUrl = avatarUrl,
                     profileBackgroundId = profileBackgroundId,
@@ -549,6 +569,7 @@ object ProfileRepository {
         val payload = CachedProfilePinPayload(
             salt = salt,
             digest = hashProfilePin(profileIndex = profileIndex, salt = salt, pin = pin),
+            profileUserId = profile?.userId.orEmpty(), // fork:profiles:pin-account
             profileUpdatedAt = profile?.updatedAt.orEmpty(),
         )
         ProfilePinCacheStorage.savePayload(profileIndex, json.encodeToString(payload))
@@ -575,6 +596,16 @@ object ProfileRepository {
             unlocked = false,
             message = localizedString(Res.string.profile_pin_offline_verification_requires_online),
         )
+
+        if (cached.profileUserId != profile.userId) { // fork:profiles:pin-account
+            // The verifier is account-bound. Never allow a cache from another account
+            // to authorize this profile, even if profile indexes overlap.
+            ProfilePinCacheStorage.removePayload(profileIndex)
+            return PinVerifyResult(
+                unlocked = false,
+                message = localizedString(Res.string.profile_pin_offline_verification_requires_online),
+            )
+        }
 
         if (
             cached.profileUpdatedAt.isNotBlank() &&

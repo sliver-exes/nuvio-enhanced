@@ -70,9 +70,8 @@ internal object LocalAccountDataCleaner {
         (1..MAX_PROFILES).forEach { profileIndex ->
             val removed = try {
                 // The throttle state lives at its own offset, so removing only the PIN cache leaves it behind.
-                ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
-                ProfilePinCacheStorage.removePayload(profileIndex)
-                true
+                val attemptsRemoved = ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
+                ProfilePinCacheStorage.removePayload(profileIndex) && attemptsRemoved // fork:storage:wipe-result
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

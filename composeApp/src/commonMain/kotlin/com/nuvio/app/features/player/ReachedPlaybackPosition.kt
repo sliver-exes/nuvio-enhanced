@@ -1,6 +1,5 @@
 package com.nuvio.app.features.player
 
-import com.nuvio.app.features.tracking.TRACKING_COMPLETION_BAR_PERCENT
 import kotlin.math.abs
 
 /** A seek this close to the end can finish before a position is read there. */
@@ -9,11 +8,15 @@ private const val SEEK_TO_END_MS = 5_000L
 /** How close to the duration an engine can report the end of the file. */
 private const val NEAR_END_MS = 500L
 
+/** fork:player:abrupt-end - an end more than this long before the duration is a dead stream. */
+internal const val ABRUPT_END_MIN_REMAINING_MS = 60_000L
+
 /**
- * Whether the position is where a viewing ends. An unknown duration is left to the normal path.
+ * Whether the position is where a viewing ends: within [ABRUPT_END_MIN_REMAINING_MS] of the
+ * duration. An unknown duration is left to the normal path.
  */
 internal fun hasReachedPlaybackEnd(positionMs: Long, durationMs: Long): Boolean =
-    durationMs <= 0L || positionMs * 100.0 / durationMs >= TRACKING_COMPLETION_BAR_PERCENT
+    durationMs <= 0L || durationMs - positionMs <= ABRUPT_END_MIN_REMAINING_MS
 
 /**
  * Tells the real end of a playback from the one an engine reports when the stream dies.

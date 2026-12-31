@@ -73,6 +73,8 @@ data class WatchProgressEntry(
      * credits from being read as a finished one, the same way the tracker reads it.
      */
     val completionFraction: Float? = null,
+    /** fork:watchprogress:outro-migrate - read-only: 4.3.1 stored where the credits start; folded into [completionFraction] on load. */
+    val outroStartMs: Long? = null,
     val source: String = WatchProgressSourceLocal,
     override val trackingProviderId: String? = null,
     override val trackingProviderItemId: String? = null,

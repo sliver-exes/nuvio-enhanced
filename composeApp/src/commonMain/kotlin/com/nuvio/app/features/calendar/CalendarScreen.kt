@@ -31,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.nuvio.app.core.format.firstDayOfWeek
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.nuvio
@@ -47,6 +46,8 @@ import nuvio.composeapp.generated.resources.calendar_view_agenda
 import nuvio.composeapp.generated.resources.calendar_view_month
 import org.jetbrains.compose.resources.stringResource
 
+private const val MONDAY = 1
+
 internal const val CALENDAR_HEADER_KEY = "calendar_header"
 
 @Composable
@@ -61,7 +62,7 @@ fun CalendarScreen(
     var viewMode by remember { mutableStateOf(CalendarRepository.viewMode()) }
     var monthIndex by rememberSaveable { mutableIntStateOf(CalendarMonth.of(state.today).index) }
     var selectedDay by rememberSaveable { mutableLongStateOf(state.today) }
-    val firstDayOfWeek = remember { firstDayOfWeek() }
+    val firstDayOfWeek = MONDAY // fork:calendar:monday-first
 
     LaunchedEffect(Unit) {
         CalendarRepository.refreshOnTargetChanges()

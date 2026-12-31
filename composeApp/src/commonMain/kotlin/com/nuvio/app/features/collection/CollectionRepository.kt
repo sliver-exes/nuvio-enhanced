@@ -73,7 +73,16 @@ object CollectionRepository {
             }
         }.onFailure { e ->
             log.e(e) { "Failed to load collections from storage" }
+            // fork:collections:unreadable - kept once in a side copy; edits made now must not sync over the unread data.
             isLocalUnreadable = true
+            rawCollectionsJson = JsonArray(emptyList())
+            runCatching {
+                backupUnreadableCollectionsPayload(
+                    payload,
+                    CollectionStorage::loadUnreadableBackup,
+                    CollectionStorage::saveUnreadableBackup,
+                )
+            }
         }
     }
 
@@ -251,7 +260,7 @@ object CollectionRepository {
     private fun persist(sync: Boolean = true) {
         runCatching {
             CollectionStorage.savePayload(mergedCollectionsJson().toString())
-            if (sync) {
+            if (sync && !isLocalUnreadable) { // fork:collections:unreadable
                 _localChangeEvents.tryEmit(Unit)
             }
         }.onFailure { e ->

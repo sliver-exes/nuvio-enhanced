@@ -110,6 +110,8 @@ import com.nuvio.app.core.ui.rememberHeroStretchState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.nuvio.app.features.details.components.DetailActions
+import com.nuvio.app.features.details.components.detailFloatingHeaderHeight
+import androidx.compose.foundation.gestures.scrollBy
 import com.nuvio.app.features.details.components.CommentDetailSheet
 import com.nuvio.app.features.details.components.DetailAdditionalInfoSection
 import com.nuvio.app.features.details.components.DetailCastSection
@@ -196,6 +198,9 @@ import com.nuvio.app.core.ui.platformPhysicalTopInset
 import com.nuvio.app.navigation.DetailEpisodeFocus
 import com.nuvio.app.navigation.LocalUseNativeNavigation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
@@ -1251,6 +1256,23 @@ fun MetaDetailsScreen(
                         leadingItemCount = 1,
                         stickyBackground = heroGradientColor ?: colorScheme.background,
                     )
+                    if (episodeFocus != null) { // fork:streams:episode-scroll (navigator list: scroll to the focused episode once)
+                        val floatingHeaderPx = with(density) { detailFloatingHeaderHeight().toPx() }
+                        val nav = forkEpisodeHost.navigator
+                        LaunchedEffect(meta.id, episodeFocus) {
+                            if (!nav.initialScrollPending) return@LaunchedEffect
+                            val target = snapshotFlow {
+                                nav.initialScrollIndex?.takeIf { it < listState.layoutInfo.totalItemsCount }
+                            }.filterNotNull().first()
+                            listState.scrollToItem(target)
+                            // The sticky bar reports its real height once it is composed above the target.
+                            val barPx = withTimeoutOrNull(1_000) {
+                                snapshotFlow { nav.stickyBarHeightPx }.first { it > 0 }
+                            } ?: 0
+                            listState.scrollBy(-(floatingHeaderPx + barPx))
+                            nav.initialScrollPending = false
+                        }
+                    }
                     val forkDetailActions = ForkStreamsHooks.detailExtraActions( // fork:streams:detail-actions
                         meta = meta,
                         season = forkEpisodeHost.navigator.selectedSeason,
@@ -2416,8 +2438,8 @@ private fun LazyListScope.configuredMetaSectionItems(
                 meta = meta,
                 horizontalPadding = contentHorizontalPadding,
                 contentMaxWidth = contentMaxWidth,
-                preferredSeasonNumber = focusedEpisode?.let { normalizeSeasonNumber(it.season) } ?: preferredEpisodeSeasonNumber, // fork:streams:episode-navigator (opened on an episode: its season)
-                preferredEpisodeNumber = preferredEpisodeNumber,
+                preferredSeasonNumber = focusedEpisode?.season ?: preferredEpisodeSeasonNumber, // fork:streams:episode-scroll
+                preferredEpisodeNumber = focusedEpisode?.episode ?: preferredEpisodeNumber, // fork:streams:episode-scroll
                 progressByVideoId = progressByVideoId,
                 watchedKeys = watchedKeys,
                 episodeRatings = episodeImdbRatings,

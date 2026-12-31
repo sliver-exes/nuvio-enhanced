@@ -70,6 +70,23 @@ object TrackingRatings {
             false
         }
         if (saved) recent.update { it + (media.ratingKey(provider.providerId) to rating?.toDouble()) }
+        // fork:tracking:fan-out - the rating also goes to every other connected tracker that takes it, as 4.3.1 did.
+        if (saved) {
+            val connected = TrackingProviderRegistry.connectedProviderIds.value
+            TrackingProviderRegistry.ratingProviders()
+                .filter { it.providerId != provider.providerId && it.providerId in connected }
+                .filter { media.ratingSeason == null || it.supportsSeasonRatings }
+                .filter { it.supports(media) }
+                .forEach { other ->
+                    try {
+                        other.rate(ProfileRepository.activeProfileId, media, rating)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // best effort: the chosen source already holds the rating
+                    }
+                }
+        }
         saved
     }
 

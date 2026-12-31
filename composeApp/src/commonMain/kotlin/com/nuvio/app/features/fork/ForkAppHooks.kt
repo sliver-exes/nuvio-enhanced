@@ -37,9 +37,14 @@ object ForkAppHooks {
         return enabled
     }
 
-    /** The gate's Loading screen: upstream's splash animation first, the fork intro on any later visit. */
+    /** The gate's Loading screen: upstream's splash animation only; with motion off the fork intro, never both. */
     @Composable
-    fun AppIntro(playAnimation: Boolean, onAnimationFinished: () -> Unit, modifier: Modifier = Modifier) {
+    fun AppIntro(
+        playAnimation: Boolean,
+        onAnimationFinished: () -> Unit,
+        modifier: Modifier = Modifier,
+        upstreamIntroPlayed: Boolean = false,
+    ) {
         if (playAnimation) {
             Box(
                 modifier = modifier.background(MaterialTheme.nuvio.colors.background),
@@ -47,6 +52,9 @@ object ForkAppHooks {
             ) {
                 LaunchAnimation(onFinished = onAnimationFinished)
             }
+        } else if (upstreamIntroPlayed) {
+            // fork:app:splash - upstream's animation already played: wait on the plain background, no second animation
+            Box(modifier = modifier.background(MaterialTheme.nuvio.colors.background))
         } else {
             AppIntroContent(modifier = modifier)
         }

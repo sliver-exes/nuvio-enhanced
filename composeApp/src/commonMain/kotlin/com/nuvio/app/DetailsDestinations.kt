@@ -84,7 +84,6 @@ internal fun DetailsDestination(
 ) {
     val onBack = rememberGuardedPopBackStack(navController, route)
     val onOpenMeta = rememberOpenMeta(navController)
-    val moreLikeThisTitle = stringResource(Res.string.details_more_like_this)
     val directorRole = stringResource(Res.string.person_role_director)
     val writerRole = stringResource(Res.string.person_role_writer)
     val creatorRole = stringResource(Res.string.person_role_creator)
@@ -98,32 +97,9 @@ internal fun DetailsDestination(
         onBack = onBack,
         onPlay = onPlay,
         onPlayManually = onPlayManually,
-        onPlayExternally = onPlayExternally,
-        onPlayFromStart = onPlayFromStart,
         onOpenMeta = onOpenMeta,
-        onOpenMoreLikeThis = { meta ->
-            val source = meta.moreLikeThisSource
-            if (source != null) {
-                val launchId = CatalogLaunchStore.put(
-                    CatalogLaunch(
-                        title = moreLikeThisTitle,
-                        subtitle = meta.name,
-                        target = CatalogTarget.MoreLikeThis(
-                            itemId = meta.id,
-                            itemType = meta.type,
-                            source = source,
-                        ),
-                    ),
-                )
-                navController.navigate(
-                    CatalogRoute(
-                        launchId = launchId,
-                        title = moreLikeThisTitle,
-                        subtitle = meta.name,
-                    ),
-                )
-            }
-        },
+        // fork:app:details-extras: onPlayExternally, onPlayFromStart and onOpenMoreLikeThis (CatalogTarget.MoreLikeThis) wait
+        // for MetaDetailsScreen to take them back (NEED:O2); DetailsDestination keeps the params so MainAppContent stays wired.
         onCastClick = { person, avatarTransitionKey ->
             val tmdbId = person.tmdbId
             if (tmdbId != null && tmdbId > 0) {

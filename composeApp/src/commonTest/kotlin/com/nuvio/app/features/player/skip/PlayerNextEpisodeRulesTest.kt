@@ -112,4 +112,41 @@ class PlayerNextEpisodeRulesTest {
             assertTrue(cardAt(2_571_000L, mode, listOf(shortTailOutro, scene)))
         }
     }
+
+    // fork:player:release-time. 2026-06-01T12:00:00Z
+    private val now = 1_780_315_200_000L
+
+    @Test
+    fun anEpisodeWithAPastDateHasAired() {
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("2026-05-31", now))
+    }
+
+    @Test
+    fun anEpisodeWithAFutureDateHasNotAired() {
+        assertFalse(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-02", now))
+    }
+
+    @Test
+    fun aZonedTimestampUsesTheExactReleaseTime() {
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-01T11:59:59Z", now))
+        assertFalse(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-01T20:00:00Z", now))
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-01T20:00:00+09:00", now))
+    }
+
+    @Test
+    fun blankOrUnparseableReleaseCountsAsAired() {
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired(null, now))
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("  ", now))
+        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("soon", now))
+    }
+
+    @Test
+    fun movieRecommendationStagesFollowTheEnding() {
+        assertEquals(0, PlayerNextEpisodeRules.movieRecommendationStage(0, 7_200_000L, false))
+        assertEquals(1, PlayerNextEpisodeRules.movieRecommendationStage(7_000_000L, 7_200_000L, false))
+        assertEquals(2, PlayerNextEpisodeRules.movieRecommendationStage(7_180_000L, 7_200_000L, false))
+        assertEquals(3, PlayerNextEpisodeRules.movieRecommendationStage(0, 0, true))
+        assertTrue(PlayerNextEpisodeRules.movieRecommendationShown(2, 1))
+        assertFalse(PlayerNextEpisodeRules.movieRecommendationShown(1, 1))
+    }
 }

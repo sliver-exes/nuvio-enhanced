@@ -191,6 +191,7 @@ object AddonRepository {
     /** Swaps the installed addon with [manifest]'s id for this manifest in place: same position, enabled state and name. */
     suspend fun replaceAddon(manifest: AddonManifest): AddAddonResult {
         _pendingReplacement.value = null
+        val alreadyInstalledMessage = getString(Res.string.addon_already_installed) // fork:app:addon-lock: no suspension inside the lock
         val target = synchronized(stateLock) { sync }
         val error = synchronized(stateLock) {
             if (!isCurrent(target)) return@synchronized Res.string.addon_load_manifest_failed
@@ -205,7 +206,7 @@ object AddonRepository {
             val newUrl = manifest.transportUrl
             val oldUrl = existing.manifestUrl
             if (newUrl != oldUrl && addons.any { it.manifestUrl == newUrl }) {
-                return AddAddonResult.Error(getString(Res.string.addon_already_installed))
+                return AddAddonResult.Error(alreadyInstalledMessage)
             }
             val index = addons.indexOfFirst { it.manifestUrl == oldUrl }
             _uiState.update { state ->

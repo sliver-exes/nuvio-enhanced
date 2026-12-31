@@ -2,7 +2,7 @@ package com.nuvio.app.features.addons
 
 // fork:services:addon-merge - helpers kept from the fork (FORK-PATCHES-services.md). Upstream's pending-edit log
 // (AddonSync.applyEdits) decides what a pull keeps; these stay for the custom-name rule, for folding addons that
-// share a manifest id. The three-way url merge lives in ForkAddonSync.kt.
+// share a manifest id. The three-way url merge lives in ForkAddonSync.kt. Map of all hooks: docs/FORK-PATCHES.md.
 
 /**
  * The server stores the manifest name for addons without a custom name, so a pulled name that

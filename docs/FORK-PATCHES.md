@@ -152,3 +152,52 @@ These files are upstream files carrying the fork's downloads feature. On the nex
 - commonMain/features/settings/ProfileInsightsSettingsPage.kt, AdvancedSettingsPage.kt : insights-upcoming (library release schedule is gone upstream; ForkServicesHooks reads CalendarRepository)
 - commonMain/features/downloads/DownloadTorrentSource.kt : torrent-helpers (fork file; the DownloadTorrentSource class itself is upstream's, in DownloadsModels)
 - ci/engine/0001-peer-discovery.patch : rebased to engine v0.1.9 (only the user-agent context line changed; `git apply --check` passes on v0.1.9)
+
+## Integration fixes (4.4.0, test-driven)
+
+Each change below was made to satisfy a failing test or a lost fork behaviour; markers are `// fork:<area>:<name>`.
+- home:hero-portrait (HomeHeroSection via ForkHomeHeroHooks.portraitHeroHeight): portrait hero height = width x 1.5.
+- library:tolerant-decode (LibraryStoragePayload.kt): reads `snapshotVersion` with `intOrNull`.
+- services:retry-after-cap (BackendRateLimit.kt): the 30 s cap sits at the two backend call sites; Trakt's activity limit keeps the full Retry-After.
+- streams:usenet-resolution (NewznabProtocol.kt, StreamRankingEngine.kt): fork 544085bd5 (resolution tag, `cam` needs a separator) re-applied after upstream moved the file to commonMain.
+- services:addon-merge (features/fork/ForkAddonMerge.kt, AddonRepository.applyRows): `customAddonName` and `mergeDuplicateAddons` back with their tests; the pull plan is ForkAddonSync.kt (fork:services:addon-sync). With a queued edit the server list plus the edit decides; the dirty flag and the never-synced migration only cover a device without a queue; a clean pull saves the synced baseline.
+- player:sidecar-restore (PlayerEngine.android.kt): a rebuild that keeps the loaded subtitle cues (decoder fallback) does not start the sidecar download again.
+- player: PlayerCastBridge hands the wrapped controller to the sink on the first bind (the surface can report it before the SideEffect that binds the sink).
+- streams:episode-navigator (MetaDetailsScreen.kt): the focus scroll counts the navigator's sticky bar item; the list opens on the focused episode's season.
+- trakt:partial-failure / trakt:list-isolation: a skipped part or list keeps its old data and is now reported through `errorMessage` (TraktSyncEngine.partialFailure, TraktLibraryRepository.listFailure).
+- trakt:batch-removal: `removePlayback` returns whether it removed anything; the batch refreshes afterwards only then, so a failed delete is replayed by the next refresh instead of at once.
+- player:heuristic-tail: the card for a short heuristic tail shows at the user's trigger point (1.1.0's b6bd7bf02 waits for the outro end); PlayerNextEpisodeRulesTest and NextEpisodeCountdownTest assert the fork rule.
+
+### Test adaptations (delete only with a DROP and an upstream sha)
+- TraktPendingSyncTest tombstone tests removed: DROP T2 (OVL-4), upstream TraktTrackingProgressProvider.applyOptimisticRemoval/isRemoved from 390b20b5e; covered by TraktSimTest.removed_continue_watching_card_stays_gone_while_a_stale_refresh_lands.
+- TraktWatchedSyncAdapterTest remapStatus cases removed: anime remap is local through TrackingAnimeIdMapper (OVL-4).
+- TraktLibraryPersistenceTest: a payload without a version is migrated (fork:trakt:cache-migrate); an unknown version is ignored.
+- TraktSimTest: a clock past the 10 s forced-refresh dedupe, the in-memory rclone index store, and a retry while a leftover refresh holds the gate.
+
+## part/up110-fix (audit fixes)
+# FORK-PATCHES-fix (part/up110-fix 27d71eeb2): touches of upstream files, markers `// fork:<area>:<name>`
+- ProfileRepository.kt: selectProfile -> `fork:sync:profile-reload` (ForkSyncHooks.profileSelected: Anime/StreamLanguage/Party/Pinned/LiveTv/CwCardDisplay reload); deleteProfile x2 -> `fork:sync:profile-delete` (tracker logins, lockout state, fallback profile); verifyPinLocally + rememberVerifiedPin -> `fork:sync:pin-throttle` (ProfilePinLockout in profiles/ForkProfileLock.kt, uses ProfilePinThrottle + BootUptime).
+- ProfileEditScreen.kt: `fork:sync:edit-gate` (PIN/biometric before a locked profile opens), `fork:sync:change-pin` (Change PIN button).
+- ProfileSettingsSync.kt: `fork:sync:plugin-sync` (signature flow, export, apply, plugin_settings field), `fork:sync:dirty-marker` (unsynced-edit marker, push before pull, lastSyncedSignature as field), `fork:sync:empty-blob`.
+- TrackingSettingsPage.kt: `fork:sync:rating-sources` (AniList/WeTrakr/PublicMetaDB in the Ratings picker; options in settings/ForkRatingSourceOptions.kt).
+- AddonRepository.kt: refreshAddon -> `fork:services:manifest-retry` (withAddonRequestRetry 20 s x3).
+- EmbyProvider.kt: downloadEndpoint -> `fork:services:emby-version` (MediaSourceId).
+- P2pStreamingEngine.android.kt: ensureEngine(fitStorage) x2 -> `fork:services:p2p-storage` (androidMain/.../ForkP2pStorage.kt).
+- FolderDetailRepository.kt: selectTab -> `fork:library:folder-tab-atomic`.
+- LibraryScreen.kt: `fork:library:release-info` (ForkLibraryHooks.rememberHydratedReleaseInfo).
+- DetailActionButtons.kt: library icon back to upstream (e8dc38deb), fork marker `fork:streams:library-icon` removed; `fork:streams:play-progress` (ForkStreamsHooks.PlayProgressBar). MetaDetailsScreen.kt: `fork:streams:trailer-action`, `fork:streams:play-progress`.
+- AppGate.kt: Loading screen -> `fork:app:splash` (ForkAppHooks.AppIntro plays upstream's LaunchAnimation, then the fork gate; timer only when animations are off).
+- iosApp Player/MetalLayer.swift, MPVPlayerBridge.swift: upstream db85c07fa + 5d76c8a04 merged by hand into the fork's applyOnMain layer (preferredDrawableSize clamp kept; framebufferOnly stays ours).
+
+## part/up110-fix2
+# FORK-PATCHES-fix2 (part/up110-fix2): touches of upstream files, markers `// fork:<area>:<name>`
+- ProfileRepository.kt: updateProfile/deleteProfile return Boolean -> `fork:profiles:save-result`; deleteProfile passes the userId to `fork:sync:profile-delete` (now also drops the biometric key); clearPin -> `fork:sync:pin-cleared` (ForkSyncHooks.pinCleared: removes verifier + biometric key, message `profile_pin_clear_cleanup_failed` when unconfirmed).
+- ProfileEditScreen.kt: `fork:profiles:biometric` (ForkProfileBiometricSection, profiles/ForkProfileEditExtras.kt), `fork:profiles:background-url` (custom background URL card + validation), `fork:profiles:save-result` (failed save/delete keeps the editor open with an error), `fork:profiles:pin-notice`, `fork:profiles:confirm-pin` (PinSetupDialog: enter new PIN twice).
+- ProfilePinCache.kt: salt from ProfilePinCrypto.secureRandomBytes -> `fork:profiles:secure-salt`. ProfilePinCacheStorage / ProfilePinCrypto (common expect, android, ios actuals): whole files restored from 8b03ed8ef (Keystore AES-GCM, Keychain, CSPRNG); removePayload returns Boolean.
+- HomescreenSettingsPage.kt catalogsSettingsContent + SettingsScreen.kt x2 + SettingsFullScreenPages.kt: `fork:settings:hidden-rows` (hidden rows section, expand state).
+- MetaDetailsScreen.kt: `fork:streams:rating-map` (ForkStreamsHooks.episodeRatingMapItem), `fork:streams:title-accent` (TitleAccentBoxWithConstraints), `fork:library:save-target` (ForkLibraryHooks.saveTarget), `fork:tracking:season-rating` (season rating in the season action sheet).
+- EpisodeWatchedActionSheet.kt SeasonWatchedActionSheet; TrackingMedia.kt (ratingSeason); TrackingRatings.kt (supportsSeasonRatings guard, key); ForkRatingAdapter.kt: `fork:tracking:season-rating`.
+- TraktLibraryRepository.kt getJsonResponse -> `fork:sync:get-retry` (traktGetWithRetry). ProfileSettingsSync.kt pull -> `fork:sync:pull-failure` (rethrow, sign out on invalid session).
+
+## part/up110-fix3 and notif-scroll
+See FIX3-440.md in the integration notes; markers: fork:player:rating, fork:services:addon-sync, fork:services:addon-url-redaction, fork:trakt:partial-failure, fork:trakt:list-isolation, fork:trakt:cache-migrate, fork:trakt:batch-removal, fork:trakt:watched-threshold, fork:trakt:defer-playback, fork:player:heuristic-tail, fork:streams:episode-scroll, ForkNscHooks (download banner, scroll back to the played stream, DownloadItem.sourceStreamKey).

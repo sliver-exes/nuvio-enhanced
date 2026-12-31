@@ -431,6 +431,7 @@ private fun HomescreenCatalogEntryRow(
         onExpandedChange = { expanded = it },
         onTitleChange = { HomeCatalogSettingsRepository.setCustomTitle(item.key, it) },
         onEnabledChange = { HomeCatalogSettingsRepository.setEnabled(item.key, it) },
+        onRowPlacementChange = { HomeCatalogSettingsRepository.setRowPlacement(item.key, it) }, // fork:services:row-placement
         dragHandleScope = dragHandleScope,
         onPinnedDragAttempt = {
             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)

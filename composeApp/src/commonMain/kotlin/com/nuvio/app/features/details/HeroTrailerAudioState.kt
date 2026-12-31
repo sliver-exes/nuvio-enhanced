@@ -14,6 +14,11 @@ object HeroTrailerAudioState {
 
     fun muted(surface: HeroTrailerSurface): StateFlow<Boolean> = state(surface).asStateFlow()
 
+    // Upstream's Details code calls these without a surface; they act on the Details surface.
+    val muted: StateFlow<Boolean> get() = muted(HeroTrailerSurface.Details) // fork:streams:trailer-surface
+
+    fun toggleMuted() = toggleMuted(HeroTrailerSurface.Details) // fork:streams:trailer-surface
+
     fun toggleMuted(surface: HeroTrailerSurface) {
         val state = state(surface)
         state.value = !state.value

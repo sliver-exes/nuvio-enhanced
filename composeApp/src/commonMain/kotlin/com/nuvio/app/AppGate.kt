@@ -1,5 +1,7 @@
 package com.nuvio.app
 
+import com.nuvio.app.features.settings.PreloadAppBrandWordmark
+import com.nuvio.app.features.settings.ThemeSettingsRepository
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -52,8 +54,6 @@ import com.nuvio.app.features.profiles.rememberedStartup
 import com.nuvio.app.features.profiles.shouldResetRestoredGate
 import com.nuvio.app.features.profiles.ProfileSelectionScreen
 import com.nuvio.app.features.profiles.profileAvatarImageUrl
-import com.nuvio.app.features.settings.ThemeSettingsRepository
-import com.nuvio.app.features.settings.rememberPreloadedWordmark
 import com.nuvio.app.navigation.AppRoute
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -408,7 +408,7 @@ internal fun AppGate() {
     profileOverlayState.targetState = profileOverlayVisible
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedContent(
-            targetState = if (introPending && showAuth) AppGateScreen.Loading.name else gateScreen,
+            targetState = gateScreen,
             label = "app_gate",
             transitionSpec = {
                 (fadeIn(tween(400)) + scaleIn(tween(400), initialScale = 0.94f))
@@ -513,9 +513,7 @@ internal fun AppGate() {
             } else {
                 fadeIn(tween(400))
             },
-            exit = fadeOut(
-                tween(if (showAuth) NuvioTokens.Motion.fastMillis else NuvioTokens.Motion.slowMillis),
-            ),
+            exit = fadeOut(tween(400)),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(NuvioTokens.Z.dialog),

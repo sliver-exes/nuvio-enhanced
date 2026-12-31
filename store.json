@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "4.3.1",
+          "buildVersion": "223",
+          "date": "2026-12-31T17:13:00Z",
+          "localizedDescription": "### Browser\n- Stream links that point to a web page (file hosts such as HubCloud) now stay inside Nuvio instead of opening Chrome.\n- Nuvio first looks for the file by itself: a \"Finding direct link…\" sheet opens the page in the background with ads blocked, presses the page's own Download button when needed, and checks the file. Then it offers Play or Download.\n- If the page needs you (a captcha, a login, or no working file), tap \"Open in browser\" to continue on the same page in Nuvio's ad-blocking browser.\n- Files that come inside a zip can play straight from the zip, also when they are larger than 4 GB, or be downloaded and extracted.\n- Nuvio remembers what each site gives (for example a video inside a zip) and your last choice there, so the next link from that site is quicker.\n- New setting: Open web links in Nuvio's browser (default) or an external browser.\n- Download buttons that open a new window now work in the browser on iPhone.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v4.3.1/nuvio-4.3.1-enhanced-release.ipa",
+          "size": 99726285,
+          "sha256": "27cbd5795512bb50513addb9754e7153135417ccb5a446972575604beb9b155d",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "4.3.0",
           "buildVersion": "222",
           "date": "2026-12-31T15:51:13Z",

@@ -434,7 +434,6 @@ object DownloadsRepository {
             torrent = torrent,
             sourceHeaders = sanitizeRequestHeaders(stream.behaviorHints.proxyHeaders?.request),
             sourceResponseHeaders = sanitizeResponseHeaders(stream.behaviorHints.proxyHeaders?.response),
-            torrentSource = torrentSource,
             subtitleRequests = addonSubtitleRequests(
                 type = contentType,
                 videoId = videoId,

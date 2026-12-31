@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.streams.inSeasonStreams
 import com.nuvio.app.features.streams.SmartStreamRanking
 import com.nuvio.app.features.streams.SmartStreamSettingsRepository
 import com.nuvio.app.features.streams.currentSmartDeviceProfile

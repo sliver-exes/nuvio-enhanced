@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.streams.inSeasonStreams
 import com.nuvio.app.features.streams.StreamItem
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext

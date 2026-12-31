@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_banner_started">Download iniciado: %1$s</string>
+    <string name="downloads_banner_start_failed">Não foi possível iniciar o download: %1$s</string>
+    <string name="downloads_banner_many">Downloads iniciados: %1$d</string>
+    <string name="downloads_banner_status_starting">Iniciando…</string>
+    <string name="downloads_banner_status_progress">Baixando %1$s</string>
+    <string name="downloads_banner_status_downloading">Baixando</string>
+    <string name="downloads_banner_status_failed">Falhou: %1$s</string>
+    <string name="downloads_banner_status_done">Concluído</string>
+    <string name="downloads_banner_dismiss">Dispensar</string>
+    <string name="downloads_banner_open">Abrir Downloads</string>
+    <string name="downloads_banner_sum_downloading">%1$d baixando</string>
+    <string name="downloads_banner_sum_failed">%1$d com falha</string>
+    <string name="downloads_banner_sum_done">%1$d concluídos</string>
+    <string name="streams_badge_downloading">Baixando</string>
+</resources>

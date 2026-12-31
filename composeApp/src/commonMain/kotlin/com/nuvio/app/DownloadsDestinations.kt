@@ -3,6 +3,7 @@ package com.nuvio.app
 import androidx.compose.runtime.Composable
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadsScreen
+import com.nuvio.app.features.fork.ForkNscHooks
 import com.nuvio.app.navigation.DetailRoute
 import com.nuvio.app.navigation.DownloadsRoute
 import com.nuvio.app.navigation.DownloadsSettingsRoute
@@ -30,6 +31,7 @@ internal fun DownloadsDestination(
 }
 
 private fun NuvioNavigator.openDownloadDetails(item: DownloadItem) {
+    if (ForkNscHooks.openSourceStream(item, this)) return // fork:streams:source-stream
     navigate(item.toDetailRoute())
 }
 

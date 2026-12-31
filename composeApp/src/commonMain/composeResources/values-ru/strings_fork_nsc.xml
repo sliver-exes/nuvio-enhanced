@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_banner_started">Загрузка начата: %1$s</string>
+    <string name="downloads_banner_start_failed">Не удалось начать загрузку: %1$s</string>
+    <string name="downloads_banner_many">Начатые загрузки: %1$d</string>
+    <string name="downloads_banner_status_starting">Запуск…</string>
+    <string name="downloads_banner_status_progress">Загрузка %1$s</string>
+    <string name="downloads_banner_status_downloading">Загрузка</string>
+    <string name="downloads_banner_status_failed">Ошибка: %1$s</string>
+    <string name="downloads_banner_status_done">Готово</string>
+    <string name="downloads_banner_dismiss">Закрыть</string>
+    <string name="downloads_banner_open">Открыть загрузки</string>
+    <string name="downloads_banner_sum_downloading">%1$d загружается</string>
+    <string name="downloads_banner_sum_failed">%1$d с ошибкой</string>
+    <string name="downloads_banner_sum_done">%1$d готово</string>
+    <string name="streams_badge_downloading">Загрузка</string>
+</resources>

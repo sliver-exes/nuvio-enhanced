@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_banner_started">Завантаження розпочато: %1$s</string>
+    <string name="downloads_banner_start_failed">Не вдалося розпочати завантаження: %1$s</string>
+    <string name="downloads_banner_many">Розпочаті завантаження: %1$d</string>
+    <string name="downloads_banner_status_starting">Запуск…</string>
+    <string name="downloads_banner_status_progress">Завантаження %1$s</string>
+    <string name="downloads_banner_status_downloading">Завантаження</string>
+    <string name="downloads_banner_status_failed">Помилка: %1$s</string>
+    <string name="downloads_banner_status_done">Готово</string>
+    <string name="downloads_banner_dismiss">Закрити</string>
+    <string name="downloads_banner_open">Відкрити завантаження</string>
+    <string name="downloads_banner_sum_downloading">%1$d завантажується</string>
+    <string name="downloads_banner_sum_failed">%1$d з помилкою</string>
+    <string name="downloads_banner_sum_done">%1$d готово</string>
+    <string name="streams_badge_downloading">Завантаження</string>
+</resources>

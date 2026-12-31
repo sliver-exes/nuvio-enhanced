@@ -135,6 +135,7 @@ import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsPlatformDownloader
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.fork.ForkDownloadBannerHooks
 import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.archive.ArchivePlayGate
 import com.nuvio.app.features.archive.ArchivePrompt
@@ -2657,6 +2658,15 @@ internal fun MainAppContent(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .zIndex(20f),
+            )
+
+            ForkDownloadBannerHooks.Host( // fork:downloads:banner
+                modifier = Modifier.align(Alignment.BottomCenter).zIndex(19f),
+                bottomExtra = if (currentRoute is TabsRoute) 72.dp else 0.dp,
+                onOpenDownloads = {
+                    activateTab(AppScreenTab.Library)
+                    navController.navigate(DownloadsRoute(downloadsTitle)) { launchSingleTop = true }
+                },
             )
 
             WebResolverHost.Content(modifier = Modifier.fillMaxSize().zIndex(30f))

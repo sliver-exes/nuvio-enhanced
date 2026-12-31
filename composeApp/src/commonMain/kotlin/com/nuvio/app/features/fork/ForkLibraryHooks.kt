@@ -20,6 +20,15 @@ import com.nuvio.app.features.rclone.rememberRcloneLinkVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.nuvio.app.features.details.MetaDetailsRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.features.library.LibraryStoragePayloadCodec
@@ -216,6 +225,54 @@ internal object ForkLibraryHooks {
         LibrarySourceMode.PUBLICMETADB -> stringResource(Res.string.library_publicmetadb_empty_message)
         else -> ""
     }
+
+    // region Saved cards: release info
+
+    /**
+     * Library titles from a tracker can arrive without a release year, which the Year filter and the
+     * card line need. Fills them from the details cache, else one lookup each (four at a time).
+     */
+    @Composable
+    fun rememberHydratedReleaseInfo(state: LibraryUiState, enabled: Boolean): LibraryUiState {
+        var hydrated by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        LaunchedEffect(state.items, enabled) {
+            if (!enabled) return@LaunchedEffect
+            val missing = state.items.filter { it.releaseInfo.isNullOrBlank() }.distinctBy { releaseInfoKey(it) }
+            if (missing.isEmpty()) {
+                hydrated = emptyMap()
+                return@LaunchedEffect
+            }
+            val resolved = mutableMapOf<String, String>()
+            missing.chunked(4).forEach { chunk ->
+                coroutineScope {
+                    chunk.map { item ->
+                        async {
+                            val info = (MetaDetailsRepository.peek(item.type, item.id)
+                                ?: runCatching { MetaDetailsRepository.fetch(item.type, item.id) }.getOrNull())
+                                ?.releaseInfo?.trim()?.takeIf { it.isNotBlank() }
+                            info?.let { releaseInfoKey(item) to it }
+                        }
+                    }.awaitAll().filterNotNull().forEach { (key, info) -> resolved[key] = info }
+                }
+                hydrated = resolved.toMap()
+            }
+        }
+        return remember(state, hydrated) {
+            if (hydrated.isEmpty()) {
+                state
+            } else {
+                fun LibraryItem.filled() = if (releaseInfo.isNullOrBlank()) hydrated[releaseInfoKey(this)]?.let { copy(releaseInfo = it) } ?: this else this
+                state.copy(
+                    items = state.items.map { it.filled() },
+                    sections = state.sections.map { section -> section.copy(items = section.items.map { it.filled() }) },
+                )
+            }
+        }
+    }
+
+    private fun releaseInfoKey(item: LibraryItem) = "${item.type}:${item.id}"
+
+    // endregion
 
     // endregion
 }

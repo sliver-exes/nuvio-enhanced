@@ -10,6 +10,7 @@ import com.nuvio.app.core.sync.ProfileSettingsSync
 import com.nuvio.app.core.sync.putSyncOriginClientId
 import com.nuvio.app.core.tracking.ensureTrackingProvidersRegistered
 import com.nuvio.app.features.addons.AddonRepository
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.collection.CollectionMobileSettingsRepository
 import com.nuvio.app.features.collection.CollectionRepository
@@ -233,6 +234,7 @@ object ProfileRepository {
         CollectionMobileSettingsRepository.onProfileChanged()
         DownloadsRepository.onProfileChanged()
         ServerRepository.onProfileChanged()
+        ForkSyncHooks.profileSelected() // fork:sync:profile-reload
         ProfileSettingsSync.onProfileChanged()
     }
 
@@ -349,6 +351,7 @@ object ProfileRepository {
     }
 
     suspend fun deleteProfile(profileIndex: Int) {
+        val wasActive = profileIndex == activeProfileIndex
         if (AuthRepository.state.value.isAnonymous) {
             val remaining = _state.value.profiles.filter { it.profileIndex != profileIndex }
             ProfilePinCacheStorage.removePayload(profileIndex)
@@ -362,6 +365,7 @@ object ProfileRepository {
                 activeProfileIndex = _state.value.activeProfile!!.profileIndex
             }
             persist()
+            ForkSyncHooks.profileDeleted(profileIndex, wasActive) // fork:sync:profile-delete
             return
         }
         try {
@@ -373,6 +377,7 @@ object ProfileRepository {
             ServerRepository.removeProfile(profileIndex)
             UsenetRepository.removeProfile(profileIndex)
             pullProfiles()
+            ForkSyncHooks.profileDeleted(profileIndex, wasActive) // fork:sync:profile-delete
         } catch (e: Throwable) {
             if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return
             log.e(e) { "Failed to delete profile $profileIndex" }
@@ -538,6 +543,7 @@ object ProfileRepository {
             profileUpdatedAt = profile?.updatedAt.orEmpty(),
         )
         ProfilePinCacheStorage.savePayload(profileIndex, json.encodeToString(payload))
+        ForkSyncHooks.pinAccepted(profileIndex) // fork:sync:pin-throttle
     }
 
     private fun verifyPinLocally(profileIndex: Int, pin: String): PinVerifyResult {
@@ -573,11 +579,20 @@ object ProfileRepository {
             )
         }
 
+        ForkSyncHooks.pinLockedSeconds(profileIndex).let { // fork:sync:pin-throttle
+            if (it > 0) return PinVerifyResult(unlocked = false, retryAfterSeconds = it)
+        }
         val digest = hashProfilePin(profileIndex = profileIndex, salt = cached.salt, pin = pin)
         return if (digest == cached.digest) {
+            ForkSyncHooks.pinAccepted(profileIndex) // fork:sync:pin-throttle
             PinVerifyResult(unlocked = true)
         } else {
-            PinVerifyResult(unlocked = false, message = localizedString(Res.string.pin_incorrect))
+            val lockedFor = ForkSyncHooks.pinRejected(profileIndex) // fork:sync:pin-throttle
+            if (lockedFor > 0) {
+                PinVerifyResult(unlocked = false, retryAfterSeconds = lockedFor)
+            } else {
+                PinVerifyResult(unlocked = false, message = localizedString(Res.string.pin_incorrect))
+            }
         }
     }
 

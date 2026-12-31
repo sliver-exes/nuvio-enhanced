@@ -1251,7 +1251,17 @@ fun MetaDetailsScreen(
                             ?.takeIf { (activeResumePositionMs ?: 0L) > 0L }
                             ?.let { handler -> { runPlayAction(handler, 0L) } },
                         onPlayExternally = onPlayExternally?.let { handler -> { runPlayAction(handler, activeResumePositionMs) } },
+                        onTrailer = (selectHeroTrailer(meta.trailers) ?: meta.trailers.firstOrNull())
+                            ?.let { trailer -> { resolveTrailer(trailer) } }, // fork:streams:trailer-action
                     )
+                    val forkPlayProgress: Float? = remember(movieProgress, seriesAction, progressByVideoId, meta.type, hasEpisodes) { // fork:streams:play-progress
+                        val entry = if ((meta.type == "series" || hasEpisodes) && seriesAction != null) {
+                            progressByVideoId[seriesAction.videoId]?.takeIf { seriesAction.resumePositionMs != null }
+                        } else {
+                            movieProgress
+                        }
+                        entry?.takeUnless { it.isEffectivelyCompleted }?.progressFraction?.takeIf { it > 0.01f }
+                    }
                     val heroTrailerPlayWhenReady = {
                         heroTrailerSourceUrl != null &&
                             selectedTrailer == null &&
@@ -1315,6 +1325,7 @@ fun MetaDetailsScreen(
                             CompositionLocalProvider(
                                 LocalOnBackdrop provides backgroundMode.usesBackdropBackground,
                                 ForkStreamsHooks.LocalDetailActions provides forkDetailActions, // fork:streams:detail-actions
+                                ForkStreamsHooks.LocalDetailPlayProgress provides forkPlayProgress, // fork:streams:play-progress
                             ) {
                                 LazyColumn(
                                     state = listState,

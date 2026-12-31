@@ -306,7 +306,7 @@ actual object P2pStreamingEngine {
             logPhase(requestSequence, startedAtMs, phase.get())
 
             phase.set("ensure_engine")
-            val resolvedEngine = ensureEngine()
+            val resolvedEngine = ensureEngine(fitStorage = true) // fork:services:p2p-storage
             activeEngine = resolvedEngine
             payloadDownloadBaseline = resolvedEngine.stats.value.totalPayloadDownloadBytes
             ensureCurrentGeneration(generation)
@@ -551,14 +551,14 @@ actual object P2pStreamingEngine {
         }
     }
 
-    private suspend fun ensureEngine(): NuvioEngine {
+    private suspend fun ensureEngine(fitStorage: Boolean = false): NuvioEngine {
         val startedAtMs = SystemClock.elapsedRealtime()
         P2pSettingsRepository.ensureLoaded()
         val settings = P2pSettingsRepository.uiState.value
         val configurationKey = EngineConfigurationKey(
             uploadEnabled = settings.enableUpload,
             torrentProfile = settings.torrentProfile,
-            cacheSize = settings.cacheSize,
+            cacheSize = if (fitStorage) fitP2pCacheToStorage(requireContext(), settings.cacheSize) else settings.cacheSize, // fork:services:p2p-storage
         )
         engine?.takeIf {
             engineConfigurationKey == configurationKey || synchronized(lifecycleLock) { downloadStreamIds.isNotEmpty() }

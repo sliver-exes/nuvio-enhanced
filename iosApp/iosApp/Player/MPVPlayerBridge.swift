@@ -698,7 +698,9 @@ final class MPVPlayerViewController: UIViewController {
         view.layer.masksToBounds = true
 
         metalLayer.contentsGravity = .resize
+        // Set on the main thread what mpv and MoltenVK would otherwise change on the vo thread.
         if metalLayer.device == nil { metalLayer.device = MTLCreateSystemDefaultDevice() }
+        metalLayer.pixelFormat = .rgba16Float
         metalLayer.contentsScale = renderScale()
         metalLayer.framebufferOnly = true
         metalLayer.backgroundColor = UIColor.black.cgColor

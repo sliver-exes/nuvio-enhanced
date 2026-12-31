@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioScreen
@@ -113,6 +114,8 @@ fun ProfileEditScreen(
     val previewAccent = remember(visibleAvatarItem, fallbackColorHex) {
         parseHexColor(visibleAvatarItem?.bgColor ?: fallbackColorHex)
     }
+
+    if (ForkSyncHooks.profileEditLocked(currentProfile, isNew, onBack, modifier.fillMaxSize())) return // fork:sync:edit-gate
 
     NuvioScreen(modifier = modifier) {
         stickyHeader {
@@ -255,6 +258,10 @@ fun ProfileEditScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         if (currentProfile?.pinEnabled == true) {
+                            NuvioPrimaryButton( // fork:sync:change-pin
+                                text = stringResource(Res.string.profile_change_pin_lock),
+                                onClick = { showPinSetup = true },
+                            )
                             NuvioPrimaryButton(
                                 text = stringResource(Res.string.profile_remove_pin_lock),
                                 onClick = { showPinClear = true },

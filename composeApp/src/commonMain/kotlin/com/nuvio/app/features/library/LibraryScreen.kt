@@ -163,7 +163,7 @@ fun LibraryScreen(
     }
     // fork:library:downloaded-tab (the Downloaded tab reads the saved flow through a state holding the downloaded titles)
     val downloadedTab = ForkLibraryHooks.rememberDownloadedTab(sourceMode, rawUiState, onOpenDownload)
-    val uiState = downloadedTab.uiState
+    val uiState = ForkLibraryHooks.rememberHydratedReleaseInfo(downloadedTab.uiState, sourceMode.showsLibrarySections) // fork:library:release-info
     val rclone = ForkLibraryHooks.rememberRcloneCloudTab(sourceMode == LibraryViewMode.Cloud, onConnectRcloneClick) // fork:library:rclone-link
     var serverShelves by remember { mutableStateOf<List<LibraryServerShelf>?>(null) }
     var serverShelvesRequest by remember { mutableStateOf(0) }

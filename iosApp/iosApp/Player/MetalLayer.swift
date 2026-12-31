@@ -10,6 +10,12 @@ class MetalLayer: CAMetalLayer {
     private var consumesVideo = false
     private var presentationGeneration: UInt = 0
     private var presentationObserver: (generation: UInt, callback: (TimeInterval) -> Void)?
+    private let drawableSizeLock = NSLock()
+    private var drawableSizeWrites: UInt = 0
+    private var pendingDrawableSize: (write: UInt, value: CGSize)?
+    private let colorspaceLock = NSLock()
+    private var colorspaceWrites: UInt = 0
+    private var pendingColorspace: (write: UInt, value: CGColorSpace?)?
 
     func observeNextPresentedDrawable(_ callback: @escaping (TimeInterval) -> Void) {
         pictureInPictureLock.lock()
@@ -128,11 +134,24 @@ class MetalLayer: CAMetalLayer {
 
     var onPreferredDrawableSizeRestored: ((CGSize, CGSize) -> Void)?
 
+    // MARK: - Layer writes from mpv's video thread
+
+    // MoltenVK configures this layer on mpv's "vo" thread, which has no run loop. A property change
+    // there leaves an implicit Core Animation transaction that commits when the thread exits, and
+    // that lays out the app's window off the main thread (SIGTRAP). So changes move to the main
+    // thread, and values that are already set are skipped. Never use a sync hop: the vo thread can
+    // hold mpv's core lock while the main thread waits for it.
+    // Upstream db85c07fa and 5d76c8a04; the preferred-size clamp below is ours.
     private func applyOnMain(_ change: @escaping () -> Void) {
         if Thread.isMainThread {
             change()
         } else {
-            DispatchQueue.main.async(execute: change)
+            DispatchQueue.main.async {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                change()
+                CATransaction.commit()
+            }
         }
     }
 
@@ -146,24 +165,64 @@ class MetalLayer: CAMetalLayer {
                 target = preferred
                 onPreferredDrawableSizeRestored?(newValue, preferred)
             }
-            if !Thread.isMainThread && super.drawableSize == target { return }
-            applyOnMain { super.drawableSize = target }
+            drawableSizeLock.lock()
+            defer { drawableSizeLock.unlock() }
+            if Thread.isMainThread {
+                // The player resized the layer (rotation); drop a change that is still waiting.
+                pendingDrawableSize = nil
+                super.drawableSize = target
+                return
+            }
+            let current = pendingDrawableSize?.value ?? super.drawableSize
+            guard target != current else { return }
+            drawableSizeWrites &+= 1
+            let write = drawableSizeWrites
+            pendingDrawableSize = (write, target)
+            applyOnMain {
+                self.drawableSizeLock.lock()
+                defer { self.drawableSizeLock.unlock() }
+                // Only the newest change counts, and only if the player hasn't resized the layer since.
+                guard self.pendingDrawableSize?.write == write else { return }
+                self.pendingDrawableSize = nil
+                super.drawableSize = target
+            }
         }
     }
 
+    // The next drawable depends on the pixel format, so a real change stays synchronous.
     override var pixelFormat: MTLPixelFormat {
         get { return super.pixelFormat }
         set {
-            if !Thread.isMainThread && super.pixelFormat == newValue { return }
-            applyOnMain { super.pixelFormat = newValue }
+            if super.pixelFormat != newValue { super.pixelFormat = newValue }
         }
     }
 
+    // mpv reads the color space before a resize and writes it back afterwards. Until the main thread
+    // has applied the last write, reads must return it, or mpv would restore an outdated one.
     override var colorspace: CGColorSpace? {
-        get { return super.colorspace }
+        get {
+            colorspaceLock.lock()
+            let pending = pendingColorspace
+            colorspaceLock.unlock()
+            if let pending { return pending.value }
+            return super.colorspace
+        }
         set {
-            if !Thread.isMainThread && super.colorspace == newValue { return }
-            applyOnMain { super.colorspace = newValue }
+            if Thread.isMainThread {
+                super.colorspace = newValue
+                return
+            }
+            colorspaceLock.lock()
+            colorspaceWrites &+= 1
+            let write = colorspaceWrites
+            pendingColorspace = (write, newValue)
+            colorspaceLock.unlock()
+            applyOnMain {
+                super.colorspace = newValue
+                self.colorspaceLock.lock()
+                if self.pendingColorspace?.write == write { self.pendingColorspace = nil }
+                self.colorspaceLock.unlock()
+            }
         }
     }
 
@@ -178,16 +237,21 @@ class MetalLayer: CAMetalLayer {
     override var maximumDrawableCount: Int {
         get { return super.maximumDrawableCount }
         set {
-            if !Thread.isMainThread && super.maximumDrawableCount == newValue { return }
-            applyOnMain { super.maximumDrawableCount = newValue }
+            if super.maximumDrawableCount != newValue { super.maximumDrawableCount = newValue }
         }
     }
 
     override var device: MTLDevice? {
         get { return super.device }
         set {
-            if !Thread.isMainThread && super.device === newValue { return }
-            applyOnMain { super.device = newValue }
+            let current = super.device
+            if let current, let newValue, current === newValue { return }
+            if current == nil {
+                // Without a device the next drawable would be nil, so the first one can't wait.
+                super.device = newValue
+            } else {
+                applyOnMain { super.device = newValue }
+            }
         }
     }
 

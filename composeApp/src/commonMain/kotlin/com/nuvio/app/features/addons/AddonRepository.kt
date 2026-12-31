@@ -372,10 +372,9 @@ object AddonRepository {
             val job = context.job
             markRefreshing(manifestUrl, job)
             val result = runCatching {
-                val payload = fetchAddonResponseText(
-                    url = manifestUrl,
-                    forceRefresh = forceRefresh,
-                )
+                val payload = withAddonRequestRetry("Addons/Manifest", manifestUrl) { attempt -> // fork:services:manifest-retry
+                    fetchAddonResponseText(url = manifestUrl, forceRefresh = forceRefresh || attempt > 1)
+                }
                 AddonManifestParser.parse(
                     manifestUrl = manifestUrl,
                     payload = payload,

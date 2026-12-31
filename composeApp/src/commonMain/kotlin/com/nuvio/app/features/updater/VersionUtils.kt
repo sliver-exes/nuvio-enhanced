@@ -99,9 +99,24 @@ internal object VersionUtils {
             leftVersion.patch == rightVersion.patch
     }
 
-    fun isRemoteNewer(remote: String?, local: String?): Boolean {
+    private val buildNoteLine = Regex("^Updated build (\\d+)\\.[ \\t]*$", RegexOption.MULTILINE)
+
+    /**
+     * The build number a re-release (`ci-rerelease-notes.sh`) writes into the release notes as `Updated build N.`
+     * The last such line wins. Null when the notes carry none, as on a first release.
+     */
+    fun buildFromNotes(notes: String?): Int? =
+        notes?.let { buildNoteLine.findAll(it).lastOrNull() }?.groupValues?.get(1)?.toIntOrNull()
+
+    /**
+     * Newer by version, or the same version re-released with a higher build. The build is compared only when both
+     * sides are known: [remoteBuild] from the release notes, [localBuild] from the installed app (versionCode or
+     * CFBundleVersion). Once the new build is installed the two are equal, so the offer ends.
+     */
+    fun isRemoteNewer(remote: String?, local: String?, remoteBuild: Int? = null, localBuild: Int? = null): Boolean {
         val remoteVersion = parse(remote) ?: return false
         val localVersion = parse(local) ?: return false
-        return remoteVersion > localVersion
+        if (remoteVersion != localVersion) return remoteVersion > localVersion
+        return remoteBuild != null && localBuild != null && remoteBuild > localBuild
     }
 }

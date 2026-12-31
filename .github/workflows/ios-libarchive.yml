@@ -40,27 +40,27 @@ jobs:
           sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
           printf '#include <AvailabilityMacros.h>\n#ifdef MAC_OS_X_VERSION_MAX_ALLOWED\nPROBE_MAX_ALLOWED=MAC_OS_X_VERSION_MAX_ALLOWED\n#else\nPROBE_MAX_ALLOWED=undefined\n#endif\n#ifdef __APPLE__\nPROBE_APPLE=defined\n#endif\n' \
             | xcrun --sdk iphoneos clang -arch arm64 -isysroot "${sdk}" -miphoneos-version-min=16.1 -E -x c - | grep '^PROBE_'
-          ls "${sdk}/usr/include/CommonCrypto/" | tr '\n' ' '; echo
+          find "${sdk}/usr/include/CommonCrypto" -name '*.h' | sort | tr '\n' ' '; echo
 
       - name: Build libarchive (device, simulator, macOS test slice)
         env:
           NUVIO_LIBARCHIVE_MACOS: '1'
         run: ./scripts/build-ios-libarchive.sh 2>&1 | tee libarchive-build.log
 
-      - name: The build raised no CommonCrypto warning
-        run: |
-          if grep -n "::warning::" libarchive-build.log; then exit 1; fi
-
       - name: The crypto symbols are linked into every slice
         run: |
           for slice in arm64 arm64-simulator macos; do
             lib="build/libarchive/ios/${slice}/lib/libarchive.a"
-            for symbol in _CCKeyDerivationPBKDF _CCHmacInit _CCCryptorCreateWithMode; do
-              nm -u "${lib}" | grep -n -m1 -x "[[:space:]]*${symbol}" || { echo "${slice}: ${symbol} is not referenced by ${lib}" >&2; exit 1; }
+            nm -u "${lib}" > "nm-${slice}.txt"
+            echo "${slice}: undefined CommonCrypto references:"
+            grep -E ' _CC' "nm-${slice}.txt" | sort -u || true
+            for symbol in _CCKeyDerivationPBKDF _CCHmac _CCCryptorCreateWithMode; do
+              grep -q -E " ${symbol}( |$)" "nm-${slice}.txt" || { echo "${slice}: ${symbol} is not referenced by ${lib}" >&2; exit 1; }
             done
           done
 
       - name: Encrypted zips open (ZipCrypto and WinZip AES)
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           work="$(mktemp -d)"
@@ -88,3 +88,8 @@ jobs:
               exit 1
             fi
           done
+
+      - name: The build raised no CommonCrypto warning
+        if: ${{ !cancelled() }}
+        run: |
+          if grep -n "::warning::" libarchive-build.log; then exit 1; fi

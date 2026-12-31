@@ -19,11 +19,15 @@ internal fun reconcileAddonPull(
     baseline: List<String>,
     dirty: Boolean,
     manifestIdOf: (String) -> String? = { null },
+    hasQueuedEdits: Boolean = false,
 ): AddonPullPlan {
     if (local.isNotEmpty() && dirty) return AddonPullPlan(local, push = true)
-    if (afterEdits.isEmpty() && baseline.isEmpty() && local.isNotEmpty()) return AddonPullPlan(local, push = true)
+    // With a queued edit the server's list plus that edit is the answer (upstream's rule): the list may have been
+    // deleted elsewhere, and a stale reorder must not bring it back. The migration only covers a device without a queue.
+    if (!hasQueuedEdits && afterEdits.isEmpty() && baseline.isEmpty() && local.isNotEmpty()) return AddonPullPlan(local, push = true)
     val remoteUrls = afterEdits.map(AddonRow::manifestUrl)
-    val merged = mergeAddonUrls(remoteUrls, local.map(AddonRow::manifestUrl), baseline, manifestIdOf)
+    val known = if (hasQueuedEdits && baseline.isEmpty()) local.map(AddonRow::manifestUrl) else baseline
+    val merged = mergeAddonUrls(remoteUrls, local.map(AddonRow::manifestUrl), known, manifestIdOf)
     if (merged == remoteUrls) return AddonPullPlan(afterEdits, push = false)
     val byUrl = (local + afterEdits).associateBy(AddonRow::manifestUrl)
     return AddonPullPlan(merged.mapNotNull(byUrl::get), push = true)

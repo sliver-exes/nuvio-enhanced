@@ -122,6 +122,7 @@ object AddonRepository {
                 // the flag only covers edits made before the queue existed (4.3.1).
                 dirty = SyncDirtyStorage.isDirty(SYNC_DIRTY_ADDONS, target.profileId) && edits.isEmpty(),
                 manifestIdOf = { url -> _uiState.value.addons.firstOrNull { it.manifestUrl == url }?.manifest?.id },
+                hasQueuedEdits = edits.isNotEmpty(),
             )
             val merged = plan.rows
             applyRows(merged)

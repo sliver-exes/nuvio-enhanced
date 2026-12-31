@@ -44,7 +44,6 @@ import com.nuvio.app.features.player.skip.SkipInterval
 import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.player.skip.buttonShowMs
 import com.nuvio.app.features.player.skip.isSkipButtonWindow
-import com.nuvio.app.features.player.skip.SkipInterval
 import com.nuvio.app.features.player.skip.segmentCategory
 import com.nuvio.app.features.player.skip.shouldAutoSkip
 import com.nuvio.app.features.player.skip.internalSkipAction
@@ -705,7 +704,7 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
             isLoading = playbackSnapshot.isLoading,
             isEnded = playbackSnapshot.isEnded,
         )
-        if (playbackSnapshot.endedEarly) ForkPlayerHooks.onEndedEarly(this) // fork:player:ended-early
+        if (playbackSnapshot.endedEarly) ForkPlayerHooks.onEndedEarly(this@BindPlayerRuntimeEffects) // fork:player:ended-early
         if (playbackSnapshot.isEnded || playbackSnapshot.endedEarly) {
             // The end counts as 100%; a stream that died mid-way stops at its real position.
             flushWatchProgress(

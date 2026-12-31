@@ -45,9 +45,10 @@ object DebridSettingsRepository {
         loadFromDisk()
     }
 
-    /** Forgets the signed-out account's settings; the next use reads the storage again. */
+    /** After an account reset: drop the old keys from memory; the wiped storage is reloaded on next use. */
     fun clearLocalState() {
         hasLoaded = false
+        enabled = false
         providerApiKeys = emptyMap()
         _uiState.value = DebridSettings()
     }
@@ -91,6 +92,10 @@ object DebridSettingsRepository {
         }
         normalizePreferredResolverProviderId(save = true)
         disableIfNoResolver()
+        // Credentials that arrive after the settings were loaded bring back a switch that was on.
+        if (!enabled && hasResolverProvider() && DebridSettingsStorage.loadEnabled() == true) {
+            enabled = true
+        }
         publish()
         DebridSettingsStorage.saveProviderApiKey(provider.id, normalized)
     }
@@ -194,8 +199,23 @@ object DebridSettingsRepository {
         val normalized = value.normalized()
         val nextSortMode = legacyModeForSortCriteria(normalized.sortCriteria)
         val sortModeChanged = streamSortMode != nextSortMode
-        if (streamPreferences == normalized && !sortModeChanged) return
+        // The new editor owns every filter now; old single-value filters must not come back when it is cleared.
+        val legacyFiltersSet = streamMinimumQuality != DebridStreamMinimumQuality.ANY ||
+            streamDolbyVisionFilter != DebridStreamFeatureFilter.ANY ||
+            streamHdrFilter != DebridStreamFeatureFilter.ANY ||
+            streamCodecFilter != DebridStreamCodecFilter.ANY
+        if (streamPreferences == normalized && !sortModeChanged && !legacyFiltersSet) return
         streamPreferences = normalized
+        if (legacyFiltersSet) {
+            streamMinimumQuality = DebridStreamMinimumQuality.ANY
+            streamDolbyVisionFilter = DebridStreamFeatureFilter.ANY
+            streamHdrFilter = DebridStreamFeatureFilter.ANY
+            streamCodecFilter = DebridStreamCodecFilter.ANY
+            DebridSettingsStorage.saveStreamMinimumQuality(streamMinimumQuality.name)
+            DebridSettingsStorage.saveStreamDolbyVisionFilter(streamDolbyVisionFilter.name)
+            DebridSettingsStorage.saveStreamHdrFilter(streamHdrFilter.name)
+            DebridSettingsStorage.saveStreamCodecFilter(streamCodecFilter.name)
+        }
         streamMaxResults = normalized.maxResults
         streamSortMode = nextSortMode
         publish()
@@ -275,6 +295,9 @@ object DebridSettingsRepository {
     private fun normalizePreferredResolverProviderId(save: Boolean = false) {
         val providerId = DebridProviders.byId(preferredResolverProviderId)?.id.orEmpty()
         val connectedResolverIds = connectedResolverProviderIds()
+        // Before the account's credentials have arrived nothing is connected; the saved choice must
+        // stay as it is so it is still there once they do.
+        if (connectedResolverIds.isEmpty()) return
         val normalized = if (providerId in connectedResolverIds) {
             providerId
         } else {

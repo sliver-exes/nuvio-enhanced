@@ -58,6 +58,12 @@ internal fun AppBrandWordmark(
     }
 }
 
+// fork:app:wordmark: the fork gate preloads the default wordmark before the intro
+@Composable
+internal fun PreloadAppBrandWordmark() {
+    rememberPreloadedWordmark(icon = null)
+}
+
 @Composable
 internal fun rememberPreloadedWordmark(icon: AppIconOption?): DrawableResource {
     val resource = rememberAppBrandWordmarkResource(icon)

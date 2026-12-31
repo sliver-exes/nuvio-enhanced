@@ -113,6 +113,7 @@ internal fun LazyListScope.homescreenSettingsContent(
             }
         }
     }
+    forkHomeHeroSettings(isTablet, heroEnabled) // fork:home:hero-settings
     item {
         val catalogOnlyItems = items.filter { !it.isCollection }
         if (heroEnabled && catalogOnlyItems.isNotEmpty()) {

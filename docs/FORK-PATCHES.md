@@ -1,0 +1,154 @@
+# Fork patches on top of upstream NuvioMobile 1.1.0
+
+Map for the next upstream merge. Nuvio 4.4.0 = official 1.1.0 as is, plus the fork overlay. Rules (from the overlay design):
+- Fork-only files stay fork-only (features/rclone, browser, archive, cloudsec, sims, ...).
+- A touch of an upstream file is one line (or a small block) calling a `Fork<Area>Hooks` function, marked with a trailing
+  `// fork:<area>:<name>` comment. To list every touch: `git grep -n "// fork:"`.
+- When upstream changes a marked line, keep upstream's change and re-attach the hook; drop the hook if upstream now does the same.
+- Dropped fork features (upstream does it) are listed per area below with the upstream evidence.
+- Strings live in values*/strings_fork_<area>.xml (strings_browser.xml etc.).
+
+## Integration notes (4.4.0)
+- Tests adapted to upstream's equivalents: AddonMergeTest, AddonDuplicateMergeTest and customAddonName tests (upstream edit log + ManagedAddon.displayTitle; AddonEditTest got the replaced-URL case), TraktPendingSyncTest tombstone tests (upstream TraktTrackingProgressProvider.applyOptimisticRemoval, TraktSimTest), TraktWatchedSyncAdapterTest (single-status traktHistoryPushFailed; anime remap is local now), NextUpEpisodeFocusTest (new play-action params).
+- iOS DownloadsPlatformDownloader.ios.kt: the fork's file (own torrent engine hand-off, resume validators, folder bookmarks, background session); upstream's iOS torrent background-task pause not taken.
+- Home hero (fork:home:hero-*): features/fork/ForkHomeHeroHooks.kt (card style + in-app trailer, default off), settings rows in features/settings/ForkHomeHeroSettings.kt (hook `forkHomeHeroSettings` in HomescreenSettingsPage), HomeScreen passes `forkHero = ForkHomeHeroHooks.config()`. Card style shows the bare artwork with the page dots inside the card (the pre-merge fork drew the dots below it).
+
+
+## App shell (O6)
+
+Shell files were 3-way merged (base c03674b00, ours c77522a94, theirs up-1.1.0); fork compose shell wins conflicts.
+- hero-trailer: ForkAppHooks.stopHeroTrailer (fork/ForkAppHooks.kt); used by MainAppContent, AppMemoryRelief. O2 sets it.
+- profile-gate: AppGate.selectProfile, ProfileSelectionRouting (ProfileUnlockSession etc.), ProfileBiometricAuth* restored.
+- detail-episode: Routes.kt initialSeasonNumber/initialEpisodeNumber + DetailsDestinations mapping.
+- details-extras: DetailsDestinations passes onPlayExternally/onPlayFromStart (and MoreLikeThis) to MetaDetailsScreen, whose fork params (`// fork:streams:play-actions`) feed the Details action menu.
+- poster-zoom-backdrop: PosterZoomActionOverlay takes hazeState or backdrop.
+- haze: build.gradle.kts haze 1.7.3 for upstream screens.
+- cleaner: LocalAccountDataCleaner uses CloudLibraryRepository.clearLocalState().
+- wordmark: PreloadAppBrandWordmark wrapper. addon-stale, collection-unreadable, flush-dirty, p2p-memory, addon-lock: restored small fork pieces.
+- Restored upstream native files (unused by compose shell): NativeBottomSheet*, NativeTabBridge*, AppGateController, GlassBar*; icons vendored under commonMain/androidx/compose/material/icons.
+- Swift player files (MPVPlayerBridge, MetalLayer, PiP) = ours.
+
+## Player (O1)
+
+Method: not hand-written hooks. Each fork file was re-merged 3-way (base c03674b00, fork c77522a94, official up-1.1.0), so every
+non-overlapping fork hunk came back in place; only the ~170 overlapping hunks were resolved by hand. Hook functions live in
+features/fork/ForkPlayerHooks.kt. Consequence for the next upstream merge: these upstream files carry fork code inline
+(same as before 1.1.0): PlayerControls, PlayerControlActions, PlayerPlaybackOverlays, PlayerScreenContent, PlayerScreenRuntime{Effects,
+PlaybackActions,SourceActions,State,Ui,ServerTracks,Chapters,SubtitleActions}, PlayerSettings{Repository,Storage(+android,ios)},
+PlayerStreamsRepository, PlayerNextEpisodeAutoPlay, StyledSubtitle, SubtitleStylePanel, SubtitleFonts, skip/{SkipIntroApi,Button,
+Repository,SimklIdResolver,PlayerNextEpisodeRules}, PlayerEngine.android, PlayerPlatformEffects.android.
+Marked single-line touches (`// fork:player:<name>`):
+- ended-early (Effects: ForkPlayerHooks.onEndedEarly) | placeholder-resume (SourceActions x4) | auto-subtitle + rclone-subtitle (SubtitleSync)
+- in-season-only (AutoPlay x3) | skip-cache-lock, episode-intervals, aniskip-length (SkipIntroRepository) | release-time, movie-recommendation (Rules)
+- incognito (ExternalPlaybackProgress) | snapshot-args (PlayerEngine.android)
+Restored from official because the fork had reverted them and 1.1.0 code needs them: VodCache*, PlatformExoPlayback*, PlaybackBufferSettings,
+NuvioExoPlayerPerformanceHelper, BufferedReadDataSource, IosVideoSettingsModal, PlayerPictureInPictureManager.android (PipRemoteActionReceiver,
+registerTogglePlaybackCallback), NotoSans-Regular.ttf (iOS font; Xcode project entry = O6).
+
+## Streams, details, home, calendar (O2)
+
+
+Hook files (fork-only, features/streams/): ForkStreamModels.kt (own-source split, season scope, SmartAutoPlaySearch),
+ForkStreamsUi.kt (other-seasons row, retry rows, pinned-first, search field/result, displayName). No ForkStreamsHooks.kt
+object was needed; these two files play that role. Line numbers are at the part/ovl-2 head (4cdaebbda plus follow-up).
+
+| File:line | Marker | Why |
+|---|---|---|
+| streams/StreamModels.kt:4,9,59,152,247,382-386 | fork:streams:models | p2p trackers, @Transient otherSeason, audioDelayMs, smartAutoPlaySearch/showOtherSeasons, season scope combined with upstream chipGroups |
+| streams/StreamBadgePresentation.kt:31 | fork:streams:applyToStreams | applyToStreams(streams, rules) used by O1 player |
+| streams/StreamBadgeSettingsRepository.kt:23,54,74,168,219,244 | fork:streams:search | showStreamSearch setting |
+| streams/StreamsScreen.kt (60 hunks) | fork:streams:download-meta, archive-pick, download-load, stream-search, memory-relief, download-actions, stream-actions, glass-backdrop, search-field, smart-streams, language-unlisted, party-autoplay, pinned-first, list-header, empty-tab, other-seasons, pinned-sections, smart-sorted, source-header, downloaded-copy, pin-sheet, pin-action, download-action | language chips + unlisted row, own sources, pin, search, other seasons, retry, long-press download, archive pick, glass; list helpers live in ForkStreamsUi.kt. Marker is on the first added line of each hunk; import hunks are not marked |
+| streams/ProviderFilterRow.kt (10 hunks) | fork:streams:provider-tabs, pinned-chips, filter-chip, glass-chip, pin-gesture | chipGroups().providerTabs(keepEmptyTabs), pinned chips + long-press pin, internal FilterChip |
+| streams/StreamCard.kt (13 hunks) | fork:streams:downloaded-copy, glass-card, glass-text, last-used-badge | LocalDownloadedStream, LocalLastUsedStream, glass tint |
+| streams/StreamsRepository.kt (39 hunks) | fork:streams:resume-after-cancel, smart-autoplay, downloaded-rclone-groups, downloaded-only-empty, anime-matcher, season-scope, rclone-head-start, retry, rclone-source | rclone/downloaded sources, smart autoplay, retry, season mark |
+| details/MetaDetailsModels.kt:11-118 | fork:streams:details-models | tvdbId, released, budget, revenue, moreLikeThisHasMore, episode ratings |
+| details/MetaDetailsParser.kt:37-493 | fork:streams:details-parser | lenient JsonPrimitive reads, alt imdb keys, tvdbId, released |
+| details/MetaDetailsRepository.kt (unmarked) | - | parallel fetchFirstAvailableMeta, stale-load guard |
+| details/components/DetailActionButtons.kt:76 | fork:streams:library-icon | library icon painter |
+| details/components/DetailSeriesContent.kt:143,454,892-897 | fork:streams:episode-* | download badge, user rating, navigator params (defaults keep upstream call sites compiling) |
+| calendar/CalendarRepository.kt:383 | fork:streams:calendar-save | save under loadMutex (6cfdc9265) |
+| watching/domain/WatchingPolicies.kt:64 | fork:watching:threshold | user threshold as fallback behind upstream completionFraction |
+| watchprogress/WatchProgressModels.kt | (unmarked) | threshold getter from WatchedThresholdSettings; outroStartMs removed |
+| home/components/PosterGrid.kt, HomePosterCard.kt (unmarked) | - | selection/dim, release badge, placeholder glyph (needs NuvioPosterCard params: NEED bucket 4) |
+
+### Round 2 additions (hooks in features/fork/ForkStreamsHooks.kt, package com.nuvio.app.fork)
+| File:line | Marker | Why |
+|---|---|---|
+| details/MetaDetailsScreen.kt (import, `forkEpisodeHost`, `forkEpisodes =` arg, `addLazyEpisodeListItems` head, `forkEmittedItems` counter) | fork:streams:episode-navigator | list episode style uses the navigator (sticky search / go-to / sort bar, jump highlight) through ForkStreamsHooks.episodeNavigatorList; returns 0 when host is null so upstream list stays |
+| details/MetaDetailsScreen.kt (LaunchedEffect key + `withHeroTrailerDelay`) | fork:streams:trailer-delay | Settings > Meta screen "hero trailer start delay" (setting exists, upstream screen ignored it) |
+| details/MetaDetailsScreen.kt (`rcloneDetailRows` before the bottom spacer) | fork:streams:rclone-rows | "Not this?" and "Download all" rows on rclone titles |
+| details/MetaDetailsScreen.kt (`forkDetailActions`, LocalDetailActions provider, BatchDownloadHost) + components/DetailActionButtons.kt (`extraActions`, `addAll`) | fork:streams:detail-actions | Download action in upstream's action menu (batch season download); upstream never opened BatchDownloadDialog |
+| details/MetaDetailsScreen.kt (`forkGlassHeader`, backdrop source on content box, DetailHeaderOverlay param) + components/DetailFloatingHeader.kt (`glassBackdrop`) | fork:streams:header-glass | glass floating header in Cinematic mode (5fedbcda7); upstream native-nav/iOS header code kept |
+| home/HomeScreen.kt (`canonicalSeedContentId`, `seeds`, `dropNextUpItemsClaimedByOtherSeries`) | fork:streams:next-up-dedupe | Simkl multi-season anime shown once in Next Up (3a7be7009, not in upstream 1.1.0) |
+| home/HomeScreen.kt + home/components/HomeHeroSection.kt (`onActiveArtworkChange`) | fork:streams:home-dynamic-bg | DynamicArtworkBackground behind Home, tinted by the active hero banner |
+| androidx/compose/material/icons/filled/Stop.kt | (new vendored icon) | upstream DetailActionButtons shuffle-stop icon; extended icons are excluded in build.gradle.kts |
+| details/components/DetailMetaInfo.kt | fork:streams:release-label, genres-row | file is upstream's 1.1.0 again (rating chip in the meta row came back); fork keeps premiere release label and genres in the meta row |
+| details/components/DetailSeriesContent.kt | fork:streams:episode-navigator (selectedSeason/onSeasonSelected now optional + local fallback), fork:streams:episode-ratings (your rating via upstream rememberRatingState; features/ratings is gone) | season shared with the navigator; episode cards show the rating from upstream's tracking ratings |
+| details/HeroTrailerAudioState.kt | fork:streams:trailer-surface | per-surface mute state (Home/Details) keeps upstream's no-argument `muted` / `toggleMuted()` for Details |
+| details/MetaDetailsScreen.kt | fork:streams:tablet-viewport, trailer-unmuted | TabletDetailHero.viewportHeight (fork param) filled from the screen height; "start unmuted" setting |
+
+## Library, discover, cloud (O3)
+
+Every touch of an upstream file, with its marker. Hooks live in `features/fork/ForkLibraryHooks.kt` (package com.nuvio.app.fork);
+fork-only helpers sit beside it (LibraryForkSupport.kt, LibraryDownloadedTab.kt, LibraryForkContent.kt, cloud/CloudLibraryForkSupport.kt,
+home/components/ForkPosterGrid.kt). Grep `fork:library:` for all of them.
+
+| upstream file | marker | what | why |
+|---|---|---|---|
+| library/LibraryRepository.kt | fork:library:payload-decode | completeLoadFromDisk decodes row by row via ForkLibraryHooks.decodePayload (side backup of unreadable rows) | one bad row must not drop the library |
+| | fork:library:retry-pending-push | after pullLibraryDelta retry a pending push | offline/interrupted push |
+| | fork:library:local-only-ids | pushToServer filters with syncableToServer()/syncableKeysToServer() | server + rclone ids never sync |
+| | fork:library:server-item | `isServerItem` private -> internal | LibraryTrackerMirror reads it |
+| | fork:library:tracker-mirror | mirrorToTrackers after local save, onLibraryLoaded (one-time copy), localItemsSnapshot() | Trakt/Simkl mirror (settings flags wired by O4) |
+| library/LibraryScreen.kt | fork:library:downloaded-tab | LibraryViewMode private enum removed (public one in LibraryDisplaySettings has Downloaded); `uiState` shadowed by DownloadedTab state; `showsLibrarySections` guards; Downloaded chip; title; empty texts; click/long-click/active-download params into librarySections + vertical grid; dialogs | Downloaded tab |
+| | fork:library:browser-icon | ForkLibraryHooks.BrowserButton before Downloads button; params onBrowserClick, onOpenDownload | globe icon |
+| | fork:library:rclone-link | params onConnectRcloneClick; rclone.Row(this) above Cloud content; title when rclone is configured | Cloud tab rclone row |
+| | fork:library:tracker-sources | `else ->` branches of the LibrarySourceMode whens (AniList, WeTrakr, PublicMetaDB) | upstream whens are not exhaustive for our modes |
+| home/components/PosterGrid.kt | fork:library:poster-grid | PosterGridRow params selectedIds/dimmedIds/cellOverride; tile isSelected + ForkPosterGridDecor (glyph, tick, release badge); blank release info = none | cloud + download cards |
+| cloud/CloudLibraryRepository.kt | fork:library:cloud-cache | restore cached list, keep items when a provider fails, save cache | debrid cloud list at once |
+
+Dropped (with evidence): see ~/claude-tmp/up110/OVL-3.md.
+
+## Sync, Trakt, profiles (O4)
+
+- TraktScrobbleRepository.kt: rclone-ids, anime-ids, stop-queue (-> ForkSyncHooks.traktUsable*/animeImdbReference/traktStopFailed/Delivered/RetryDelayMs)
+- TraktHistoryService.kt: removal-queue, push-retry
+- TraktSyncRepository.kt: replay-pending (end of refresh)
+- TraktAuthRepository.kt: pending-clear in clearLocalState; device-code/PKCE auth applied from fork diff (trakt-device-code)
+- TraktLibraryStorage.kt + android/ios actuals: pending-storage
+- TraktSettingsRepository.kt, TrackingSettings.kt: library-mirror
+- TrackingProvider.kt: tracker-ids (ANILIST, WETRAKR, PUBLICMETADB)
+- TrackingProviderBootstrap.kt: extra-trackers, install
+- AniList/WeTrakr/PublicMetaDb tracker files: rating-adapter
+- TraktWatchedSyncAdapter.kt: history-items
+- MdbListTrackingWrites.kt, MdbListWatchedSyncAdapter.kt: anime-ids
+- TraktEpisodeMappingService.kt: no-empty-cache, flight-cleanup
+- TrackingProviderCards.kt, TrackingSettingsPage.kt: fork diff (device-code sheet, extra provider cards, mirror section, copy-now -> ForkLibraryHooks)
+- ProfileRepository.kt: restore-active-profile (restoreActiveProfileFromCache)
+- SyncManager.kt: refreshFromServer -> pullFromServer
+- Restored from base: ProfileBiometricAuth (common/android/ios), ProfileSelectionScreen (O6 version)
+Unmarked fork auto-merges kept: TrackingMedia/Reads/Sources rclone lines, Trakt/Simkl auth edits.
+Fork-only: ForkSyncHooks, TraktPendingQueue, TraktCloudMarks, ForkTrackingRatings, ForkRatingAdapter.
+
+## Downloads, addons, plugins, settings (O5)
+
+Merge into docs/FORK-PATCHES.md. Marker format `// fork:services:<name>`. New fork file: features/fork/ForkServicesHooks.kt.
+
+### Whole-file overlays (3-way merge of the fork diff onto official 1.1.0; upstream's delta there is small, so a hook per line was not possible)
+These files are upstream files carrying the fork's downloads feature. On the next upstream merge expect conflicts here first:
+- commonMain/features/downloads/DownloadsModels.kt (DownloadItem.torrent + torrentSource alias getter, archive/extract fields, smart downloads, status counts, P2pDisabled name kept from upstream)
+- commonMain/features/downloads/DownloadsRepository.kt (enqueueFromUrl, archivePick, cloud/rclone, auto-extract, queue watchdog, torrent metadata prefetch, multi-profile ownership)
+- commonMain/features/downloads/DownloadRows.kt (QualityPill/MetaLine/StatusParts rows, upstream's seeds/peers line re-added: `fork:services:torrent-peers`)
+- androidMain/features/downloads/AndroidDownloadScheduler.kt, AndroidTorrentDownload.kt (fork torrent engine path; upstream's DownloadTorrentTransfer.kt stays unused)
+- fullCommonMain/features/plugins/PluginRepository.kt (scraper state overrides + sync state; upstream's refreshLock/refreshSession guard kept, fork's lock kept too)
+
+### Hooks (file : marker : why)
+- features/addons/AddonRepository.kt : addon-replace (pendingReplacement, replaceAddon in place, UpdateExisting result), addon-deeplink (pendingDeepLinkInstall), refreshFromServer = pullFromServer. Upstream's AddonSync pending-edit log is used as is.
+- fullCommonMain/.../PluginSettingsDialog.kt : plugin-password (isPassword masks the field)
+- androidMain/features/p2p/P2pStreamingEngine.android.kt : engine-internal (requireContext, memoryStorageCapacityBytes private -> internal for TorrentDownloadEngine)
+- commonMain/features/settings/SettingsScreen.kt : settings-header (showInternalHeader); the upstream params initialPageName/onNavigatePage/onExternalBack are back next to the fork's onEditProfile/onPosterClick/onWhatsNewClick
+- commonMain/features/settings/SupportersContributorsPage.kt : safe-open-link (runCatching around openUri)
+- commonMain/features/settings/HomescreenSettingsPage.kt : row-placement (fork menu in SettingsComponents needs onRowPlacementChange)
+- commonMain/features/settings/ProfileInsightsSettingsPage.kt, AdvancedSettingsPage.kt : insights-upcoming (library release schedule is gone upstream; ForkServicesHooks reads CalendarRepository)
+- commonMain/features/downloads/DownloadTorrentSource.kt : torrent-helpers (fork file; the DownloadTorrentSource class itself is upstream's, in DownloadsModels)
+- ci/engine/0001-peer-discovery.patch : rebased to engine v0.1.9 (only the user-agent context line changed; `git apply --check` passes on v0.1.9)

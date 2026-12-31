@@ -53,6 +53,7 @@ import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.core.ui.DynamicArtworkBackground // fork:streams:home-dynamic-bg
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.fork.ForkStreamsHooks // fork:streams:next-up-dedupe
+import com.nuvio.app.fork.ForkHomeHeroHooks // fork:home:hero-config
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.details.SeriesPrimaryAction
 import com.nuvio.app.features.details.seriesPrimaryAction
@@ -1157,12 +1158,14 @@ fun HomeScreen(
                                 ratingOrder = homeHeroState.ratingOrder,
                                 onItemClick = onPosterClick,
                                 onActiveArtworkChange = { forkHeroArtworkUrl = it }, // fork:streams:home-dynamic-bg
+                                forkHero = ForkHomeHeroHooks.config(), // fork:home:hero-config
                             )
 
                             else -> HomeHeroReservedSpace(
                                 modifier = Modifier,
                                 viewportHeight = maxHeight,
                                 mobileBelowSectionHeightHint = mobileHeroBelowSectionHeightHint,
+                                forkHero = ForkHomeHeroHooks.config(), // fork:home:hero-config
                             )
                         }
                     }

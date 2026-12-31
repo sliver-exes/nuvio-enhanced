@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.ui.focusedAlignment
+import com.nuvio.app.fork.ForkHomeHeroConfig
+import com.nuvio.app.fork.ForkHomeHeroHooks
 import com.nuvio.app.core.ui.rememberBackdropFocusState
 import com.nuvio.app.core.ui.revealAlpha
 import com.nuvio.app.core.ui.heroStretchHeight
@@ -109,6 +111,7 @@ fun HomeHeroSection(
     ratingOrder: List<String> = emptyList(),
     onItemClick: ((MetaPreview) -> Unit)? = null,
     onActiveArtworkChange: ((String?) -> Unit)? = null, // fork:streams:home-dynamic-bg
+    forkHero: ForkHomeHeroConfig = ForkHomeHeroConfig(), // fork:home:hero-config
 ) {
     if (items.isEmpty()) return
 
@@ -136,8 +139,8 @@ fun HomeHeroSection(
         }
     }
 
-    ScreenActivityEffect(autoScrollPage, items.size) { active ->
-        if (!active || items.size <= 1) return@ScreenActivityEffect
+    ScreenActivityEffect(autoScrollPage, items.size, forkHero.trailerEnabled) { active ->
+        if (!active || items.size <= 1 || ForkHomeHeroHooks.pausesAutoScroll(forkHero)) return@ScreenActivityEffect // fork:home:hero-trailer
         delay(HERO_AUTO_SCROLL_INTERVAL_MS)
         while (pagerState.isScrollInProgress) {
             delay(100L)
@@ -150,18 +153,21 @@ fun HomeHeroSection(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
+            .then(ForkHomeHeroHooks.cardInset(forkHero)) // fork:home:hero-card
             .homeHeroPagerGesture(
                 pagerState = pagerState,
                 itemCount = items.size,
                 coroutineScope = coroutineScope,
             )
-            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
+            .clip(ForkHomeHeroHooks.shape(forkHero)), // fork:home:hero-card
     ) {
         val layout = homeHeroLayout(
             maxWidthDp = maxWidth.value,
             viewportHeightDp = viewportHeight?.value,
             mobileBelowSectionHeightHintDp = mobileBelowSectionHeightHint?.value,
-        )
+        ).let { ForkHomeHeroHooks.layout(it, forkHero, maxWidth, viewportHeight) } // fork:home:hero-card
+        val forkWide = ForkHomeHeroHooks.usesWideArtwork(maxWidth, viewportHeight, layout.isTablet) // fork:home:hero-card
+        val forkMotion = ForkHomeHeroHooks.motion(forkHero, HERO_BACKGROUND_PARALLAX, HERO_BACKGROUND_SCALE) // fork:home:hero-card
         val heroWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
         val heroHeightPx = with(LocalDensity.current) { layout.heroHeight.toPx() }
         val scrollOffsetPx by remember(listState, heroHeightPx) {
@@ -199,7 +205,8 @@ fun HomeHeroSection(
             ?.let(items::get)
             ?: items[currentPage % items.size]
 
-        val activeArtworkUrl = currentItem.banner ?: currentItem.poster // fork:streams:home-dynamic-bg
+        val activeArtworkUrl = ForkHomeHeroHooks.artworkUrl(currentItem, forkHero, forkWide) // fork:streams:home-dynamic-bg
+        val forkTrailer = ForkHomeHeroHooks.rememberTrailer(forkHero, currentItem, scrollOffsetPx >= heroHeightPx * 0.6f) // fork:home:hero-trailer
         LaunchedEffect(onActiveArtworkChange, activeArtworkUrl) { // fork:streams:home-dynamic-bg
             onActiveArtworkChange?.invoke(activeArtworkUrl)
         }
@@ -237,7 +244,7 @@ fun HomeHeroSection(
                 ) {
                     visiblePages.forEach { layer ->
                         key(layer.itemIndex) {
-                            val layerImageUrl = items[layer.itemIndex].banner ?: items[layer.itemIndex].poster
+                            val layerImageUrl = ForkHomeHeroHooks.artworkUrl(items[layer.itemIndex], forkHero, forkWide) // fork:home:hero-card
                             val backdropFocus = rememberBackdropFocusState(layerImageUrl)
                             AsyncImage(
                                 model = layerImageUrl,
@@ -248,10 +255,10 @@ fun HomeHeroSection(
                                         val offset = scrollOffsetPx
                                         val scrollScale = heroBackgroundScrollScale(offset)
                                         alpha = layer.visibility * backdropFocus.revealAlpha
-                                        translationX = -layer.offset * heroWidthPx * HERO_BACKGROUND_PARALLAX
-                                        translationY = heroBackgroundScrollTranslationY(offset)
-                                        scaleX = HERO_BACKGROUND_SCALE * scrollScale
-                                        scaleY = HERO_BACKGROUND_SCALE * scrollScale
+                                        translationX = -layer.offset * heroWidthPx * forkMotion.parallax // fork:home:hero-card
+                                        translationY = if (forkMotion.scrolls) heroBackgroundScrollTranslationY(offset) else 0f // fork:home:hero-card
+                                        scaleX = forkMotion.baseScale * if (forkMotion.scrolls) scrollScale else 1f // fork:home:hero-card
+                                        scaleY = forkMotion.baseScale * if (forkMotion.scrolls) scrollScale else 1f // fork:home:hero-card
                                     },
                                 alignment = backdropFocus.focusedAlignment(
                                     if (layout.isTablet) Alignment.TopCenter else Alignment.Center,
@@ -262,8 +269,15 @@ fun HomeHeroSection(
                             )
                         }
                     }
+                    ForkHomeHeroHooks.TrailerLayer(forkTrailer, { pagerState.currentPageOffsetFraction }) { offset -> // fork:home:hero-trailer
+                        translationX = -offset * heroWidthPx * forkMotion.parallax
+                        translationY = if (forkMotion.scrolls) heroBackgroundScrollTranslationY(scrollOffsetPx) else 0f
+                        scaleX = forkMotion.baseScale * if (forkMotion.scrolls) heroBackgroundScrollScale(scrollOffsetPx) else 1f
+                        scaleY = forkMotion.baseScale * if (forkMotion.scrolls) heroBackgroundScrollScale(scrollOffsetPx) else 1f
+                    }
                 }
 
+                if (!ForkHomeHeroHooks.bareArtwork(forkHero)) { // fork:home:hero-card
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -293,6 +307,7 @@ fun HomeHeroSection(
                             ),
                         ),
                 )
+                } // fork:home:hero-card
 
                 Column(
                     modifier = Modifier
@@ -308,6 +323,7 @@ fun HomeHeroSection(
                         .padding(vertical = layout.contentVerticalPadding),
                     horizontalAlignment = if (layout.isTablet) Alignment.Start else Alignment.CenterHorizontally,
                 ) {
+                    if (!ForkHomeHeroHooks.bareArtwork(forkHero)) // fork:home:hero-card
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(layout.contentWidthFraction)
@@ -336,6 +352,7 @@ fun HomeHeroSection(
                     }
 
                     if (items.size > 1) {
+                        if (!ForkHomeHeroHooks.bareArtwork(forkHero)) // fork:home:hero-card
                         Spacer(modifier = Modifier.height(if (layout.isTablet) 14.dp else 12.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -366,6 +383,7 @@ fun HomeHeroSection(
                         }
                     }
                 }
+                with(ForkHomeHeroHooks) { MuteButton(forkTrailer, forkHero, layout.isTablet) } // fork:home:hero-trailer
             }
         }
     }
@@ -395,17 +413,19 @@ fun HomeHeroReservedSpace(
     modifier: Modifier = Modifier,
     viewportHeight: Dp? = null,
     mobileBelowSectionHeightHint: Dp? = null,
+    forkHero: ForkHomeHeroConfig = ForkHomeHeroConfig(), // fork:home:hero-config
 ) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
+            .then(ForkHomeHeroHooks.cardInset(forkHero)) // fork:home:hero-card
+            .clip(ForkHomeHeroHooks.shape(forkHero)), // fork:home:hero-card
     ) {
         val layout = homeHeroLayout(
             maxWidthDp = maxWidth.value,
             viewportHeightDp = viewportHeight?.value,
             mobileBelowSectionHeightHintDp = mobileBelowSectionHeightHint?.value,
-        )
+        ).let { ForkHomeHeroHooks.layout(it, forkHero, maxWidth, viewportHeight) } // fork:home:hero-card
 
         Spacer(
             modifier = Modifier

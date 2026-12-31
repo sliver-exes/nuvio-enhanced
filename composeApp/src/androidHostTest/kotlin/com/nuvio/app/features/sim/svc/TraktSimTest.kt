@@ -370,7 +370,18 @@ class TraktSimTest {
 
     private fun removeCard(imdb: String, season: Int, episode: Int) = runBlocking {
         withTimeout(120_000) {
-            val entry = cards(imdb).first { it.seasonNumber == season && it.episodeNumber == episode }
+            // A background refresh the previous scenario started can still be running when this one refreshes
+            // (the gate then skips it); ask again until the card is in.
+            var asks = 0
+            while (cards(imdb).none { it.seasonNumber == season && it.episodeNumber == episode } && asks++ < 5) {
+                delay(300)
+                TraktSyncRepository.refresh(TrackingRefreshIntent.USER_INITIATED)
+            }
+            val entry = cards(imdb).firstOrNull { it.seasonNumber == season && it.episodeNumber == episode }
+                ?: throw AssertionError(
+                    "no card $imdb $season/$episode after $asks asks; sync state=${TraktSyncRepository.state.value.let { "error=${it.errorMessage} loading=${it.isLoading} checked=${it.snapshot.lastCheckedAtEpochMs}" }}" +
+                        " playbackGets=${server.count("GET", "/sync/playback/episodes")} activityGets=${server.count("GET", "/sync/last_activities")} cards=${TraktTrackingProgressProvider.snapshot().entries.map { it.parentMetaId }}",
+                )
             TraktTrackingProgressProvider.applyOptimisticRemoval(listOf(entry))
             TraktTrackingProgressProvider.removeProgress(listOf(entry))
         }

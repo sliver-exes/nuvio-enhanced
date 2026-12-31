@@ -152,14 +152,15 @@ class BrowserMirrorSimArchiveTest {
         }
         val record = assertNotNull(s.store.get(item.fileName))
         assertEquals(DownloadStatus.Completed, record.item.status, record.item.errorMessage)
-        val archive = File(s.directory, item.fileName)
+        val archiveUri = assertNotNull(record.item.localFileUri, "no localFileUri on the completed record")
+        val archive = File(java.net.URI(archiveUri))
+        assertTrue(archive.isFile, "completed file missing: $archiveUri; directory holds ${s.directory.list()?.toList()}")
         assertTrue(zip.contentEquals(archive.readBytes()), "the downloaded file is the zip, byte for byte")
         cdn.requests.filter { it.method == "GET" }.forEach { request ->
             assertEquals("sid=dd", request.header("cookie"), "the download sends the mirror's cookie")
             assertEquals(pageUrl, request.header("referer"))
         }
 
-        val archiveUri = archive.toURI().toString()
         val source = assertNotNull(ArchivePlatform.openLocalSource(archiveUri))
         try {
             val plan = assertNotNull(peekZip(source).video, "the zip holds one video")
@@ -174,7 +175,7 @@ class BrowserMirrorSimArchiveTest {
         } finally {
             source.close()
         }
-        assertTrue(video.contentEquals(File(s.directory, "extracted.mkv").readBytes()), "the extracted video is the original")
+        assertTrue(video.contentEquals(File(archive.parentFile, "extracted.mkv").readBytes()), "the extracted video is the original")
     }
 
     private fun fetch(url: String, range: String): Pair<Int, ByteArray> {

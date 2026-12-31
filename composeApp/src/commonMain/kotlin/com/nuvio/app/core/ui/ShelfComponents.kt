@@ -135,6 +135,8 @@ fun NuvioPosterCard(
     bottomLeftLogoUrl: String? = null,
     bottomLeftText: String? = null,
     isWatched: Boolean = false,
+    /** Drawn in the card instead of the in-card title text when there is no image. */
+    placeholderGlyph: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -185,6 +187,13 @@ fun NuvioPosterCard(
                     contentDescription = title,
                     modifier = Modifier.matchParentSize(),
                     contentScale = ContentScale.Crop,
+                )
+            } else if (placeholderGlyph != null) {
+                androidx.compose.material3.Icon(
+                    imageVector = placeholderGlyph,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxWidth(0.4f).aspectRatio(1f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Text(

@@ -67,6 +67,9 @@ internal class SimServer(val host: String = "127.0.0.1") : AutoCloseable {
 
     val requests = CopyOnWriteArrayList<SimRequest>()
 
+    /** "METHOD path -> status" for every request this server answered, in order (a failed test prints it). */
+    val answered = CopyOnWriteArrayList<String>()
+
     @Volatile
     var fallback: (SimRequest) -> SimReply = { SimReply.status(404) }
 
@@ -111,6 +114,7 @@ internal class SimServer(val host: String = "127.0.0.1") : AutoCloseable {
             } catch (error: Throwable) {
                 SimReply(500, "sim handler failed: $error")
             }
+            answered += "${request.method} ${request.path} -> ${if (reply.drop) "dropped" else reply.status}"
             if (reply.delayMs > 0) Thread.sleep(reply.delayMs)
             if (reply.drop) {
                 exchange.close()
@@ -142,6 +146,19 @@ internal class SimServer(val host: String = "127.0.0.1") : AutoCloseable {
 internal object SimHttp {
     private var original: OkHttpClient? = null
 
+    /** The client install() put in place; [stillInstalled] tells whether anything replaced it since. */
+    @Volatile
+    private var installed: OkHttpClient? = null
+
+    /** "METHOD host+path -> code" for every call that went through the sim interceptor, in order. */
+    val calls = CopyOnWriteArrayList<String>()
+
+    fun stillInstalled(): Boolean = installed != null && field.get(owner()) === installed
+
+    /** One line for a failure message: whether the mock client is still the app's client, what went through it, what the mock answered. */
+    fun diagnostics(server: SimServer): String =
+        "simClientInstalled=${stillInstalled()} interceptor=[${calls.joinToString("; ")}] server=[${server.answered.joinToString("; ")}]"
+
     private val field by lazy {
         AddonHttpClientProvider::class.java.getDeclaredField("client").also { it.isAccessible = true }
     }
@@ -164,16 +181,26 @@ internal object SimHttp {
                         .build()
                     else -> return chain.proceed(request)
                 }
-                return chain.proceed(request.newBuilder().url(rewritten).header("X-Sim-Host", host).build())
+                val label = "${request.method} $host${request.url.encodedPath}"
+                return try {
+                    chain.proceed(request.newBuilder().url(rewritten).header("X-Sim-Host", host).build())
+                        .also { calls += "$label -> ${it.code}" }
+                } catch (error: Throwable) {
+                    calls += "$label -> ${error.javaClass.simpleName}"
+                    throw error
+                }
             }
         }
-        field.set(owner(), current.newBuilder().addInterceptor(rewrite).build())
+        calls.clear()
+        installed = current.newBuilder().addInterceptor(rewrite).build()
+        field.set(owner(), installed)
     }
 
     fun restore() {
         val saved = original ?: return
         field.set(owner(), saved)
         original = null
+        installed = null
     }
 }
 

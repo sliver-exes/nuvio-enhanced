@@ -60,6 +60,9 @@ import nuvio.composeapp.generated.resources.browser_title
 import nuvio.composeapp.generated.resources.compose_action_reload
 import org.jetbrains.compose.resources.stringResource
 
+private const val PAUSE_PAGE_MEDIA_SCRIPT =
+    "(function(){document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}});return 'ok'})()"
+
 private var cachedAdBlockList: AdBlockList? = null
 
 /** The bundled ad host list, read once; an unreadable asset leaves blocking off instead of failing the browser. */
@@ -77,6 +80,8 @@ internal fun BrowserScreen(
     startUrl: String?,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The player is on top: the page stays alive but Back is the player's, not the browser's. */
+    hidden: Boolean = false,
 ) {
     val tokens = MaterialTheme.nuvio
     val adBlock by produceState<AdBlockList?>(initialValue = cachedAdBlockList) { value = bundledAdBlockList() }
@@ -117,7 +122,12 @@ internal fun BrowserScreen(
         state.loadUrl(target)
     }
 
-    PlatformBackHandler(enabled = true) {
+    // The page stays alive under the player: stop whatever it was playing so two sounds never overlap.
+    LaunchedEffect(hidden) {
+        if (hidden) state.evaluateScript?.invoke(PAUSE_PAGE_MEDIA_SCRIPT) {}
+    }
+
+    PlatformBackHandler(enabled = !hidden) {
         if (state.canGoBack) state.goBack() else onClose()
     }
 

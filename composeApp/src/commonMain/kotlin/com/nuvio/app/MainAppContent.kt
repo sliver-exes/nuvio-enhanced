@@ -374,6 +374,9 @@ internal fun MainAppContent(
     var streamLandscapeLoadingVisible by remember(currentRoute) { mutableStateOf(false) }
     val playerOpen = currentRoute is PlayerRoute || visiblePlayerEntries > 0 || streamLandscapeLoadingVisible
     LaunchedEffect(playerOpen) { AccentMotion.playerOpen = playerOpen }
+    // A browser hidden for playback comes back once the player route is left.
+    val playerRouteOnTop = currentRoute is PlayerRoute
+    LaunchedEffect(playerRouteOnTop) { WebResolverHost.onPlayerRouteChanged(playerRouteOnTop) }
     if (playerOpen) {
         LockPlayerToLandscape()
         HidePlayerSystemBars()
@@ -1086,10 +1089,10 @@ internal fun MainAppContent(
             return true
         }
 
-        // Play from the in-app browser's file sheet: the browser sits above the app, so it closes and the player opens.
+        // Play from the in-app browser's file sheet: the browser sits above the app, so it steps aside (alive, hidden) and the player opens.
         DisposableEffect(navController) {
             BrowserPlayRequests.handler = { launch ->
-                WebResolverHost.closeBrowser()
+                WebResolverHost.hideBrowserForPlayback()
                 val launchId = PlayerLaunchStore.put(launch)
                 navController.navigate(PlayerRoute(launchId = launchId, title = launch.title))
             }

@@ -96,9 +96,7 @@ class DecoderFallbackSubtitleTest : ExoPlayerSurfaceTestBase() {
         assertNull(subtitleAfterFallback())
         awaitShownSubtitle("Line")
         // Loading it again would undo the timing AutoSync gave it.
-        val seen = generateSequence { server.takeRequest(100, TimeUnit.MILLISECONDS) }
-            .joinToString(" | ") { "${it.method} ${it.url} ${it.headers.toString().replace('\n', ';')}" }
-        assertEquals(1, server.requestCount, seen) // DIAG: which requests arrive
+        assertEquals(1, server.requestCount)
     }
 
     @Test

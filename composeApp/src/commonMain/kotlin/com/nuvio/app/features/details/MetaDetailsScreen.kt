@@ -2416,7 +2416,7 @@ private fun LazyListScope.configuredMetaSectionItems(
                 meta = meta,
                 horizontalPadding = contentHorizontalPadding,
                 contentMaxWidth = contentMaxWidth,
-                preferredSeasonNumber = preferredEpisodeSeasonNumber,
+                preferredSeasonNumber = focusedEpisode?.let { normalizeSeasonNumber(it.season) } ?: preferredEpisodeSeasonNumber, // fork:streams:episode-navigator (opened on an episode: its season)
                 preferredEpisodeNumber = preferredEpisodeNumber,
                 progressByVideoId = progressByVideoId,
                 watchedKeys = watchedKeys,

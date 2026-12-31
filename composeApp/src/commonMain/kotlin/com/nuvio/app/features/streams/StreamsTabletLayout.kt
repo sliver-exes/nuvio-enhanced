@@ -212,10 +212,11 @@ internal fun TabletStreamsLayout(
                                 .fillMaxSize()
                                 .padding(16.dp),
                         ) {
+                            val languageFilter = rememberStreamLanguageFilter(uiState)
                             val smartSettings by SmartStreamSettingsRepository.state.collectAsStateWithLifecycle()
                             val smartStreams = if (smartSettings.smartSorting) {
                                 rememberSmartStreams(
-                                    listState = rememberStreamSearchResult(uiState, searchQuery, showSearchField).uiState,
+                                    listState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active).uiState,
                                     allState = uiState,
                                     debridEnabled = debridEnabled,
                                     isEpisode = isEpisode,
@@ -240,6 +241,7 @@ internal fun TabletStreamsLayout(
                                         onRefresh = onRefresh,
                                         keepEmptyTabs = true,
                                     )
+                                    StreamLanguageRow(languageFilter)
 
                                     ActiveScrapersStatusBlock(
                                         groups = uiState.groups,
@@ -264,7 +266,7 @@ internal fun TabletStreamsLayout(
                                 }
                             }
 
-                            val listUiState = rememberStreamSearchResult(uiState, searchQuery, showSearchField)
+                            val listUiState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active)
                             if (listUiState.isEmptyBecauseOfSearch) {
                                 listHeader()
                                 StreamSearchEmptyBlock(modifier = Modifier.weight(1f))
@@ -288,6 +290,7 @@ internal fun TabletStreamsLayout(
                                 resumeProgressFraction = resumeProgressFraction,
                                 modifier = Modifier.weight(1f),
                                 header = listHeader,
+                                unlistedGroups = listUiState.unlistedGroups,
                             )
                         }
                     }

@@ -21,6 +21,8 @@ internal expect object StreamBadgeSettingsStorage {
     fun saveStreamBadgePlacement(placement: String)
     fun loadPinnedStreamSources(): String?
     fun savePinnedStreamSources(sources: String)
+    fun loadStreamLanguages(): String?
+    fun saveStreamLanguages(languages: String)
     fun loadAnimePreferredAddon(): String?
     fun saveAnimePreferredAddon(addon: String)
     fun loadLegacyDebridStreamBadgeRules(): String?

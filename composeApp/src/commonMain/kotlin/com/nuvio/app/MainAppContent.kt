@@ -67,6 +67,7 @@ import com.nuvio.app.navigation.PosterNavigationState
 import com.nuvio.app.navigation.posterNavigationEntry
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.memory.PlaybackActivity
+import com.nuvio.app.fork.ForkAppHooks
 import com.nuvio.app.core.memory.PlaybackDiagnostics
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.auth.DeviceSessionRegistration
@@ -152,7 +153,6 @@ import com.nuvio.app.features.home.HomeCatalogSection
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.HomeRepository
 import com.nuvio.app.features.home.buildAddonCatalogRefreshSignature
-import com.nuvio.app.features.home.components.HomeHeroTrailerPlaybackController
 import com.nuvio.app.features.home.buildHomeCatalogDefinitions
 import com.nuvio.app.features.home.isRewatchRunCard
 import com.nuvio.app.features.home.opensDetails
@@ -546,7 +546,7 @@ internal fun MainAppContent(
 
     LaunchedEffect(selectedTab, currentRoute) {
         if (selectedTab != AppScreenTab.Home || currentRoute !is TabsRoute) {
-            HomeHeroTrailerPlaybackController.forceStop()
+            ForkAppHooks.stopHeroTrailer() // fork:app:hero-trailer
         }
     }
 
@@ -2199,7 +2199,10 @@ internal fun MainAppContent(
                     externalPlayerId = playerSettingsUiState.externalPlayerId,
                     externalPlayerNotConfiguredText = externalPlayerNotConfiguredText,
                     externalPlayerFailedText = externalPlayerFailedText,
-                    onExternalPlayerLaunch = { launch -> lastExternalPlayerLaunch = launch },
+                    onExternalPlayerLaunch = { launch, contentEndSeconds ->
+                        lastExternalPlayerLaunch = launch
+                        lastExternalContentEndSeconds = contentEndSeconds
+                    },
                     launchExternalPlayer = launchExternalPlayer,
                     openExternalStreamUrl = ::openExternalStreamUrl,
                     onOpenPartyMedia = ::openPartyMedia,

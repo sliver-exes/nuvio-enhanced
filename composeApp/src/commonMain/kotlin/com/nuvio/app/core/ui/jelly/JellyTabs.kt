@@ -78,35 +78,12 @@ internal fun jellyTabLabelHeight(items: List<FloatingNavigationItem>, compactSiz
     return maxOf(minimum, with(LocalDensity.current) { height.toDp() })
 }
 
-private fun jellyTabLabelStyle(compactSize: Boolean, active: Boolean) = TextStyle(
-    fontSize = if (compactSize) 12.sp else 13.sp,
-    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-    textAlign = TextAlign.Center,
-)
-
-@Composable
-internal fun jellyTabLabelHeight(items: List<FloatingNavigationItem>, compactSize: Boolean): Dp {
-    val measurer = rememberTextMeasurer(cacheSize = items.size * 2)
-    val normalStyle = jellyTabLabelStyle(compactSize, active = false)
-    val boldStyle = jellyTabLabelStyle(compactSize, active = true)
-    // The pill moves over every tab, so either weight can be drawn at any position.
-    val height = items.maxOf { item ->
-        maxOf(
-            measurer.measure(item.label, normalStyle, maxLines = 1).size.height,
-            measurer.measure(item.label, boldStyle, maxLines = 1).size.height,
-        )
-    }
-    return with(LocalDensity.current) { height.toDp() }
-}
-
 @Composable
 internal fun JellyTabRow(
     items: List<FloatingNavigationItem>,
-    labelHeight: Dp,
     labelFraction: Float,
     motion: JellyMotion,
     active: Boolean,
-    iconSize: Dp,
     compactSize: Boolean,
     labelHeight: Dp,
     modifier: Modifier,
@@ -174,7 +151,6 @@ internal fun JellyTabRow(
 @Composable
 internal fun JellyTabTargets(
     items: List<FloatingNavigationItem>,
-    labelHeight: Dp,
     labelFraction: Float,
     motion: JellyMotion,
     compactSize: Boolean,

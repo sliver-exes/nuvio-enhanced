@@ -463,6 +463,23 @@ class SimklSyncEngineTest {
     }
 
     @Test
+    fun `delta merge keeps ids the held entry has and the delta omits`() {
+        val held = SimklLibraryEntry(
+            mediaType = SimklMediaType.SHOWS,
+            show = SimklMedia(title = "T", ids = buildJsonObject { put("simkl", 7L); put("tvdb", 99L) }),
+        )
+        val delta = SimklLibraryEntry(
+            mediaType = SimklMediaType.SHOWS,
+            show = SimklMedia(title = "T", ids = buildJsonObject { put("simkl", 7L); put("imdb", "tt1") }),
+        )
+
+        val ids = mergeDelta(listOf(held), responseOf(delta)).single().media!!.ids
+
+        assertEquals("99", ids["tvdb"]!!.toString())
+        assertEquals("\"tt1\"", ids["imdb"]!!.toString())
+    }
+
+    @Test
     fun `a sync with rewatches off keeps the stored sessions and drops only the runs`() = runBlocking {
         val session = entry(SimklMediaType.SHOWS, "900").copy(
             isRewatch = true,

@@ -2,7 +2,6 @@ package com.nuvio.app.features.player
 
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import com.nuvio.app.features.addons.AddonEventDispatcher
 import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
@@ -457,7 +456,8 @@ private fun PlayerScreenRuntime.emitTrackingScrobbleTerminal(
     val hasPlaybackSession = hasOpenedScrobbleSessionForCurrentItem
     val startProgressPercent = scrobbleStartProgressPercent
     val playbackId = scrobblePlaybackId
-    scope.launch(NonCancellable) {
+    // fork:player:scrobble-scope - detached from the screen's job, so a stop sent as the player closes still leaves
+    CoroutineScope(scope.coroutineContext.minusKey(Job) + SupervisorJob()).launch {
         val media = mediaSnapshot ?: inputsSnapshot.buildMedia()
         if (!media.hasResolvableIdentity) return@launch
         TrackingScrobbleCoordinator.scrobble(

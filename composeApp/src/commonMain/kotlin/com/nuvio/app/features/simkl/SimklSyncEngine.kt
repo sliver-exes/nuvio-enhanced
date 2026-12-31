@@ -1,5 +1,6 @@
 package com.nuvio.app.features.simkl
 
+import kotlinx.serialization.json.JsonElement
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.tracking.TrackingSettingsRepository
 
@@ -173,9 +174,21 @@ internal fun mergeDelta(
     delta: SimklAllItemsResponse,
 ): List<SimklLibraryEntry> {
     val merged = current.mapNotNull { entry -> entry.stableKey()?.let { key -> key to entry } }.toMap().toMutableMap()
+    // fork:simkl:retained-ids - a delta entry can omit ids the held one has (tvdb and others); keep them, the
+    // incoming ones win, so the Home dedupe still sees every id of the title.
+    val retainedIdsBySimklId = mutableMapOf<String, Map<String, JsonElement>>()
+    current.forEach { entry ->
+        val ids = entry.media?.ids ?: return@forEach
+        val simklId = ids.simklIdValue() ?: return@forEach
+        retainedIdsBySimklId[simklId] = retainedIdsBySimklId[simklId].orEmpty() + ids
+    }
     val deltaEntries = mutableListOf<SimklLibraryEntry>()
     delta.presentTypes().forEach { type ->
-        delta.entriesFor(type).forEach { entry ->
+        delta.entriesFor(type).forEach { incoming ->
+            val entry = incoming.media?.ids?.simklIdValue()
+                ?.let(retainedIdsBySimklId::get)
+                ?.let(incoming::withRetainedIds)
+                ?: incoming
             entry.stableKey()?.let { key -> merged[key] = entry }
             deltaEntries += entry
         }
@@ -194,6 +207,14 @@ internal fun mergeDelta(
         }
     }
     return merged.values.sortedWith(simklEntryComparator)
+}
+
+private fun SimklLibraryEntry.withRetainedIds(retained: Map<String, JsonElement>): SimklLibraryEntry {
+    val media = media ?: return this
+    val ids = retained + media.ids
+    if (ids == media.ids) return this
+    val updated = media.copy(ids = ids)
+    return if (movie != null) copy(movie = updated) else copy(show = updated)
 }
 
 internal fun reconcileRemovedEntries(

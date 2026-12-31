@@ -132,10 +132,17 @@ object SkipIntroRepository {
     ): List<SkipInterval> = coroutineScope {
         if (imdbId == null) return@coroutineScope emptyList()
         val settings = PlayerSettingsRepository.uiState.value
-        if (requireSkipIntroEnabled && !settings.skipIntroEnabled) return@coroutineScope emptyList()
+        if (requireSkipIntroEnabled && !settings.skipIntroEnabled) {
+            InAppLogger.debug("Player/SkipIntro", "skip lookup disabled imdb=$imdbId s=$season e=$episode")
+            return@coroutineScope emptyList()
+        }
 
         val cacheKey = "$imdbId:$season:$episode:d${durationSec ?: 0}"
-        cache[cacheKey]?.let { return@coroutineScope it }
+        cache[cacheKey]?.let {
+            InAppLogger.debug("Player/SkipIntro", "skip lookup cache hit imdb=$imdbId s=$season e=$episode count=${it.size}")
+            return@coroutineScope it
+        }
+        InAppLogger.debug("Player/SkipIntro", "skip lookup imdb=$imdbId s=$season e=$episode introDb=$introDbConfigured animeSkip=${settings.animeSkipEnabled}")
         // A lookup with a failed request is not cached, so that it is tried again the next time.
         var complete = true
         val onFailure = { complete = false }
@@ -149,6 +156,7 @@ object SkipIntroRepository {
         val introDbFirst = introDbDeferred.await()
         if (introDbFirst.hasOpeningSegment()) {
             simklIdsDeferred.cancel()
+            InAppLogger.debug("Player/SkipIntro", "skip lookup fast result imdb=$imdbId s=$season e=$episode count=${introDbFirst.size} provider=introdb")
             if (complete) cache[cacheKey] = introDbFirst
             return@coroutineScope introDbFirst
         }
@@ -160,6 +168,7 @@ object SkipIntroRepository {
             ?: arm.singleOrNull()
         val malId = simklIds?.mal ?: armEntry?.myanimelist?.toString()
         val anilistId = simklIds?.anilist ?: armEntry?.anilist?.toString()
+        InAppLogger.debug("Player/SkipIntro", "skip ids imdb=$imdbId simkl=${simklIds != null} arm=${arm.size} mal=${malId != null} anilist=${anilistId != null}")
 
         // Remap the TVDB episode number to the anime-entry-local episode number.
         val animeEpisode = if (simklIds != null) {
@@ -176,11 +185,14 @@ object SkipIntroRepository {
             if (anilistId != null) fetchFromAnimeSkip(anilistId, animeEpisode, season = null, onFailure) else emptyList()
         }
 
-        return@coroutineScope mergeByPriority(
-            introDbDeferred.await(),
-            aniSkipDeferred.await(),
-            animeSkipDeferred.await(),
-        ).also { if (complete) cache[cacheKey] = it }
+        val introDbResult = introDbFirst
+        val aniSkipResult = aniSkipDeferred.await()
+        val animeSkipResult = animeSkipDeferred.await()
+        return@coroutineScope mergeByPriority(introDbResult, aniSkipResult, animeSkipResult).also {
+            InAppLogger.debug("Player/SkipIntro", "skip lookup result imdb=$imdbId s=$season e=$episode count=${it.size} introdb=${introDbResult.size} " +
+                "aniskip=${aniSkipResult.size} animeskip=${animeSkipResult.size} complete=$complete")
+            if (complete) cache[cacheKey] = it
+        }
     }
 
     suspend fun getSkipIntervalsForMal(
@@ -236,7 +248,10 @@ object SkipIntroRepository {
         }
 
         return@coroutineScope mergeByPriority(introDb, aniSkipDeferred.await(), animeSkipDeferred.await())
-            .also { if (complete) cache[cacheKey] = it }
+            .also {
+                InAppLogger.debug("Player/SkipIntro", "skip lookup result key=$cacheKey count=${it.size} introdb=${introDb.size} complete=$complete")
+                if (complete) cache[cacheKey] = it
+            }
     }
 
     suspend fun getSkipIntervalsForKitsu(
@@ -292,7 +307,10 @@ object SkipIntroRepository {
         }
 
         return@coroutineScope mergeByPriority(introDb, aniSkipDeferred.await(), animeSkipDeferred.await())
-            .also { if (complete) cache[cacheKey] = it }
+            .also {
+                InAppLogger.debug("Player/SkipIntro", "skip lookup result key=$cacheKey count=${it.size} introdb=${introDb.size} complete=$complete")
+                if (complete) cache[cacheKey] = it
+            }
     }
 
     private fun mergeByPriority(vararg providerResults: List<SkipInterval>): List<SkipInterval> {

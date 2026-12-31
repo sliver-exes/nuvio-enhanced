@@ -153,12 +153,33 @@ object InAppLogger {
         }
     }
 
-    // Addons such as Torrentio keep credentials in the path (/realdebrid=KEY/manifest.json).
+    // Addons keep credentials and settings in the path: Torrentio's /realdebrid=KEY/, a base64 or JSON config segment
+    // (/eyJ.../manifest.json, /%7B...%7D/), a long opaque token. fork:services:addon-url-redaction
     private fun redactPathKeys(path: String): String =
         path.split('/').joinToString("/") { segment ->
             val eq = segment.indexOf('=')
-            if (eq >= 0) segment.take(eq + 1) + "<redacted>" else segment
+            when {
+                eq >= 0 -> segment.take(eq + 1) + "<redacted>"
+                isConfigSegment(segment) -> "<redacted>"
+                else -> segment
+            }
         }
+
+    /** A path segment that is not a plain resource name: encoded JSON, base64 or a long token. */
+    private fun isConfigSegment(segment: String): Boolean {
+        if (segment.isEmpty()) return false
+        val lower = segment.lowercase()
+        if ('{' in segment || '|' in segment || "%7b" in lower || "%22" in lower || "%3d" in lower) return true
+        // a file name such as manifest.json or tt0111161.json is not a token
+        if ('.' in segment && segment.substringAfterLast('.').let { it.length <= 5 && it.all(Char::isLetterOrDigit) }) return false
+        return segment.length >= 24
+    }
+
+    private val urlInText = Regex("""https?://[^\s"'<>)\]]+""", RegexOption.IGNORE_CASE)
+
+    /** [text] with every URL in it reduced to [redactUrl]'s form, for messages that may quote a request URL. */
+    fun redactUrlsIn(text: String): String =
+        text.replace(urlInText) { redactUrl(it.value, maxLength = Int.MAX_VALUE) }
 
     fun headerKeys(headers: Map<String, String>?): String {
         val keys = headers.orEmpty().keys
@@ -175,7 +196,7 @@ object InAppLogger {
 
     fun throwableSummary(error: Throwable): String {
         val type = error::class.simpleName ?: "Throwable"
-        val message = redactSecrets(error.message?.trim().orEmpty())
+        val message = redactUrlsIn(redactSecrets(error.message?.trim().orEmpty()))
         return if (message.isBlank()) type else "$type: $message"
     }
 

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
+import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.sync.SYNC_DIRTY_ADDONS
 import com.nuvio.app.core.sync.SyncDirtyStorage
 import kotlinx.coroutines.flow.update
@@ -106,6 +107,7 @@ object AddonRepository {
             if (!isCurrent(target) || (pendingOnly && target.pending.isEmpty())) return
         }
         val remote = target.pull()
+        InAppLogger.info("Addons/Repository", "sync profile=${target.profileId} serverRows=${remote.size}")
         currentCoroutineContext().ensureActive()
         val (rows, count) = synchronized(stateLock) {
             if (!isCurrent(target)) return
@@ -274,13 +276,16 @@ object AddonRepository {
             return AddAddonResult.Error(getString(Res.string.profile_primary_addons_required))
         }
         val target = synchronized(stateLock) { sync }
+        InAppLogger.info("Addons/Repository", "addAddon rawUrl=${InAppLogger.redactUrl(rawUrl)}") // fork:services:addon-url-redaction
         val manifestUrl = try {
             normalizeManifestUrl(rawUrl)
         } catch (error: IllegalArgumentException) {
+            InAppLogger.warn("Addons/Repository", "addAddon invalid url=${InAppLogger.redactUrl(rawUrl)}")
             return AddAddonResult.Error(error.message ?: getString(Res.string.addon_invalid_url))
         }
 
         if (_uiState.value.addons.any { it.manifestUrl == manifestUrl }) {
+            InAppLogger.warn("Addons/Repository", "addAddon duplicate url=${InAppLogger.redactUrl(manifestUrl)}")
             return AddAddonResult.Error(getString(Res.string.addon_already_installed))
         }
 
@@ -295,6 +300,7 @@ object AddonRepository {
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
+            InAppLogger.error("Addons/Manifest", "GET ${InAppLogger.redactUrl(manifestUrl)} failed reason=add: ${InAppLogger.throwableSummary(error)}")
             return AddAddonResult.Error(error.message ?: getString(Res.string.addon_load_manifest_failed))
         }
 
@@ -315,6 +321,7 @@ object AddonRepository {
                 else -> {
                     _uiState.update { it.copy(addons = it.addons + ManagedAddon(url, manifest)) }
                     edited(AddonEdit.Install(url, manifest.name))
+                    InAppLogger.info("Addons/Repository", "addAddon success name=${manifest.name} url=${InAppLogger.redactUrl(url)}")
                     return AddAddonResult.Success(manifest)
                 }
             }
@@ -328,6 +335,7 @@ object AddonRepository {
             state.copy(addons = state.addons.filterNot { it.manifestUrl == manifestUrl })
         }
         edited(AddonEdit.Remove(manifestUrl))
+        InAppLogger.info("Addons/Repository", "removeAddon url=${InAppLogger.redactUrl(manifestUrl)}")
     }
 
     fun moveAddon(fromIndex: Int, toIndex: Int): Boolean = synchronized(stateLock) {
@@ -342,6 +350,7 @@ object AddonRepository {
             state.copy(addons = reordered)
         }
         edited(move)
+        InAppLogger.info("Addons/Repository", "moveAddon from=$fromIndex to=$toIndex url=${InAppLogger.redactUrl(move.url)}")
         true
     }
 
@@ -355,6 +364,7 @@ object AddonRepository {
             })
         }
         edited(AddonEdit.SetEnabled(manifestUrl, enabled))
+        InAppLogger.info("Addons/Repository", "setAddonEnabled enabled=$enabled url=${InAppLogger.redactUrl(manifestUrl)}")
         if (enabled && existing.manifest == null && !existing.isRefreshing) refreshAddon(manifestUrl)
     }
 
@@ -401,6 +411,10 @@ object AddonRepository {
             }
 
             context.ensureActive()
+            result.fold(
+                onSuccess = { InAppLogger.info("Addons/Manifest", "refresh success name=${it.name} url=${InAppLogger.redactUrl(manifestUrl)}") },
+                onFailure = { InAppLogger.error("Addons/Manifest", "refresh failed url=${InAppLogger.redactUrl(manifestUrl)}: ${InAppLogger.throwableSummary(it)}") },
+            )
             _uiState.update { current ->
                 if (!activeRefreshJobs.isCurrent(manifestUrl, job)) return@update current
                 current.copy(
@@ -459,7 +473,7 @@ object AddonRepository {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                log.e(error) { "Failed to sync add-on edits for profile ${target.profileId}" }
+                InAppLogger.error("Addons/Repository", "sync of add-on edits failed profile=${target.profileId}: ${InAppLogger.throwableSummary(error)}")
             }
         }
     }

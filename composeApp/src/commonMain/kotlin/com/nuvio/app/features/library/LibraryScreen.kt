@@ -157,7 +157,8 @@ fun LibraryScreen(
     }.collectAsStateWithLifecycle()
     val hasServers = serversUiState.connections.any { it.enabled }
     var showTorboxConnectDialog by rememberSaveable { mutableStateOf(false) } // fork:library:torbox-key-dialog
-    var sourceModeName by rememberSaveable { mutableStateOf(LibraryViewMode.Saved.name) }
+    // fork:library:last-tab - the last-used tab is restored from the saved display setting
+    var sourceModeName by rememberSaveable { mutableStateOf(displaySettings.viewMode.name) }
     val sourceMode = remember(sourceModeName, hasServers) {
         runCatching { LibraryViewMode.valueOf(sourceModeName) }.getOrDefault(LibraryViewMode.Saved)
             .takeUnless { it == LibraryViewMode.Servers && !hasServers }
@@ -418,6 +419,7 @@ fun LibraryScreen(
                             showServers = hasServers,
                             onModeSelected = { mode ->
                                 sourceModeName = mode.name
+                                LibraryDisplaySettingsRepository.setViewMode(mode) // fork:library:last-tab
                             },
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )

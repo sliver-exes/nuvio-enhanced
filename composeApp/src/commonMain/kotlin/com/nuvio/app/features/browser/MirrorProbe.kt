@@ -9,6 +9,7 @@ import com.nuvio.app.features.webresolver.isAdHost
 import com.nuvio.app.features.webresolver.isHttpUrl
 import com.nuvio.app.features.webresolver.isLandingPageResponse
 import com.nuvio.app.features.webresolver.parseDomScan
+import com.nuvio.app.features.webresolver.resolvePageReference
 import com.nuvio.app.features.webresolver.rankCandidateUrls
 import com.nuvio.app.features.webresolver.urlHost
 import kotlinx.coroutines.CancellationException
@@ -65,8 +66,37 @@ internal const val VERIFY_BYTES = 64 * 1024
 private const val PAGE_READ_BYTES = 512 * 1024
 private const val PROBE_TIMEOUT_MS = 6_000L
 
-/** The app's shared client, following redirects. A network error gives null; cancellation propagates. */
-internal val platformMirrorProbeHttp = MirrorProbeHttp { method, url, headers, range, maxBytes ->
+/** Most redirect hops one probe request follows. */
+internal const val MAX_PROBE_REDIRECTS = 5
+
+private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
+
+/**
+ * Follows redirects by hand over [inner], which must NOT follow them itself. The client's own redirect handling
+ * keeps a hand-set Cookie on a cross-host hop; here every hop gets its headers rebuilt with [captureHeaders]: Cookie
+ * and Authorization go only to the host the request was first made to, and never again after a hop left it.
+ * Gives the last answer (a 3xx with no usable Location, or after [MAX_PROBE_REDIRECTS] hops, is returned as is).
+ */
+internal fun redirectSafe(inner: MirrorProbeHttp): MirrorProbeHttp = MirrorProbeHttp { method, url, headers, range, maxBytes ->
+    var current = url
+    var hopHeaders = headers
+    var leftOrigin = false
+    var reply: MirrorReply? = null
+    for (hop in 0..MAX_PROBE_REDIRECTS) {
+        reply = inner.request(method, current, hopHeaders, range, maxBytes) ?: return@MirrorProbeHttp null
+        val location = reply.headers["location"]?.takeIf { reply!!.status in REDIRECT_STATUSES && it.isNotBlank() }
+        val next = location?.let { resolvePageReference(current, it) }?.takeIf { isHttpUrl(it) }
+        if (next == null || hop == MAX_PROBE_REDIRECTS) break
+        if (!leftOrigin && urlHost(next) != urlHost(url)) leftOrigin = true
+        hopHeaders = captureHeaders(headers, null, null, null, sourceUrl = if (leftOrigin) null else url, targetUrl = next)
+        current = next
+    }
+    val last = reply ?: return@MirrorProbeHttp null
+    MirrorReply(last.status, current, last.headers, last.body)
+}
+
+/** The app's shared client; redirects are followed by [redirectSafe]. A network error gives null; cancellation propagates. */
+internal val platformMirrorProbeHttp: MirrorProbeHttp = redirectSafe { method, url, headers, range, maxBytes ->
     try {
         val response = httpRequestRaw(
             method = method,
@@ -74,6 +104,7 @@ internal val platformMirrorProbeHttp = MirrorProbeHttp { method, url, headers, r
             headers = headers.filterKeys { !it.equals("Range", ignoreCase = true) } +
                 (if (range != null) mapOf("Range" to range) else emptyMap()),
             body = "",
+            followRedirects = false,
             maxResponseBodyBytes = maxBytes,
         )
         MirrorReply(response.status, response.url, response.headers, response.bodyBytes)

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="streams_language_multi">多音軌</string>
-    <string name="streams_language_unlisted">未列出語言 (%1$d)</string>
-    <string name="streams_language_unlisted_hide">隱藏未列出語言 (%1$d)</string>
+    <string name="streams_language_unlisted">多音軌 / 未列出語言 (%1$d)</string>
+    <string name="streams_language_unlisted_hide">多音軌 / 隱藏未列出語言 (%1$d)</string>
 </resources>

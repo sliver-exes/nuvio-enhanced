@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="streams_language_multi">Više audio jezika</string>
-    <string name="streams_language_unlisted">Jezik nije naveden (%1$d)</string>
-    <string name="streams_language_unlisted_hide">Sakrij: jezik nije naveden (%1$d)</string>
+    <string name="streams_language_unlisted">Više audio jezika / Jezik nije naveden (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Sakrij: Više audio jezika / jezik nije naveden (%1$d)</string>
 </resources>

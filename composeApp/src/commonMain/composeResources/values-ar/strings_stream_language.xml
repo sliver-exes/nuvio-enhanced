@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="streams_language_multi">متعدد اللغات الصوتية</string>
-    <string name="streams_language_unlisted">اللغة غير مدرجة (%1$d)</string>
-    <string name="streams_language_unlisted_hide">إخفاء اللغة غير المدرجة (%1$d)</string>
+    <string name="streams_language_unlisted">متعدد اللغات الصوتية / اللغة غير مدرجة (%1$d)</string>
+    <string name="streams_language_unlisted_hide">متعدد اللغات الصوتية / إخفاء اللغة غير المدرجة (%1$d)</string>
 </resources>

@@ -65,15 +65,31 @@ class AdBlockTest {
         val json = list.contentRuleListJson()
         assertTrue(json.startsWith("[{\"trigger\""))
         assertTrue(json.endsWith("\"action\":{\"type\":\"block\"}}]"))
+        // The host is in url-filter (matched against the request), never in if-domain (matched against the top page).
+        assertFalse(json.contains("if-domain"))
         assertTrue(json.contains("\"load-type\":[\"third-party\"]"))
-        assertTrue(json.contains("\"*tracker.example\""))
+        assertTrue(json.contains("\"url-filter\":\"^[^:]+://+([^:/]+\\\\.)?tracker\\\\.example[:/]\""))
         assertEquals(1, list.contentRuleCount())
+        assertEquals(1, Regex("\"action\"").findAll(json).count())
         assertEquals("[]", AdBlockList.Empty.contentRuleListJson())
 
         val many = AdBlockList.parse((1..1200).joinToString("\n") { "h$it.example" })
-        assertEquals(3, many.contentRuleCount())
-        assertEquals(3, Regex("\"action\"").findAll(many.contentRuleListJson()).count())
+        assertEquals(1200, many.contentRuleCount())
+        assertEquals(1200, Regex("\"action\"").findAll(many.contentRuleListJson()).count())
         assertTrue(many.contentRuleCount() < IOS_MAX_CONTENT_RULES)
+    }
+
+    @Test
+    fun ruleRegexMatchesTheHostAndItsSubdomainsOnly() {
+        // The JSON string holds the regex with JSON escapes; undo them to run what WebKit would run.
+        val json = list.contentRuleListJson()
+        val pattern = Regex(json.substringAfter("\"url-filter\":\"").substringBefore("\",").replace("\\\\", "\\"))
+        assertTrue(pattern.containsMatchIn("https://tracker.example/x.js"))
+        assertTrue(pattern.containsMatchIn("https://cdn.tracker.example:8443/x.js"))
+        assertTrue(pattern.containsMatchIn("https://tracker.example"))
+        assertFalse(pattern.containsMatchIn("https://notracker.example/x.js"))
+        assertFalse(pattern.containsMatchIn("https://trackerXexample/x.js"))
+        assertFalse(pattern.containsMatchIn("https://other.test/?u=tracker.example/"))
     }
 
     @Test

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="streams_language_multi">Viac zvukových jazykov</string>
-    <string name="streams_language_unlisted">Jazyk neuvedený (%1$d)</string>
-    <string name="streams_language_unlisted_hide">Skryť: jazyk neuvedený (%1$d)</string>
+    <string name="streams_language_unlisted">Viac zvukových jazykov / Jazyk neuvedený (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Skryť: Viac zvukových jazykov / jazyk neuvedený (%1$d)</string>
 </resources>

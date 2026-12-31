@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="streams_language_multi">Audio multiplo</string>
-    <string name="streams_language_unlisted">Lingua non indicata (%1$d)</string>
-    <string name="streams_language_unlisted_hide">Nascondi: lingua non indicata (%1$d)</string>
+    <string name="streams_language_unlisted">Audio multiplo / Lingua non indicata (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Nascondi: Audio multiplo / lingua non indicata (%1$d)</string>
 </resources>

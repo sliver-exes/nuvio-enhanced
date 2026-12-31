@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="streams_language_multi">Flere lydspor</string>
-    <string name="streams_language_unlisted">Språk ikke oppgitt (%1$d)</string>
-    <string name="streams_language_unlisted_hide">Skjul: språk ikke oppgitt (%1$d)</string>
+    <string name="streams_language_unlisted">Flere lydspor / Språk ikke oppgitt (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Skjul: Flere lydspor / språk ikke oppgitt (%1$d)</string>
 </resources>

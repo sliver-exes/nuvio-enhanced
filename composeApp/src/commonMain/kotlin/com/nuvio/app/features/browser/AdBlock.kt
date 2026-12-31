@@ -8,8 +8,8 @@ internal const val ADBLOCK_LIST_RESOURCE = "files/adblock/hosts.txt"
 /** WebKit refuses a content rule list above this many rules. */
 internal const val IOS_MAX_CONTENT_RULES = 150_000
 
-/** Domains per rule: keeps each rule small enough to compile quickly. */
-private const val IOS_DOMAINS_PER_RULE = 500
+/** Bumped when the shape of the rules changes, so a rule list compiled by an older build is never reused. */
+private const val RULE_FORMAT = "rules-v2-url-filter"
 
 /**
  * The built-in ad host list and the decisions made from it. A host matches when it, or one of its parent
@@ -21,7 +21,7 @@ internal class AdBlockList private constructor(private val hosts: Set<String>) {
     val size: Int get() = hosts.size
 
     /** Stable id of the list content; a compiled iOS rule list is cached under it. */
-    val hash: String by lazy { fnv1a64Hex(hosts.sorted().joinToString("\n")) }
+    val hash: String by lazy { fnv1a64Hex(RULE_FORMAT + "\n" + hosts.sorted().joinToString("\n")) }
 
     /** True when [host] or a parent domain of it is on the list. */
     fun isListedHost(host: String?): Boolean {
@@ -50,26 +50,24 @@ internal class AdBlockList private constructor(private val hosts: Set<String>) {
         return isListedHost(host)
     }
 
-    /** Content rule list JSON for WebKit: third-party loads from listed domains are blocked. */
-    fun contentRuleListJson(): String {
-        val chunks = hosts.sorted().chunked(IOS_DOMAINS_PER_RULE)
-        return buildString {
-            append('[')
-            chunks.forEachIndexed { index, chunk ->
-                if (index > 0) append(',')
-                append("""{"trigger":{"url-filter":".*","load-type":["third-party"],"if-domain":[""")
-                chunk.forEachIndexed { i, host ->
-                    if (i > 0) append(',')
-                    append('"').append('*').append(host).append('"')
-                }
-                append("""]},"action":{"type":"block"}}""")
-            }
-            append(']')
+    /**
+     * Content rule list JSON for WebKit, one rule per listed host. The host sits in `url-filter`, which WebKit matches
+     * against the requested URL: `if-domain` would be matched against the top page instead and never fire for a
+     * sub-resource. `third-party` leaves the page the person opened (and its own subdomains) alone.
+     */
+    fun contentRuleListJson(): String = buildString {
+        append('[')
+        hosts.sorted().forEachIndexed { index, host ->
+            if (index > 0) append(',')
+            append("""{"trigger":{"url-filter":"^[^:]+://+([^:/]+\\.)?""")
+            append(host.replace(".", "\\\\."))
+            append("""[:/]","load-type":["third-party"]},"action":{"type":"block"}}""")
         }
+        append(']')
     }
 
     /** Number of rules [contentRuleListJson] holds. */
-    fun contentRuleCount(): Int = (hosts.size + IOS_DOMAINS_PER_RULE - 1) / IOS_DOMAINS_PER_RULE
+    fun contentRuleCount(): Int = hosts.size
 
     companion object {
         val Empty = AdBlockList(emptySet())

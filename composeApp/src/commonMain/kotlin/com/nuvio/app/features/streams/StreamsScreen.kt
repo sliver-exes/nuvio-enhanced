@@ -54,7 +54,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -1759,6 +1762,33 @@ internal data class StreamSearchResult(
     val unlistedGroups: List<AddonStreamGroup> = emptyList(),
 )
 
+/**
+ * The list after the search words and the picked languages. The "not listed" part is scoped exactly like the visible
+ * list (the addon tab and the season switch of [StreamsUiState.filteredGroups]), so it never offers another addon's or
+ * another season's streams.
+ */
+internal fun computeStreamSearchResult(
+    uiState: StreamsUiState,
+    query: String,
+    enabled: Boolean,
+    languages: Set<String>,
+    languageTitles: List<String>,
+): StreamSearchResult {
+    val terms = if (enabled) query.trim().lowercase().split(' ').filter { it.isNotEmpty() } else emptyList()
+    if (terms.isEmpty() && languages.isEmpty()) return StreamSearchResult(uiState, isEmptyBecauseOfSearch = false)
+    val searched = if (terms.isEmpty()) uiState.groups else uiState.groups.map { group ->
+        group.copy(streams = group.streams.filter { it.matchesSearchTerms(terms) })
+    }
+    val split = splitByLanguages(searched, languages, languageTitles)
+    val filtered = uiState.copy(groups = split.matching)
+    val unlisted = uiState.copy(groups = split.unlisted).filteredGroups.filter { it.streams.isNotEmpty() }
+    return StreamSearchResult(
+        uiState = filtered,
+        isEmptyBecauseOfSearch = uiState.hasAnyStreams && !filtered.hasAnyStreams && unlisted.isEmpty(),
+        unlistedGroups = unlisted,
+    )
+}
+
 @Composable
 internal fun rememberStreamSearchResult(
     uiState: StreamsUiState,
@@ -1766,19 +1796,14 @@ internal fun rememberStreamSearchResult(
     enabled: Boolean,
     languages: Set<String> = emptySet(),
     languageTitles: List<String> = emptyList(),
-): StreamSearchResult = remember(uiState, query, enabled, languages, languageTitles) {
-    val terms = if (enabled) query.trim().lowercase().split(' ').filter { it.isNotEmpty() } else emptyList()
-    if (terms.isEmpty() && languages.isEmpty()) return@remember StreamSearchResult(uiState, isEmptyBecauseOfSearch = false)
-    val searched = if (terms.isEmpty()) uiState.groups else uiState.groups.map { group ->
-        group.copy(streams = group.streams.filter { it.matchesSearchTerms(terms) })
+): StreamSearchResult {
+    val terms = enabled && query.isNotBlank()
+    if (!terms && languages.isEmpty()) return remember(uiState) { StreamSearchResult(uiState, isEmptyBecauseOfSearch = false) }
+    // Detecting languages reads every stream's text: done off the main thread, and the previous result stays until the new one lands.
+    val result by produceState(StreamSearchResult(uiState, isEmptyBecauseOfSearch = false), uiState, query, enabled, languages, languageTitles) {
+        value = withContext(Dispatchers.Default) { computeStreamSearchResult(uiState, query, enabled, languages, languageTitles) }
     }
-    val split = splitByLanguages(searched, languages, languageTitles)
-    val filtered = uiState.copy(groups = split.matching)
-    StreamSearchResult(
-        uiState = filtered,
-        isEmptyBecauseOfSearch = uiState.hasAnyStreams && !filtered.hasAnyStreams && split.unlisted.isEmpty(),
-        unlistedGroups = split.unlisted,
-    )
+    return result
 }
 
 private fun StreamItem.matchesSearchTerms(terms: List<String>): Boolean {

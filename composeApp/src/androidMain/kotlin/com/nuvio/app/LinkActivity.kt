@@ -12,7 +12,7 @@ class LinkActivity : Activity() {
         super.onCreate(savedInstanceState)
         // Share > Nuvio: the first web link in the shared text opens in the in-app browser.
         val sharedLink = if (intent?.action == Intent.ACTION_SEND) {
-            firstHttpUrlIn(intent?.getStringExtra(Intent.EXTRA_TEXT))?.let(::buildBrowseDeepLinkUrl)
+            firstHttpUrlIn(intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())?.let(::buildBrowseDeepLinkUrl)
         } else {
             null
         }

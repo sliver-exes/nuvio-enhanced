@@ -1,5 +1,8 @@
 package com.nuvio.app.features.streams
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
+
 /**
  * Finds the audio languages a stream's own text names, for the language chips on the Streams
  * screen. Reads name, title, description and the file name; never guesses from the addon or
@@ -109,13 +112,30 @@ internal object StreamLanguages {
     fun nameOf(code: String): String = names[code] ?: code.uppercase()
 
     /** Languages named by [stream], in the order first found. Empty when it names none. */
-    fun detect(stream: StreamItem, titles: List<String> = emptyList()): Set<String> = detectIn(
-        titles,
-        stream.name,
-        stream.title,
-        stream.description,
-        stream.behaviorHints.filename,
-    )
+    fun detect(stream: StreamItem, titles: List<String> = emptyList()): Set<String> {
+        val key = DetectKey(stream.name, stream.title, stream.description, stream.behaviorHints.filename, titles)
+        synchronized(cacheLock) { cache[key] }?.let { return it }
+        val found = detectIn(titles, key.name, key.title, key.description, key.filename)
+        synchronized(cacheLock) {
+            if (cache.size >= CACHE_LIMIT) cache.clear()
+            cache[key] = found
+        }
+        return found
+    }
+
+    // A stream is read once: the list is detected for the chips, again for the filter and again per layout, and the
+    // text of a stream never changes, so the answer is kept by the text that was read (and the titles blanked out of it).
+    private class DetectKey(val name: String?, val title: String?, val description: String?, val filename: String?, val titles: List<String>) {
+        override fun equals(other: Any?): Boolean =
+            other is DetectKey && name == other.name && title == other.title && description == other.description &&
+                filename == other.filename && titles == other.titles
+
+        override fun hashCode(): Int = listOf(name, title, description, filename, titles).hashCode()
+    }
+
+    private const val CACHE_LIMIT = 8_192
+    private val cacheLock = SynchronizedObject()
+    private val cache = HashMap<DetectKey, Set<String>>()
 
     fun detect(vararg texts: String?): Set<String> = detectIn(emptyList(), *texts)
 
@@ -296,7 +316,7 @@ internal fun List<StreamItem>.filterByLanguages(selected: Set<String>, titles: L
 
 /**
  * Splits [groups] by the picked [selected] languages. `matching` keeps the streams that carry one
- * of them. `unlisted` keeps the streams whose text names no language at all, so no playable link is
+ * of them. `unlisted` keeps the streams whose text names no language at all, or only Multi / Dual Audio, so no playable link is
  * lost: the screen shows them in a collapsed section. Streams that name only other languages are the
  * ones the filter hides. Own sources (downloaded, rclone) are left exactly as they are. With nothing selected, everything is `matching`.
  */
@@ -314,7 +334,10 @@ internal fun splitByLanguages(groups: List<AddonStreamGroup>, selected: Set<Stri
         }
         val detected = group.streams.map { it to StreamLanguages.detect(it, titles) }
         matching += group.copy(streams = detected.filter { (_, langs) -> langs.any { it in selected } }.map { it.first })
-        val rest = detected.filter { (_, langs) -> langs.isEmpty() }.map { it.first }
+        // Named no language, or only "Multi / Dual Audio" (which may well carry the wanted one): kept in the collapsed row.
+        val rest = detected
+            .filter { (_, langs) -> langs.none { it in selected } && langs.all { it == StreamLanguages.MULTI } }
+            .map { it.first }
         if (rest.isNotEmpty()) unlisted += group.copy(streams = rest, isLoading = false)
     }
     return LanguageSplit(matching, unlisted)

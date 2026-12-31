@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="streams_language_multi">Multi audio</string>
-    <string name="streams_language_unlisted">Langue non indiquée (%1$d)</string>
-    <string name="streams_language_unlisted_hide">Masquer : langue non indiquée (%1$d)</string>
+    <string name="streams_language_unlisted">Multi audio / Langue non indiquée (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Masquer : Multi audio / langue non indiquée (%1$d)</string>
 </resources>

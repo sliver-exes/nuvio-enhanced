@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="streams_language_multi">Wiele ścieżek audio</string>
-    <string name="streams_language_unlisted">Język nie podany (%1$d)</string>
-    <string name="streams_language_unlisted_hide">Ukryj: język nie podany (%1$d)</string>
+    <string name="streams_language_unlisted">Wiele ścieżek audio / Język nie podany (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Ukryj: Wiele ścieżek audio / język nie podany (%1$d)</string>
 </resources>

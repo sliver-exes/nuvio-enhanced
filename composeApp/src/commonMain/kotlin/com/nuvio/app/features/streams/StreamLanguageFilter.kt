@@ -10,7 +10,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -86,12 +89,16 @@ internal fun rememberStreamLanguageFilter(uiState: StreamsUiState, titles: List<
     val streams = remember(uiState) { uiState.allStreams }
     // Chip order is per tab and per request: counted once, then only appended to while streams load.
     val order = remember(uiState.requestToken, uiState.selectedFilter) { StreamLanguageOrder() }
-    return remember(streams, saved, titles) {
-        val state = streamLanguageFilterState(streams, saved, titles)
-        val ordered = stableLanguageOrder(order.codes, state.options)
-        if (state.visible) order.codes = ordered.map { it.code }
-        state.copy(options = ordered)
+    // Reading every stream's text happens off the main thread; the last state stays on screen until the next one lands.
+    val state by produceState(StreamLanguageFilterState(options = emptyList(), saved = saved, active = emptySet(), titles = titles), streams, saved, titles, order) {
+        value = withContext(Dispatchers.Default) {
+            val next = streamLanguageFilterState(streams, saved, titles)
+            val ordered = stableLanguageOrder(order.codes, next.options)
+            if (next.visible) order.codes = ordered.map { it.code }
+            next.copy(options = ordered)
+        }
     }
+    return state
 }
 
 @Composable

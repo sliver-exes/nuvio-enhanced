@@ -172,6 +172,30 @@ class BrowserMirrorSimTest {
         }
     }
 
+    // M5 of REGRESSION-430: a redirect to another host never carries the first host's cookie
+    @Test
+    fun b4b_a_cross_host_redirect_gets_no_cookie_and_a_same_host_redirect_keeps_it() {
+        val pageUrl = "${page.base}/post"
+        serve(cdn, "/final.mkv", simFile(fakeMkv(4096), "video/x-matroska"))
+        // An open redirect on the page's host: the person is signed in there, the target is another host.
+        serve(page, "/out") { SimReply(302, "", mapOf("Location" to "${cdn.base}/final.mkv")) }
+        val result = probe(listOf("${page.base}/out"), pageUrl = pageUrl, cookie = "sid=abc", pageHeaders = mapOf("Authorization" to "Bearer page-secret"))
+        assertTrue(result.single().alive, "the redirect is still followed to the file")
+        assertTrue(page.requests.any { it.path == "/out" && it.header("cookie") == "sid=abc" }, "the first host gets its own cookie")
+        assertTrue(cdn.requests.isNotEmpty())
+        cdn.requests.forEach { request ->
+            assertNull(request.header("cookie"), "no cookie reaches the other host: ${request.method}")
+            assertNull(request.header("authorization"), "no Authorization either")
+        }
+
+        // Same host: the cookie stays through the hop.
+        serve(page, "/in", simFile(fakeMkv(4096), "video/x-matroska", cookie = "sid=abc"))
+        serve(page, "/hop") { SimReply(302, "", mapOf("Location" to "/in")) }
+        val same = probe(listOf("${page.base}/hop"), pageUrl = pageUrl, cookie = "sid=abc").single()
+        assertTrue(same.alive, same.deadReason)
+        assertTrue(page.requests.filter { it.path == "/in" }.all { it.header("cookie") == "sid=abc" })
+    }
+
     // 5: HEAD is only a hint
     @Test
     fun b5_head_200_but_get_403_is_dead_and_head_is_never_asked() {

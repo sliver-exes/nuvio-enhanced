@@ -3119,7 +3119,7 @@ private object ProfileInsightsRefresher {
                         }
                     }
                     launch {
-                        runRefreshStep("calendar") { ForkServicesHooks.refreshCalendar() // fork:services:insights-upcoming }
+                        runRefreshStep("calendar") { ForkServicesHooks.refreshCalendar() }
                     }
                     launch {
                         runRefreshStep("titles") { target.hydrationRequest?.let { ProfileTitleFactsStore.hydrate(it) } }

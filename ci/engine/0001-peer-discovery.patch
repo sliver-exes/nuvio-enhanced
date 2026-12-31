@@ -3,7 +3,7 @@ index 86efd3a..4b9ce88 100644
 --- a/src/torrent/libtorrent_backend.cpp
 +++ b/src/torrent/libtorrent_backend.cpp
 @@ -111,6 +111,11 @@ lt::settings_pack make_settings(const ProtocolBackendConfig& config) {
-     settings.set_str(lt::settings_pack::user_agent, "Nuvio Engine/0.1.7");
+     settings.set_str(lt::settings_pack::user_agent, "Nuvio Engine/0.1.9");
      settings.set_str(lt::settings_pack::listen_interfaces, "0.0.0.0:0,[::]:0");
      settings.set_bool(lt::settings_pack::enable_dht, true);
 +    settings.set_str(

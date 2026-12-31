@@ -68,4 +68,9 @@ object TrackingSettingsRepository {
 
     fun setRatingSource(source: TrackingProviderId?) =
         TraktSettingsRepository.setRatingSource(source)
+
+    fun markLibraryMirrorCopied() = TraktSettingsRepository.markLibraryMirrorCopied() // fork:sync:library-mirror
+
+    fun setMirrorLibraryToTrackers(enabled: Boolean) = // fork:sync:library-mirror
+        TraktSettingsRepository.setMirrorLibraryToTrackers(enabled)
 }

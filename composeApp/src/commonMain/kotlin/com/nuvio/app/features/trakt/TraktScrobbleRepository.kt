@@ -3,6 +3,7 @@ package com.nuvio.app.features.trakt
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.build.AppVersionConfig
 import com.nuvio.app.features.addons.httpRequestRaw
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tracking.TRACKING_COMPLETION_BAR_PERCENT
 import com.nuvio.app.features.tracking.TrackingMediaKind
@@ -61,15 +62,15 @@ internal data class TraktEpisodeMappingInput(
 internal fun TrackingMediaReference.toTraktEpisodeMappingInput(): TraktEpisodeMappingInput? {
     val episodeReference = episode ?: return null
     val season = episodeReference.season ?: return null
-    val contentId = catalog?.contentId?.takeIf(String::isNotBlank)
+    val contentId = ForkSyncHooks.traktUsableContentId(catalog?.contentId) // fork:sync:rclone-ids
         ?: ids.imdb?.takeIf(String::isNotBlank)
         ?: ids.tmdb?.let { value -> "tmdb:$value" }
         ?: ids.trakt?.let { value -> "trakt:$value" }
         ?: return null
     return TraktEpisodeMappingInput(
         contentId = contentId,
-        contentType = catalog?.contentType?.takeIf(String::isNotBlank) ?: "series",
-        videoId = catalog?.videoId?.takeIf(String::isNotBlank),
+        contentType = ForkSyncHooks.traktUsableContentType(catalog?.contentType) ?: "series", // fork:sync:rclone-ids
+        videoId = ForkSyncHooks.traktUsableContentId(catalog?.videoId), // fork:sync:rclone-ids
         season = season,
         episode = episodeReference.number,
         episodeTitle = episodeReference.title,
@@ -144,7 +145,7 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
         ) {
             return
         }
-        val item = buildItem(event.media) ?: return
+        val item = buildItem(ForkSyncHooks.animeImdbReference(event.media)) ?: return // fork:sync:anime-ids
         val written = sendScrobble(
             profileId = profileId,
             action = action.wireValue,
@@ -308,6 +309,7 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
                     delay(retryDelayMs * attempt)
                     continue
                 }
+                if (action == "stop") ForkSyncHooks.traktStopFailed(profileId, item.itemKey, requestBody, null) // fork:sync:stop-queue
                 return false
             }
 
@@ -341,8 +343,14 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
                 break
             }
 
-            if (response.status in 500..599 && attempt < attempts) {
-                val delayMs = if (response.status in 502..504) serverOverloadedRetryDelayMs else retryDelayMs * attempt
+            if (isTransientTraktWatchedStatus(response.status) && attempt < attempts) { // fork:sync:stop-queue (429 too)
+                val delayMs = ForkSyncHooks.traktRetryDelayMs( // fork:sync:stop-queue
+                    response.status,
+                    attempt,
+                    response.headers.entries.firstOrNull { (name, _) -> name.equals("retry-after", ignoreCase = true) }?.value,
+                    retryDelayMs,
+                    serverOverloadedRetryDelayMs,
+                )
                 delay(delayMs)
                 continue
             }
@@ -350,6 +358,7 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
             log.w {
                 "Failed Trakt scrobble $action: HTTP ${response.status} ${response.statusText.ifBlank { "<no-status-text>" }}"
             }
+            if (action == "stop") ForkSyncHooks.traktStopFailed(profileId, item.itemKey, requestBody, response.status) // fork:sync:stop-queue
             return false
         }
 
@@ -364,6 +373,7 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
         )
 
         if (action == "stop") {
+            ForkSyncHooks.traktStopDelivered(profileId, item.itemKey) // fork:sync:stop-queue
             runCatching { commitStop(item, resultAction, clampedProgress) }
                 .onFailure { error ->
                     if (error is CancellationException) throw error

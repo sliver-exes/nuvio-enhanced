@@ -20,9 +20,9 @@ enum class TrackingProviderId(
     TRAKT("trakt", "Trakt"),
     SIMKL("simkl", "Simkl"),
     MDBLIST("mdblist", "MDBList"),
-    ANILIST("anilist", "AniList"),
-    WETRAKR("wetrakr", "WeTrakr"),
-    PUBLICMETADB("publicmetadb", "PublicMetaDB");
+    ANILIST("anilist", "AniList"), // fork:sync:tracker-ids
+    WETRAKR("wetrakr", "WeTrakr"), // fork:sync:tracker-ids
+    PUBLICMETADB("publicmetadb", "PublicMetaDB"); // fork:sync:tracker-ids
 
     companion object {
         fun fromStorage(value: String?): TrackingProviderId? =
@@ -141,13 +141,6 @@ object TrackingProviderRegistry {
         ratingProviders[provider.providerId] = provider
     }
 
-    fun ratingProvider(id: TrackingProviderId): TrackingRatingProvider? = synchronized(lock) {
-        ratingProviders[id]
-    }
-
-    fun connectedRatingProviders(): List<TrackingRatingProvider> =
-        connectedPorts(ratingProviders, TrackingCapability.RATINGS)
-
     fun authProvider(id: TrackingProviderId): TrackingAuthProvider? = synchronized(lock) {
         authProviders[id]
     }
@@ -201,6 +194,14 @@ object TrackingProviderRegistry {
         progressProviders.entries
             .sortedBy { (id, _) -> id.ordinal }
             .map { (_, provider) -> provider }
+    }
+
+    fun ratingProvider(id: TrackingProviderId): TrackingRatingProvider? = synchronized(lock) {
+        ratingProviders[id]
+    }
+
+    fun ratingProviders(): List<TrackingRatingProvider> = synchronized(lock) {
+        ratingProviders.values.toList()
     }
 
     fun connectedListWriters(): List<TrackingListWriter> =

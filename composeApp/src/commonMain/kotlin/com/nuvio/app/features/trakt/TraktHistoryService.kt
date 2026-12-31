@@ -6,6 +6,7 @@ import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.features.tracking.TrackingRefreshIntent
 import com.nuvio.app.features.watched.WatchedItem
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.watched.normalizeWatchedMarkedAtEpochMs
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
@@ -124,6 +125,7 @@ internal object TraktHistoryService {
         }
         val authorization = headers() ?: return
         val removed = linkedSetOf<Long>()
+        var retryLater = false // fork:sync:removal-queue
         matches.forEach { item ->
             if (item.id <= 0L) return@forEach
             val response = try {
@@ -134,8 +136,13 @@ internal object TraktHistoryService {
                 log.w { "Failed to delete Trakt playback ${item.id}: ${error.message}" }
                 null
             }
-            if (response != null && (response.status in 200..299 || response.status == 404)) removed += item.id
+            if (response != null && (response.status in 200..299 || response.status == 404)) {
+                removed += item.id
+            } else if (response == null || isTransientTraktWatchedStatus(response.status)) {
+                retryLater = true // fork:sync:removal-queue
+            }
         }
+        ForkSyncHooks.traktPlaybackRemoval(contentId, season, episode, complete = !retryLater) // fork:sync:removal-queue
         if (removed.isNotEmpty()) commitAndRefresh(TraktMutationReceipt.PlaybackRemoved(removed))
     }
 

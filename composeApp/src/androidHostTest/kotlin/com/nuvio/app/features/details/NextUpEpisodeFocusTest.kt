@@ -1,5 +1,7 @@
 package com.nuvio.app.features.details
 
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import com.nuvio.app.features.player.SubtitleDevicePreferencesStorage
 import org.robolectric.RuntimeEnvironment
 import android.app.Application
@@ -119,7 +121,11 @@ class NextUpEpisodeFocusTest {
         MetaScreenSettingsRepository.setEpisodeCardStyle(MetaEpisodeCardStyle.List)
 
         openDetails()
-        compose.onNodeWithText(tappedTitle, substring = true).assertIsDisplayed()
+        try { // DIAG
+            compose.onNodeWithText(tappedTitle, substring = true).assertIsDisplayed()
+        } catch (e: AssertionError) {
+            throw AssertionError(compose.onRoot().printToString(6000), e)
+        }
     }
 
     @Test

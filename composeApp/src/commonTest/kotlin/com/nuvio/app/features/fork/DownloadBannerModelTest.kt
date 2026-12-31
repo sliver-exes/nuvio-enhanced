@@ -150,7 +150,7 @@ class DownloadBannerModelTest {
         ForkDownloadBannerHooks.enqueued("New", DownloadEnqueueResult.Queued, setOf("old"), listOf(fresh, old))
         assertEquals("new", ForkDownloadBanner.model.state.value!!.entries.single().downloadId)
         ForkDownloadBanner.model.dismiss()
-        ForkDownloadBannerHooks.enqueued("Bad", DownloadEnqueueResult.TorrentsDisabled, setOf("old"), listOf(old))
+        ForkDownloadBannerHooks.enqueued("Bad", DownloadEnqueueResult.P2pDisabled, setOf("old"), listOf(old))
         assertEquals(BannerPhase.Rejected, ForkDownloadBanner.model.state.value!!.entries.single().phase)
         ForkDownloadBanner.model.dismiss()
     }

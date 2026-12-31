@@ -39,7 +39,7 @@ import nuvio.composeapp.generated.resources.downloads_banner_sum_done
 import nuvio.composeapp.generated.resources.downloads_banner_sum_downloading
 import nuvio.composeapp.generated.resources.downloads_banner_sum_failed
 import nuvio.composeapp.generated.resources.downloads_enqueue_missing_url
-import nuvio.composeapp.generated.resources.downloads_enqueue_torrents_disabled
+import nuvio.composeapp.generated.resources.downloads_enqueue_p2p_disabled
 import nuvio.composeapp.generated.resources.downloads_enqueue_unsupported_format
 import nuvio.composeapp.generated.resources.downloads_live_failed
 import org.jetbrains.compose.resources.stringResource
@@ -153,7 +153,7 @@ private fun DownloadBannerCard(
 private fun BannerEntry.rejectedText(): String = stringResource(
     when (rejected) {
         DownloadEnqueueResult.UnsupportedFormat -> Res.string.downloads_enqueue_unsupported_format
-        DownloadEnqueueResult.TorrentsDisabled -> Res.string.downloads_enqueue_torrents_disabled
+        DownloadEnqueueResult.P2pDisabled -> Res.string.downloads_enqueue_p2p_disabled
         else -> Res.string.downloads_enqueue_missing_url
     },
 )

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_links_open_in_title">打开网页链接的方式</string>
+    <string name="web_links_open_in_nuvio">Nuvio 浏览器</string>
+    <string name="web_links_open_in_external">外部浏览器</string>
+</resources>

@@ -7,7 +7,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.nuvio.app.features.catalog.CatalogScreen
 import com.nuvio.app.features.catalog.CatalogTarget
-import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.library.toLibraryItem
 import com.nuvio.app.features.servers.ServerCatalog
@@ -22,9 +21,7 @@ internal data class CatalogLaunch(
 )
 
 internal object CatalogLaunchStore {
-    // Seeded per process: routes are restored from saved state after process death, so ids
-    // restarting at 1 would let a stale restored route resolve to an unrelated new launch.
-    private var nextLaunchId = kotlin.random.Random.nextLong(1L, 1L shl 40)
+    private var nextLaunchId = 1L
     private val launches = mutableMapOf<Long, CatalogLaunch>()
 
     fun put(launch: CatalogLaunch): Long {
@@ -49,14 +46,10 @@ internal fun NuvioNavigator.isShowingDetailFor(meta: MetaPreview): Boolean {
 }
 
 internal fun NuvioNavigator.openPreview(meta: MetaPreview) {
-    if (isShowingDetailFor(meta)) return
     val collection = ServerCatalog.collectionTarget(meta)
-    if (collection == null) MetaDetailsRepository.load(meta.type, meta.id)
-
     if (collection == null) {
-        navigate(DetailRoute(type = meta.type, id = meta.id, title = meta.name)) {
-            launchSingleTop = true
-        }
+        if (isShowingDetailFor(meta)) return
+        navigate(DetailRoute(type = meta.type, id = meta.id, title = meta.name))
         return
     }
     val subtitle = ServerCatalog.sourceLabel(collection)

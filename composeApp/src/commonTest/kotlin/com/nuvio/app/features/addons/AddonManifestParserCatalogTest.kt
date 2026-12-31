@@ -1,11 +1,8 @@
 package com.nuvio.app.features.addons
 
-import com.nuvio.app.features.home.shouldShowOnHome
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class AddonManifestParserCatalogTest {
     private fun parseCatalogs(catalogsJson: String): List<AddonCatalog> =
@@ -24,7 +21,7 @@ class AddonManifestParserCatalogTest {
         ).catalogs
 
     @Test
-    fun `parses showInHome extraRequired and string or number defaults`() {
+    fun `parses showInHome extraRequired and extra defaults`() {
         val catalogs = parseCatalogs(
             """
             [
@@ -34,58 +31,62 @@ class AddonManifestParserCatalogTest {
                 "extraRequired": ["genre"]
               },
               {
-                "type": "movie", "id": "flagged", "name": "Flagged",
-                "extra": [{ "name": "genre", "default": true }, { "name": "year", "default": 2025 }]
+                "type": "movie", "id": "by-year", "name": "By year", "showInHome": false,
+                "extra": [{ "name": "year", "isRequired": true, "default": 2025 }]
+              },
+              {
+                "type": "movie", "id": "plain", "name": "Plain",
+                "extra": [
+                  { "name": "genre", "default": " " },
+                  { "name": "skip", "default": {"x": 1} },
+                  { "name": "year", "default": false },
+                  { "name": "rating", "default": null }
+                ]
               }
             ]
             """.trimIndent(),
         )
+
         val byGenre = catalogs[0]
         assertEquals(true, byGenre.showInHome)
         assertEquals(listOf("genre"), byGenre.extraRequired)
         assertEquals("Action", byGenre.extra.single().defaultValue)
-        val flagged = catalogs[1]
-        assertNull(flagged.showInHome)
-        assertNull(flagged.extra[0].defaultValue)
-        assertEquals("2025", flagged.extra[1].defaultValue)
+
+        val byYear = catalogs[1]
+        assertEquals(false, byYear.showInHome)
+        assertEquals(emptyList(), byYear.extraRequired)
+        assertEquals("2025", byYear.extra.single().defaultValue)
+
+        val plain = catalogs[2]
+        assertNull(plain.showInHome)
+        assertEquals(listOf(null, null, null, null), plain.extra.map { it.defaultValue })
     }
 
     @Test
-    fun `home eligibility honors showInHome and required extras`() {
-        assertTrue(AddonCatalog(type = "movie", id = "a", name = "A").shouldShowOnHome())
-        assertFalse(AddonCatalog(type = "movie", id = "a", name = "A", showInHome = false).shouldShowOnHome())
-        assertFalse(AddonCatalog(type = "movie", id = "a", name = "A", extraRequired = listOf("genre")).shouldShowOnHome())
-        assertTrue(
-            AddonCatalog(
-                type = "movie", id = "a", name = "A", extraRequired = listOf("genre"),
-                extra = listOf(AddonExtraProperty(name = "genre", defaultValue = "Action")),
-            ).shouldShowOnHome(),
-        )
-        assertFalse(
-            AddonCatalog(
-                type = "movie", id = "a", name = "A",
-                extra = listOf(AddonExtraProperty(name = "search", isRequired = true)),
-                showInHome = true,
-            ).shouldShowOnHome(),
-        )
-    }
-
-    @Test
-    fun `a null behaviorHints falls back to the default hints`() {
-        val manifest = AddonManifestParser.parse(
-            manifestUrl = "https://example.test/manifest.json",
-            payload = """
-                {
-                  "id": "test.addon",
-                  "name": "Test",
-                  "version": "1.0.0",
-                  "resources": ["catalog"],
-                  "types": ["movie"],
-                  "catalogs": [],
-                  "behaviorHints": null
-                }
+    fun `ignores malformed extraRequired entries instead of failing the manifest`() {
+        val catalog = parseCatalogs(
+            """
+            [{ "type": "movie", "id": "odd", "name": "Odd", "extraRequired": [{ "name": "genre" }, true, 1, null, "genre", " "] }]
             """.trimIndent(),
-        )
-        assertEquals(AddonBehaviorHints(), manifest.behaviorHints)
+        ).single()
+
+        assertEquals(listOf("genre"), catalog.extraRequired)
+    }
+
+    @Test
+    fun `ignores behaviorHints that are not an object`() {
+        listOf("null", "[]").forEach { behaviorHints ->
+            val manifest = AddonManifestParser.parse(
+                manifestUrl = "https://example.test/manifest.json",
+                payload = """
+                    {
+                      "id": "test.addon", "name": "Test", "version": "1.0.0",
+                      "resources": ["stream"], "types": ["movie"], "behaviorHints": $behaviorHints
+                    }
+                """.trimIndent(),
+            )
+
+            assertEquals(AddonBehaviorHints(), manifest.behaviorHints)
+        }
     }
 }

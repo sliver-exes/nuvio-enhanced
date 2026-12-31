@@ -10,47 +10,27 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.nuvio.app.core.auth.AuthStorage
 import com.nuvio.app.core.network.ServerConfigurationStorage
 import com.nuvio.app.core.diagnostics.SentryInitializer
 import com.nuvio.app.core.deeplink.handleAppUrl
-import com.nuvio.app.core.poster.CustomPosterUrlStorage
 import com.nuvio.app.core.storage.PlatformLocalAccountDataCleaner
-import com.nuvio.app.core.startup.StartupPreloader
 import com.nuvio.app.core.sync.SyncClientIdentityStorage
-import com.nuvio.app.core.ui.CardDepthStyleStorage
-import com.nuvio.app.core.ui.NuvioSheetBackdrop
-import com.nuvio.app.core.ui.NuvioSheetBackdropHost
-import com.nuvio.app.core.ui.glass.rememberNuvioBackdrop
-import com.nuvio.app.core.ui.PosterCardStyleStorage
 import com.nuvio.app.features.addons.AddonHttpClientProvider
 import com.nuvio.app.features.addons.AddonStorage
 import com.nuvio.app.features.collection.CollectionMobileSettingsStorage
 import com.nuvio.app.features.collection.CollectionStorage
 import com.nuvio.app.features.debrid.DebridSettingsStorage
-import com.nuvio.app.features.discord.DiscordRpcStorage
-import com.nuvio.app.features.downloads.DownloadNetworkGuard
 import com.nuvio.app.features.downloads.DownloadsLiveStatusPlatform
 import com.nuvio.app.features.downloads.DownloadsPlatformDownloader
-import com.nuvio.app.features.downloads.DownloadsSettingsStorage
 import com.nuvio.app.features.downloads.DownloadsStorage
-import com.nuvio.app.core.format.DeviceClockSettings
-import com.nuvio.app.features.downloads.DownloadsStoragePlatform
-import com.nuvio.app.features.downloads.SeekCachePlatform
 import com.nuvio.app.features.library.LibraryDisplaySettingsStorage
-import com.nuvio.app.features.library.LibraryReleaseScheduleStorage
 import com.nuvio.app.features.membership.MemberAssetStorage
 import com.nuvio.app.features.calendar.CalendarStorage
 import com.nuvio.app.features.library.LibraryStorage
-import com.nuvio.app.core.storage.AppFileCache
-import com.nuvio.app.features.livetv.LiveTvStorage
 import com.nuvio.app.features.details.MetaScreenSettingsStorage
-import com.nuvio.app.features.details.OmdbEpisodeRatingsStorage
-import com.nuvio.app.features.details.OmdbSettingsStorage
-import com.nuvio.app.features.details.SeasonViewModeStorage
-import com.nuvio.app.features.ratings.UserRatingsStorage
 import com.nuvio.app.features.home.HomeCatalogSettingsStorage
 import com.nuvio.app.features.mdblist.MdbListSettingsStorage
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationPlatform
@@ -60,98 +40,80 @@ import com.nuvio.app.features.player.PlayerTrackPreferenceStorage
 import com.nuvio.app.features.player.ExternalPlayerPlatform
 import com.nuvio.app.features.player.SubtitleFileCache
 import com.nuvio.app.features.player.PlayerPictureInPictureManager
+import com.nuvio.app.features.player.PipRemoteActionReceiver
 import com.nuvio.app.features.p2p.P2pSettingsStorage
 import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.plugins.PluginStorage
 import com.nuvio.app.features.profiles.AvatarStorage
-import com.nuvio.app.features.profiles.BootCount
-import com.nuvio.app.features.profiles.ProfileBiometricAuth
 import com.nuvio.app.features.profiles.ProfilePinCacheStorage
 import com.nuvio.app.features.profiles.ProfileStorage
+import com.nuvio.app.features.details.SeasonViewModeStorage
 import com.nuvio.app.features.search.DiscoverSelectionStorage
 import com.nuvio.app.features.search.SearchHistoryStorage
-import com.nuvio.app.features.servers.ServerStorage
-import com.nuvio.app.features.settings.ProfileTitleFactsStorage
 import com.nuvio.app.features.settings.SentrySettingsStorage
+import com.nuvio.app.features.settings.AppIconOption
 import com.nuvio.app.features.settings.AppIconPlatform
 import com.nuvio.app.features.settings.ThemeSettingsStorage
 import com.nuvio.app.features.trakt.TraktAuthStorage
 import com.nuvio.app.features.trakt.TraktCommentsStorage
 import com.nuvio.app.features.trakt.TraktLibraryStorage
+import com.nuvio.app.features.trakt.TraktSyncStorage
 import com.nuvio.app.features.trakt.TraktSettingsStorage
 import com.nuvio.app.features.mdblist.PlatformMdbListAuthPersistence
 import com.nuvio.app.features.mdblist.PlatformMdbListSyncStorage
-import com.nuvio.app.features.anilist.PlatformAniListAuthPersistence
-import com.nuvio.app.features.anilist.PlatformAniListSyncStorage
-import com.nuvio.app.features.wetrakr.PlatformWeTrakrAuthPersistence
-import com.nuvio.app.features.wetrakr.PlatformWeTrakrSyncStorage
-import com.nuvio.app.features.publicmetadb.PlatformPublicMetaDbAuthPersistence
-import com.nuvio.app.features.publicmetadb.PlatformPublicMetaDbSyncStorage
+import com.nuvio.app.features.servers.ServerStorage
 import com.nuvio.app.features.simkl.SimklAuthStorage
 import com.nuvio.app.features.simkl.SimklSyncStorage
 import com.nuvio.app.features.tmdb.TmdbSettingsStorage
 import com.nuvio.app.features.updater.AndroidAppUpdaterPlatform
+import com.nuvio.app.core.ui.CardDepthStyleStorage
+import com.nuvio.app.core.ui.PosterCardStyleStorage
+import com.nuvio.app.core.poster.CustomPosterUrlStorage
 import com.nuvio.app.features.usenet.UsenetPlatform
 import com.nuvio.app.features.watched.WatchedStorage
-import com.nuvio.app.features.streams.SmartStreamSettingsStorage
-import com.nuvio.app.features.watching.domain.WatchedThresholdStorage
 import com.nuvio.app.features.streams.StreamLinkCacheStorage
 import com.nuvio.app.features.streams.StreamBadgeSettingsStorage
 import com.nuvio.app.features.streams.BingeGroupCacheStorage
 import com.nuvio.app.features.watchprogress.ContinueWatchingEnrichmentStorage
-import com.nuvio.app.features.party.PartyAutoplayStorage
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesStorage
 import com.nuvio.app.features.watchprogress.ResumePromptStorage
 import com.nuvio.app.features.watchprogress.WatchProgressStorage
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 
 open class MainActivity : AppCompatActivity() {
-    private val startupScope = MainScope()
-    private var contentReady = false
-    private var restoredFromState = false
+    private var pipRemoteActionReceiver: PipRemoteActionReceiver? = null
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        restoredFromState = savedInstanceState != null
-        com.nuvio.app.core.ui.ExitActivityHolder.bind(this)
-        installSplashScreen().setKeepOnScreenCondition { !contentReady }
+    private fun applyEdgeToEdge() {
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(
-                scrim = android.graphics.Color.TRANSPARENT,
-            ),
+            statusBarStyle = SystemBarStyle.dark(scrim = android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(
                 scrim = 0xFF020404.toInt(),
             ),
         )
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
+        applyEdgeToEdge()
         ThemeSettingsStorage.initialize(applicationContext)
-        com.nuvio.app.core.ui.background.AppBackgroundStorage.initialize(applicationContext)
         AppIconPlatform.initialize(applicationContext)
         SentrySettingsStorage.initialize(applicationContext)
-        com.nuvio.app.features.plugins.PluginScrapingStorage.initialize(applicationContext)
         SentryInitializer.start(application)
         super.onCreate(savedInstanceState)
-        ProfileBiometricAuth.initialize(this)
         AutoSyncPreferencesAndroid.initialize(applicationContext) // AutoSync hook
         AudioSyncFallback.initialize(applicationContext)
         window.setBackgroundDrawableResource(R.color.nuvio_background)
+        pipRemoteActionReceiver = PipRemoteActionReceiver.register(this)
         SyncClientIdentityStorage.initialize(applicationContext)
-        com.nuvio.app.core.sync.SyncDirtyStorage.initialize(applicationContext)
         AddonHttpClientProvider.initialize(applicationContext)
         AddonStorage.initialize(applicationContext)
         AuthStorage.initialize(applicationContext)
         ServerConfigurationStorage.initialize(applicationContext)
         LibraryStorage.initialize(applicationContext)
-        LiveTvStorage.initialize(applicationContext)
-        AppFileCache.initialize(applicationContext)
-        com.nuvio.app.features.rclone.RcloneFiles.initialize(applicationContext)
-        com.nuvio.app.features.rclone.RcloneIndexBackground.initialize(applicationContext, fromApp = true)
         WatchedStorage.initialize(applicationContext)
         MetaScreenSettingsStorage.initialize(applicationContext)
         com.nuvio.app.features.shuffle.EpisodeShuffleStorage.initialize(applicationContext)
         HomeCatalogSettingsStorage.initialize(applicationContext)
         PlayerSettingsStorage.initialize(applicationContext)
-        com.nuvio.app.features.player.seekpreview.SeekPreviewAndroid.initialize(applicationContext)
         PlayerTrackPreferenceStorage.initialize(applicationContext)
         P2pSettingsStorage.initialize(applicationContext)
         P2pStreamingEngine.initialize(applicationContext)
@@ -161,7 +123,6 @@ open class MainActivity : AppCompatActivity() {
         ProfileStorage.initialize(applicationContext)
         AvatarStorage.initialize(applicationContext)
         ProfilePinCacheStorage.initialize(applicationContext)
-        BootCount.initialize(applicationContext)
         MemberAssetStorage.initialize(applicationContext)
         DiscoverSelectionStorage.initialize(applicationContext)
         SearchHistoryStorage.initialize(applicationContext)
@@ -171,85 +132,60 @@ open class MainActivity : AppCompatActivity() {
         CardDepthStyleStorage.initialize(applicationContext)
         DebridSettingsStorage.initialize(applicationContext)
         TmdbSettingsStorage.initialize(applicationContext)
-        OmdbEpisodeRatingsStorage.initialize(applicationContext)
-        OmdbSettingsStorage.initialize(applicationContext)
-        UserRatingsStorage.initialize(applicationContext)
         MdbListSettingsStorage.initialize(applicationContext)
         TraktAuthStorage.initialize(applicationContext)
         TraktCommentsStorage.initialize(applicationContext)
         TraktLibraryStorage.initialize(applicationContext)
         TraktSettingsStorage.initialize(applicationContext)
+        TraktSyncStorage.initialize(applicationContext)
         PlatformMdbListAuthPersistence.initialize(applicationContext)
         ServerStorage.initialize(applicationContext)
         PlatformMdbListSyncStorage.initialize(applicationContext)
-        PlatformAniListAuthPersistence.initialize(applicationContext)
-        PlatformAniListSyncStorage.initialize(applicationContext)
-        PlatformWeTrakrAuthPersistence.initialize(applicationContext)
-        PlatformWeTrakrSyncStorage.initialize(applicationContext)
-        PlatformPublicMetaDbAuthPersistence.initialize(applicationContext)
-        PlatformPublicMetaDbSyncStorage.initialize(applicationContext)
-        DiscordRpcStorage.initialize(applicationContext)
         SimklAuthStorage.initialize(applicationContext)
         SimklSyncStorage.initialize(applicationContext)
         LibraryDisplaySettingsStorage.initialize(applicationContext)
-        LibraryReleaseScheduleStorage.initialize(applicationContext)
         ContinueWatchingPreferencesStorage.initialize(applicationContext)
-        PartyAutoplayStorage.initialize(applicationContext)
         ResumePromptStorage.initialize(applicationContext)
         ContinueWatchingEnrichmentStorage.initialize(applicationContext)
         EpisodeReleaseNotificationsStorage.initialize(applicationContext)
         CalendarStorage.initialize(applicationContext)
         WatchProgressStorage.initialize(applicationContext)
         StreamLinkCacheStorage.initialize(applicationContext)
-        SmartStreamSettingsStorage.initialize(applicationContext)
-        WatchedThresholdStorage.initialize(applicationContext)
         StreamBadgeSettingsStorage.initialize(applicationContext)
         BingeGroupCacheStorage.initialize(applicationContext)
-        ProfileTitleFactsStorage.initialize(applicationContext)
         PluginStorage.initialize(applicationContext)
         CollectionMobileSettingsStorage.initialize(applicationContext)
         CollectionStorage.initialize(applicationContext)
         DownloadsStorage.initialize(applicationContext)
-        DownloadsStoragePlatform.initialize(applicationContext)
-        SeekCachePlatform.initialize(applicationContext)
-        DeviceClockSettings.initialize(applicationContext)
         DownloadsPlatformDownloader.initialize(applicationContext)
         DownloadsLiveStatusPlatform.initialize(applicationContext)
-        DownloadsLiveStatusPlatform.bindActivity(this)
-        DownloadsSettingsStorage.initialize(applicationContext)
-        DownloadNetworkGuard.initialize(applicationContext)
         AndroidAppUpdaterPlatform.initialize(applicationContext)
         PlatformLocalAccountDataCleaner.initialize(applicationContext)
         EpisodeReleaseNotificationPlatform.initialize(applicationContext)
         EpisodeReleaseNotificationPlatform.bindActivity(this)
+        handleIncomingAppIntent(intent)
 
-        if (StartupPreloader.isComplete) {
-            showContent()
-        } else {
-            startupScope.launch {
-                StartupPreloader.awaitReady()
-                if (!isFinishing && !isDestroyed) showContent()
-            }
+        var loadingAnimation = false
+        val launchIcon = AppIconOption.fromPlatformName(intent?.component?.className?.substringAfterLast('.'))
+        splashScreen.setKeepOnScreenCondition { loadingAnimation }
+        splashScreen.setOnExitAnimationListener {
+            it.remove()
+            applyEdgeToEdge()
         }
-    }
-
-    private fun showContent() {
-        // A recreated activity still holds its launch intent; replaying it would reopen the link.
-        if (!restoredFromState) handleIncomingAppIntent(intent)
         setContent {
-            val sheetBackdropSource = rememberNuvioBackdrop()
-            val sheetBackdrop = remember(sheetBackdropSource) { NuvioSheetBackdrop(sheetBackdropSource) }
-            NuvioSheetBackdropHost(sheetBackdrop = sheetBackdrop) {
+            CompositionLocalProvider(
+                LocalLaunchAnimationLoading provides { loadingAnimation = it },
+                LocalLaunchIcon provides launchIcon,
+            ) {
                 App()
             }
         }
-        contentReady = true
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (contentReady) handleIncomingAppIntent(intent)
+        handleIncomingAppIntent(intent)
     }
 
     override fun onUserLeaveHint() {
@@ -266,10 +202,12 @@ open class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        startupScope.cancel()
-        com.nuvio.app.core.ui.ExitActivityHolder.unbind(this)
         EpisodeReleaseNotificationPlatform.unbindActivity(this)
-        DownloadsLiveStatusPlatform.unbindActivity(this)
+        val receiver = pipRemoteActionReceiver
+        if (receiver != null) {
+            runCatching { unregisterReceiver(receiver) }
+            pipRemoteActionReceiver = null
+        }
         super.onDestroy()
     }
 
@@ -279,9 +217,6 @@ open class MainActivity : AppCompatActivity() {
         grantResults: IntArray,
     ) {
         if (EpisodeReleaseNotificationPlatform.handlePermissionRequestResult(requestCode, grantResults)) {
-            return
-        }
-        if (DownloadsLiveStatusPlatform.handlePermissionRequestResult(requestCode)) {
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)

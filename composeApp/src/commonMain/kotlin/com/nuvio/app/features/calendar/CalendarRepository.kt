@@ -256,6 +256,12 @@ object CalendarRepository {
         viewModeUpdates.tryEmit(mode)
     }
 
+    fun toggleViewMode(): CalendarViewMode {
+        val mode = if (viewMode() == CalendarViewMode.MONTH) CalendarViewMode.AGENDA else CalendarViewMode.MONTH
+        setViewMode(mode)
+        return mode
+    }
+
     fun refresh() {
         pendingRefresh.update { it.copy(all = true) }
         requests.trySend(Unit)
@@ -374,13 +380,15 @@ object CalendarRepository {
     }
 
     private suspend fun save(profileId: Int, snapshot: CalendarSnapshot) {
-        loadMutex.withLock {
+        val changed = loadMutex.withLock {
             val previous = loaded.value
             if (previous == null || previous.profileId != profileId || previous.snapshot == snapshot) {
-                return@withLock
+                false
+            } else {
+                loaded.value = Loaded(profileId, snapshot)
+                true
             }
-            loaded.value = Loaded(profileId, snapshot)
-            CalendarStorage.savePayload(profileId, json.encodeToString(CalendarSnapshot.serializer(), snapshot))
         }
+        if (changed) CalendarStorage.savePayload(profileId, json.encodeToString(CalendarSnapshot.serializer(), snapshot))
     }
 }

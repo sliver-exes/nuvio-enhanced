@@ -1,11 +1,6 @@
 package com.nuvio.app.features.player
 
-import com.nuvio.app.features.streams.StreamItem
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.flow.first
 import co.touchlab.kermit.Logger
-import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.enabledAddons
@@ -18,6 +13,7 @@ import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.plugins.PluginsUiState
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.streams.AddonStreamGroup
+import com.nuvio.app.features.streams.DeferredStreamBadges
 import com.nuvio.app.features.streams.InstalledStreamAddonTarget
 import com.nuvio.app.features.streams.StreamAutoPlaySelector
 import com.nuvio.app.features.streams.StreamBadgePresentation
@@ -26,7 +22,6 @@ import com.nuvio.app.features.streams.StreamLoadCompletion
 import com.nuvio.app.features.streams.StreamSearchSessions
 import com.nuvio.app.features.streams.StreamSearchTargets
 import com.nuvio.app.features.streams.withoutPendingGroups
-import com.nuvio.app.features.streams.StreamSeason
 import com.nuvio.app.features.streams.StreamsUiState
 import com.nuvio.app.features.streams.sortedForGroupedDisplay
 import com.nuvio.app.features.streams.streamAddonInstanceId
@@ -61,12 +56,14 @@ object PlayerStreamsRepository {
     val sourceState: StateFlow<StreamsUiState> = _sourceState.asStateFlow()
     private var sourceJob: Job? = null
     private var sourceRequestKey: String? = null
+    private var sourceBadges: DeferredStreamBadges? = null
 
     // episode streams panel
     private val _episodeStreamsState = MutableStateFlow(StreamsUiState())
     val episodeStreamsState: StateFlow<StreamsUiState> = _episodeStreamsState.asStateFlow()
     private var episodeStreamsJob: Job? = null
     private var episodeStreamsRequestKey: String? = null
+    private var episodeStreamsBadges: DeferredStreamBadges? = null
 
     init {
         // A release that just failed for good, or played, is relabelled and moved in both panels.
@@ -103,6 +100,8 @@ object PlayerStreamsRepository {
             setRequestKey = { sourceRequestKey = it },
             jobHolder = { sourceJob },
             setJob = { sourceJob = it },
+            badgesHolder = { sourceBadges },
+            setBadges = { sourceBadges = it },
         )
     }
 
@@ -126,47 +125,24 @@ object PlayerStreamsRepository {
             setRequestKey = { episodeStreamsRequestKey = it },
             jobHolder = { episodeStreamsJob },
             setJob = { episodeStreamsJob = it },
+            badgesHolder = { episodeStreamsBadges },
+            setBadges = { episodeStreamsBadges = it },
         )
-    }
-
-    suspend fun awaitEpisodeStreams(
-        type: String,
-        videoId: String,
-        season: Int?,
-        episode: Int?,
-        parentMetaId: String?,
-        timeoutMs: Long,
-    ): List<StreamItem> {
-        val requestKey = withContext(Dispatchers.Main.immediate) {
-            loadEpisodeStreams(
-                type = type,
-                videoId = videoId,
-                season = season,
-                episode = episode,
-                parentMetaId = parentMetaId,
-            )
-            episodeStreamsRequestKey
-        }
-        withTimeoutOrNull(timeoutMs) {
-            _episodeStreamsState.first { state ->
-                episodeStreamsRequestKey != requestKey ||
-                    state.emptyStateReason != null ||
-                    (state.groups.isNotEmpty() && !state.isAnyLoading)
-            }
-        }
-        if (episodeStreamsRequestKey != requestKey) return emptyList()
-        return _episodeStreamsState.value.inSeasonStreams
     }
 
     fun stopSourcesLoading() {
         PluginRepository.setLocalPluginSearchPaused(true)
         cancelSourceJob()
+        sourceBadges?.pause()
     }
 
     fun pauseSearchForPlayback() {
         PluginRepository.setLocalPluginSearchPaused(true)
         cancelSourceJob()
         cancelEpisodeStreamsJob()
+        // Badges don't compete with playback; opening a panel again carries on with them.
+        sourceBadges?.pause()
+        episodeStreamsBadges?.pause()
     }
 
     private fun cancelSourceJob() {
@@ -205,14 +181,6 @@ object PlayerStreamsRepository {
         }
     }
 
-    fun toggleSourceOtherSeasons() {
-        _sourceState.update { it.copy(showOtherSeasons = !it.showOtherSeasons) }
-    }
-
-    fun toggleEpisodeOtherSeasons() {
-        _episodeStreamsState.update { it.copy(showOtherSeasons = !it.showOtherSeasons) }
-    }
-
     fun selectSourceFilter(addonId: String?) {
         _sourceState.update { it.copy(selectedFilter = addonId) }
     }
@@ -224,6 +192,8 @@ object PlayerStreamsRepository {
     fun clearEpisodeStreams() {
         PluginRepository.setLocalPluginSearchPaused(true)
         episodeStreamsJob?.cancel()
+        episodeStreamsBadges?.cancel()
+        episodeStreamsBadges = null
         episodeStreamsRequestKey = null
         _episodeStreamsState.value = StreamsUiState()
     }
@@ -231,6 +201,8 @@ object PlayerStreamsRepository {
     fun clearAll() {
         PluginRepository.setLocalPluginSearchPaused(true)
         sourceJob?.cancel()
+        sourceBadges?.cancel()
+        sourceBadges = null
         sourceRequestKey = null
         _sourceState.value = StreamsUiState()
         clearEpisodeStreams()
@@ -248,6 +220,8 @@ object PlayerStreamsRepository {
         setRequestKey: (String?) -> Unit,
         jobHolder: () -> Job?,
         setJob: (Job) -> Unit,
+        badgesHolder: () -> DeferredStreamBadges?,
+        setBadges: (DeferredStreamBadges?) -> Unit,
     ) {
         val pluginUiState = if (AppFeaturePolicy.pluginsEnabled) {
             PluginRepository.initialize()
@@ -264,23 +238,20 @@ object PlayerStreamsRepository {
             cachedKey == requestKey &&
             (current.groups.isNotEmpty() || current.emptyStateReason != null || current.isAnyLoading)
         ) {
+            badgesHolder()?.resume()
             return
         }
 
         setRequestKey(requestKey)
         jobHolder()?.cancel()
+        badgesHolder()?.cancel()
+        setBadges(null)
         stateFlow.value = StreamsUiState()
-
-        InAppLogger.info(
-            "Streams/PlayerStreamsRepository",
-            "Loading player streams type=$type id=$videoId season=${season ?: -1} episode=${episode ?: -1} force=$forceRefresh",
-        )
 
         val streamBadgeRules = StreamBadgeSettingsRepository.snapshot()
         val embeddedStreams = MetaDetailsRepository.findEmbeddedStreams(videoId)
         if (embeddedStreams.isNotEmpty()) {
             log.d { "Using ${embeddedStreams.size} embedded streams for type=$type id=$videoId" }
-            InAppLogger.info("Streams/PlayerStreamsRepository", "Using embedded streams count=${embeddedStreams.size} type=$type id=$videoId")
             val group = AddonStreamGroup(
                 addonName = embeddedStreams.first().addonName,
                 addonId = "embedded",
@@ -299,13 +270,13 @@ object PlayerStreamsRepository {
             return
         }
 
+        val debridSettings = DebridSettingsRepository.snapshot()
         val isNativeServerRequest = ServerStreams.isNativeRequest(videoId)
-        val serverSources = ServerStreams.sources(type, videoId, season, episode, forceRefresh)
+        val serverSources = ServerStreams.sources(type, videoId, season, episode, forceRefresh, debridSettings)
         val preferredGroupIds = serverSources.filter { it.preferred }.mapTo(mutableSetOf()) { it.addonId }
         val installedAddons = if (isNativeServerRequest) emptyList() else AddonRepository.uiState.value.addons.enabledAddons()
         PlayerSettingsRepository.ensureLoaded()
         val playerSettings = PlayerSettingsRepository.uiState.value
-        val debridSettings = DebridSettingsRepository.snapshot()
         val pluginScrapers = if (AppFeaturePolicy.pluginsEnabled && !isNativeServerRequest) {
             PluginRepository.getEnabledScrapersForType(type)
         } else {
@@ -319,7 +290,6 @@ object PlayerStreamsRepository {
         val usenetSource = if (isNativeServerRequest) null else UsenetStreamSource.create(type, videoId, season, episode, parentMetaId)
 
         if (installedAddons.isEmpty() && pluginProviderGroups.isEmpty() && serverSources.isEmpty() && usenetSource == null) {
-            InAppLogger.warn("Streams/PlayerStreamsRepository", "No stream addons or plugin scrapers installed for type=$type id=$videoId")
             stateFlow.value = StreamsUiState(
                 isAnyLoading = false,
                 emptyStateReason = com.nuvio.app.features.streams.StreamsEmptyStateReason.NoAddonsInstalled,
@@ -340,14 +310,7 @@ object PlayerStreamsRepository {
                 )
             }
 
-        InAppLogger.info(
-            "Streams/PlayerStreamsRepository",
-            "Found addons=${streamAddons.size} pluginGroups=${pluginProviderGroups.size} pluginScrapers=${pluginScrapers.size} " +
-                "for type=$type id=$videoId",
-        )
-
         if (streamAddons.isEmpty() && pluginProviderGroups.isEmpty() && serverSources.isEmpty() && usenetSource == null) {
-            InAppLogger.warn("Streams/PlayerStreamsRepository", "No compatible stream addon/plugin for type=$type id=$videoId")
             stateFlow.value = StreamsUiState(
                 isAnyLoading = false,
                 emptyStateReason = com.nuvio.app.features.streams.StreamsEmptyStateReason.NoCompatibleAddons,
@@ -394,6 +357,14 @@ object PlayerStreamsRepository {
             isAnyLoading = isInitiallyLoading,
         )
 
+        val badges = DeferredStreamBadges(scope, streamBadgeRules) { matched ->
+            stateFlow.update { current ->
+                val groups = StreamBadgePresentation.merge(current.groups, matched)
+                if (groups === current.groups) current else current.copy(groups = groups)
+            }
+        }
+        setBadges(badges)
+
         val job = scope.launch {
             val installedAddonIds = streamAddons.map { it.addonId }.toSet()
             val installedAddonNames = installedAddonOrder.toSet()
@@ -404,15 +375,13 @@ object PlayerStreamsRepository {
 
             fun presentStreamGroup(group: AddonStreamGroup): AddonStreamGroup {
                 val arrangedGroup = UsenetPlayback.arrangeOutcomes(group)
-                val badgeGroup = StreamBadgePresentation.apply(
-                    groups = listOf(arrangedGroup),
-                    rules = streamBadgeRules,
-                ).firstOrNull() ?: arrangedGroup
-                val presented = DebridStreamPresentation.apply(
+                val badgeGroup = badges.present(arrangedGroup) { stream ->
+                    DebridStreamPresentation.rendersBadges(stream, debridSettings)
+                }
+                return DebridStreamPresentation.apply(
                     groups = listOf(badgeGroup),
                     settings = debridSettings,
                 ).firstOrNull() ?: badgeGroup
-                return StreamSeason.mark(presented, season)
             }
 
             fun publishStreamGroup(group: AddonStreamGroup) {
@@ -459,8 +428,7 @@ object PlayerStreamsRepository {
                                         val mergedStreams = if (completion.streams.isEmpty()) {
                                             group.streams
                                         } else {
-                                            (group.streams + StreamBadgePresentation.applyToStreams(completion.streams, streamBadgeRules).map { StreamSeason.mark(it, season) })
-                                                .sortedForGroupedDisplay()
+                                            (group.streams + completion.streams).sortedForGroupedDisplay()
                                         }
                                         val stillLoading = remaining > 0
                                         val finalError = if (mergedStreams.isEmpty() && !stillLoading) {
@@ -492,10 +460,6 @@ object PlayerStreamsRepository {
             // A search dropped before it finished leaves its remaining sources without a result.
             stateFlow.update { it.withoutPendingGroups() }
 
-            InAppLogger.info(
-                "Streams/PlayerStreamsRepository",
-                "Finished loading player streams type=$type id=$videoId groups=${stateFlow.value.groups.size} streams=${stateFlow.value.groups.sumOf { it.streams.size }}",
-            )
             launch {
                 DirectDebridStreamPreparer.prepare(
                     streams = stateFlow.value.groups

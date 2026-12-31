@@ -37,6 +37,7 @@ import com.nuvio.app.features.player.LockPlayerToLandscape
 import com.nuvio.app.features.trailer.TrailerPlaybackState
 import com.nuvio.app.features.trailer.TrailerPlayer
 import com.nuvio.app.features.trailer.TrailerPlaybackSource
+import com.nuvio.app.isIos
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -56,9 +57,15 @@ fun TrailerPlayerPopup(
 ) {
     if (!visible) return
 
-    val headerType = trailerCategoryLabel(trailerType, stringResource(Res.string.detail_tab_trailer))
+    val trailerLabel = stringResource(Res.string.detail_tab_trailer)
+    val type = trailerType.trim().ifBlank { trailerLabel }
+    val headerType = if (type.isTrailerCategory()) trailerLabel else type
     val headerSubtitle = buildList {
-        if (trailerTitle.isNotBlank() && !trailerTitle.equals(headerType, ignoreCase = true)) {
+        if (
+            trailerTitle.isNotBlank() &&
+            !trailerTitle.equals(type, ignoreCase = true) &&
+            !trailerTitle.equals(headerType, ignoreCase = true)
+        ) {
             add(trailerTitle)
         }
         if (contentTitle.isNotBlank()) {
@@ -75,9 +82,18 @@ fun TrailerPlayerPopup(
         fullscreen = !fullscreen
     }
 
-    if (fullscreen) {
+    val exitFullscreen = {
+        if (isIos) {
+            playbackState.controller?.pause()
+            onDismiss()
+        } else {
+            toggleFullscreen()
+        }
+    }
+
+    if (isIos || fullscreen) {
         LockPlayerToLandscape()
-        FullscreenPlayerDialog(onDismiss = toggleFullscreen) {
+        FullscreenPlayerDialog(onDismiss = exitFullscreen) {
             TrailerPlayer(
                 source = playbackSource,
                 state = playbackState,
@@ -86,7 +102,7 @@ fun TrailerPlayerPopup(
                 onRetry = onRetry,
                 modifier = Modifier.fillMaxSize(),
                 title = headerSubtitle.ifBlank { headerType },
-                onExitFullscreen = toggleFullscreen,
+                onExitFullscreen = exitFullscreen,
             )
         }
         return

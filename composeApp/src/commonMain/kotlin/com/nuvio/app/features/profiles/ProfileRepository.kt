@@ -10,13 +10,11 @@ import com.nuvio.app.core.sync.ProfileSettingsSync
 import com.nuvio.app.core.sync.putSyncOriginClientId
 import com.nuvio.app.core.tracking.ensureTrackingProvidersRegistered
 import com.nuvio.app.features.addons.AddonRepository
+import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.collection.CollectionMobileSettingsRepository
 import com.nuvio.app.features.collection.CollectionRepository
 import com.nuvio.app.features.debrid.DebridSettingsRepository
-import com.nuvio.app.features.downloads.BatchDownloadCoordinator
 import com.nuvio.app.features.downloads.DownloadsRepository
-import com.nuvio.app.features.downloads.SmartDownloadsManager
-import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.HomeRepository
@@ -24,45 +22,37 @@ import com.nuvio.app.core.ui.CardDepthStyleRepository
 import com.nuvio.app.core.ui.PosterCardStyleRepository
 import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.library.LibraryDisplaySettingsRepository
-import com.nuvio.app.features.livetv.LiveTvRepository
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.player.PlayerSettingsRepository
-import com.nuvio.app.features.player.SubtitleDevicePreferencesRepository
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.search.SearchHistoryRepository
 import com.nuvio.app.features.search.SearchRepository
 import com.nuvio.app.features.servers.ServerRepository
 import com.nuvio.app.features.settings.ThemeSettingsRepository
-import com.nuvio.app.features.streams.AnimePreferredAddonRepository
-import com.nuvio.app.features.streams.StreamLanguagePreference
-import com.nuvio.app.features.streams.PinnedStreamSourcesRepository
-import com.nuvio.app.features.streams.epochMs
 import com.nuvio.app.features.streams.StreamBadgeSettingsRepository
 import com.nuvio.app.features.tracking.TrackingProviderRegistry
 import com.nuvio.app.features.tracking.TrackingSettingsRepository
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
 import com.nuvio.app.features.usenet.UsenetRepository
 import com.nuvio.app.features.watched.WatchedRepository
-import com.nuvio.app.features.watchprogress.ContinueWatchingCardDisplayRepository
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -87,6 +77,7 @@ object ProfileRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val log = Logger.withTag("ProfileRepository")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val profileCreationMutex = Mutex()
     private fun localizedString(resource: StringResource): String = runBlocking { getString(resource) }
 
     private val _state = MutableStateFlow(ProfileState())
@@ -104,7 +95,7 @@ object ProfileRepository {
         persist()
     }
 
-    suspend fun loadCachedProfiles(): Boolean {
+    fun loadCachedProfiles(): Boolean {
         val stored = decodeStoredPayload() ?: return false
         loadedCacheForUserId = stored.userId
         applyStoredPayload(stored)
@@ -112,19 +103,7 @@ object ProfileRepository {
         return _state.value.profiles.isNotEmpty()
     }
 
-    /**
-     * Points [activeProfileId] at the last selected profile without loading the rest of the profile
-     * state, for entry points (a notification action) that run before the app has loaded it.
-     */
-    fun restoreActiveProfileFromCache() {
-        if (_state.value.isLoaded) return
-        val stored = decodeStoredPayload() ?: return
-        activeProfileIndex = stored.profiles.find { it.profileIndex == stored.activeProfileIndex }?.profileIndex
-            ?: stored.profiles.minOfOrNull { it.profileIndex }
-            ?: stored.activeProfileIndex
-    }
-
-    suspend fun ensureLoaded(userId: String) {
+    fun ensureLoaded(userId: String) {
         if (loadedCacheForUserId == userId && _state.value.isLoaded) return
 
         val stored = decodeStoredPayload()
@@ -136,18 +115,8 @@ object ProfileRepository {
         }
 
         if (stored.userId != userId) {
-            // A persisted profile snapshot can belong to a previous account. Clear its
-            // in-memory state and local PIN payloads before suspending so cleanup cannot
-            // overwrite new-account state or remove newly populated cache entries.
             _state.value = ProfileState()
             activeProfileIndex = 1
-            (1..MAX_PROFILES).forEach {
-                ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + it)
-                ProfilePinCacheStorage.removePayload(it)
-            }
-            withContext(Dispatchers.IO) {
-                ProfileBiometricAuth.disable(1, stored.userId)
-            }
             return
         }
 
@@ -160,21 +129,21 @@ object ProfileRepository {
         _state.value = ProfileState()
     }
 
-    // True while the last server read failed. An empty list then says nothing about the account.
-    private var lastPullFailed = false
-
-    suspend fun pullProfiles() {
-        if (AuthRepository.state.value.isAnonymous) {
+    suspend fun pullProfiles(): List<NuvioProfile>? {
+        val authState = AuthRepository.state.value
+        if (authState.isAnonymous) {
             if (!_state.value.isLoaded) {
                 _state.value = _state.value.copy(isLoaded = true)
             }
-            return
+            return _state.value.profiles
         }
-        try {
+        return try {
             val result = SupabaseProvider.client.postgrest.rpc("sync_pull_profiles")
-            val profiles = result.decodeList<NuvioProfile>()
+            val profiles = result.decodeList<NuvioProfile>().sortedBy { it.profileIndex }
+                .ifEmpty { listOf(defaultPrimaryProfile()) }
+            if (AuthRepository.state.value != authState) return null
             _state.value = _state.value.copy(
-                profiles = profiles.sortedBy { it.profileIndex },
+                profiles = profiles,
                 isLoaded = true,
                 activeProfile = profiles.find { it.profileIndex == activeProfileIndex }
                     ?: profiles.firstOrNull(),
@@ -182,22 +151,24 @@ object ProfileRepository {
             if (_state.value.activeProfile != null) {
                 activeProfileIndex = _state.value.activeProfile!!.profileIndex
             }
-            withContext(Dispatchers.IO) {
-                syncPinCache(profiles.sortedBy { it.profileIndex })
-            }
             persist()
-            lastPullFailed = false
+            profiles
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (AuthRepository.signOutIfSessionInvalid(e, "Profile pull")) return
+            if (AuthRepository.state.value != authState) return null
+            if (AuthRepository.signOutIfSessionInvalid(e, "Profile pull")) return null
             log.e(e) { "Failed to pull profiles" }
-            lastPullFailed = true
             if (!_state.value.isLoaded) {
                 _state.value = _state.value.copy(isLoaded = true)
             }
+            null
         }
     }
+
+    /** A new account has no profile record on the server until one is saved. TV and web show this one too. */
+    private suspend fun defaultPrimaryProfile() =
+        NuvioProfile(profileIndex = 1, name = getString(Res.string.profile_label_number, 1))
 
     suspend fun preload(profileIndex: Int) {
         coroutineScope {
@@ -210,7 +181,6 @@ object ProfileRepository {
     }
 
     fun selectProfile(profileIndex: Int) {
-        ProfileUnlockSession.markSelected()
         activeProfileIndex = profileIndex
         CustomPosterUrlRepository.onProfileChanged()
         val selectedProfile = _state.value.profiles.find { it.profileIndex == profileIndex }
@@ -235,38 +205,29 @@ object ProfileRepository {
         CardDepthStyleRepository.onProfileChanged()
         PlayerSettingsRepository.onProfileChanged()
         StreamBadgeSettingsRepository.onProfileChanged()
-        AnimePreferredAddonRepository.onProfileChanged()
-        StreamLanguagePreference.onProfileChanged()
-        com.nuvio.app.features.party.PartyAutoplaySettings.onProfileChanged()
-        PinnedStreamSourcesRepository.onProfileChanged()
         P2pSettingsRepository.onProfileChanged()
         UsenetRepository.onProfileChanged()
-        DebridSettingsRepository.onProfileChanged()
-        com.nuvio.app.features.cloud.CloudLibraryRepository.onProfileChanged()
-        LiveTvRepository.onProfileChanged()
         HomeCatalogSettingsRepository.onProfileChanged()
         HomeRepository.clear()
         MetaScreenSettingsRepository.onProfileChanged()
         com.nuvio.app.features.shuffle.EpisodeShuffleRepository.onProfileChanged()
         ContinueWatchingPreferencesRepository.onProfileChanged()
-        ContinueWatchingCardDisplayRepository.onProfileChanged()
         com.nuvio.app.features.watchprogress.ContinueWatchingEnrichmentCache.onProfileChanged()
         EpisodeReleaseNotificationsRepository.onProfileChanged()
         TmdbSettingsRepository.onProfileChanged()
-        MetaDetailsRepository.clear()
+        DebridSettingsRepository.onProfileChanged()
+        CloudLibraryRepository.onProfileChanged(profileIndex)
         MdbListSettingsRepository.onProfileChanged()
         SearchHistoryRepository.onProfileChanged()
         SearchRepository.reset()
         CollectionRepository.onProfileChanged()
         CollectionMobileSettingsRepository.onProfileChanged()
         DownloadsRepository.onProfileChanged()
-        SmartDownloadsManager.clearLocalState()
-        BatchDownloadCoordinator.clearLocalState()
         ServerRepository.onProfileChanged()
         ProfileSettingsSync.onProfileChanged()
     }
 
-    suspend fun pushProfiles(profiles: List<ProfilePushPayload>): Boolean {
+    private suspend fun pushProfiles(profiles: List<ProfilePushPayload>): Boolean {
         if (AuthRepository.state.value.isAnonymous) {
             applyPayloadsLocally(profiles)
             return true
@@ -278,15 +239,16 @@ object ProfileRepository {
                 putSyncOriginClientId()
             }
             SupabaseProvider.client.postgrest.rpc("sync_push_profiles", params)
-            pullProfiles()
-            return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (AuthRepository.signOutIfSessionInvalid(e, "Profile push")) return false
-            log.e(e) { "Failed to push profiles" }
+            if (!AuthRepository.signOutIfSessionInvalid(e, "Profile push")) {
+                log.e(e) { "Failed to push profiles" }
+            }
             return false
         }
+        pullProfiles()
+        return true
     }
 
     suspend fun createProfile(
@@ -295,15 +257,19 @@ object ProfileRepository {
         avatarId: String? = null,
         avatarUrl: String? = null,
         usesPrimaryAddons: Boolean = false,
-    ): Boolean {
-        // Never pick an index from a list the server did not confirm: an unread account may already
-        // hold a primary profile, and pushing index 1 would overwrite it.
-        if (!AuthRepository.state.value.isAnonymous && (lastPullFailed || _state.value.profiles.isEmpty())) {
+    ): ProfileCreationResult = profileCreationMutex.withLock {
+        val authState = AuthRepository.state.value as? AuthState.Authenticated
+            ?: return@withLock ProfileCreationResult.SignInRequired
+        val existing = if (authState.isAnonymous) {
+            _state.value.profiles
+        } else {
             pullProfiles()
-            if (lastPullFailed) return false
         }
-        val existing = _state.value.profiles
-        val nextIndex = ((1..MAX_PROFILES).toSet() - existing.map { it.profileIndex }.toSet()).minOrNull() ?: return false
+        if (AuthRepository.state.value != authState) return@withLock ProfileCreationResult.SignInRequired
+        if (existing == null) return@withLock ProfileCreationResult.Failed
+        val occupiedIndexes = existing.map { it.profileIndex }.toSet()
+        val nextIndex = (1..MAX_PROFILES).firstOrNull { it !in occupiedIndexes }
+            ?: return@withLock ProfileCreationResult.LimitReached
 
         val allPayloads = existing.map { profile ->
             ProfilePushPayload(
@@ -326,7 +292,11 @@ object ProfileRepository {
             avatarUrl = avatarUrl,
         )
 
-        return pushProfiles(allPayloads)
+        when {
+            pushProfiles(allPayloads) -> ProfileCreationResult.Created
+            AuthRepository.state.value != authState -> ProfileCreationResult.SignInRequired
+            else -> ProfileCreationResult.Failed
+        }
     }
 
     suspend fun updateProfile(
@@ -338,7 +308,7 @@ object ProfileRepository {
         profileBackgroundId: String? = null,
         profileBackgroundUrl: String? = null,
         usesPrimaryAddons: Boolean = false,
-    ): Boolean {
+    ) {
         val allPayloads = _state.value.profiles.map { profile ->
             if (profile.profileIndex == profileIndex) {
                 ProfilePushPayload(
@@ -346,7 +316,6 @@ object ProfileRepository {
                     name = name,
                     avatarColorHex = avatarColorHex,
                     usesPrimaryAddons = usesPrimaryAddons,
-                    usesPrimaryPlugins = profile.usesPrimaryPlugins,
                     avatarId = avatarId,
                     avatarUrl = avatarUrl,
                     profileBackgroundId = profileBackgroundId,
@@ -367,54 +336,24 @@ object ProfileRepository {
             }
         }
 
-        return pushProfiles(allPayloads)
+        pushProfiles(allPayloads)
     }
 
-    // Deleting the active profile re-points activeProfileIndex to a remaining one; the per-profile
-    // repositories must reload for it. A PIN-protected fallback is left to the profile switcher so
-    // its PIN is never skipped.
-    private fun reloadForFallbackProfile(wasActive: Boolean, deletedIndex: Int) {
-        if (!wasActive) return
-        val fallback = _state.value.activeProfile ?: return
-        if (fallback.profileIndex == deletedIndex || fallback.pinEnabled) return
-        selectProfile(fallback.profileIndex)
-    }
-
-    suspend fun deleteProfile(profileIndex: Int): Boolean {
-        val deletedProfile = _state.value.profiles.firstOrNull { it.profileIndex == profileIndex }
-        val userId = deletedProfile?.userId.orEmpty()
-        val wasActive = profileIndex == activeProfileIndex
-
+    suspend fun deleteProfile(profileIndex: Int) {
         if (AuthRepository.state.value.isAnonymous) {
             val remaining = _state.value.profiles.filter { it.profileIndex != profileIndex }
-            val localLockCleanupSucceeded = withContext(Dispatchers.IO) {
-                ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
-                val pinCacheRemoved = ProfilePinCacheStorage.removePayload(profileIndex)
-                val biometricRemoved = ProfileBiometricAuth.disable(profileIndex, userId)
-                pinCacheRemoved && biometricRemoved
-            }
-            if (!localLockCleanupSucceeded) {
-                log.w { "Profile $profileIndex was deleted, but local profile-lock cleanup could not be confirmed" }
-            }
+            ProfilePinCacheStorage.removePayload(profileIndex)
             ServerRepository.removeProfile(profileIndex)
-            SubtitleDevicePreferencesRepository.removeProfile(profileIndex)
             UsenetRepository.removeProfile(profileIndex)
-            ensureTrackingProvidersRegistered()
-            TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
             _state.value = _state.value.copy(
                 profiles = remaining,
-                activeProfile = if (_state.value.activeProfile?.profileIndex == profileIndex) {
-                    remaining.firstOrNull()
-                } else {
-                    _state.value.activeProfile
-                },
+                activeProfile = if (_state.value.activeProfile?.profileIndex == profileIndex) remaining.firstOrNull() else _state.value.activeProfile,
             )
             if (_state.value.activeProfile != null) {
                 activeProfileIndex = _state.value.activeProfile!!.profileIndex
             }
             persist()
-            reloadForFallbackProfile(wasActive, profileIndex)
-            return true
+            return
         }
         try {
             val params = buildJsonObject {
@@ -423,38 +362,17 @@ object ProfileRepository {
             }
             SupabaseProvider.client.postgrest.rpc("sync_delete_profile_data", params)
             ServerRepository.removeProfile(profileIndex)
-            SubtitleDevicePreferencesRepository.removeProfile(profileIndex)
-            // Remote deletion succeeded; remove device-local authentication artifacts even if
-            // the subsequent profile refresh is interrupted or unavailable.
-            val localLockCleanupSucceeded = withContext(Dispatchers.IO) {
-                ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
-                val pinCacheRemoved = ProfilePinCacheStorage.removePayload(profileIndex)
-                val biometricRemoved = ProfileBiometricAuth.disable(profileIndex, userId)
-                pinCacheRemoved && biometricRemoved
-            }
-            if (!localLockCleanupSucceeded) {
-                log.w { "Profile $profileIndex was deleted, but local profile-lock cleanup could not be confirmed" }
-            }
             UsenetRepository.removeProfile(profileIndex)
-            ensureTrackingProvidersRegistered()
-            TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
             pullProfiles()
-            reloadForFallbackProfile(wasActive, profileIndex)
-            return true
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Throwable) {
-            if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return false
+            if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return
             log.e(e) { "Failed to delete profile $profileIndex" }
-            return false
         }
     }
 
     suspend fun verifyPin(profileIndex: Int, pin: String): PinVerifyResult {
         if (AuthRepository.state.value !is AuthState.Authenticated) {
-            return withContext(Dispatchers.IO) {
-                verifyPinLocally(profileIndex, pin)
-            }
+            return verifyPinLocally(profileIndex, pin)
         }
 
         return runCatching {
@@ -466,32 +384,22 @@ object ProfileRepository {
             result.decodeSingle<PinVerifyResult>().also { verifyResult ->
                 if (verifyResult.unlocked) {
                     pullProfiles()
-                    withContext(Dispatchers.IO) {
-                        rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
-                    }
+                    rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
                 }
             }
-        }.getOrElse { error ->
-            if (error is CancellationException) throw error
-            // Never log the authentication exception: request/transport exceptions are not useful
-            // enough to justify risking credential-adjacent data in crash/log pipelines.
-            log.w { "PIN verification request failed; attempting local verification" }
-            withContext(Dispatchers.IO) {
-                verifyPinLocally(profileIndex, pin)
-            }
+        }.getOrElse { e ->
+            log.e(e) { "Failed to verify pin" }
+            verifyPinLocally(profileIndex, pin)
         }
     }
 
     suspend fun setPin(profileIndex: Int, pin: String, currentPin: String? = null): PinVerifyResult {
-        val existing = _state.value.profiles.find { it.profileIndex == profileIndex }
-        if (pinChangeMissingCurrentPin(existing, currentPin)) {
-            return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_set_failed))
-        }
         if (AuthRepository.state.value !is AuthState.Authenticated) {
             return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_set_requires_internet))
         }
 
         return runCatching {
+            saveDefaultPrimaryProfile()
             val params = buildJsonObject {
                 put("p_profile_id", profileIndex)
                 put("p_pin", pin)
@@ -499,93 +407,41 @@ object ProfileRepository {
             }
             SupabaseProvider.client.postgrest.rpc("set_profile_pin", params)
             pullProfiles()
-            withContext(Dispatchers.IO) {
-                rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
-            }
+            rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
             PinVerifyResult(unlocked = true)
         }.onFailure { e ->
-            if (e is CancellationException) throw e
             log.e(e) { "Failed to set pin" }
         }.getOrElse {
             PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_set_failed))
         }
     }
 
-    suspend fun clearPin(profileIndex: Int, currentPin: String): PinVerifyResult {
-        if (currentPin.isBlank()) {
-            return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_clear_failed))
-        }
-        val accountUserId =
-            (AuthRepository.state.value as? AuthState.Authenticated)?.userId.orEmpty()
-        if (accountUserId.isBlank()) {
+    /** The server keeps the PIN on the profile record, which [defaultPrimaryProfile] doesn't have yet. */
+    private suspend fun saveDefaultPrimaryProfile() {
+        if (AuthRepository.state.value.isAnonymous || _state.value.profiles.none { it.id.isEmpty() }) return
+        val unsaved = pullProfiles()?.singleOrNull { it.id.isEmpty() } ?: return
+        pushProfiles(listOf(ProfilePushPayload(unsaved.profileIndex, unsaved.name, unsaved.avatarColorHex)))
+    }
+
+    suspend fun clearPin(profileIndex: Int, currentPin: String? = null): PinVerifyResult {
+        if (AuthRepository.state.value !is AuthState.Authenticated) {
             return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_clear_requires_internet))
         }
 
-        val profileUserId = _state.value.profiles
-            .firstOrNull { it.profileIndex == profileIndex }
-            ?.userId
-            .orEmpty()
-            .ifBlank { accountUserId }
-
-        val params = buildJsonObject {
-            put("p_profile_id", profileIndex)
-            put("p_current_pin", currentPin)
-        }
-        try {
-            SupabaseProvider.client.postgrest.rpc("clear_profile_pin", params)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            log.e(e) { "Failed to clear pin" }
-            return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_clear_failed))
-        }
-
-        // Once the server confirms PIN removal, local credential cleanup must not be
-        // reported as a failed PIN operation. Avoid touching index-scoped storage if the
-        // authenticated account changed while the request was in flight.
-        var pinCacheRemoved = false
-        var biometricRemoved = false
-        val sameAccount = {
-            (AuthRepository.state.value as? AuthState.Authenticated)?.userId == accountUserId
-        }
-        if (sameAccount()) {
-            withContext(NonCancellable) {
-                withContext(Dispatchers.IO) {
-                    // Re-check after the dispatcher switch so an account change while queued
-                    // cannot clear the new account's profile-indexed PIN cache.
-                    if (sameAccount()) {
-                        pinCacheRemoved = try {
-                            ProfilePinCacheStorage.removePayload(profileIndex)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            log.w { "Unable to remove local PIN cache after server PIN removal" }
-                            false
-                        }
-
-                        biometricRemoved = try {
-                            ProfileBiometricAuth.disable(profileIndex, profileUserId)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            log.w { "Unable to remove biometric credential after server PIN removal" }
-                            false
-                        }
-                    }
-                }
+        return runCatching {
+            val params = buildJsonObject {
+                put("p_profile_id", profileIndex)
+                currentPin?.let { put("p_current_pin", it) }
             }
-        }
-
-        if (sameAccount()) {
+            SupabaseProvider.client.postgrest.rpc("clear_profile_pin", params)
             pullProfiles()
+            ProfilePinCacheStorage.removePayload(profileIndex)
+            PinVerifyResult(unlocked = true)
+        }.onFailure { e ->
+            log.e(e) { "Failed to clear pin" }
+        }.getOrElse {
+            PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_clear_failed))
         }
-
-        val cleanupSucceeded = sameAccount() && pinCacheRemoved && biometricRemoved
-        return PinVerifyResult(
-            unlocked = true,
-            message = if (cleanupSucceeded) null
-                else getString(Res.string.profile_pin_clear_cleanup_failed),
-        )
     }
 
     suspend fun clearPinWithPassword(profileIndex: Int, accountPassword: String) {
@@ -596,21 +452,8 @@ object ProfileRepository {
             }
             SupabaseProvider.client.postgrest.rpc("clear_profile_pin_with_account_password", params)
             pullProfiles()
-            val localLockCleanup = withContext(Dispatchers.IO) {
-                val pinCacheRemoved = ProfilePinCacheStorage.removePayload(profileIndex)
-                // PIN removal must not depend on biometric cleanup succeeding; check both local
-                // credential removals separately after the server confirms PIN removal.
-                val biometricRemoved = ProfileBiometricAuth.disable(
-                    profileIndex,
-                    _state.value.profiles.firstOrNull { it.profileIndex == profileIndex }?.userId.orEmpty(),
-                )
-                pinCacheRemoved to biometricRemoved
-            }
-            if (!localLockCleanup.first || !localLockCleanup.second) {
-                log.w { "PIN was cleared but local profile-lock cleanup could not be confirmed" }
-            }
+            ProfilePinCacheStorage.removePayload(profileIndex)
         }.onFailure { e ->
-            if (e is CancellationException) throw e
             log.e(e) { "Failed to clear pin with password" }
         }
     }
@@ -620,13 +463,12 @@ object ProfileRepository {
             val result = SupabaseProvider.client.postgrest.rpc("sync_pull_profile_locks")
             result.decodeList<ProfileLockState>()
         }.getOrElse { e ->
-            if (e is CancellationException) throw e
             log.e(e) { "Failed to pull profile locks" }
             emptyList()
         }
     }
 
-    private suspend fun applyPayloadsLocally(payloads: List<ProfilePushPayload>) {
+    private fun applyPayloadsLocally(payloads: List<ProfilePushPayload>) {
         val authState = AuthRepository.state.value as? AuthState.Authenticated ?: return
         val profiles = payloads.map { p ->
             NuvioProfile(
@@ -651,9 +493,7 @@ object ProfileRepository {
         if (_state.value.activeProfile != null) {
             activeProfileIndex = _state.value.activeProfile!!.profileIndex
         }
-        withContext(Dispatchers.IO) {
-            syncPinCache(profiles)
-        }
+        syncPinCache(profiles)
         persist()
     }
 
@@ -666,7 +506,7 @@ object ProfileRepository {
         }.getOrNull()
     }
 
-    private suspend fun applyStoredPayload(stored: StoredProfilePayload) {
+    private fun applyStoredPayload(stored: StoredProfilePayload) {
         val profiles = stored.profiles.sortedBy { it.profileIndex }
         activeProfileIndex = stored.activeProfileIndex
         _state.value = ProfileState(
@@ -677,9 +517,7 @@ object ProfileRepository {
             rememberLastProfileEnabled = stored.rememberLastProfileEnabled,
         )
         _state.value.activeProfile?.let { activeProfileIndex = it.profileIndex }
-        withContext(Dispatchers.IO) {
-            syncPinCache(profiles)
-        }
+        syncPinCache(profiles)
     }
 
     private fun rememberVerifiedPin(profileIndex: Int, pin: String) {
@@ -688,19 +526,9 @@ object ProfileRepository {
         val payload = CachedProfilePinPayload(
             salt = salt,
             digest = hashProfilePin(profileIndex = profileIndex, salt = salt, pin = pin),
-            profileUserId = profile?.userId.orEmpty(),
             profileUpdatedAt = profile?.updatedAt.orEmpty(),
         )
         ProfilePinCacheStorage.savePayload(profileIndex, json.encodeToString(payload))
-        ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
-    }
-
-    private fun loadAttemptState(profileIndex: Int): PinAttemptState {
-        val raw = ProfilePinCacheStorage.loadPayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
-            .orEmpty().trim()
-        if (raw.isEmpty()) return PinAttemptState()
-        return runCatching { json.decodeFromString<PinAttemptState>(raw) }
-            .getOrDefault(PinAttemptState())
     }
 
     private fun verifyPinLocally(profileIndex: Int, pin: String): PinVerifyResult {
@@ -724,16 +552,6 @@ object ProfileRepository {
             message = localizedString(Res.string.profile_pin_offline_verification_requires_online),
         )
 
-        if (cached.profileUserId != profile.userId) {
-            // The verifier is account-bound. Never allow a cache from another account
-            // to authorize this profile, even if profile indexes overlap.
-            ProfilePinCacheStorage.removePayload(profileIndex)
-            return PinVerifyResult(
-                unlocked = false,
-                message = localizedString(Res.string.profile_pin_offline_verification_requires_online),
-            )
-        }
-
         if (
             cached.profileUpdatedAt.isNotBlank() &&
             profile.updatedAt.isNotBlank() &&
@@ -746,53 +564,20 @@ object ProfileRepository {
             )
         }
 
-        val attempts = loadAttemptState(profileIndex)
-        val lockedFor = attempts.remainingLockSeconds(epochMs(), bootUptimeMs(), bootId())
-        if (lockedFor > 0) {
-            return PinVerifyResult(unlocked = false, retryAfterSeconds = lockedFor)
-        }
-
         val digest = hashProfilePin(profileIndex = profileIndex, salt = cached.salt, pin = pin)
         return if (digest == cached.digest) {
-            ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
             PinVerifyResult(unlocked = true)
         } else {
-            val next = attempts.afterFailure(epochMs(), bootUptimeMs(), bootId())
-            ProfilePinCacheStorage.savePayload(
-                PIN_ATTEMPT_STORAGE_OFFSET + profileIndex,
-                json.encodeToString(next),
-            )
-            val locked = next.remainingLockSeconds(epochMs(), bootUptimeMs(), bootId())
-            if (locked > 0) {
-                PinVerifyResult(unlocked = false, retryAfterSeconds = locked)
-            } else {
-                PinVerifyResult(unlocked = false, message = localizedString(Res.string.pin_incorrect))
-            }
+            PinVerifyResult(unlocked = false, message = localizedString(Res.string.pin_incorrect))
         }
     }
 
     private fun syncPinCache(profiles: List<NuvioProfile>) {
         val profilesByIndex = profiles.associateBy { it.profileIndex }
-        val accountUserId =
-            (AuthRepository.state.value as? AuthState.Authenticated)?.userId.orEmpty()
         for (profileIndex in 1..MAX_PROFILES) {
             val profile = profilesByIndex[profileIndex]
             if (profile == null || !profile.pinEnabled) {
-                val pinCacheRemoved = ProfilePinCacheStorage.removePayload(profileIndex)
-                if (!pinCacheRemoved) {
-                    log.w { "Unable to confirm local PIN-cache removal for profile $profileIndex" }
-                }
-                if (profileIndex == 1 && accountUserId.isNotBlank()) {
-                    // PIN state can change remotely. A primary profile whose PIN is gone
-                    // must not retain a stale biometric credential on this device.
-                    val biometricRemoved = ProfileBiometricAuth.disable(
-                        1,
-                        profile?.userId.orEmpty().ifBlank { accountUserId },
-                    )
-                    if (!biometricRemoved) {
-                        log.w { "Unable to confirm biometric-credential removal for the primary profile" }
-                    }
-                }
+                ProfilePinCacheStorage.removePayload(profileIndex)
                 continue
             }
 

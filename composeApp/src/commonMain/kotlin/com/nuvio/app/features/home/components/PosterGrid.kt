@@ -11,43 +11,24 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderZip
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.ui.graphics.vector.ImageVector
-import com.nuvio.app.features.library.BROWSER_DOWNLOAD_ID_PREFIX
-import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.nuvio.app.features.rclone.RcloneCloudIds
-import com.nuvio.app.features.rclone.RcloneArchiveRows
-import com.nuvio.app.features.rclone.RclonePaths
-import com.nuvio.app.features.rclone.RcloneItemRef
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.ui.NuvioCardDepthSurface
-import com.nuvio.app.core.ui.NuvioPosterReleaseBadge
 import com.nuvio.app.core.ui.NuvioPosterWatchedOverlay
+import com.nuvio.app.features.library.LocalLibraryMembershipLookup
 import com.nuvio.app.core.ui.SkeletonPoster
 import com.nuvio.app.core.ui.nuvioCardDepth
 import com.nuvio.app.core.ui.posterCardClickable
@@ -55,21 +36,6 @@ import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.PosterShape
 import com.nuvio.app.features.watching.application.WatchingState
-
-@Composable
-internal fun rememberPosterGridColumnCount(availableWidth: Dp): Int {
-    val windowSize = LocalWindowInfo.current.containerSize
-    val density = LocalDensity.current
-    return remember(availableWidth, windowSize, density) {
-        val windowWidth = with(density) { windowSize.width.toDp() }
-        val windowHeight = with(density) { windowSize.height.toDp() }
-        when {
-            windowWidth <= windowHeight -> posterGridColumnCountForWidth(availableWidth)
-            minOf(windowWidth, windowHeight) >= 600.dp -> 7
-            else -> 6
-        }
-    }
-}
 
 internal fun posterGridColumnCountForWidth(screenWidth: Dp): Int =
     when {
@@ -87,13 +53,8 @@ internal fun PosterGridRow(
     modifier: Modifier = Modifier,
     watchedKeys: Set<String> = emptySet(),
     fullyWatchedSeriesKeys: Set<String> = emptySet(),
-    /** Ids of the tiles that are ticked in a selection (cloud multi-select); they get a check badge. */
-    selectedIds: Set<String> = emptySet(),
-    /** Ids of the tiles drawn faded (a cloud file that cannot be played offline). */
-    dimmedIds: Set<String> = emptySet(),
     onPosterClick: ((MetaPreview) -> Unit)? = null,
     onPosterLongClick: ((MetaPreview) -> Unit)? = null,
-    cellOverride: (@Composable (index: Int, modifier: Modifier) -> (@Composable () -> Unit)?)? = null,
 ) {
     val posterCardStyle = rememberPosterCardStyleUiState()
 
@@ -102,17 +63,12 @@ internal fun PosterGridRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        items.forEachIndexed { index, item ->
-            val cellModifier = Modifier.weight(1f)
-            val overrideContent = cellOverride?.invoke(index, cellModifier)
-            if (overrideContent != null) {
-                overrideContent()
-            } else PosterGridTile(
+        items.forEach { item ->
+            PosterGridTile(
                 item = item,
                 cornerRadiusDp = posterCardStyle.cornerRadiusDp,
                 hideLabels = posterCardStyle.hideLabelsEnabled,
-                modifier = if (item.id in dimmedIds) cellModifier.alpha(0.45f) else cellModifier,
-                isSelected = item.id in selectedIds,
+                modifier = Modifier.weight(1f),
                 isWatched = WatchingState.isPosterWatched(
                     watchedKeys = watchedKeys,
                     item = item,
@@ -149,21 +105,6 @@ internal fun PosterGridSkeletonRow(
     }
 }
 
-/**
- * The glyph a poster card shows when it has no artwork: the cloud cards' (folder, archive, series, film), and a film
- * for a download started from the in-app browser. Null for a title that should keep its plain look.
- */
-internal fun posterPlaceholderGlyph(item: MetaPreview): ImageVector? = when {
-    RcloneItemRef.isRcloneId(item.id) -> when {
-        RcloneCloudIds.isFolderId(item.id) -> Icons.Rounded.Folder
-        RcloneItemRef.parse(item.id)?.let { RcloneArchiveRows.isArchive(RclonePaths.name(it.path)) } == true -> Icons.Rounded.FolderZip
-        item.type == "series" -> Icons.Rounded.Tv
-        else -> Icons.Rounded.Movie
-    }
-    item.id.startsWith(BROWSER_DOWNLOAD_ID_PREFIX) -> Icons.Rounded.Movie
-    else -> null
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PosterGridTile(
@@ -172,7 +113,6 @@ private fun PosterGridTile(
     hideLabels: Boolean,
     modifier: Modifier = Modifier,
     isWatched: Boolean = false,
-    isSelected: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -219,33 +159,10 @@ private fun PosterGridTile(
                     contentScale = ContentScale.Crop,
                 )
             }
-            if (item.poster == null) {
-                // A card without artwork (cloud folder, unmatched film, browser download) is never blank: a glyph stands in.
-                posterPlaceholderGlyph(item)?.let { glyph ->
-                    Icon(
-                        imageVector = glyph,
-                        contentDescription = null,
-                        modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.4f).aspectRatio(1f),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (isSelected) {
-                Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)))
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onPrimary)
-                }
-            }
-            NuvioPosterReleaseBadge(text = item.releaseBadgeText())
-            NuvioPosterWatchedOverlay(isWatched = isWatched)
+            NuvioPosterWatchedOverlay(
+                isWatched = isWatched,
+                isInLibrary = LocalLibraryMembershipLookup.current.contains(item.id, item.type),
+            )
         }
         if (!hideLabels) {
             Text(
@@ -255,7 +172,7 @@ private fun PosterGridTile(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            val detail = item.releaseInfo?.takeIf { it.isNotBlank() }?.let { formatReleaseDateForDisplay(it) }
+            val detail = item.releaseInfo?.let { formatReleaseDateForDisplay(it) }
             if (detail != null) {
                 Text(
                     text = detail,

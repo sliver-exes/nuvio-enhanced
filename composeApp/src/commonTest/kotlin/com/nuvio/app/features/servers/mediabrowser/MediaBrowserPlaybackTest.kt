@@ -215,9 +215,9 @@ class MediaBrowserPlaybackTest {
     }
 
     @Test
-    fun embyDownloadsTheChosenVersionOfTheItem() = runTest {
+    fun embyDownloadsTheItem() = runTest {
         val download = emby.download(session, request.target)
-        assertEquals("https://media.example.com/jellyfin/emby/Items/item1/Download?MediaSourceId=ms1", download.url)
+        assertEquals("https://media.example.com/jellyfin/emby/Items/item1/Download", download.url)
         assertTrue(download.headers.getValue("X-Emby-Authorization").contains("Token=\"secret\""))
     }
 }

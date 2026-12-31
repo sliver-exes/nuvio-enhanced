@@ -87,6 +87,7 @@ fun ProfileSelectionScreen(
     /** The remembered profile that is locked: its PIN entry opens as soon as the screen shows. */
     startupUnlockProfileIndex: Int? = null,
     modifier: Modifier = Modifier,
+    startupUnlockProfileIndex: Int? = null,
 ) {
     val profileState by ProfileRepository.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -95,6 +96,12 @@ fun ProfileSelectionScreen(
     var pendingPinSelection by remember { mutableStateOf<Pair<NuvioProfile, Offset>?>(null) }
     var isEditMode by remember { mutableStateOf(false) }
     var biometricAuthenticating by remember { mutableStateOf(false) }
+
+    LaunchedEffect(startupUnlockProfileIndex) {
+        if (startupUnlockProfileIndex != null && interactionEnabled && !isEditMode) {
+            pinDialogProfile = profileState.profiles.find { it.profileIndex == startupUnlockProfileIndex && it.pinEnabled }
+        }
+    }
 
     val titleAlpha = remember { Animatable(0f) }
     val titleOffset = remember { Animatable(20f) }

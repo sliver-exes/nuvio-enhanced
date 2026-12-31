@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableLongStateOf
@@ -28,7 +29,6 @@ import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.network.NetworkCondition
 import com.nuvio.app.core.network.NetworkStatusRepository
 import com.nuvio.app.core.ui.LocalNuvioBottomNavigationOverlayPadding
-import com.nuvio.app.core.ui.DynamicArtworkBackground
 import com.nuvio.app.core.ui.LocalVerticalBarPadding
 import com.nuvio.app.core.ui.nuvioHorizontalScrollBleed
 import com.nuvio.app.core.ui.ScreenActivityEffect
@@ -63,6 +63,8 @@ import com.nuvio.app.features.home.components.HomeSkeletonHero
 import com.nuvio.app.features.home.components.HomeSkeletonRow
 import com.nuvio.app.features.home.components.HomeContinueWatchingSectionBottomPadding
 import com.nuvio.app.features.home.components.ContinueWatchingLayout
+import com.nuvio.app.features.simkl.SimklSyncRepository
+import com.nuvio.app.features.tracking.RewatchRunPosition
 import com.nuvio.app.features.tracking.TrackingSettingsRepository
 import com.nuvio.app.features.tracking.WatchProgressSource
 import com.nuvio.app.features.watched.WatchedItem
@@ -99,6 +101,7 @@ import com.nuvio.app.core.ui.DisintegrationRequest
 import com.nuvio.app.core.poster.withCustomPosterUrls
 import com.nuvio.app.features.watching.application.WatchingState
 import com.nuvio.app.features.watching.domain.WatchingContentRef
+import com.nuvio.app.features.watching.domain.daysUntilExplicitRelease
 import com.nuvio.app.features.watching.domain.isReleasedBy
 import com.nuvio.app.features.collection.CollectionRepository
 import com.nuvio.app.features.profiles.ProfileRepository
@@ -135,7 +138,7 @@ fun HomeScreen(
     onContinueWatchingLongPress: ((ContinueWatchingItem) -> Unit)? = null,
     continueWatchingDisintegrationRequest: DisintegrationRequest<String>? = null,
     onFolderClick: ((collectionId: String, folderId: String) -> Unit)? = null,
-    onFirstCatalogRendered: (() -> Unit)? = null,
+    onInitialContentRendered: (() -> Unit)? = null,
 ) {
     LaunchedEffect(Unit) {
         AddonRepository.initialize()
@@ -180,6 +183,14 @@ fun HomeScreen(
         TrackingSettingsRepository.ensureLoaded()
         TrackingSettingsRepository.uiState
     }.collectAsStateWithLifecycle()
+    val accountRewatchRuns = SimklSyncRepository.state.collectAsStateWithLifecycle().value.snapshot.rewatchRuns
+    val optimisticRewatchRuns by ContinueWatchingRewatchMarks.state.collectAsStateWithLifecycle()
+    val simklRewatchRuns = remember(accountRewatchRuns, optimisticRewatchRuns) {
+        mergeOptimisticRewatchRuns(
+            accountRewatchRuns,
+            optimisticRewatchRuns.forProfile(ProfileRepository.activeProfileId),
+        )
+    }
     var observedOfflineState by remember { mutableStateOf(false) }
 
     ScreenActivityEffect(scrollToTopRequests) { active ->
@@ -246,22 +257,16 @@ fun HomeScreen(
         )
     }
 
-    val nextUpProgressSeedEntries = remember(watchProgressUiState.entries) {
-        val nowEpochMs = WatchProgressClock.nowEpochMs()
-        watchProgressUiState.entries.filter { entry ->
-            WatchProgressRepository.shouldUseAsNextUpSeed(entry, nowEpochMs)
-        }
-    }
-
     val allNextUpSeedCandidates = remember(
-        nextUpProgressSeedEntries,
+        watchProgressUiState.entries,
         watchProgressUiState.hiddenContentIds,
         nextUpWatchedItems,
         progressProviderOwnsCompletedHistory,
         continueWatchingPreferences.upNextFromFurthestEpisode,
+        simklRewatchRuns,
     ) {
         buildHomeNextUpSeedCandidates(
-            progressEntries = nextUpProgressSeedEntries,
+            progressEntries = watchProgressUiState.entries,
             watchedItems = nextUpWatchedItems,
             providerOwnsCompletedHistory = progressProviderOwnsCompletedHistory,
             preferFurthestEpisode = continueWatchingPreferences.upNextFromFurthestEpisode,
@@ -271,7 +276,21 @@ fun HomeScreen(
                 contentId in watchProgressUiState.hiddenContentIds ||
                     WatchProgressRepository.isDroppedShow(contentId)
             },
-            canonicalSeedContentId = WatchProgressRepository::nextUpSeedContentId,
+            simklRewatchRuns = simklRewatchRuns,
+        )
+    }
+
+    // Closing a run used to leave a dismissal under the card's content id. A new run of the same title
+    // opened on Simkl is a running run, so it outranks that dismissal. Only a run whose card is on
+    // screen does: the dismissal of a canonical card that is newer than the run holds.
+    val dismissedNextUpKeys = remember(
+        continueWatchingPreferences.dismissedNextUpKeys,
+        allNextUpSeedCandidates,
+        simklRewatchRuns,
+    ) {
+        withoutLiveRewatchDismissals(
+            dismissed = continueWatchingPreferences.dismissedNextUpKeys,
+            runs = runsLeadingTheirSeries(allNextUpSeedCandidates, simklRewatchRuns),
         )
     }
 
@@ -285,14 +304,12 @@ fun HomeScreen(
         )
     }
 
-    // Only seeds inside the continue-watching window keep a Next Up card alive, so shortening the
-    // window also drops the cached cards of older shows.
-    val activeNextUpSeedContentIds = remember(recentNextUpSeedCandidates) {
-        recentNextUpSeedCandidates.mapTo(mutableSetOf()) { candidate -> candidate.content.id }
+    val activeNextUpSeedContentIds = remember(allNextUpSeedCandidates) {
+        allNextUpSeedCandidates.mapTo(mutableSetOf()) { candidate -> candidate.content.id }
     }
 
-    val currentNextUpSeedByContentId = remember(recentNextUpSeedCandidates) {
-        recentNextUpSeedCandidates.associate { candidate ->
+    val currentNextUpSeedByContentId = remember(allNextUpSeedCandidates) {
+        allNextUpSeedCandidates.associate { candidate ->
             candidate.content.id to (candidate.seasonNumber to candidate.episodeNumber)
         }.toMap()
     }
@@ -364,10 +381,14 @@ fun HomeScreen(
     var processedNextUpContentIds by remember(activeProfileId, effectiveWatchProgressSource) {
         mutableStateOf<Set<String>>(emptySet())
     }
+    var settledNextUpSeeds by remember(activeProfileId, effectiveWatchProgressSource) {
+        mutableStateOf<Map<String, Pair<Int, Int>>>(emptyMap())
+    }
 
     LaunchedEffect(activeProfileId, effectiveWatchProgressSource, cwCacheGeneration) {
         nextUpItemsBySeries = emptyMap()
         processedNextUpContentIds = emptySet()
+        settledNextUpSeeds = emptyMap()
     }
 
     var cachedSnapshots by remember(activeProfileId, effectiveWatchProgressSource, cwCacheGeneration) {
@@ -408,7 +429,7 @@ fun HomeScreen(
     val cachedNextUpItems = remember(
         cachedNextUpReleases,
         cachedProjectionGeneration,
-        continueWatchingPreferences.dismissedNextUpKeys,
+        dismissedNextUpKeys,
         activeNextUpSeedContentIds,
         currentNextUpSeedByContentId,
         progressProviderOwnsCompletedHistory,
@@ -451,7 +472,7 @@ fun HomeScreen(
             ) {
                 return@mapNotNull null
             }
-            if (nextUpDismissKey(cached.contentId, cached.seedSeason, cached.seedEpisode) in continueWatchingPreferences.dismissedNextUpKeys) {
+            if (nextUpDismissKey(cached.contentId, cached.seedSeason, cached.seedEpisode) in dismissedNextUpKeys) {
                 return@mapNotNull null
             }
             val releaseEpochMs = cachedRelease.epochMs()
@@ -495,7 +516,7 @@ fun HomeScreen(
     val effectivNextUpItems = remember(
         nextUpItemsBySeries,
         cachedNextUpItems,
-        continueWatchingPreferences.dismissedNextUpKeys,
+        dismissedNextUpKeys,
         activeNextUpSeedContentIds,
         currentNextUpSeedByContentId,
         shouldValidateMissingNextUpSeeds,
@@ -511,25 +532,12 @@ fun HomeScreen(
                 item.parentMetaId,
                 item.nextUpSeedSeasonNumber,
                 item.nextUpSeedEpisodeNumber,
-            ) !in continueWatchingPreferences.dismissedNextUpKeys
+            ) !in dismissedNextUpKeys
         }
-        dropNextUpItemsClaimedByOtherSeries(
-            nextUpItemsBySeries = mergeHomeNextUpItemsWithCache(
-                resolvedItems = liveNextUpItems,
-                cachedItems = cachedNextUpItems,
-                conclusivelyProcessedContentIds = processedNextUpContentIds,
-            ),
-            canonicalSeedContentId = WatchProgressRepository::nextUpSeedContentId,
-            seriesIdentityIds = { item ->
-                if (effectiveWatchProgressSource != WatchProgressSource.SIMKL) {
-                    emptyList()
-                } else {
-                    MetaDetailsRepository.peek(item.parentMetaType, item.parentMetaId)
-                        ?.tvdbId
-                        ?.let { tvdbId -> listOf("tvdb:$tvdbId") }
-                        .orEmpty()
-                }
-            },
+        mergeHomeNextUpItemsWithCache(
+            resolvedItems = liveNextUpItems,
+            cachedItems = cachedNextUpItems,
+            conclusivelyProcessedContentIds = processedNextUpContentIds,
         )
     }
 
@@ -572,10 +580,35 @@ fun HomeScreen(
         }
     }.collectAsStateWithLifecycle(initialValue = com.nuvio.app.core.poster.CustomPosterUrlRepository.patternForScreen(com.nuvio.app.core.poster.CustomPosterScreen.CONTINUE_WATCHING))
 
+    val shownContinueWatchingItems = remember(activeProfileId, effectiveWatchProgressSource) {
+        ShownContinueWatchingItems()
+    }
+    val awaitingNextUpItems = remember(
+        visibleContinueWatchingEntries,
+        effectivNextUpItems,
+        completedSeriesCandidates,
+        settledNextUpSeeds,
+        dismissedNextUpKeys,
+        watchProgressUiState.hiddenContentIds,
+    ) {
+        continueWatchingCardsAwaitingNextUp(
+            shownItems = shownContinueWatchingItems.items,
+            placedContentIds = visibleContinueWatchingEntries.mapTo(mutableSetOf()) { it.parentMetaId } +
+                effectivNextUpItems.keys,
+            pendingSeeds = completedSeriesCandidates.nextUpSeeds()
+                .filter { (contentId, seed) -> settledNextUpSeeds[contentId] != seed },
+            dismissedNextUpKeys = dismissedNextUpKeys,
+            hiddenContentIds = watchProgressUiState.hiddenContentIds,
+        ).associate { item ->
+            item.parentMetaId to ((latestCompletedAtBySeries[item.parentMetaId] ?: 0L) to item)
+        }
+    }
+
     val allContinueWatchingItems = remember(
         visibleContinueWatchingEntries,
         cachedInProgressItems,
         effectivNextUpItems,
+        awaitingNextUpItems,
         libraryPremiereItems,
         nextUpSuppressedSeriesIds,
         continueWatchingPreferences.sortMode,
@@ -585,7 +618,7 @@ fun HomeScreen(
         buildHomeContinueWatchingItems(
             visibleEntries = visibleContinueWatchingEntries,
             cachedInProgressByProgressKey = cachedInProgressItems,
-            nextUpItemsBySeries = effectivNextUpItems.withLibraryPremieres(libraryPremiereItems),
+            nextUpItemsBySeries = (awaitingNextUpItems + effectivNextUpItems).withLibraryPremieres(libraryPremiereItems),
             nextUpSuppressedSeriesIds = nextUpSuppressedSeriesIds,
             sortMode = continueWatchingPreferences.sortMode,
             todayIsoDate = CurrentDateProvider.todayIsoDate(),
@@ -594,10 +627,13 @@ fun HomeScreen(
             items.withCustomPosterUrls(cwPosterPattern)
         }
     }
-    val shuffleCandidates = remember(completedSeriesCandidates, continueWatchingPreferences.dismissedNextUpKeys) {
+    SideEffect {
+        shownContinueWatchingItems.items = allContinueWatchingItems
+    }
+    val shuffleCandidates = remember(completedSeriesCandidates, dismissedNextUpKeys) {
         completedSeriesCandidates.filter { candidate ->
             nextUpDismissKey(candidate.content.id, candidate.seasonNumber, candidate.episodeNumber) !in
-                continueWatchingPreferences.dismissedNextUpKeys
+                dismissedNextUpKeys
         }
     }
     val rawShuffledContinueWatchingItems = rememberShuffleHomeItems(
@@ -663,7 +699,7 @@ fun HomeScreen(
         networkStatusUiState.condition,
         continueWatchingPreferences.showUnairedNextUp,
         continueWatchingPreferences.upNextFromFurthestEpisode,
-        continueWatchingPreferences.dismissedNextUpKeys,
+        dismissedNextUpKeys,
         cwCacheGeneration,
     ) {
         mutableStateOf(0)
@@ -684,7 +720,7 @@ fun HomeScreen(
         nextUpResolutionRetryAttempt,
         continueWatchingPreferences.showUnairedNextUp,
         continueWatchingPreferences.upNextFromFurthestEpisode,
-        continueWatchingPreferences.dismissedNextUpKeys,
+        dismissedNextUpKeys,
         watchProgressSeedKey,
         visibleContinueWatchingEntries,
         nextUpWatchedItems,
@@ -710,6 +746,7 @@ fun HomeScreen(
         if (completedSeriesCandidates.isEmpty()) {
             nextUpItemsBySeries = emptyMap()
             processedNextUpContentIds = emptySet()
+            settledNextUpSeeds = emptyMap()
             saveContinueWatchingSnapshots(
                 profileId = activeProfileId,
                 source = effectiveWatchProgressSource,
@@ -753,6 +790,7 @@ fun HomeScreen(
                 withContext(Dispatchers.Main) {
                     nextUpItemsBySeries = cachedResults
                     processedNextUpContentIds = cachedResolvedNextUpItems.keys
+                    settledNextUpSeeds = completedSeriesCandidates.nextUpSeeds()
                 }
                 saveContinueWatchingSnapshots(
                     profileId = activeProfileId,
@@ -789,8 +827,17 @@ fun HomeScreen(
                                     todayIsoDate = todayIsoDate,
                                     preferFurthestEpisode = continueWatchingPreferences.upNextFromFurthestEpisode,
                                     showUnairedNextUp = continueWatchingPreferences.showUnairedNextUp,
-                                    dismissedNextUpKeys = continueWatchingPreferences.dismissedNextUpKeys,
+                                    dismissedNextUpKeys = dismissedNextUpKeys,
                                     providerOwnsCompletedHistory = progressProviderOwnsCompletedHistory,
+                                    // Only the run the seed stage kept decides the card: a run an
+                                    // older watch position outranks has already lost there, and the
+                                    // canonical position takes the card back. Without this gate the
+                                    // resolver followed any run the account held, however old it was.
+                                    rewatchRun = simklRewatchRuns.firstOrNull { run ->
+                                        run.matches(completedEntry.content.id) &&
+                                            run.seasonNumber == completedEntry.seasonNumber &&
+                                            run.episodeNumber == completedEntry.episodeNumber
+                                    },
                                 )
                             }
                         } catch (error: Throwable) {
@@ -845,6 +892,7 @@ fun HomeScreen(
                         withContext(Dispatchers.Main) {
                             nextUpItemsBySeries = progressiveResults
                             processedNextUpContentIds = conclusiveContentIds
+                            settledNextUpSeeds = completedSeriesCandidates.nextUpSeeds(conclusiveContentIds)
                         }
                         saveContinueWatchingSnapshots(
                             profileId = activeProfileId,
@@ -873,6 +921,7 @@ fun HomeScreen(
             withContext(Dispatchers.Main) {
                 nextUpItemsBySeries = results
                 processedNextUpContentIds = conclusiveContentIds
+                settledNextUpSeeds = (completedSeriesCandidates - deferredResolutionCandidates.toSet()).nextUpSeeds()
             }
 
             saveContinueWatchingSnapshots(
@@ -900,6 +949,7 @@ fun HomeScreen(
                 withContext(Dispatchers.Main) {
                     nextUpItemsBySeries = deferredResults
                     processedNextUpContentIds = deferredConclusiveContentIds
+                    settledNextUpSeeds = completedSeriesCandidates.nextUpSeeds()
                 }
                 saveContinueWatchingSnapshots(
                     profileId = activeProfileId,
@@ -941,13 +991,6 @@ fun HomeScreen(
     val addonManifestsLoading = addonSignals.manifestsLoading
     val addonManifestErrorMessage = addonSignals.manifestErrorMessage
     val isResolvingHeroSources = addonManifestsLoading || homeUiState.isLoading
-    var firstCatalogReported by remember { mutableStateOf(false) }
-
-    LaunchedEffect(homeUiState.sections.firstOrNull()?.key, onFirstCatalogRendered) {
-        if (firstCatalogReported || homeUiState.sections.isEmpty()) return@LaunchedEffect
-        firstCatalogReported = true
-        onFirstCatalogRendered?.invoke()
-    }
 
     val visibleCollections = remember(collections) {
         collections.filter { it.folders.isNotEmpty() }
@@ -998,6 +1041,11 @@ fun HomeScreen(
         isResolvingHeroSources = isResolvingHeroSources,
         hasRenderableHomeRows = hasRenderableHomeRows,
     )
+    MaintainHomeScrollPosition(
+        listState = homeListState,
+        profileId = activeProfileId,
+        showHeroSlot = showHeroSlot,
+    )
     val showHeroSkeleton = showHeroSlot &&
         homeUiState.heroItems.isEmpty() &&
         isResolvingHeroSources
@@ -1006,6 +1054,15 @@ fun HomeScreen(
         addonManifestsLoading = addonManifestsLoading,
         homeCatalogLoading = homeUiState.isLoading,
     )
+    val showNoSources = !hasActiveAddons && !hasServerLibraries && !hasRenderableCollectionRows
+    val initialContentReady = hasRenderableHomeRows || (showNoSources && !isInitialHomeContentLoading)
+    var initialContentReported by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialContentReady, onInitialContentRendered) {
+        if (initialContentReported || !initialContentReady) return@LaunchedEffect
+        initialContentReported = true
+        onInitialContentRendered?.invoke()
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val homeSectionPadding = homeSectionHorizontalPaddingForWidth(maxWidth.value)
@@ -1048,230 +1105,217 @@ fun HomeScreen(
             Modifier
         }
 
-        var activeHeroArtworkUrl by remember { mutableStateOf<String?>(null) }
-        val onActiveHeroArtworkChange: (String?) -> Unit = remember {
-            { url -> activeHeroArtworkUrl = url }
-        }
+        NuvioScreen(
+            modifier = Modifier.fillMaxSize().then(heroStretchModifier),
+            horizontalPadding = 0.dp,
+            topPadding = if (showHeroSlot) 0.dp else null,
+            listState = homeListState,
+        ) {
+            if (showHeroSlot) {
+                item(key = "home_hero", contentType = "hero") {
+                    val homeHeroState = rememberHomeHeroState(homeUiState.heroItems)
+                    Crossfade(
+                        targetState = showHeroSkeleton,
+                        modifier = Modifier.nuvioHorizontalScrollBleed(LocalVerticalBarPadding.current),
+                        animationSpec = tween(320),
+                        label = "HomeHeroLoading",
+                    ) { isLoading ->
+                        when {
+                            isLoading -> HomeSkeletonHero(
+                                modifier = Modifier,
+                                viewportHeight = maxHeight,
+                                mobileBelowSectionHeightHint = mobileHeroBelowSectionHeightHint,
+                            )
 
-        DynamicArtworkBackground(artworkUrl = activeHeroArtworkUrl) {
-            NuvioScreen(
-                modifier = Modifier.fillMaxSize().then(heroStretchModifier),
-                horizontalPadding = 0.dp,
-                topPadding = if (showHeroSlot) 0.dp else null,
-                listState = homeListState,
-            ) {
-                if (showHeroSlot) {
-                    item(key = "home_hero", contentType = "hero") {
-                        val homeHeroState = rememberHomeHeroState(homeUiState.heroItems)
-                        Crossfade(
-                            targetState = showHeroSkeleton,
-                            modifier = Modifier.nuvioHorizontalScrollBleed(LocalVerticalBarPadding.current),
-                            animationSpec = tween(320),
-                            label = "HomeHeroLoading",
-                        ) { isLoading ->
-                            when {
-                                isLoading -> HomeSkeletonHero(
-                                    modifier = Modifier,
-                                    viewportHeight = maxHeight,
-                                    mobileBelowSectionHeightHint = mobileHeroBelowSectionHeightHint,
-                                    heroStyle = homeSettingsUiState.heroStyle,
+                            homeUiState.heroItems.isNotEmpty() -> HomeHeroSection(
+                                items = homeHeroState.items,
+                                modifier = Modifier,
+                                viewportHeight = maxHeight,
+                                mobileBelowSectionHeightHint = mobileHeroBelowSectionHeightHint,
+                                listState = homeListState,
+                                stretchPx = { heroStretchState.stretchPx },
+                                showImdbRating = homeHeroState.showImdbRating,
+                                showMdbListRatings = homeHeroState.showMdbListRatings,
+                                ratingOrder = homeHeroState.ratingOrder,
+                                onItemClick = onPosterClick,
+                            )
+
+                            else -> HomeHeroReservedSpace(
+                                modifier = Modifier,
+                                viewportHeight = maxHeight,
+                                mobileBelowSectionHeightHint = mobileHeroBelowSectionHeightHint,
+                            )
+                        }
+                    }
+                }
+            }
+
+            when {
+                isInitialHomeContentLoading -> {
+                    homeContinueWatchingSections(
+                        preferences = continueWatchingPreferences,
+                        continueWatchingItems = continueWatchingItems,
+                        upcomingItems = upcomingItems,
+                        dataSourceKey = effectiveWatchProgressSource,
+                        sectionPadding = homeSectionPadding,
+                        layout = continueWatchingLayout,
+                        continueWatchingListState = continueWatchingListState,
+                        upcomingListState = upcomingListState,
+                        onItemClick = onContinueWatchingClick,
+                        onItemLongPress = onContinueWatchingLongPress,
+                        disintegrationRequest = continueWatchingDisintegrationRequest,
+                    )
+                    items(
+                        count = 3,
+                        key = { "home_skeleton_$it" },
+                        contentType = { "skeleton" },
+                    ) {
+                        HomeSkeletonRow(
+                            horizontalPadding = homeSectionPadding,
+                        )
+                    }
+                }
+
+                showNoSources -> {
+                    homeContinueWatchingSections(
+                        preferences = continueWatchingPreferences,
+                        continueWatchingItems = continueWatchingItems,
+                        upcomingItems = upcomingItems,
+                        dataSourceKey = effectiveWatchProgressSource,
+                        sectionPadding = homeSectionPadding,
+                        layout = continueWatchingLayout,
+                        continueWatchingListState = continueWatchingListState,
+                        upcomingListState = upcomingListState,
+                        onItemClick = onContinueWatchingClick,
+                        onItemLongPress = onContinueWatchingLongPress,
+                        disintegrationRequest = continueWatchingDisintegrationRequest,
+                    )
+                    item(key = "home_empty", contentType = "empty") {
+                        when {
+                            networkStatusUiState.isOfflineLike && addonManifestErrorMessage != null -> {
+                                NuvioNetworkOfflineCard(
+                                    condition = networkStatusUiState.condition,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    onRetry = {
+                                        NetworkStatusRepository.requestRefresh(force = true)
+                                        AddonRepository.refreshAll()
+                                    },
                                 )
+                            }
 
-                                homeUiState.heroItems.isNotEmpty() -> HomeHeroSection(
-                                    items = homeHeroState.items,
-                                    modifier = Modifier,
-                                    viewportHeight = maxHeight,
-                                    mobileBelowSectionHeightHint = mobileHeroBelowSectionHeightHint,
-                                    heroStyle = homeSettingsUiState.heroStyle,
-                                    listState = homeListState,
-                                    stretchPx = { heroStretchState.stretchPx },
-                                    // animateCollectionGifs doubles as "Home is the visible route" — it already
-                                    // turns false whenever a screen (like Details) is pushed on top of it, which
-                                    // is also exactly when hero trailer playback must stop, not just pause.
-                                    trailerPlaybackEnabled = homeSettingsUiState.heroTrailerPlaybackEnabled &&
-                                        animateCollectionGifs,
-                                    trailerStartDelaySeconds = homeSettingsUiState.heroTrailerStartDelaySeconds,
-                                    trailerStartUnmuted = homeSettingsUiState.heroTrailerStartUnmuted,
-                                    showImdbRating = homeHeroState.showImdbRating,
-                                    showMdbListRatings = homeHeroState.showMdbListRatings,
-                                    onItemClick = onPosterClick,
-                                    onActiveArtworkChange = onActiveHeroArtworkChange,
+                            addonManifestErrorMessage != null -> {
+                                HomeEmptyStateCard(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    title = stringResource(Res.string.home_load_failed_title),
+                                    message = addonManifestErrorMessage,
+                                    actionLabel = stringResource(Res.string.action_retry),
+                                    onActionClick = {
+                                        NetworkStatusRepository.requestRefresh(force = true)
+                                        AddonRepository.refreshAll()
+                                    },
                                 )
+                            }
 
-                                else -> HomeHeroReservedSpace(
-                                    modifier = Modifier,
-                                    viewportHeight = maxHeight,
-                                    mobileBelowSectionHeightHint = mobileHeroBelowSectionHeightHint,
-                                    heroStyle = homeSettingsUiState.heroStyle,
+                            else -> {
+                                HomeEmptyStateCard(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    title = stringResource(Res.string.home_empty_no_sources_title),
+                                    message = stringResource(Res.string.home_empty_no_sources_message),
                                 )
                             }
                         }
                     }
                 }
 
-                when {
-                    isInitialHomeContentLoading -> {
-                        homeContinueWatchingSections(
-                            preferences = continueWatchingPreferences,
-                            continueWatchingItems = continueWatchingItems,
-                            upcomingItems = upcomingItems,
-                            dataSourceKey = effectiveWatchProgressSource,
-                            sectionPadding = homeSectionPadding,
-                            layout = continueWatchingLayout,
-                            continueWatchingListState = continueWatchingListState,
-                            upcomingListState = upcomingListState,
-                            onItemClick = onContinueWatchingClick,
-                            onItemLongPress = onContinueWatchingLongPress,
-                        disintegrationRequest = continueWatchingDisintegrationRequest,
-                        )
-                        items(3, contentType = { HOME_SKELETON_ROW_CONTENT_TYPE }) {
-                            HomeSkeletonRow(
+                homeUiState.sections.isEmpty() && homeUiState.heroItems.isEmpty() &&
+                    (!continueWatchingPreferences.isVisible || !hasContinueWatchingRows) &&
+                    !hasRenderableCollectionRows -> {
+                    item(key = "home_empty", contentType = "empty") {
+                        val loadFailed = !homeUiState.errorMessage.isNullOrBlank()
+                        if (networkStatusUiState.isOfflineLike && loadFailed) {
+                            NuvioNetworkOfflineCard(
+                                condition = networkStatusUiState.condition,
                                 modifier = Modifier.padding(horizontal = 16.dp),
+                                onRetry = {
+                                    NetworkStatusRepository.requestRefresh(force = true)
+                                    HomeRepository.refresh(AddonRepository.uiState.value.addons.enabledAddons(), force = true)
+                                },
+                            )
+                        } else {
+                            HomeEmptyStateCard(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                title = stringResource(
+                                    if (loadFailed) {
+                                        Res.string.home_load_failed_title
+                                    } else {
+                                        Res.string.home_empty_no_rows_title
+                                    },
+                                ),
+                                message = homeUiState.errorMessage
+                                    ?: stringResource(Res.string.home_empty_no_rows_message),
+                                actionLabel = if (loadFailed) stringResource(Res.string.action_retry) else null,
+                                onActionClick = if (loadFailed) {
+                                    {
+                                        NetworkStatusRepository.requestRefresh(force = true)
+                                        HomeRepository.refresh(AddonRepository.uiState.value.addons.enabledAddons(), force = true)
+                                    }
+                                } else {
+                                    null
+                                },
                             )
                         }
                     }
+                }
 
-                    !hasActiveAddons && !hasServerLibraries && !hasRenderableCollectionRows -> {
-                        homeContinueWatchingSections(
-                            preferences = continueWatchingPreferences,
-                            continueWatchingItems = continueWatchingItems,
-                            upcomingItems = upcomingItems,
-                            dataSourceKey = effectiveWatchProgressSource,
-                            sectionPadding = homeSectionPadding,
-                            layout = continueWatchingLayout,
-                            continueWatchingListState = continueWatchingListState,
-                            upcomingListState = upcomingListState,
-                            onItemClick = onContinueWatchingClick,
-                            onItemLongPress = onContinueWatchingLongPress,
+                else -> {
+                    homeContinueWatchingSections(
+                        preferences = continueWatchingPreferences,
+                        continueWatchingItems = continueWatchingItems,
+                        upcomingItems = upcomingItems,
+                        dataSourceKey = effectiveWatchProgressSource,
+                        sectionPadding = homeSectionPadding,
+                        layout = continueWatchingLayout,
+                        continueWatchingListState = continueWatchingListState,
+                        upcomingListState = upcomingListState,
+                        onItemClick = onContinueWatchingClick,
+                        onItemLongPress = onContinueWatchingLongPress,
                         disintegrationRequest = continueWatchingDisintegrationRequest,
-                        )
-                        item {
-                            when {
-                                networkStatusUiState.isOfflineLike && addonManifestErrorMessage != null -> {
-                                    NuvioNetworkOfflineCard(
-                                        condition = networkStatusUiState.condition,
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        onRetry = {
-                                            NetworkStatusRepository.requestRefresh(force = true)
-                                            AddonRepository.refreshAll()
-                                        },
-                                    )
-                                }
+                    )
 
-                                addonManifestErrorMessage != null -> {
-                                    HomeEmptyStateCard(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        title = stringResource(Res.string.home_load_failed_title),
-                                        message = addonManifestErrorMessage,
-                                        actionLabel = stringResource(Res.string.action_retry),
-                                        onActionClick = {
-                                            NetworkStatusRepository.requestRefresh(force = true)
-                                            AddonRepository.refreshAll()
-                                        },
-                                    )
-                                }
-
-                                else -> {
-                                    HomeEmptyStateCard(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                        title = stringResource(Res.string.home_empty_no_sources_title),
-                                        message = stringResource(Res.string.home_empty_no_sources_message),
+                    keyedEnabledHomeItems.forEach { keyedSettingsItem ->
+                        val settingsItem = keyedSettingsItem.value
+                        if (settingsItem.isCollection) {
+                            val collection = collectionsMap[settingsItem.key]
+                            if (collection != null) {
+                                item(key = keyedSettingsItem.lazyKey, contentType = "collection") {
+                                    HomeCollectionRowSection(
+                                        collection = collection,
+                                        modifier = Modifier.padding(bottom = 12.dp),
+                                        sectionPadding = homeSectionPadding,
+                                        animateGifs = animateCollectionGifs,
+                                        onFolderClick = onFolderClick,
                                     )
                                 }
                             }
-                        }
-                    }
-
-                    homeUiState.sections.isEmpty() && homeUiState.heroItems.isEmpty() &&
-                        (!continueWatchingPreferences.isVisible || !hasContinueWatchingRows) &&
-                        !hasRenderableCollectionRows -> {
-                        item {
-                            val loadFailed = !homeUiState.errorMessage.isNullOrBlank()
-                            if (networkStatusUiState.isOfflineLike && loadFailed) {
-                                NuvioNetworkOfflineCard(
-                                    condition = networkStatusUiState.condition,
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    onRetry = {
-                                        NetworkStatusRepository.requestRefresh(force = true)
-                                        HomeRepository.refresh(AddonRepository.uiState.value.addons.enabledAddons(), force = true)
-                                    },
-                                )
-                            } else {
-                                HomeEmptyStateCard(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    title = stringResource(
-                                        if (loadFailed) {
-                                            Res.string.home_load_failed_title
+                        } else {
+                            val section = sectionsMap[settingsItem.key]
+                            if (section != null && section.items.isNotEmpty()) {
+                                item(key = keyedSettingsItem.lazyKey, contentType = "catalog") {
+                                    HomeCatalogRowSection(
+                                        section = section,
+                                        entries = section.items.take(HOME_CATALOG_PREVIEW_LIMIT),
+                                        modifier = Modifier.padding(bottom = 12.dp),
+                                        sectionPadding = homeSectionPadding,
+                                        onViewAllClick = if (section.canOpenCatalog(HOME_CATALOG_PREVIEW_LIMIT)) {
+                                            onCatalogClick?.let { { it(section) } }
                                         } else {
-                                            Res.string.home_empty_no_rows_title
+                                            null
                                         },
-                                    ),
-                                    message = homeUiState.errorMessage
-                                        ?: stringResource(Res.string.home_empty_no_rows_message),
-                                    actionLabel = if (loadFailed) stringResource(Res.string.action_retry) else null,
-                                    onActionClick = if (loadFailed) {
-                                        {
-                                            NetworkStatusRepository.requestRefresh(force = true)
-                                            HomeRepository.refresh(AddonRepository.uiState.value.addons.enabledAddons(), force = true)
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    else -> {
-                        homeContinueWatchingSections(
-                            preferences = continueWatchingPreferences,
-                            continueWatchingItems = continueWatchingItems,
-                            upcomingItems = upcomingItems,
-                            dataSourceKey = effectiveWatchProgressSource,
-                            sectionPadding = homeSectionPadding,
-                            layout = continueWatchingLayout,
-                            continueWatchingListState = continueWatchingListState,
-                            upcomingListState = upcomingListState,
-                            onItemClick = onContinueWatchingClick,
-                            onItemLongPress = onContinueWatchingLongPress,
-                        disintegrationRequest = continueWatchingDisintegrationRequest,
-                        )
-
-                        keyedEnabledHomeItems.forEach { keyedSettingsItem ->
-                            val settingsItem = keyedSettingsItem.value
-                            if (settingsItem.isCollection) {
-                                val collection = collectionsMap[settingsItem.key]
-                                if (collection != null) {
-                                    item(key = keyedSettingsItem.lazyKey, contentType = HOME_COLLECTION_ROW_CONTENT_TYPE) {
-                                        HomeCollectionRowSection(
-                                            collection = collection,
-                                            modifier = Modifier.padding(bottom = 12.dp),
-                                            sectionPadding = homeSectionPadding,
-                                            animateGifs = animateCollectionGifs,
-                                            onFolderClick = onFolderClick,
-                                        )
-                                    }
-                                }
-                            } else {
-                                val section = sectionsMap[settingsItem.key]
-                                if (section != null && section.items.isNotEmpty()) {
-                                    item(key = keyedSettingsItem.lazyKey, contentType = HOME_CATALOG_ROW_CONTENT_TYPE) {
-                                        HomeCatalogRowSection(
-                                            section = section,
-                                            entries = section.items.take(HOME_CATALOG_PREVIEW_LIMIT),
-                                            modifier = Modifier.padding(bottom = 12.dp),
-                                            sectionPadding = homeSectionPadding,
-                                            onViewAllClick = if (section.canOpenCatalog(HOME_CATALOG_PREVIEW_LIMIT)) {
-                                                onCatalogClick?.let { { it(section) } }
-                                            } else {
-                                                null
-                                            },
-                                            watchedKeys = watchedUiState.watchedKeys,
-                                            fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
-                                            onPosterClick = onPosterClick,
-                                            onPosterLongClick = onPosterLongClick,
-                                        )
-                                    }
+                                        watchedKeys = watchedUiState.watchedKeys,
+                                        fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                                        onPosterClick = onPosterClick,
+                                        onPosterLongClick = onPosterLongClick,
+                                    )
                                 }
                             }
                         }
@@ -1298,7 +1342,7 @@ private fun LazyListScope.homeContinueWatchingSections(
     if (!preferences.isVisible) return
 
     if (continueWatchingItems.isNotEmpty()) {
-        item(key = HOME_CONTINUE_WATCHING_SECTION_KEY, contentType = HOME_CONTINUE_WATCHING_ROW_CONTENT_TYPE) {
+        item(key = HOME_CONTINUE_WATCHING_SECTION_KEY, contentType = "continue_watching") {
             HomeContinueWatchingSection(
                 items = continueWatchingItems,
                 dataSourceKey = dataSourceKey,
@@ -1317,7 +1361,7 @@ private fun LazyListScope.homeContinueWatchingSections(
     }
 
     if (upcomingItems.isNotEmpty()) {
-        item(key = HOME_UPCOMING_SECTION_KEY, contentType = HOME_CONTINUE_WATCHING_ROW_CONTENT_TYPE) {
+        item(key = HOME_UPCOMING_SECTION_KEY, contentType = "continue_watching") {
             HomeContinueWatchingSection(
                 items = upcomingItems,
                 dataSourceKey = dataSourceKey,
@@ -1340,11 +1384,6 @@ private fun LazyListScope.homeContinueWatchingSections(
 private const val HOME_CATALOG_PREVIEW_LIMIT = 18
 private const val HOME_CONTINUE_WATCHING_SECTION_KEY = "home_continue_watching"
 private const val HOME_UPCOMING_SECTION_KEY = "home_upcoming"
-
-private const val HOME_CATALOG_ROW_CONTENT_TYPE = "home_catalog_row"
-private const val HOME_COLLECTION_ROW_CONTENT_TYPE = "home_collection_row"
-private const val HOME_CONTINUE_WATCHING_ROW_CONTENT_TYPE = "home_continue_watching_row"
-private const val HOME_SKELETON_ROW_CONTENT_TYPE = "home_skeleton_row"
 internal const val HomeContinueWatchingMaxRecentProgressItems = 300
 internal const val HomeNextUpInitialResolutionLimit = 32
 private const val NEXT_UP_RESOLUTION_CONCURRENCY = 4
@@ -1392,7 +1431,7 @@ internal fun buildHomeNextUpSeedCandidates(
         entry.shouldUseAsCompletedSeedForContinueWatching()
     },
     isContentHidden: (String) -> Boolean = { false },
-    canonicalSeedContentId: (String) -> String = { it },
+    simklRewatchRuns: List<RewatchRunPosition> = emptyList(),
 ): List<CompletedSeriesCandidate> {
     val hiddenByContentId = HashMap<String, Boolean>()
     val isHidden = { contentId: String -> hiddenByContentId.getOrPut(contentId) { isContentHidden(contentId) } }
@@ -1417,54 +1456,130 @@ internal fun buildHomeNextUpSeedCandidates(
         }
     }
 
-    return WatchingState.latestCompletedBySeries(
-        progressEntries = progressSeeds,
-        watchedItems = watchedSeeds,
-        preferFurthestEpisode = preferFurthestEpisode,
-    ).mapNotNull { (content, completed) ->
-        if (!content.type.isSeriesTypeForContinueWatching()) return@mapNotNull null
-        if (completed.seasonNumber == 0) return@mapNotNull null
-        if (isMalformedNextUpSeedContentId(content.id)) return@mapNotNull null
-        CompletedSeriesCandidate(
-            content = content,
-            seasonNumber = completed.seasonNumber,
-            episodeNumber = completed.episodeNumber,
-            markedAtEpochMs = completed.markedAtEpochMs,
+    return applyRewatchRunPositions(
+        candidates = WatchingState.latestCompletedBySeries(
+            progressEntries = progressSeeds,
+            watchedItems = watchedSeeds,
+            preferFurthestEpisode = preferFurthestEpisode,
+        ).mapNotNull { (content, completed) ->
+            if (!content.type.isSeriesTypeForContinueWatching()) return@mapNotNull null
+            if (completed.seasonNumber == 0) return@mapNotNull null
+            if (isMalformedNextUpSeedContentId(content.id)) return@mapNotNull null
+            CompletedSeriesCandidate(
+                content = content,
+                seasonNumber = completed.seasonNumber,
+                episodeNumber = completed.episodeNumber,
+                markedAtEpochMs = completed.markedAtEpochMs,
+            )
+        }.sortedWith(
+            compareByDescending<CompletedSeriesCandidate> { candidate -> candidate.markedAtEpochMs }
+                .thenByDescending { candidate -> candidate.seasonNumber }
+                .thenByDescending { candidate -> candidate.episodeNumber },
+        ),
+        runs = simklRewatchRuns,
+    )
+}
+
+/**
+ * Moves a series the user is re-watching onto its run.
+ *
+ * Simkl keeps a rewatch in its own session and never moves the canonical watch position, so "next
+ * up" would keep offering the episode after the old position, or nothing at all for a series the
+ * provider owns the history for. While the run is the newer of the two, it decides instead: a run
+ * that reached S01E02 offers S01E03 next. The canonical position takes over again as soon as it is
+ * newer than the run.
+ */
+internal fun applyRewatchRunPositions(
+    candidates: List<CompletedSeriesCandidate>,
+    runs: List<RewatchRunPosition>,
+): List<CompletedSeriesCandidate> {
+    if (runs.isEmpty()) return candidates
+    val withRunPositions = candidates.map { candidate ->
+        val run = runs
+            .filter { run -> run.matches(candidate.content.id) }
+            .maxByOrNull(RewatchRunPosition::markedAtEpochMs)
+            ?: return@map candidate
+        if (run.markedAtEpochMs < candidate.markedAtEpochMs) return@map candidate
+        if (run.seasonNumber == candidate.seasonNumber && run.episodeNumber == candidate.episodeNumber) {
+            return@map candidate
+        }
+        candidate.copy(
+            seasonNumber = run.seasonNumber,
+            episodeNumber = run.episodeNumber,
+            markedAtEpochMs = run.markedAtEpochMs,
         )
-    }.sortedWith(
+    }
+    // A run can be the only reason its series belongs in the row: with a tracking provider owning the
+    // completed history the app holds no local episode entry for that series, so there is no
+    // canonical candidate to move. Build one from the run instead of losing it.
+    val added = runs
+        .filterNot { run -> withRunPositions.any { candidate -> run.matches(candidate.content.id) } }
+        .distinctBy(RewatchRunPosition::contentId)
+        .map { run ->
+            CompletedSeriesCandidate(
+                content = WatchingContentRef(type = SERIES_CONTENT_TYPE, id = run.contentId),
+                seasonNumber = run.seasonNumber,
+                episodeNumber = run.episodeNumber,
+                markedAtEpochMs = run.markedAtEpochMs,
+            )
+        }
+    if (added.isEmpty()) return withRunPositions
+    return (withRunPositions + added).sortedWith(
         compareByDescending<CompletedSeriesCandidate> { candidate -> candidate.markedAtEpochMs }
             .thenByDescending { candidate -> candidate.seasonNumber }
             .thenByDescending { candidate -> candidate.episodeNumber },
-    ).distinctBySeedContentIdentity(canonicalSeedContentId)
+    )
 }
 
-private fun List<CompletedSeriesCandidate>.distinctBySeedContentIdentity(
-    canonicalSeedContentId: (String) -> String,
-): List<CompletedSeriesCandidate> {
-    if (size < 2) return this
-    val canonicalIds = map { candidate -> canonicalSeedContentId(candidate.content.id) }
-    if (indices.none { index -> this[index].content.id != canonicalIds[index] }) return this
-    val keptGroups = mutableSetOf<String>()
-    return filterIndexed { index, _ -> keptGroups.add(canonicalIds[index]) }
-}
-
-internal fun dropNextUpItemsClaimedByOtherSeries(
-    nextUpItemsBySeries: Map<String, Pair<Long, ContinueWatchingItem>>,
-    canonicalSeedContentId: (String) -> String,
-    seriesIdentityIds: (ContinueWatchingItem) -> List<String> = { emptyList() },
-): Map<String, Pair<Long, ContinueWatchingItem>> {
-    if (nextUpItemsBySeries.size < 2) return nextUpItemsBySeries
-    val seriesByCanonical = nextUpItemsBySeries.keys.associateBy(canonicalSeedContentId)
-    return nextUpItemsBySeries.filter { (contentId, pair) ->
-        val videoId = pair.second.videoId
-        val claimedByVideo = canonicalSeedContentId(videoId)
-            .takeIf { canonical -> canonical != videoId }
-            ?.let(seriesByCanonical::get)
-        val claimedBySeries = seriesIdentityIds(pair.second).firstNotNullOfOrNull { identityId ->
-            seriesByCanonical[canonicalSeedContentId(identityId)]?.takeIf { owner -> owner != contentId }
-        }
-        (claimedByVideo == null || claimedByVideo == contentId) && claimedBySeries == null
+/**
+ * The saved next up dismissals without the ones a running rewatch now overrides.
+ *
+ * A dismissal is kept per content id, and closing a run used to save one. A new run of the same
+ * title opened on another device would then be filtered out of Continue Watching even though the
+ * account reports it as running, while the detail screen still shows it. A run wins over the
+ * dismissal of its title; the other dismissals are left alone.
+ */
+internal fun withoutLiveRewatchDismissals(
+    dismissed: Set<String>,
+    runs: List<RewatchRunPosition>,
+): Set<String> {
+    if (dismissed.isEmpty() || runs.isEmpty()) return dismissed
+    return dismissed.filterNotTo(mutableSetOf()) { key ->
+        runs.any { run -> run.matches(key) }
     }
+}
+
+/** The content type the catalogue uses for series, which is what the next-up resolver fetches by. */
+private const val SERIES_CONTENT_TYPE = "series"
+
+internal class ShownContinueWatchingItems {
+    var items: List<ContinueWatchingItem> = emptyList()
+}
+
+internal fun List<CompletedSeriesCandidate>.nextUpSeeds(
+    contentIds: Set<String>? = null,
+): Map<String, Pair<Int, Int>> =
+    asSequence()
+        .filter { candidate -> contentIds == null || candidate.content.id in contentIds }
+        .distinctBy { candidate -> candidate.content.id }
+        .associate { candidate -> candidate.content.id to (candidate.seasonNumber to candidate.episodeNumber) }
+
+internal fun continueWatchingCardsAwaitingNextUp(
+    shownItems: List<ContinueWatchingItem>,
+    placedContentIds: Set<String>,
+    pendingSeeds: Map<String, Pair<Int, Int>>,
+    dismissedNextUpKeys: Set<String>,
+    hiddenContentIds: Set<String>,
+): List<ContinueWatchingItem> = shownItems.filter { item ->
+    val contentId = item.parentMetaId
+    contentId !in placedContentIds &&
+        contentId in pendingSeeds &&
+        contentId !in hiddenContentIds &&
+        (
+            !item.isNextUp ||
+                nextUpDismissKey(contentId, item.nextUpSeedSeasonNumber, item.nextUpSeedEpisodeNumber) !in
+                dismissedNextUpKeys
+            )
 }
 
 internal fun filterNextUpItemsByCurrentSeeds(
@@ -1579,6 +1694,7 @@ private suspend fun resolveHomeNextUpCandidate(
     showUnairedNextUp: Boolean,
     dismissedNextUpKeys: Set<String>,
     providerOwnsCompletedHistory: Boolean,
+    rewatchRun: RewatchRunPosition? = null,
 ): HomeNextUpResolutionAttempt {
     val contentId = completedEntry.content.id
     val meta = try {
@@ -1619,24 +1735,36 @@ private suspend fun resolveHomeNextUpCandidate(
         )
     }
 
-    val action = meta.seriesPrimaryAction(
-        content = completedEntry.content,
-        entries = resolvedProgressEntries,
-        watchedItems = resolvedWatchedItems,
-        todayIsoDate = todayIsoDate,
-        preferFurthestEpisode = preferFurthestEpisode,
-        showUnairedNextUp = showUnairedNextUp,
-    )
-    if (action == null) {
+    // The run decides only when it is the position the seed stage chose (the run outranked the
+    // canonical position there): the card then offers the first step after the one the user just
+    // rewatched that may be shown, read by the same rule as the canonical position. A run an older
+    // watch position outranks never reaches this call.
+    val runStep = rewatchRun?.let { run ->
+        meta.offerableEpisodeAfterRun(
+            run = run,
+            showUnairedNextUp = showUnairedNextUp,
+            todayIsoDate = todayIsoDate,
+        )
+    }
+    if (runStep == null && rewatchRun != null && meta.hasEpisodeAfterRun(rewatchRun)) {
+        // Steps follow the run but none may be offered yet (an unaired one the user hides, or a
+        // next season too far out): the run ends here instead of falling back to a position the
+        // user has already finished.
         return HomeNextUpResolutionAttempt.conclusiveNone()
     }
-    if (action.resumePositionMs != null) {
-        return HomeNextUpResolutionAttempt.conclusiveNone()
-    }
-
-    val nextEpisode = meta.videoForSeriesAction(action)
-    if (nextEpisode == null) {
-        return HomeNextUpResolutionAttempt.conclusiveNone()
+    val nextEpisode = runStep ?: run {
+        val action = meta.seriesPrimaryAction(
+            content = completedEntry.content,
+            entries = resolvedProgressEntries,
+            watchedItems = resolvedWatchedItems,
+            todayIsoDate = todayIsoDate,
+            preferFurthestEpisode = preferFurthestEpisode,
+            showUnairedNextUp = showUnairedNextUp,
+        ) ?: return HomeNextUpResolutionAttempt.conclusiveNone()
+        if (homeNextUpOffersNothing(action)) {
+            return HomeNextUpResolutionAttempt.conclusiveNone()
+        }
+        meta.videoForSeriesAction(action) ?: return HomeNextUpResolutionAttempt.conclusiveNone()
     }
     val metadataDecision = classifyHomeNextUpCandidateMetadata(
         freshItem = completedEntry.toContinueWatchingSeed(meta)
@@ -1660,6 +1788,70 @@ private suspend fun resolveHomeNextUpCandidate(
     return HomeNextUpResolutionAttempt.success(
         contentId to (sortTimestamp to item),
     )
+}
+
+/**
+ * The first episode of the series that comes after the given coordinates, aired or not. Used by a
+ * rewatch run, which needs "what comes next in the run" rather than the canonical watch position.
+ */
+internal fun MetaDetails.episodeAfter(seasonNumber: Int, episodeNumber: Int): MetaVideo? = videos
+    .filter { video -> video.season != null && video.episode != null }
+    .sortedWith(compareBy({ video -> video.season ?: 0 }, { video -> video.episode ?: 0 }))
+    .firstOrNull { video ->
+        val season = video.season ?: return@firstOrNull false
+        val episode = video.episode ?: return@firstOrNull false
+        season > seasonNumber || (season == seasonNumber && episode > episodeNumber)
+    }
+
+/**
+ * The first episode after the run that may be offered, decided the way the TV client decides the
+ * same step so the two agree about one episode: an aired step always, an unaired step only while
+ * the user allows unaired episodes, a step inside the run's own season with them allowed, and a
+ * step into the next season within the same seven day window the canonical position uses. A dated
+ * next-season step outside that window is skipped instead of ending the run.
+ */
+internal fun MetaDetails.offerableEpisodeAfterRun(
+    run: RewatchRunPosition,
+    showUnairedNextUp: Boolean,
+    todayIsoDate: String,
+): MetaVideo? = videos
+    .filter { video -> video.season != null && video.episode != null }
+    .sortedWith(compareBy({ video -> video.season ?: 0 }, { video -> video.episode ?: 0 }))
+    .firstOrNull { video ->
+        val season = video.season ?: return@firstOrNull false
+        val episode = video.episode ?: return@firstOrNull false
+        val afterRun = season > run.seasonNumber || (season == run.seasonNumber && episode > run.episodeNumber)
+        afterRun && video.isOfferableRunStep(
+            runSeasonNumber = run.seasonNumber,
+            showUnairedNextUp = showUnairedNextUp,
+            todayIsoDate = todayIsoDate,
+        )
+    }
+
+/** Whether the series carries any episode after the run, offerable or not. */
+internal fun MetaDetails.hasEpisodeAfterRun(run: RewatchRunPosition): Boolean = videos.any { video ->
+    val season = video.season ?: return@any false
+    val episode = video.episode ?: return@any false
+    season > run.seasonNumber || (season == run.seasonNumber && episode > run.episodeNumber)
+}
+
+/** The window a dated next-season step of a run may sit in, the same seven days the row uses. */
+private const val RUN_STEP_NEW_SEASON_WINDOW_DAYS = 7
+
+private fun MetaVideo.isOfferableRunStep(
+    runSeasonNumber: Int,
+    showUnairedNextUp: Boolean,
+    todayIsoDate: String,
+): Boolean {
+    val daysUntilRelease = daysUntilExplicitRelease(
+        todayIsoDate = todayIsoDate,
+        releasedDate = released,
+    )
+    if (daysUntilRelease != null && daysUntilRelease <= 0) return true
+    if (!showUnairedNextUp) return false
+    val stepSeason = season ?: return false
+    if (stepSeason == runSeasonNumber) return true
+    return daysUntilRelease == null || daysUntilRelease <= RUN_STEP_NEW_SEASON_WINDOW_DAYS
 }
 
 private fun MetaDetails.videoForSeriesAction(action: SeriesPrimaryAction): MetaVideo? {

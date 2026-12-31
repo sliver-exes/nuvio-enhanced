@@ -7,10 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -19,13 +17,13 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -34,16 +32,15 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nuvio.app.core.build.AppFeaturePolicy
-import com.nuvio.app.core.build.TrailerPlaybackMode
+import com.nuvio.app.core.ui.LocalNuvioReorderSession
+import com.nuvio.app.core.ui.NuvioReorderableItem
 import com.nuvio.app.core.ui.NuvioActionLabel
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.home.HomeCatalogSettingsItem
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
-import com.nuvio.app.features.home.HomeCatalogRowPlacement
-import com.nuvio.app.features.home.HomeHeroStyle
 import com.nuvio.app.features.home.components.HomeEmptyStateCard
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_retry
@@ -53,22 +50,10 @@ import nuvio.composeapp.generated.resources.layout_hide_unreleased_sub
 import nuvio.composeapp.generated.resources.layout_catalog_type
 import nuvio.composeapp.generated.resources.layout_catalog_type_sub
 import nuvio.composeapp.generated.resources.settings_homescreen_empty_message
-import nuvio.composeapp.generated.resources.settings_homescreen_hero_style
-import nuvio.composeapp.generated.resources.settings_homescreen_hero_style_card
-import nuvio.composeapp.generated.resources.settings_homescreen_hero_style_card_description
-import nuvio.composeapp.generated.resources.settings_homescreen_hero_style_description
-import nuvio.composeapp.generated.resources.settings_homescreen_hero_style_full_bleed
-import nuvio.composeapp.generated.resources.settings_homescreen_hero_style_full_bleed_description
-import nuvio.composeapp.generated.resources.settings_hero_trailer_start_delay
-import nuvio.composeapp.generated.resources.settings_hero_trailer_start_unmuted
-import nuvio.composeapp.generated.resources.settings_hero_trailer_start_unmuted_description
-import nuvio.composeapp.generated.resources.settings_hero_trailer_start_delay_description
-import nuvio.composeapp.generated.resources.settings_hero_trailer_start_delay_instant
-import nuvio.composeapp.generated.resources.settings_hero_trailer_start_delay_value
-import nuvio.composeapp.generated.resources.settings_homescreen_hero_trailer_playback
-import nuvio.composeapp.generated.resources.settings_homescreen_hero_trailer_playback_description
-import nuvio.composeapp.generated.resources.settings_homescreen_catalogs_source
 import nuvio.composeapp.generated.resources.settings_homescreen_empty_title
+import nuvio.composeapp.generated.resources.settings_homescreen_addon_catalog_count
+import nuvio.composeapp.generated.resources.settings_homescreen_follow_addons_order
+import nuvio.composeapp.generated.resources.settings_homescreen_follow_addons_order_description
 import nuvio.composeapp.generated.resources.settings_homescreen_keep_home_focused
 import nuvio.composeapp.generated.resources.settings_homescreen_limit_reached
 import nuvio.composeapp.generated.resources.settings_homescreen_load_failed_title
@@ -84,20 +69,6 @@ import nuvio.composeapp.generated.resources.settings_homescreen_show_hero
 import nuvio.composeapp.generated.resources.settings_homescreen_show_hero_description
 import nuvio.composeapp.generated.resources.settings_homescreen_summary
 import nuvio.composeapp.generated.resources.settings_homescreen_summary_hint
-import nuvio.composeapp.generated.resources.settings_homescreen_no_visible_rows_message
-import nuvio.composeapp.generated.resources.settings_homescreen_no_visible_rows_title
-import nuvio.composeapp.generated.resources.settings_homescreen_hidden_count
-import nuvio.composeapp.generated.resources.settings_homescreen_hide_hidden
-import nuvio.composeapp.generated.resources.settings_homescreen_show_hidden
-import nuvio.composeapp.generated.resources.settings_homescreen_hidden_rows_title
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.saveable.rememberSaveable
-import com.nuvio.app.core.ui.LocalNuvioReorderSession
-import com.nuvio.app.core.ui.NuvioReorderableItem
-import com.nuvio.app.core.ui.nuvio
-import nuvio.composeapp.generated.resources.settings_homescreen_addon_catalog_count
-import nuvio.composeapp.generated.resources.settings_homescreen_follow_addons_order
-import nuvio.composeapp.generated.resources.settings_homescreen_follow_addons_order_description
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import sh.calvin.reorderable.ReorderableCollectionItemScope
@@ -105,32 +76,11 @@ import sh.calvin.reorderable.ReorderableCollectionItemScope
 internal fun LazyListScope.homescreenSettingsContent(
     isTablet: Boolean,
     heroEnabled: Boolean,
-    heroTrailerPlaybackEnabled: Boolean,
-    heroTrailerStartDelaySeconds: Int,
-    heroTrailerStartUnmuted: Boolean,
     showCatalogType: Boolean,
     hideUnreleasedContent: Boolean,
-    followAddonsOrder: Boolean,
     items: List<HomeCatalogSettingsItem>,
-    isCatalogLoading: Boolean,
-    catalogErrorMessage: String?,
-    hiddenRowsExpanded: Boolean,
-    onHiddenRowsExpandedChange: (Boolean) -> Unit,
 ) {
     val selectedHeroSourceCount = items.count { it.heroSourceEnabled }
-    val enabledCatalogCount = items.count { it.enabled }
-    val visibleItems = items.filter { it.enabled }
-    val hiddenItems = items.filterNot { it.enabled }
-    val showHeroTrailerPlaybackSetting = AppFeaturePolicy.heroTrailerPlaybackSupported &&
-        AppFeaturePolicy.trailerPlaybackMode == TrailerPlaybackMode.IN_APP
-    item {
-        HomescreenSummaryCard(
-            isTablet = isTablet,
-            enabledCatalogCount = enabledCatalogCount,
-            totalCatalogCount = items.size,
-            selectedHeroSourceCount = selectedHeroSourceCount,
-        )
-    }
     item {
         SettingsSection(
             title = stringResource(Res.string.settings_homescreen_section_hero),
@@ -144,44 +94,6 @@ internal fun LazyListScope.homescreenSettingsContent(
                     isTablet = isTablet,
                     onCheckedChange = HomeCatalogSettingsRepository::setHeroEnabled,
                 )
-                if (heroEnabled && showHeroTrailerPlaybackSetting) {
-                    SettingsGroupDivider(isTablet = isTablet)
-                    SettingsSwitchRow(
-                        title = stringResource(Res.string.settings_homescreen_hero_trailer_playback),
-                        description = stringResource(Res.string.settings_homescreen_hero_trailer_playback_description),
-                        checked = heroTrailerPlaybackEnabled,
-                        isTablet = isTablet,
-                        onCheckedChange = HomeCatalogSettingsRepository::setHeroTrailerPlaybackEnabled,
-                    )
-                    if (heroTrailerPlaybackEnabled) {
-                        SettingsGroupDivider(isTablet = isTablet)
-                        SettingsSwitchRow(
-                            title = stringResource(Res.string.settings_hero_trailer_start_unmuted),
-                            description = stringResource(Res.string.settings_hero_trailer_start_unmuted_description),
-                            checked = heroTrailerStartUnmuted,
-                            isTablet = isTablet,
-                            onCheckedChange = HomeCatalogSettingsRepository::setHeroTrailerStartUnmuted,
-                        )
-                        SettingsGroupDivider(isTablet = isTablet)
-                        SettingsSliderRow(
-                            title = stringResource(Res.string.settings_hero_trailer_start_delay),
-                            description = stringResource(Res.string.settings_hero_trailer_start_delay_description),
-                            value = heroTrailerStartDelaySeconds,
-                            formatValue = { seconds ->
-                                if (seconds <= 0) {
-                                    stringResource(Res.string.settings_hero_trailer_start_delay_instant)
-                                } else {
-                                    stringResource(Res.string.settings_hero_trailer_start_delay_value, seconds)
-                                }
-                            },
-                            valueRange = HomeCatalogSettingsRepository.MIN_HERO_TRAILER_START_DELAY_SECONDS..
-                                HomeCatalogSettingsRepository.MAX_HERO_TRAILER_START_DELAY_SECONDS,
-                            step = 1,
-                            isTablet = isTablet,
-                            onValueChange = HomeCatalogSettingsRepository::setHeroTrailerStartDelaySeconds,
-                        )
-                    }
-                }
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsSwitchRow(
                     title = stringResource(Res.string.layout_catalog_type),
@@ -204,29 +116,37 @@ internal fun LazyListScope.homescreenSettingsContent(
     item {
         val catalogOnlyItems = items.filter { !it.isCollection }
         if (heroEnabled && catalogOnlyItems.isNotEmpty()) {
-            val settingsUiState by remember {
-                HomeCatalogSettingsRepository.uiState
-            }.collectAsStateWithLifecycle()
             var heroSourcesExpanded by remember { mutableStateOf(false) }
             SettingsSection(
                 title = stringResource(Res.string.settings_homescreen_section_hero_sources),
                 isTablet = isTablet,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    HeroStyleOptions(
-                        isTablet = isTablet,
-                        selectedStyle = settingsUiState.heroStyle,
-                    )
-                    HeroSourcesDropdown(
-                        isTablet = isTablet,
-                        items = catalogOnlyItems,
-                        selectedHeroSourceCount = selectedHeroSourceCount,
-                        expanded = heroSourcesExpanded,
-                        onExpandedChange = { heroSourcesExpanded = it },
-                    )
-                }
+                HeroSourcesDropdown(
+                    isTablet = isTablet,
+                    items = catalogOnlyItems,
+                    selectedHeroSourceCount = selectedHeroSourceCount,
+                    expanded = heroSourcesExpanded,
+                    onExpandedChange = { heroSourcesExpanded = it },
+                )
             }
         }
+    }
+}
+
+internal fun LazyListScope.catalogsSettingsContent(
+    isTablet: Boolean,
+    followAddonsOrder: Boolean,
+    items: List<HomeCatalogSettingsItem>,
+    isCatalogLoading: Boolean,
+    catalogErrorMessage: String?,
+) {
+    item {
+        HomescreenSummaryCard(
+            isTablet = isTablet,
+            enabledCatalogCount = items.count { it.enabled },
+            totalCatalogCount = items.size,
+            selectedHeroSourceCount = items.count { it.heroSourceEnabled },
+        )
     }
     if (isCatalogLoading && items.isEmpty()) {
         item {
@@ -258,186 +178,42 @@ internal fun LazyListScope.homescreenSettingsContent(
             )
         }
     } else {
-        if (visibleItems.isNotEmpty()) {
-            item(key = HOMESCREEN_CATALOGS_HEADER_KEY) {
-                val catalogCount = visibleItems.count { !it.isCollection }
-                val collectionCount = visibleItems.count { it.isCollection }
-                val sectionTitle = when {
-                    collectionCount > 0 && catalogCount > 0 -> stringResource(Res.string.settings_homescreen_section_catalogs_collections)
-                    collectionCount > 0 -> stringResource(Res.string.settings_homescreen_section_collections)
-                    else -> stringResource(Res.string.settings_homescreen_section_catalogs)
-                }
-                SettingsSection(
-                    title = sectionTitle,
-                    isTablet = isTablet,
-                    actions = {
-                        NuvioActionLabel(
-                            text = stringResource(Res.string.action_reset),
-                            onClick = HomeCatalogSettingsRepository::resetToDefaults,
-                        )
-                    },
-                ) {
-                    SettingsGroup(isTablet = isTablet) {
-                        SettingsSwitchRow(
-                            title = stringResource(Res.string.settings_homescreen_follow_addons_order),
-                            description = stringResource(Res.string.settings_homescreen_follow_addons_order_description),
-                            checked = followAddonsOrder,
-                            isTablet = isTablet,
-                            onCheckedChange = HomeCatalogSettingsRepository::setFollowAddonsOrder,
-                        )
-                    }
-                }
+        item(key = HOMESCREEN_CATALOGS_HEADER_KEY) {
+            val catalogCount = items.count { !it.isCollection }
+            val collectionCount = items.count { it.isCollection }
+            val sectionTitle = when {
+                collectionCount > 0 && catalogCount > 0 -> stringResource(Res.string.settings_homescreen_section_catalogs_collections)
+                collectionCount > 0 -> stringResource(Res.string.settings_homescreen_section_collections)
+                else -> stringResource(Res.string.settings_homescreen_section_catalogs)
             }
-            homescreenCatalogEntryItems(visibleItems, followAddonsOrder, isTablet)
-        } else if (hiddenItems.isNotEmpty()) {
-            item {
-                HomeEmptyStateCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    title = stringResource(Res.string.settings_homescreen_no_visible_rows_title),
-                    message = stringResource(Res.string.settings_homescreen_no_visible_rows_message),
-                )
-            }
-        }
-    }
-    if (hiddenItems.isNotEmpty()) {
-        item(key = "hidden_home_rows") {
             SettingsSection(
-                title = stringResource(Res.string.settings_homescreen_hidden_rows_title),
+                title = sectionTitle,
                 isTablet = isTablet,
                 actions = {
                     NuvioActionLabel(
-                        text = stringResource(
-                            if (hiddenRowsExpanded) Res.string.settings_homescreen_hide_hidden
-                            else Res.string.settings_homescreen_show_hidden,
-                        ),
-                        onClick = { onHiddenRowsExpandedChange(!hiddenRowsExpanded) },
+                        text = stringResource(Res.string.action_reset),
+                        onClick = HomeCatalogSettingsRepository::resetToDefaults,
                     )
                 },
             ) {
                 SettingsGroup(isTablet = isTablet) {
-                    Text(
-                        text = stringResource(Res.string.settings_homescreen_hidden_count, hiddenItems.size),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    SettingsSwitchRow(
+                        title = stringResource(Res.string.settings_homescreen_follow_addons_order),
+                        description = stringResource(Res.string.settings_homescreen_follow_addons_order_description),
+                        checked = followAddonsOrder,
+                        isTablet = isTablet,
+                        onCheckedChange = HomeCatalogSettingsRepository::setFollowAddonsOrder,
                     )
                 }
             }
         }
-        if (hiddenRowsExpanded) {
-            homescreenCatalogEntryItems(hiddenItems, followAddonsOrder, isTablet)
-        }
-    }
-}
-
-private fun LazyListScope.homescreenCatalogEntryItems(
-    items: List<HomeCatalogSettingsItem>,
-    followAddonsOrder: Boolean,
-    isTablet: Boolean,
-) {
-    val entries = homescreenCatalogListEntries(items, followAddonsOrder)
-    itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
-        HomescreenCatalogListEntry(
-            entry = entry,
-            isFirst = index == 0,
-            isLast = index == entries.lastIndex,
-            isTablet = isTablet,
-        )
-    }
-}
-
-@Composable
-private fun HeroStyleOptions(
-    isTablet: Boolean,
-    selectedStyle: HomeHeroStyle,
-) {
-    SettingsGroup(isTablet = isTablet) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(Res.string.settings_homescreen_hero_style),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = stringResource(Res.string.settings_homescreen_hero_style_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                HeroStyleOption(
-                    modifier = Modifier.weight(1f),
-                    style = HomeHeroStyle.FULL_BLEED,
-                    selectedStyle = selectedStyle,
-                    title = stringResource(Res.string.settings_homescreen_hero_style_full_bleed),
-                    description = stringResource(
-                        Res.string.settings_homescreen_hero_style_full_bleed_description,
-                    ),
-                )
-                HeroStyleOption(
-                    modifier = Modifier.weight(1f),
-                    style = HomeHeroStyle.CARD,
-                    selectedStyle = selectedStyle,
-                    title = stringResource(Res.string.settings_homescreen_hero_style_card),
-                    description = stringResource(
-                        Res.string.settings_homescreen_hero_style_card_description,
-                    ),
-                )
-            }
-        }
-    }
-}
-
-
-@Composable
-private fun HeroStyleOption(
-    modifier: Modifier,
-    style: HomeHeroStyle,
-    selectedStyle: HomeHeroStyle,
-    title: String,
-    description: String,
-) {
-    val selected = selectedStyle == style
-    val containerColor = if (selected) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-    }
-
-    Surface(
-        modifier = modifier
-            .heightIn(min = if (selected) 92.dp else 88.dp)
-            .clickable { HomeCatalogSettingsRepository.setHeroStyle(style) },
-        shape = RoundedCornerShape(14.dp),
-        color = containerColor,
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
+        val entries = homescreenCatalogListEntries(items, followAddonsOrder)
+        itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
+            HomescreenCatalogListEntry(
+                entry = entry,
+                isFirst = index == 0,
+                isLast = index == entries.lastIndex,
+                isTablet = isTablet,
             )
         }
     }
@@ -465,19 +241,14 @@ private fun HeroSourcesDropdown(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = stringResource(Res.string.settings_homescreen_catalogs_source),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
                     text = stringResource(
                         Res.string.settings_homescreen_selected_count,
                         selectedHeroSourceCount,
                         HomeCatalogSettingsRepository.HERO_SOURCE_SELECTION_LIMIT,
                     ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Medium,
                 )
                 Text(
                     text = items.filter { it.heroSourceEnabled }
@@ -660,7 +431,6 @@ private fun HomescreenCatalogEntryRow(
         onExpandedChange = { expanded = it },
         onTitleChange = { HomeCatalogSettingsRepository.setCustomTitle(item.key, it) },
         onEnabledChange = { HomeCatalogSettingsRepository.setEnabled(item.key, it) },
-        onRowPlacementChange = { HomeCatalogSettingsRepository.setRowPlacement(item.key, it) },
         dragHandleScope = dragHandleScope,
         onPinnedDragAttempt = {
             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)

@@ -72,39 +72,44 @@ class PlayerNextEpisodeRulesTest {
         assertTrue(shouldShowWithOutro(positionMs = 2_506_000L, durationMs = 2_533_000L))
     }
 
-    @Test
-    fun aShortHeuristicTailAfterAnOutroStillShowsTheCardAtTheTrigger() {
-        // Upstream holds the card back for a short heuristic tail; we show it at the user's trigger
-        // point (0fcf4c4bf, see NextEpisodeCountdownTest), so the tail never delays the next episode.
-        assertFalse(shouldShowWithOutro(positionMs = 2_489_000L, durationMs = 2_550_000L))
-        assertTrue(shouldShowWithOutro(positionMs = 2_490_000L, durationMs = 2_550_000L))
-        assertTrue(shouldShowWithOutro(positionMs = 2_540_000L, durationMs = 2_550_000L))
-    }
+    private val shortTailOutro = outro(startSec = 2_524.0, endSec = 2_563.0)
 
-    // 2026-06-01T12:00:00Z
-    private val now = 1_780_315_200_000L
-
-    @Test
-    fun anEpisodeWithAPastDateHasAired() {
-        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("2026-05-31", now))
-    }
+    private fun cardAt(
+        positionMs: Long,
+        mode: NextEpisodeThresholdMode,
+        skipIntervals: List<SkipInterval> = listOf(shortTailOutro),
+    ) = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
+        positionMs = positionMs,
+        durationMs = 2_574_000L,
+        skipIntervals = skipIntervals,
+        thresholdMode = mode,
+        thresholdPercent = 99f,
+        thresholdMinutesBeforeEnd = 1f,
+    )
 
     @Test
-    fun anEpisodeWithAFutureDateHasNotAired() {
-        assertFalse(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-02", now))
-    }
-
-    @Test
-    fun aZonedTimestampUsesTheExactReleaseTime() {
-        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-01T11:59:59Z", now))
-        assertFalse(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-01T20:00:00Z", now))
-        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("2026-06-01T20:00:00+09:00", now))
+    fun aShortHeuristicTailShowsTheCardOnceTheOutroEnds() {
+        for (mode in NextEpisodeThresholdMode.entries) {
+            assertFalse(cardAt(2_562_999L, mode))
+            assertTrue(cardAt(2_563_000L, mode))
+            assertTrue(cardAt(2_574_000L, mode))
+        }
     }
 
     @Test
-    fun blankOrUnparseableReleaseCountsAsAired() {
-        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired(null, now))
-        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("  ", now))
-        assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("soon", now))
+    fun aLongHeuristicTailShowsTheCardAtTheThreshold() {
+        val intervals = listOf(outro(startSec = 2_400.0, endSec = 2_420.0))
+        val mode = NextEpisodeThresholdMode.MINUTES_BEFORE_END
+        assertFalse(cardAt(2_513_999L, mode, intervals))
+        assertTrue(cardAt(2_514_000L, mode, intervals))
+    }
+
+    @Test
+    fun anExplicitPostCreditsSceneStillHoldsTheCardUntilTheSceneEnds() {
+        val scene = SkipInterval(startTime = 2_563.0, endTime = 2_571.0, type = "post-credits", provider = "introdb")
+        for (mode in NextEpisodeThresholdMode.entries) {
+            assertFalse(cardAt(2_570_999L, mode, listOf(shortTailOutro, scene)))
+            assertTrue(cardAt(2_571_000L, mode, listOf(shortTailOutro, scene)))
+        }
     }
 }

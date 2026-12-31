@@ -1,99 +1,44 @@
 package com.nuvio.app.features.home.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import com.nuvio.app.features.home.HomeHeroStyle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.nuvio.app.core.ui.SkeletonBlock
+import com.nuvio.app.core.ui.SkeletonPosterRow
 import com.nuvio.app.core.ui.landscapePosterHeightForWidth
 import com.nuvio.app.core.ui.landscapePosterWidth
 import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
-import com.nuvio.app.core.ui.rememberScreenActiveInfiniteFloat
+import com.nuvio.app.core.ui.skeleton
 
 @Composable
-private fun rememberHomeSkeletonBrush(): Brush {
-    val shimmerColors = listOf(
-        MaterialTheme.colorScheme.surface,
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-        MaterialTheme.colorScheme.surface,
-    )
-    val translateAnim by rememberScreenActiveInfiniteFloat(
-        initialValue = 0f,
-        targetValue = 1000f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-    )
-    val brush = Brush.linearGradient(
-        colors = shimmerColors,
-        start = Offset(translateAnim - 200f, 0f),
-        end = Offset(translateAnim, 0f),
-    )
-    return brush
-}
-
-@Composable
-internal fun HomeSkeletonHero(
+fun HomeSkeletonHero(
     modifier: Modifier = Modifier,
     viewportHeight: Dp? = null,
     mobileBelowSectionHeightHint: Dp? = null,
-    heroStyle: HomeHeroStyle = HomeHeroStyle.FULL_BLEED,
 ) {
-    val brush = rememberHomeSkeletonBrush()
-    val isCardStyle = heroStyle == HomeHeroStyle.CARD
-    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (isCardStyle) {
-                    Modifier.padding(
-                        top = statusBarTopPadding + HERO_CARD_TOP_PADDING,
-                        start = HERO_CARD_HORIZONTAL_PADDING,
-                        end = HERO_CARD_HORIZONTAL_PADDING,
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .clip(
-                if (isCardStyle) {
-                    RoundedCornerShape(HERO_CARD_CORNER_RADIUS)
-                } else {
-                    RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
-                },
-            ),
+            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
     ) {
         val layout = homeHeroLayout(
             maxWidthDp = maxWidth.value,
@@ -101,21 +46,12 @@ internal fun HomeSkeletonHero(
             mobileBelowSectionHeightHintDp = mobileBelowSectionHeightHint?.value,
         )
         val containerWidth = maxWidth
-        val heroHeight = if (isCardStyle) {
-            cardHeroHeight(
-                maxWidth = maxWidth,
-                viewportHeight = viewportHeight,
-                isTablet = layout.isTablet,
-            )
-        } else {
-            layout.heroHeight
-        }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(heroHeight)
-                .background(brush),
+                .height(layout.heroHeight)
+                .skeleton(RectangleShape),
         ) {
             Box(
                 modifier = Modifier
@@ -167,48 +103,17 @@ internal fun HomeSkeletonHero(
                         .times(layout.contentWidthFraction * layout.logoWidthFraction)
                         .coerceAtMost(layout.contentMaxWidth * layout.logoWidthFraction)
 
-                    SkeletonBlock(
-                        brush = brush,
-                        width = logoWidth,
-                        height = logoWidth / 2.6f,
-                        cornerRadius = 12.dp,
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Box(
+                        modifier = Modifier.width(logoWidth).height(logoWidth / 2.6f),
+                        contentAlignment = if (layout.isTablet) Alignment.BottomStart else Alignment.BottomCenter,
                     ) {
-                        SkeletonBlock(brush = brush, width = 52.dp, height = 14.dp, cornerRadius = 999.dp)
-                        SkeletonDot(brush = brush)
-                        SkeletonBlock(brush = brush, width = 72.dp, height = 14.dp, cornerRadius = 999.dp)
-                        SkeletonDot(brush = brush)
-                        SkeletonBlock(brush = brush, width = 40.dp, height = 14.dp, cornerRadius = 999.dp)
+                        SkeletonBlock(width = logoWidth, height = 32.dp, cornerRadius = 8.dp)
                     }
                     Spacer(modifier = Modifier.height(12.dp))
-                    SkeletonBlock(
-                        brush = brush,
-                        width = logoWidth * 1.45f,
-                        height = 12.dp,
-                        cornerRadius = 999.dp,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    SkeletonBlock(
-                        brush = brush,
-                        width = logoWidth * 1.1f,
-                        height = 12.dp,
-                        cornerRadius = 999.dp,
-                    )
+                    SkeletonBlock(width = 156.dp, height = 10.dp)
                 }
-                Spacer(modifier = Modifier.height(if (layout.isTablet) 16.dp else 18.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SkeletonBlock(brush = brush, width = 32.dp, height = 8.dp, cornerRadius = 999.dp)
-                    SkeletonBlock(brush = brush, width = 8.dp, height = 8.dp, cornerRadius = 999.dp)
-                    SkeletonBlock(brush = brush, width = 8.dp, height = 8.dp, cornerRadius = 999.dp)
-                    SkeletonBlock(brush = brush, width = 8.dp, height = 8.dp, cornerRadius = 999.dp)
-                }
+                Spacer(modifier = Modifier.height(if (layout.isTablet) 14.dp else 12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
@@ -217,9 +122,8 @@ internal fun HomeSkeletonHero(
 @Composable
 fun HomeSkeletonRow(
     modifier: Modifier = Modifier,
-    horizontalPadding: Dp = 0.dp,
+    horizontalPadding: Dp? = null,
 ) {
-    val brush = rememberHomeSkeletonBrush()
     val posterCardStyle = rememberPosterCardStyleUiState()
     val skeletonWidth = if (posterCardStyle.catalogLandscapeModeEnabled) {
         landscapePosterWidth(posterCardStyle.widthDp)
@@ -232,55 +136,24 @@ fun HomeSkeletonRow(
         posterCardStyle.heightDp.dp
     }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .width(140.dp)
-                .height(18.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(brush),
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            repeat(4) {
-                Box(
-                    modifier = Modifier
-                        .width(skeletonWidth)
-                        .height(skeletonHeight)
-                        .clip(RoundedCornerShape(posterCardStyle.cornerRadiusDp.dp))
-                        .background(brush),
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val sectionPadding = horizontalPadding ?: homeSectionHorizontalPaddingForWidth(maxWidth.value)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(modifier = Modifier.padding(horizontal = sectionPadding).height(32.dp)) {
+                SkeletonBlock(
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    width = 128.dp,
+                    height = 16.dp,
                 )
             }
+            SkeletonPosterRow(
+                width = skeletonWidth,
+                height = skeletonHeight,
+                cornerRadius = posterCardStyle.cornerRadiusDp.dp,
+                horizontalPadding = sectionPadding,
+                showLabels = !posterCardStyle.hideLabelsEnabled,
+                showDetail = !posterCardStyle.catalogLandscapeModeEnabled,
+            )
         }
     }
-}
-
-@Composable
-private fun SkeletonBlock(
-    brush: Brush,
-    width: Dp,
-    height: Dp,
-    cornerRadius: Dp,
-) {
-    Box(
-        modifier = Modifier
-            .width(width)
-            .height(height)
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(brush),
-    )
-}
-
-@Composable
-private fun SkeletonDot(brush: Brush) {
-    Box(
-        modifier = Modifier
-            .size(4.dp)
-            .clip(CircleShape)
-            .background(brush),
-    )
 }

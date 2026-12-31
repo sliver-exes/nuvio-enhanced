@@ -1,23 +1,15 @@
 package com.nuvio.app.features.streams
 
-import com.nuvio.app.core.memory.AppMemoryRelief
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -39,36 +31,24 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -83,19 +63,15 @@ import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.core.ui.ArtworkBackdrop
 import com.nuvio.app.core.ui.LocalOnBackdrop
 import com.nuvio.app.core.ui.NuvioBackButton
-import com.nuvio.app.core.ui.nuvio
-import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioBottomSheetActionRow
 import com.nuvio.app.core.ui.NuvioBottomSheetDivider
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.dismissNuvioBottomSheet
+import com.nuvio.app.core.ui.featherArtwork
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
-import com.nuvio.app.features.archive.pick.ArchivePeekFlow
-import com.nuvio.app.features.downloads.DownloadEnqueueResult
 import com.nuvio.app.features.downloads.DownloadsRepository
-import com.nuvio.app.features.downloads.isTorrentDownloadCandidate
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -109,8 +85,6 @@ import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.debrid.DirectDebridPlayableResult
 import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
 import com.nuvio.app.features.debrid.toastMessage
-import com.nuvio.app.features.party.PartyAutoplaySettings
-import com.nuvio.app.features.party.PartyRepository
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.servers.serverDownloadMessage
@@ -118,20 +92,12 @@ import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watched.watchedItemKeys
+import com.nuvio.app.navigation.LocalUseNativeNavigation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import nuvio.composeapp.generated.resources.*
-import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
-import com.nuvio.app.core.ui.glass.LocalLiquidGlassBackdrop
-import com.nuvio.app.core.ui.glass.ambientLiquidGlass
-import com.nuvio.app.core.ui.glass.isAmbientLiquidGlassActive
-import com.nuvio.app.core.ui.NuvioTokens
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import com.nuvio.app.core.ui.glass.nuvioBackdropSource
-import com.nuvio.app.core.ui.glass.rememberNuvioBackdrop
 import com.nuvio.app.core.i18n.localizedEpisodeTitle
 
 // ---------------------------------------------------------------------------
@@ -152,13 +118,11 @@ fun StreamsScreen(
     episodeNumber: Int? = null,
     episodeTitle: String? = null,
     episodeThumbnail: String? = null,
-    episodeOverview: String? = null,
     resumePositionMs: Long? = null,
     resumeProgressFraction: Float? = null,
     manualSelection: Boolean = false,
     startFromBeginning: Boolean = false,
     showLoadingScreen: Boolean = false,
-    pick: StreamPick? = null,
     onStreamSelected: (stream: StreamItem, resumePositionMs: Long?, resumeProgressFraction: Float?) -> Unit = { _, _, _ -> },
     onStreamActionOpen: (
         stream: StreamItem,
@@ -169,16 +133,7 @@ fun StreamsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (pick != null) {
-        DisposableEffect(pick) { onDispose { pick.onClosed() } }
-    }
-    var matchRest by remember(pick) { mutableStateOf(pick?.matchByDefault == true) }
-    val pickStream: (StreamItem) -> Unit = { stream ->
-        pick?.onPicked?.invoke(stream, pick.offerMatch && matchRest)
-        onBack()
-    }
-    val selectStream: (StreamItem, Long?, Float?) -> Unit =
-        if (pick != null) { stream, _, _ -> pickStream(stream) } else onStreamSelected
+    val useNativeNavigation = LocalUseNativeNavigation.current
     val uiState by StreamsRepository.uiState.collectAsStateWithLifecycle()
     val streamDisplaySettings by remember {
         StreamBadgeSettingsRepository.ensureLoaded()
@@ -204,13 +159,14 @@ fun StreamsScreen(
         WatchedRepository.ensureLoaded()
         WatchedRepository.uiState
     }.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { DownloadsRepository.ensureLoadedOffMain() }
+    remember {
+        DownloadsRepository.ensureLoaded()
+    }
     val isEpisode = seasonNumber != null && episodeNumber != null
     val clipboardManager = LocalClipboardManager.current
     val streamLinkCopiedText = stringResource(Res.string.streams_link_copied)
     val noDirectStreamLinkText = stringResource(Res.string.streams_no_direct_link)
     var streamActionsTarget by remember(videoId) { mutableStateOf<StreamItem?>(null) }
-    var streamSearchQuery by rememberSaveable(videoId) { mutableStateOf("") }
     val downloadScope = rememberCoroutineScope()
     var preferredFilterApplied by remember(videoId) { mutableStateOf(false) }
     val episodeProgress = watchProgressUiState.progressForVideo(
@@ -234,7 +190,6 @@ fun StreamsScreen(
     val effectiveResumeProgressFraction = resumeState.progressFraction
 
     LaunchedEffect(type, videoId, seasonNumber, episodeNumber, manualSelection) {
-        AppMemoryRelief.beforeSourceScraping()
         StreamsRepository.load(
             type = type,
             videoId = videoId,
@@ -278,96 +233,18 @@ fun StreamsScreen(
         )
     }
 
-    val startStreamDownload: (StreamItem) -> Unit = if (pick != null) pickStream else { stream ->
-        fun enqueueDownload(downloadStream: StreamItem) {
-            // Behind the link an archive is sniffed by its bytes; a season pack asks which episodes to take.
-            // App scope: leaving the screen while the link is probed must not drop the download.
-            DownloadsRepository.appScope.launch {
-                val picks = ArchivePeekFlow.resolve(
-                    url = downloadStream.playableDirectUrl,
-                    headers = downloadStream.behaviorHints.proxyHeaders?.request.orEmpty(),
-                    wantedSeason = seasonNumber,
-                    wantedEpisode = episodeNumber,
-                    interactive = true,
-                )
-                if (picks != null && picks.isEmpty()) return@launch
-                var last: DownloadEnqueueResult? = null
-                for (pick in picks ?: listOf(null)) {
-                    last = DownloadsRepository.enqueueFromStream(
-                        contentType = type,
-                        videoId = pick?.videoId(parentMetaId, videoId) ?: videoId,
-                        parentMetaId = parentMetaId,
-                        parentMetaType = parentMetaType,
-                        title = title,
-                        logo = logo,
-                        poster = poster,
-                        background = background,
-                        seasonNumber = pick?.season ?: seasonNumber,
-                        episodeNumber = pick?.episode ?: episodeNumber,
-                        episodeTitle = if (pick?.season != null) null else episodeTitle,
-                        episodeThumbnail = if (pick?.season != null) null else episodeThumbnail,
-                        stream = downloadStream,
-                        episodeOverview = if (pick?.season != null) null else episodeOverview,
-                        archivePick = pick,
-                    )
-                }
-                last?.let { NuvioToastController.show(it.toastMessage()) }
-            }
-        }
-        if (stream.needsServerPreparation) {
-            downloadScope.launch {
-                val prepared = try {
-                    ServerStreams.prepareDownload(stream)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Throwable) {
-                    NuvioToastController.show(error.serverDownloadMessage())
-                    return@launch
-                }
-                enqueueDownload(prepared)
-            }
-        } else if (DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream)) {
-            downloadScope.launch {
-                val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
-                    stream = stream,
-                    season = seasonNumber,
-                    episode = episodeNumber,
-                )
-                when (resolved) {
-                    is DirectDebridPlayableResult.Success -> enqueueDownload(resolved.stream)
-                    else -> {
-                        val message = resolved.toastMessage()
-                        if (message != null) {
-                            NuvioToastController.show(message)
-                        }
-                    }
-                }
-            }
-        } else {
-            enqueueDownload(stream)
-        }
-    }
-
     if (showLoadingScreen) return
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-    ) {
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .weight(1f),
     ) {
         val isTabletLayout = maxWidth >= 768.dp
 
         if (isTabletLayout) {
             TabletStreamsLayout(
                 isEpisode = isEpisode,
-                showSearchField = streamDisplaySettings.showStreamSearch,
-                searchQuery = streamSearchQuery,
-                onSearchQueryChange = { streamSearchQuery = it },
                 title = title,
                 logo = logo,
                 poster = poster,
@@ -381,17 +258,15 @@ fun StreamsScreen(
                 appendInstantServiceToDefaultName = debridSettings.canResolvePlayableLinks && !debridSettings.hasCustomStreamFormatting,
                 resumePositionMs = effectiveResumePositionMs,
                 resumeProgressFraction = effectiveResumeProgressFraction,
-                onStreamSelected = selectStream,
+                onStreamSelected = { stream, positionMs, progressFraction ->
+                    onStreamSelected(stream, positionMs, progressFraction)
+                },
                 onStreamLongPress = { stream -> streamActionsTarget = stream },
                 onRefresh = reloadStreams,
-                backgroundMode = streamDisplaySettings.backgroundMode,
             )
         } else {
             MobileStreamsLayout(
                 isEpisode = isEpisode,
-                showSearchField = streamDisplaySettings.showStreamSearch,
-                searchQuery = streamSearchQuery,
-                onSearchQueryChange = { streamSearchQuery = it },
                 backgroundMode = streamDisplaySettings.backgroundMode,
                 title = title,
                 logo = logo,
@@ -405,7 +280,9 @@ fun StreamsScreen(
                 appendInstantServiceToDefaultName = debridSettings.canResolvePlayableLinks && !debridSettings.hasCustomStreamFormatting,
                 resumePositionMs = effectiveResumePositionMs,
                 resumeProgressFraction = effectiveResumeProgressFraction,
-                onStreamSelected = selectStream,
+                onStreamSelected = { stream, positionMs, progressFraction ->
+                    onStreamSelected(stream, positionMs, progressFraction)
+                },
                 onStreamLongPress = { stream -> streamActionsTarget = stream },
                 onRefresh = reloadStreams,
             )
@@ -416,10 +293,7 @@ fun StreamsScreen(
                 .align(Alignment.TopStart)
                 .padding(LocalVerticalBarPadding.current)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                .padding(
-                    start = 12.dp,
-                    top = 8.dp,
-                ),
+                .padding(start = 12.dp, top = if (useNativeNavigation) 52.dp else 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             NuvioBackButton(
@@ -438,14 +312,6 @@ fun StreamsScreen(
             onDismiss = { streamActionsTarget = null },
             onCopyLink = { stream ->
                 val directUrl = stream.playableDirectUrl ?: stream.externalOpenUrl
-                val copyMagnet = {
-                    val magnet = stream.magnetUri()
-                    if (magnet != null) {
-                        clipboardManager.setText(AnnotatedString(magnet))
-                        NuvioToastController.show(streamLinkCopiedText)
-                    }
-                    magnet != null
-                }
                 if (!directUrl.isNullOrBlank()) {
                     clipboardManager.setText(AnnotatedString(directUrl))
                     NuvioToastController.show(streamLinkCopiedText)
@@ -462,66 +328,89 @@ fun StreamsScreen(
                                 if (!resolvedUrl.isNullOrBlank()) {
                                     clipboardManager.setText(AnnotatedString(resolvedUrl))
                                     NuvioToastController.show(streamLinkCopiedText)
-                                } else if (!copyMagnet()) {
+                                } else {
                                     NuvioToastController.show(noDirectStreamLinkText)
                                 }
                             }
                             else -> {
-                                if (!copyMagnet()) {
-                                    val message = resolved.toastMessage()
-                                    if (message != null) {
-                                        NuvioToastController.show(message)
-                                    }
+                                val message = resolved.toastMessage()
+                                if (message != null) {
+                                    NuvioToastController.show(message)
                                 }
                             }
                         }
                     }
-                } else if (!copyMagnet()) {
+                } else {
                     NuvioToastController.show(noDirectStreamLinkText)
                 }
             },
-            onDownload = startStreamDownload,
-            onOpen = { stream, openExternally ->
-                if (pick != null) {
-                    pickStream(stream)
-                } else {
-                    onStreamActionOpen(
-                        stream,
-                        openExternally,
-                        effectiveResumePositionMs,
-                        effectiveResumeProgressFraction,
+            onDownload = { stream ->
+                fun enqueueDownload(downloadStream: StreamItem) {
+                    val result = DownloadsRepository.enqueueFromStream(
+                        contentType = type,
+                        videoId = videoId,
+                        parentMetaId = parentMetaId,
+                        parentMetaType = parentMetaType,
+                        title = title,
+                        logo = logo,
+                        poster = poster,
+                        background = background,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                        episodeTitle = episodeTitle,
+                        episodeThumbnail = episodeThumbnail,
+                        stream = downloadStream,
                     )
+                    NuvioToastController.show(result.toastMessage())
+                }
+                if (stream.needsServerPreparation) {
+                    downloadScope.launch {
+                        val prepared = try {
+                            ServerStreams.prepareDownload(stream)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Throwable) {
+                            NuvioToastController.show(error.serverDownloadMessage())
+                            return@launch
+                        }
+                        enqueueDownload(prepared)
+                    }
+                } else if (DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream)) {
+                    downloadScope.launch {
+                        val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
+                            stream = stream,
+                            season = seasonNumber,
+                            episode = episodeNumber,
+                        )
+                        when (resolved) {
+                            is DirectDebridPlayableResult.Success -> enqueueDownload(resolved.stream)
+                            else -> {
+                                val message = resolved.toastMessage()
+                                if (message != null) {
+                                    NuvioToastController.show(message)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    enqueueDownload(stream)
                 }
             },
+            onOpen = { stream, openExternally ->
+                onStreamActionOpen(
+                    stream,
+                    openExternally,
+                    effectiveResumePositionMs,
+                    effectiveResumeProgressFraction,
+                )
+            },
         )
-    }
-    if (pick != null && pick.offerMatch) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                .toggleable(value = matchRest, role = Role.Checkbox, onValueChange = { matchRest = it })
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(checked = matchRest, onCheckedChange = null)
-            Text(
-                text = stringResource(Res.string.downloads_match_rest_toggle),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(start = 8.dp),
-            )
-        }
-    }
     }
 }
 
 @Composable
 private fun MobileStreamsLayout(
     isEpisode: Boolean,
-    showSearchField: Boolean,
-    searchQuery: String,
-    onSearchQueryChange: (String) -> Unit,
     backgroundMode: StreamBackgroundMode,
     title: String,
     logo: String?,
@@ -541,24 +430,18 @@ private fun MobileStreamsLayout(
     modifier: Modifier = Modifier,
 ) {
     val cinematic = backgroundMode == StreamBackgroundMode.Cinematic && heroArtwork != null
-    val streamsGlassBackdrop = rememberNuvioBackdrop()
     Box(modifier = modifier.fillMaxSize()) {
         if (cinematic) {
-            ArtworkBackdrop(
-                image = rememberArtworkBackdrop(heroArtwork),
-                modifier = Modifier.nuvioBackdropSource(streamsGlassBackdrop),
-                scrim = SolidColor(Color.Black.copy(alpha = if (isEpisode) 0.48f else 0.36f)),
-            )
+            ArtworkBackdrop(image = rememberArtworkBackdrop(heroArtwork))
         }
 
-        CompositionLocalProvider(
-            LocalLiquidGlassBackdrop provides if (cinematic) streamsGlassBackdrop else null,
-        ) {
+        CompositionLocalProvider(LocalOnBackdrop provides cinematic) {
             Column(modifier = Modifier.fillMaxSize()) {
                 if (isEpisode && seasonNumber != null && episodeNumber != null) {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         EpisodeHeaderArtwork(
                             imageUrl = heroArtwork,
+                            cinematic = cinematic,
                             blurred = blurEpisodeThumbnail,
                             modifier = Modifier.matchParentSize(),
                         )
@@ -575,78 +458,29 @@ private fun MobileStreamsLayout(
                         logo = logo,
                     )
                 }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    if ((resumePositionMs != null && resumePositionMs > 0L) || (resumeProgressFraction != null && resumeProgressFraction > 0f)) {
-                        ResumeBanner(
-                            positionMs = resumePositionMs,
-                            progressFraction = resumeProgressFraction,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        )
-                    }
-                    ProviderFilterRow(
-                        groups = uiState.groups,
-                        selectedFilter = uiState.selectedFilter,
-                        onFilterSelected = { addonId -> StreamsRepository.selectFilter(addonId) },
-                        onRefresh = onRefresh,
-                        keepEmptyTabs = true,
-                    )
-                    val languageFilter = rememberStreamLanguageFilter(uiState, listOfNotNull(title, episodeTitle).filter { it.isNotBlank() })
-                    StreamLanguageRow(languageFilter)
-                    val smartSettings by SmartStreamSettingsRepository.state.collectAsStateWithLifecycle()
-                    val smartStreams = if (smartSettings.smartSorting) {
-                        rememberSmartStreams(
-                            listState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles).uiState,
-                            allState = uiState,
-                            debridEnabled = debridEnabled,
-                            isEpisode = isEpisode,
-                        ).also { state ->
-                            SmartStreamControls(
-                                state = state,
-                                onPlay = { stream -> onStreamSelected(stream, resumePositionMs, resumeProgressFraction) },
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                    } else {
-                        null
-                    }
-
-                    if (showSearchField) {
-                        StreamSearchField(
-                            query = searchQuery,
-                            onQueryChange = onSearchQueryChange,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        )
-                    }
-
-                    val listUiState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles)
-                    if (listUiState.isEmptyBecauseOfSearch) {
-                        StreamSearchEmptyBlock(modifier = Modifier.weight(1f))
-                        return@Column
-                    }
-                    if (smartStreams?.result?.emptyBecauseOfFilters == true) {
-                        SmartFiltersEmptyBlock(modifier = Modifier.weight(1f))
-                        return@Column
-                    }
-
-                    StreamList(
-                        uiState = smartStreams?.result?.listState ?: listUiState.uiState,
-                        smartStreams = smartStreams?.result?.sortedStreams,
-                        bestStream = smartStreams?.result?.best?.stream,
-                        debridEnabled = debridEnabled,
-                        appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
-                        onStreamSelected = onStreamSelected,
-                        onStreamLongPress = onStreamLongPress,
-                        resumePositionMs = resumePositionMs,
-                        resumeProgressFraction = resumeProgressFraction,
-                        modifier = Modifier.weight(1f),
-                        unlistedGroups = listUiState.unlistedGroups,
+                if ((resumePositionMs != null && resumePositionMs > 0L) || (resumeProgressFraction != null && resumeProgressFraction > 0f)) {
+                    ResumeBanner(
+                        positionMs = resumePositionMs,
+                        progressFraction = resumeProgressFraction,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                     )
                 }
+                ProviderFilterRow(
+                    groups = uiState.groups,
+                    selectedFilter = uiState.selectedFilter,
+                    onFilterSelected = { addonId -> StreamsRepository.selectFilter(addonId) },
+                    onRefresh = onRefresh,
+                )
+                StreamList(
+                    uiState = uiState,
+                    debridEnabled = debridEnabled,
+                    appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
+                    onStreamSelected = onStreamSelected,
+                    onStreamLongPress = onStreamLongPress,
+                    resumePositionMs = resumePositionMs,
+                    resumeProgressFraction = resumeProgressFraction,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
@@ -692,12 +526,7 @@ internal fun ResumeBanner(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .ambientLiquidGlass(
-                shape = RoundedCornerShape(18.dp),
-                tint = StreamGlassTint,
-                fallback = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                staticFromBackdrop = true,
-            )
+            .background(backdropControlColor(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)))
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Text(
@@ -761,27 +590,12 @@ private fun MovieHeroBlock(
 @Composable
 private fun EpisodeHeaderArtwork(
     imageUrl: String?,
+    cinematic: Boolean,
     blurred: Boolean,
     modifier: Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-            .drawWithContent {
-                drawContent()
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.Black,
-                        0.45f to Color.Black,
-                        0.65f to Color.Black.copy(alpha = 0.8f),
-                        0.8f to Color.Black.copy(alpha = 0.45f),
-                        0.92f to Color.Black.copy(alpha = 0.15f),
-                        1.0f to Color.Transparent,
-                    ),
-                    blendMode = BlendMode.DstIn,
-                )
-            },
-    ) {
+    if (cinematic && blurred) return
+    Box(modifier = if (cinematic) modifier.featherArtwork() else modifier) {
         if (imageUrl != null) {
             AsyncImage(
                 model = imageUrl,
@@ -796,20 +610,25 @@ private fun EpisodeHeaderArtwork(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.1f)),
+                .background(Color.Black.copy(alpha = if (cinematic) 0.34f else 0.1f)),
         )
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.5f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.42f),
+        if (!cinematic) {
+            val background = MaterialTheme.colorScheme.background
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.58f to Color.Transparent,
+                            0.8f to Color.Black.copy(alpha = 0.42f),
+                            0.93f to background.copy(alpha = 0.84f),
+                            1.0f to background,
+                        ),
                     ),
-                ),
-        )
+            )
+        }
     }
 }
 
@@ -878,74 +697,21 @@ internal fun StreamList(
     resumePositionMs: Long?,
     resumeProgressFraction: Float?,
     modifier: Modifier = Modifier,
-    smartStreams: List<StreamItem>? = null,
-    bestStream: StreamItem? = null,
-    header: (@Composable () -> Unit)? = null,
-    unlistedGroups: List<AddonStreamGroup> = emptyList(),
 ) {
     val filteredGroups = uiState.filteredGroups
     val hasGroups = filteredGroups.isNotEmpty()
-    val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() } || unlistedGroups.isNotEmpty()
-    var unlistedExpanded by remember { mutableStateOf(false) }
-    val unlistedCount = unlistedGroups.sumOf { it.streams.size }
+    val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() }
     val anyLoading = filteredGroups.any { it.isLoading }
-    val selectedEmptyGroup = uiState.selectedFilter?.takeIf { unlistedGroups.isEmpty() }?.let { id ->
-        uiState.groups.firstOrNull { it.addonId == id && it.streams.isEmpty() && !it.isLoading }
-    }
     val torrentNotSupportedText = stringResource(Res.string.streams_torrent_not_supported)
     val fetchingText = stringResource(Res.string.streams_fetching)
     val findingStreamsText = stringResource(Res.string.streams_finding_streams)
     val checkingMoreAddonsText = stringResource(Res.string.streams_checking_more_addons)
     val formatStreamSize = rememberStreamSizeLabelFormat()
     val sharedStream = LocalSharedStream.current
-    val partyAutoplay by PartyAutoplaySettings.enabled.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { PartyAutoplaySettings.ensureLoaded() }
-    val partyState by PartyRepository.state.collectAsStateWithLifecycle()
-    val sharedStreamUrl = sharedStream?.stream?.playableDirectUrl?.trim()?.takeIf { it.isNotEmpty() }
-    val partyStream by PartyRepository.sharedStream.collectAsStateWithLifecycle()
-    val sharedStreamIdentity = partyStream?.takeIf { sharedStream != null }?.let { stream ->
-        "${partyState.party?.id}|${stream.mediaKey}|${sharedStreamUrl.orEmpty()}"
-    }
-    var lastAutoFollowedStreamIdentity by rememberSaveable { mutableStateOf<String?>(null) }
-    // Guest only: the host's stream is also in our own list, so open that card.
-    val matchingSharedStream = remember(partyAutoplay, sharedStreamUrl, uiState.groups, partyState.party?.isHost) {
-        if (partyAutoplay && partyState.party?.isHost == false && sharedStreamUrl != null) {
-            uiState.groups.asSequence()
-                .flatMap { it.streams.asSequence() }
-                .firstOrNull { it.playableDirectUrl?.trim() == sharedStreamUrl }
-        } else {
-            null
-        }
-    }
-    LaunchedEffect(sharedStreamIdentity, matchingSharedStream?.playableDirectUrl) {
-        if (sharedStreamIdentity == null) {
-            lastAutoFollowedStreamIdentity = null
-            return@LaunchedEffect
-        }
-        if (matchingSharedStream != null && lastAutoFollowedStreamIdentity != sharedStreamIdentity) {
-            val currentParty = PartyRepository.state.value.party
-            val currentSharedStream = PartyRepository.sharedStream.value
-            val stillSameSharedStream = currentParty?.let { !it.isHost && it.id == partyState.party?.id } == true &&
-                currentSharedStream?.mediaKey == partyStream?.mediaKey &&
-                currentSharedStream?.url?.trim() == sharedStreamUrl
-            if (stillSameSharedStream) {
-                lastAutoFollowedStreamIdentity = sharedStreamIdentity
-                onStreamSelected(matchingSharedStream, resumePositionMs, resumeProgressFraction)
-            }
-        }
-    }
     val streamBadgeSettings by remember {
         StreamBadgeSettingsRepository.ensureLoaded()
         StreamBadgeSettingsRepository.uiState
     }.collectAsStateWithLifecycle()
-    val pinnedSourceIds by rememberPinnedStreamSourceIds()
-    val pinnedFirst = remember(filteredGroups, pinnedSourceIds, smartStreams) {
-        if (smartStreams != null) {
-            PinnedFirstStreamGroups(emptyList(), emptyList())
-        } else {
-            splitPinnedSources(filteredGroups, pinnedSourceIds)
-        }
-    }
 
     val listState = rememberLazyListState()
     // As on TV, picking another addon filter starts at the top of its results. Only a change of
@@ -967,18 +733,12 @@ internal fun StreamList(
         ),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        header?.let { listHeader ->
-            item(key = "list_header", contentType = "list_header") { listHeader() }
-        }
-        if (matchingSharedStream == null) sharedStream?.let { shared ->
+        sharedStream?.let { shared ->
             item(key = "shared_stream") {
                 Column {
                     StreamSectionHeader(
-                        group = AddonStreamGroup(
-                            addonName = shared.label,
-                            addonId = "party-shared-stream",
-                            streams = emptyList(),
-                        ),
+                        addonName = shared.label,
+                        isLoading = false,
                         fetchingText = fetchingText,
                     )
                     StreamCard(
@@ -1002,46 +762,14 @@ internal fun StreamList(
                 }
             }
 
-            selectedEmptyGroup != null -> {
-                item(key = "empty_tab_${selectedEmptyGroup.addonId}", contentType = "empty_tab") {
-                    EmptyAddonTab(selectedEmptyGroup)
-                }
-            }
-
             !hasAnyStreams && !uiState.isAnyLoading -> {
-                if (sharedStream == null) {
-                    item {
-                        EmptyStateBlock(reason = uiState.emptyStateReason)
-                    }
+                item {
+                    EmptyStateBlock(reason = uiState.emptyStateReason)
                 }
-                if (uiState.otherSeasonCount > 0) {
-                    item(key = "other_seasons", contentType = "other_seasons") {
-                        OtherSeasonsRow(uiState.otherSeasonCount, uiState.showOtherSeasons, StreamsRepository::toggleOtherSeasons)
-                    }
-                }
-                retryAddonRows(uiState.groups)
             }
 
             else -> {
-                pinnedFirst.pinnedGroups.forEachIndexed { pinnedIndex, group ->
-                    streamSection(
-                        sectionKey = "pinned:" + streamSectionRenderKey(groupIndex = pinnedIndex, group = group),
-                        group = group,
-                        showHeader = true,
-                        debridEnabled = debridEnabled,
-                        appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
-                        showFileSizeBadges = streamBadgeSettings.showFileSizeBadges,
-                        showAddonLogo = streamBadgeSettings.showAddonLogo,
-                        badgePlacement = streamBadgeSettings.badgePlacement,
-                        torrentNotSupportedText = torrentNotSupportedText,
-                        fetchingText = fetchingText,
-                        onStreamSelected = onStreamSelected,
-                        onStreamLongPress = onStreamLongPress,
-                        resumePositionMs = resumePositionMs,
-                        resumeProgressFraction = resumeProgressFraction,
-                    )
-                }
-                pinnedFirst.remainingGroups.forEachIndexed { groupIndex, group ->
+                filteredGroups.forEachIndexed { groupIndex, group ->
                     streamSection(
                         sectionKey = streamSectionRenderKey(groupIndex = groupIndex, group = group),
                         group = group,
@@ -1059,60 +787,6 @@ internal fun StreamList(
                         resumeProgressFraction = resumeProgressFraction,
                     )
                 }
-                if (smartStreams != null) {
-                    smartSortedStreamSection(
-                        streams = smartStreams,
-                        bestStream = bestStream,
-                        debridEnabled = debridEnabled,
-                        appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
-                        showFileSizeBadges = streamBadgeSettings.showFileSizeBadges,
-                        showAddonLogo = streamBadgeSettings.showAddonLogo,
-                        badgePlacement = streamBadgeSettings.badgePlacement,
-                        torrentNotSupportedText = torrentNotSupportedText,
-                        onStreamSelected = onStreamSelected,
-                        onStreamLongPress = onStreamLongPress,
-                        resumePositionMs = resumePositionMs,
-                        resumeProgressFraction = resumeProgressFraction,
-                    )
-                }
-                if (unlistedCount > 0) {
-                    item(key = "language_unlisted", contentType = "language_unlisted") {
-                        OtherSeasonsRow(
-                            count = unlistedCount,
-                            expanded = unlistedExpanded,
-                            onClick = { unlistedExpanded = !unlistedExpanded },
-                            showRes = Res.string.streams_language_unlisted,
-                            hideRes = Res.string.streams_language_unlisted_hide,
-                        )
-                    }
-                    if (unlistedExpanded) {
-                        unlistedGroups.forEachIndexed { groupIndex, group ->
-                            streamSection(
-                                sectionKey = "unlisted_" + streamSectionRenderKey(groupIndex = groupIndex, group = group),
-                                group = group,
-                                showHeader = uiState.selectedFilter == null,
-                                debridEnabled = debridEnabled,
-                                appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
-                                showFileSizeBadges = streamBadgeSettings.showFileSizeBadges,
-                                showAddonLogo = streamBadgeSettings.showAddonLogo,
-                                badgePlacement = streamBadgeSettings.badgePlacement,
-                                torrentNotSupportedText = torrentNotSupportedText,
-                                fetchingText = fetchingText,
-                                onStreamSelected = onStreamSelected,
-                                onStreamLongPress = onStreamLongPress,
-                                resumePositionMs = resumePositionMs,
-                                resumeProgressFraction = resumeProgressFraction,
-                            )
-                        }
-                    }
-                }
-                if (uiState.otherSeasonCount > 0) {
-                    item(key = "other_seasons", contentType = "other_seasons") {
-                        OtherSeasonsRow(uiState.otherSeasonCount, uiState.showOtherSeasons, StreamsRepository::toggleOtherSeasons)
-                    }
-                }
-                // Inside an addon's tab, an addon that failed after returning some streams can be asked again.
-                uiState.selectedFilter?.let { id -> retryAddonRows(uiState.groups.filter { it.addonId == id }) }
                 if (anyLoading) {
                     item {
                         FooterLoadingBlock(checkingMoreAddonsText = checkingMoreAddonsText)
@@ -1124,80 +798,6 @@ internal fun StreamList(
             }
         }
     }
-    }
-}
-
-/** Streams that name another season stay out of the list; this row, always shown, brings them in or hides them again. */
-@Composable
-internal fun OtherSeasonsRow(
-    count: Int,
-    expanded: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.onBackground,
-    showRes: StringResource = Res.string.streams_show_other_seasons,
-    hideRes: StringResource = Res.string.streams_hide_other_seasons,
-) {
-    Box(
-        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        TextButton(onClick = onClick) {
-            Text(
-                text = stringResource(
-                    if (expanded) hideRes else showRes,
-                    count,
-                ),
-                color = color.copy(alpha = 0.75f),
-            )
-        }
-    }
-}
-
-/** Shown inside the tab of an addon that returned nothing or failed: why, and a retry of only that addon. */
-@Composable
-private fun EmptyAddonTab(group: AddonStreamGroup) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = group.error?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.streams_addon_no_streams),
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-            maxLines = 3,
-        )
-        if (StreamsRepository.canRetryAddon(group)) {
-            TextButton(onClick = { StreamsRepository.retryAddon(group.addonId) }) {
-                Text(stringResource(Res.string.action_retry))
-            }
-        }
-    }
-}
-
-/** One row per addon that failed, timed out or found nothing, with a button that asks only that addon again. */
-private fun LazyListScope.retryAddonRows(groups: List<AddonStreamGroup>) {
-    groups.filter { StreamsRepository.canRetryAddon(it) }.forEach { group ->
-        item(key = "retry_${group.addonId}", contentType = "retry_addon") {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = group.displayName(),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-                    maxLines = 1,
-                )
-                TextButton(onClick = { StreamsRepository.retryAddon(group.addonId) }) {
-                    Text(stringResource(Res.string.action_retry))
-                }
-            }
-        }
     }
 }
 
@@ -1222,7 +822,8 @@ private fun LazyListScope.streamSection(
     if (showHeader) {
         item(key = "header_$sectionKey") {
             StreamSectionHeader(
-                group = group,
+                addonName = group.displayName ?: group.addonName,
+                isLoading = group.isLoading,
                 fetchingText = fetchingText,
             )
         }
@@ -1238,20 +839,7 @@ private fun LazyListScope.streamSection(
         val sourceStreams = streamsBySource[sourceName].orEmpty()
         if (showSourceHeaders) {
             item(key = "source_${sectionKey}_$sourceIndex") {
-                StreamSourceHeader(
-                    sourceName = sourceName,
-                    pinTarget = PinTarget(
-                        key = PinnedStreamSourcesRepository.sourceKeyFor(
-                            addonId = group.addonId,
-                            sourceName = sourceStreams.firstOrNull()?.sourceName,
-                        ),
-                        label = sourceName,
-                    ).takeIf {
-                        sourceStreams.none { stream ->
-                            stream.isAddonDebridCandidate && stream.isDirectDebridStream
-                        }
-                    },
-                )
+                StreamSourceHeader(sourceName = sourceName)
             }
         }
 
@@ -1266,41 +854,32 @@ private fun LazyListScope.streamSection(
                 )
             },
         ) { _, stream ->
-            // The user's own rclone files look like the downloaded copy: same outline and badge.
-            val isDownloaded = stream.isLocalDownload || stream.isRcloneSource
-            val downloadedCopy = LocalDownloadedStream.current
             val isSelectable = stream.isSelectableForPlayback(debridEnabled)
             val isUnsupportedTorrentStream =
                 stream.needsLocalDebridResolve &&
                     !AppFeaturePolicy.p2pEnabled &&
                     !(debridEnabled && stream.isAddonDebridCandidate)
-            val localCopy = if (isDownloaded) null else downloadedCopy(stream)
             StreamCard(
                 stream = stream,
-                enabled = isSelectable || isUnsupportedTorrentStream || isDownloaded || localCopy != null,
+                enabled = isSelectable || isUnsupportedTorrentStream,
                 appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
                 showFileSizeBadges = showFileSizeBadges,
                 showAddonLogo = showAddonLogo,
                 badgePlacement = badgePlacement,
-                isCurrent = isDownloaded,
-                currentLabel = when {
-                    stream.isRcloneSource -> stringResource(Res.string.provider_rclone)
-                    isDownloaded -> stringResource(Res.string.provider_downloaded)
-                    else -> null
-                },
-                outlined = isDownloaded,
                 onClick = {
-                    if (localCopy != null) {
-                        onStreamSelected(localCopy, resumePositionMs, resumeProgressFraction)
-                    } else if (isSelectable || isDownloaded) {
+                    if (isSelectable) {
                         onStreamSelected(stream, resumePositionMs, resumeProgressFraction)
                     } else if (isUnsupportedTorrentStream) {
                         NuvioToastController.show(torrentNotSupportedText)
                     }
                 },
                 onLongClick = {
-                    if (stream.playableDirectUrl != null || stream.shouldOpenExternally || stream.isAddonDebridCandidate ||
-                        stream.needsServerPreparation || stream.isTorrentDownloadCandidate()) {
+                    if (
+                        stream.playableDirectUrl != null ||
+                        stream.shouldOpenExternally ||
+                        stream.isAddonDebridCandidate ||
+                        stream.needsServerPreparation
+                    ) {
                         onStreamLongPress(stream)
                     }
                 },
@@ -1308,70 +887,6 @@ private fun LazyListScope.streamSection(
             Spacer(modifier = Modifier.height(10.dp))
         }
     }
-}
-
-internal data class PinnedFirstStreamGroups(
-    val pinnedGroups: List<AddonStreamGroup>,
-    val remainingGroups: List<AddonStreamGroup>,
-)
-
-internal fun splitPinnedSources(
-    groups: List<AddonStreamGroup>,
-    pinnedSourceIds: List<String>,
-): PinnedFirstStreamGroups {
-    val (downloaded, nonDownloaded) = groups.splitOwnSources()
-    if (pinnedSourceIds.isEmpty()) return PinnedFirstStreamGroups(downloaded, nonDownloaded)
-
-    val pinnedRank = HashMap<String, Int>(pinnedSourceIds.size)
-    pinnedSourceIds.forEachIndexed { index, key ->
-        if (key !in pinnedRank) pinnedRank[key] = index
-    }
-
-    val pinned = mutableListOf<Pair<Int, AddonStreamGroup>>()
-    val remaining = mutableListOf<AddonStreamGroup>()
-
-    nonDownloaded.forEach { group ->
-        val isDebridGroup = group.addonId.startsWith("debrid:")
-        val pinnedStreams = if (isDebridGroup) {
-            emptyMap()
-        } else {
-            group.streams
-                .filterNot { stream -> stream.isAddonDebridCandidate && stream.isDirectDebridStream }
-                .groupBy { stream ->
-                    PinnedStreamSourcesRepository.sourceKeyFor(
-                        addonId = group.addonId,
-                        sourceName = stream.sourceName,
-                    )
-                }
-                .filterKeys { key -> key in pinnedRank }
-        }
-
-        if (pinnedStreams.isEmpty()) {
-            remaining += group
-            return@forEach
-        }
-
-        val pinnedUrls = pinnedStreams.values.flatten().toSet()
-        pinnedStreams.forEach { (key, streams) ->
-            pinned += pinnedRank.getValue(key) to group.copy(
-                addonName = streams.firstOrNull()?.sourceName?.takeIf { it.isNotBlank() }
-                    ?: group.addonName,
-                streams = streams,
-                isLoading = false,
-                error = null,
-            )
-        }
-
-        val leftovers = group.streams.filterNot { it in pinnedUrls }
-        if (leftovers.isNotEmpty() || group.isLoading) {
-            remaining += group.copy(streams = leftovers)
-        }
-    }
-
-    return PinnedFirstStreamGroups(
-        pinnedGroups = downloaded + pinned.sortedBy { it.first }.map { it.second },
-        remainingGroups = remaining,
-    )
 }
 
 internal fun streamSectionRenderKey(
@@ -1404,48 +919,26 @@ internal fun streamCardRenderKey(
 
 @Composable
 private fun StreamSectionHeader(
-    group: AddonStreamGroup,
+    addonName: String,
+    isLoading: Boolean,
     fetchingText: String,
     modifier: Modifier = Modifier,
 ) {
-    val isLoading = group.isLoading
-    val pinnedSourceIds by rememberPinnedStreamSourceIds()
-    val pinTarget = remember(group) { group.soleSourcePin() }
-    val isPinned = pinTarget?.key in pinnedSourceIds
-    var pinSheetVisible by remember { mutableStateOf(false) }
-
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .combinedClickable(
-                onClick = {},
-                onLongClick = { if (pinTarget != null) pinSheetVisible = true },
-            )
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (isPinned) {
-                Icon(
-                    imageVector = Icons.Rounded.PushPin,
-                    contentDescription = stringResource(Res.string.streams_pinned_source),
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            Text(
-                text = group.displayName(),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.9f),
-            )
-        }
+        Text(
+            text = addonName,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.9f),
+        )
         AnimatedVisibility(visible = isLoading, enter = fadeIn(), exit = fadeOut()) {
             Text(
                 text = fetchingText,
@@ -1455,56 +948,22 @@ private fun StreamSectionHeader(
             )
         }
     }
-
-    StreamSourcePinSheet(
-        target = pinTarget?.takeIf { pinSheetVisible },
-        onDismiss = { pinSheetVisible = false },
-    )
 }
 
 @Composable
 private fun StreamSourceHeader(
     sourceName: String,
-    pinTarget: PinTarget? = null,
     modifier: Modifier = Modifier,
 ) {
-    val pinnedSourceIds by rememberPinnedStreamSourceIds()
-    val isPinned = pinTarget?.key in pinnedSourceIds
-    var pinSheetVisible by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .combinedClickable(
-                onClick = {},
-                onLongClick = { if (pinTarget != null) pinSheetVisible = true },
-            )
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (isPinned) {
-            Icon(
-                imageVector = Icons.Rounded.PushPin,
-                contentDescription = stringResource(Res.string.streams_pinned_source),
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(12.dp),
-            )
-        }
-        Text(
-            text = sourceName,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.2.sp,
-            ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-
-    StreamSourcePinSheet(
-        target = pinTarget?.takeIf { pinSheetVisible },
-        onDismiss = { pinSheetVisible = false },
+    Text(
+        text = sourceName,
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        style = MaterialTheme.typography.labelLarge.copy(
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.2.sp,
+        ),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
@@ -1563,25 +1022,6 @@ private fun StreamActionsSheet(
                     }
             }
 
-            if (stream.addonId.isNotBlank() && !stream.isDirectDebridStream) {
-                val pinnedSourceIds by rememberPinnedStreamSourceIds()
-                val sourceKey = PinnedStreamSourcesRepository.sourceKeyFor(stream)
-                val isPinned = sourceKey in pinnedSourceIds
-                NuvioBottomSheetDivider()
-                NuvioBottomSheetActionRow(
-                    icon = Icons.Rounded.PushPin,
-                    title = stringResource(
-                        if (isPinned) Res.string.streams_unpin_source else Res.string.streams_pin_source,
-                    ),
-                    onClick = {
-                        PinnedStreamSourcesRepository.setPinned(sourceKey, !isPinned)
-                        coroutineScope.launch {
-                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-                        }
-                    },
-                )
-            }
-
             NuvioBottomSheetDivider()
             NuvioBottomSheetActionRow(
                 icon = Icons.Rounded.ContentCopy,
@@ -1609,18 +1049,16 @@ private fun StreamActionsSheet(
                     }
                 },
             )
-            if (!stream.isLocalDownload) {
-                NuvioBottomSheetActionRow(
-                    icon = Icons.Rounded.Download,
-                    title = stringResource(Res.string.streams_download_file),
-                    onClick = {
-                        onDownload(stream)
-                        coroutineScope.launch {
-                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-                        }
-                    },
-                )
-            }
+            NuvioBottomSheetActionRow(
+                icon = Icons.Rounded.Download,
+                title = stringResource(Res.string.streams_download_file),
+                onClick = {
+                    onDownload(stream)
+                    coroutineScope.launch {
+                        dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
+                    }
+                },
+            )
         }
     }
 }
@@ -1754,168 +1192,3 @@ private fun FooterLoadingBlock(
         )
     }
 }
-
-internal data class StreamSearchResult(
-    val uiState: StreamsUiState,
-    val isEmptyBecauseOfSearch: Boolean,
-    /** With a language picked: streams naming no language, kept for a collapsed section. */
-    val unlistedGroups: List<AddonStreamGroup> = emptyList(),
-)
-
-/**
- * The list after the search words and the picked languages. The "not listed" part is scoped exactly like the visible
- * list (the addon tab and the season switch of [StreamsUiState.filteredGroups]), so it never offers another addon's or
- * another season's streams.
- */
-internal fun computeStreamSearchResult(
-    uiState: StreamsUiState,
-    query: String,
-    enabled: Boolean,
-    languages: Set<String>,
-    languageTitles: List<String>,
-): StreamSearchResult {
-    val terms = if (enabled) query.trim().lowercase().split(' ').filter { it.isNotEmpty() } else emptyList()
-    if (terms.isEmpty() && languages.isEmpty()) return StreamSearchResult(uiState, isEmptyBecauseOfSearch = false)
-    val searched = if (terms.isEmpty()) uiState.groups else uiState.groups.map { group ->
-        group.copy(streams = group.streams.filter { it.matchesSearchTerms(terms) })
-    }
-    val split = splitByLanguages(searched, languages, languageTitles)
-    val filtered = uiState.copy(groups = split.matching)
-    val unlisted = uiState.copy(groups = split.unlisted).filteredGroups.filter { it.streams.isNotEmpty() }
-    return StreamSearchResult(
-        uiState = filtered,
-        isEmptyBecauseOfSearch = uiState.hasAnyStreams && !filtered.hasAnyStreams && unlisted.isEmpty(),
-        unlistedGroups = unlisted,
-    )
-}
-
-@Composable
-internal fun rememberStreamSearchResult(
-    uiState: StreamsUiState,
-    query: String,
-    enabled: Boolean,
-    languages: Set<String> = emptySet(),
-    languageTitles: List<String> = emptyList(),
-): StreamSearchResult {
-    val terms = enabled && query.isNotBlank()
-    if (!terms && languages.isEmpty()) return remember(uiState) { StreamSearchResult(uiState, isEmptyBecauseOfSearch = false) }
-    // Detecting languages reads every stream's text: done off the main thread, and the previous result stays until the new one lands.
-    val result by produceState(StreamSearchResult(uiState, isEmptyBecauseOfSearch = false), uiState, query, enabled, languages, languageTitles) {
-        value = withContext(Dispatchers.Default) { computeStreamSearchResult(uiState, query, enabled, languages, languageTitles) }
-    }
-    return result
-}
-
-private fun StreamItem.matchesSearchTerms(terms: List<String>): Boolean {
-    val haystack = buildString {
-        name?.let { append(it).append(' ') }
-        title?.let { append(it).append(' ') }
-        description?.let { append(it).append(' ') }
-        sourceName?.let { append(it).append(' ') }
-        append(addonName).append(' ')
-        behaviorHints.filename?.let { append(it).append(' ') }
-        badges.forEach { badge -> append(badge.name).append(' ') }
-    }.lowercase()
-    return terms.all { haystack.contains(it) }
-}
-
-@Composable
-internal fun StreamSearchField(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val trailingContent: (@Composable () -> Unit)? = if (query.isEmpty()) null else {
-        {
-            IconButton(onClick = { onQueryChange("") }) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(Res.string.streams_search_clear),
-                    tint = MaterialTheme.nuvio.colors.textMuted,
-                )
-            }
-        }
-    }
-    if (!isAmbientLiquidGlassActive()) {
-        NuvioInputField(
-            value = query,
-            onValueChange = onQueryChange,
-            placeholder = stringResource(Res.string.streams_search_placeholder),
-            modifier = modifier,
-            trailingContent = trailingContent,
-        )
-        return
-    }
-    val tokens = MaterialTheme.nuvio
-    val fieldShape = RoundedCornerShape(NuvioTokens.Radius.lg)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(fieldShape)
-            .ambientLiquidGlass(
-                shape = fieldShape,
-                tint = StreamGlassTint,
-                fallback = tokens.colors.surfaceCard,
-                blurRadius = 14.dp,
-                refractionHeight = 8.dp,
-                staticFromBackdrop = true,
-            ),
-    ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            shape = fieldShape,
-            placeholder = {
-                Text(
-                    text = stringResource(Res.string.streams_search_placeholder),
-                    color = tokens.colors.textMuted,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-            },
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = tokens.colors.textPrimary),
-            trailingIcon = trailingContent,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = tokens.colors.borderFocus,
-                unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-                focusedContainerColor = Color.Transparent,
-                unfocusedContainerColor = Color.Transparent,
-                cursorColor = tokens.colors.accent,
-            ),
-        )
-    }
-}
-
-@Composable
-internal fun StreamSearchEmptyBlock(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = stringResource(Res.string.streams_search_no_results),
-            color = MaterialTheme.nuvio.colors.textMuted,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(24.dp),
-        )
-    }
-}
-
-/** The source name to show; the downloaded copy is labelled here because it's built outside composition. */
-@Composable
-internal fun AddonStreamGroup.displayName(): String =
-    displayAddonName(addonId, addonName)
-
-@Composable
-internal fun StreamItem.displayAddonName(): String =
-    displayAddonName(addonId, addonName)
-
-@Composable
-internal fun displayAddonName(addonId: String, addonName: String): String =
-    when (addonId) {
-        DOWNLOADED_ADDON_ID -> stringResource(Res.string.provider_downloaded)
-        RCLONE_ADDON_ID -> stringResource(Res.string.provider_rclone)
-        else -> addonName
-    }

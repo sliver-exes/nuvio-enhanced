@@ -15,6 +15,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
@@ -34,15 +35,11 @@ internal object MetaDetailsParser {
             type = meta.requiredString("type"),
             name = meta.requiredString("name"),
             imdbId = meta.string("imdb_id"),
-            tvdbId = listOf("_tvdbId", "tvdb_id").firstNotNullOfOrNull { key ->
-                (meta[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
-            },
             poster = meta.string("poster"),
             background = meta.string("background") ?: meta.string("landscapePoster")?.takeIf(String::isNotBlank),
             logo = meta.string("logo"),
             description = meta.string("description"),
             releaseInfo = meta.string("releaseInfo"),
-            released = meta.string("released"),
             lastAirDate = meta.string("lastAirDate"),
             status = meta.string("status"),
             imdbRating = meta.string("imdbRating"),
@@ -66,21 +63,21 @@ internal object MetaDetailsParser {
     }
 
     private fun JsonObject.requiredString(name: String): String =
-        (this[name] as? JsonPrimitive)?.contentOrNull ?: error("Missing required field '$name'")
+        this[name]?.jsonPrimitive?.contentOrNull ?: error("Missing required field '$name'")
 
     private fun JsonObject.string(name: String): String? =
-        (this[name] as? JsonPrimitive)?.contentOrNull
+        this[name]?.jsonPrimitive?.contentOrNull
 
     private fun JsonObject.array(name: String): JsonArray =
         this[name] as? JsonArray ?: JsonArray(emptyList())
 
     private fun JsonObject.stringList(name: String): List<String> =
-        array(name).mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
+        array(name).mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf(String::isNotBlank) }
 
     private fun JsonObject.stringListOrCsv(name: String): List<String> {
         val value = this[name] ?: return emptyList()
         return when (value) {
-            is JsonArray -> value.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
+            is JsonArray -> value.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf(String::isNotBlank) }
             is JsonPrimitive -> value.contentOrNull
                 ?.split(',')
                 ?.map(String::trim)
@@ -100,10 +97,10 @@ internal object MetaDetailsParser {
         }
 
     private fun JsonObject.int(name: String): Int? =
-        (this[name] as? JsonPrimitive)?.intOrNull
+        this[name]?.jsonPrimitive?.intOrNull
 
     private fun JsonObject.boolean(name: String): Boolean? =
-        (this[name] as? JsonPrimitive)?.booleanOrNull
+        this[name]?.jsonPrimitive?.booleanOrNull
 
     private fun JsonObject.behaviorHints(): JsonObject =
         this["behaviorHints"] as? JsonObject ?: JsonObject(emptyMap())
@@ -257,10 +254,12 @@ internal object MetaDetailsParser {
                 runtime = parseRuntimeMinutes((video["runtime"] as? JsonPrimitive)?.contentOrNull),
                 rating = video.string("rating")?.trim()?.toDoubleOrNull()?.takeIf { it > 0.0 },
                 streams = video.embeddedStreams(),
-                imdbId = ((video["imdb_id"] ?: video["imdbId"]) as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+                // Anime catalogs number episodes their own way and give the IMDb id and numbering
+                // beside them. Read leniently, so one addon's unusual form cannot fail the whole meta.
+                imdbId = (video["imdb_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
                     ?.takeIf { IMDB_ID.matches(it) },
-                imdbSeason = video.wholeNumber("imdbSeason") ?: video.wholeNumber("imdb_season"),
-                imdbEpisode = video.wholeNumber("imdbEpisode") ?: video.wholeNumber("imdb_episode"),
+                imdbSeason = video.wholeNumber("imdbSeason"),
+                imdbEpisode = video.wholeNumber("imdbEpisode"),
             )
         }
 
@@ -326,7 +325,17 @@ internal object MetaDetailsParser {
             }
             .distinctBy { it.first }
             .toMap()
-        val legacy = legacyTrailers(streamNamesByYouTubeKey)
+        val streamDescriptionsByYouTubeKey = array("trailerStreams")
+            .mapNotNull { element ->
+                val stream = element as? JsonObject ?: return@mapNotNull null
+                val ytId = stream.string("ytId")?.trim()?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val description = stream.string("description")?.trim()?.takeIf(String::isNotBlank)
+                    ?: return@mapNotNull null
+                ytId to description
+            }
+            .distinctBy { it.first }
+            .toMap()
+        val legacy = legacyTrailers(streamNamesByYouTubeKey, streamDescriptionsByYouTubeKey)
         val seenYouTubeKeys = legacy.filter { it.url == null }.mapTo(mutableSetOf()) { it.key }
         val seenUrls = legacy.mapNotNullTo(mutableSetOf()) { it.url }
         val fromStreams = array("trailerStreams").mapNotNull { element ->
@@ -334,6 +343,7 @@ internal object MetaDetailsParser {
             val name = listOf("title", "name", "description")
                 .firstNotNullOfOrNull { field -> stream.string(field)?.trim()?.takeIf(String::isNotBlank) }
             val thumbnail = stream.string("thumbnail")?.trim()?.takeIf(String::isNotBlank)
+            val description = stream.string("description")?.trim()?.takeIf { it.isNotBlank() && it != name }
             val ytId = stream.string("ytId")?.trim()?.takeIf(String::isNotBlank)
             if (ytId != null) {
                 if (!seenYouTubeKeys.add(ytId)) return@mapNotNull null
@@ -343,6 +353,7 @@ internal object MetaDetailsParser {
                     name = name ?: runBlocking { getString(Res.string.generic_trailer) },
                     site = "YouTube",
                     thumbnail = thumbnail,
+                    description = description,
                 )
             }
             val url = stream.string("url")?.trim()
@@ -356,12 +367,16 @@ internal object MetaDetailsParser {
                 site = "Direct",
                 url = url,
                 thumbnail = thumbnail,
+                description = description,
             )
         }
         return (legacy + fromStreams).sortedByDescending { it.url != null }
     }
 
-    private fun JsonObject.legacyTrailers(streamNamesByYouTubeKey: Map<String, String>): List<MetaTrailer> =
+    private fun JsonObject.legacyTrailers(
+        streamNamesByYouTubeKey: Map<String, String>,
+        streamDescriptionsByYouTubeKey: Map<String, String>,
+    ): List<MetaTrailer> =
         array("trailers").mapNotNull { element ->
             val trailer = element as? JsonObject ?: return@mapNotNull null
             val key = trailer.string("key")
@@ -373,12 +388,15 @@ internal object MetaDetailsParser {
             val normalizedKey = key.trim()
             if (normalizedKey.isEmpty()) return@mapNotNull null
 
+            val name = trailer.string("name")?.takeIf(String::isNotBlank)
+                ?: streamNamesByYouTubeKey[normalizedKey]
+            val description = trailer.string("description")?.trim()?.takeIf(String::isNotBlank)
+                ?: streamDescriptionsByYouTubeKey[normalizedKey]
+
             MetaTrailer(
                 id = trailer.string("id")?.takeIf(String::isNotBlank) ?: normalizedKey,
                 key = normalizedKey,
-                name = trailer.string("name")?.takeIf(String::isNotBlank)
-                    ?: streamNamesByYouTubeKey[normalizedKey]
-                    ?: runBlocking { getString(Res.string.generic_trailer) },
+                name = name ?: runBlocking { getString(Res.string.generic_trailer) },
                 site = trailer.string("site")?.takeIf(String::isNotBlank) ?: "YouTube",
                 size = trailer.int("size"),
                 type = trailer.string("type")?.takeIf(String::isNotBlank) ?: runBlocking { getString(Res.string.generic_trailer) },
@@ -386,6 +404,7 @@ internal object MetaDetailsParser {
                 publishedAt = trailer.string("published_at") ?: trailer.string("publishedAt"),
                 seasonNumber = trailer.int("seasonNumber") ?: trailer.int("season_number"),
                 displayName = trailer.string("displayName")?.takeIf(String::isNotBlank),
+                description = description?.takeIf { it != name },
             )
         }
 
@@ -403,6 +422,7 @@ internal object MetaDetailsParser {
             type = string("type")?.takeIf(String::isNotBlank) ?: "Trailer",
             url = url,
             thumbnail = string("thumbnail")?.trim()?.takeIf(String::isNotBlank),
+            description = string("description")?.trim()?.takeIf { it.isNotBlank() && it != name },
         )
     }
 
@@ -467,7 +487,7 @@ internal object MetaDetailsParser {
     }
 
     private fun JsonObject.long(name: String): Long? =
-        (this[name] as? JsonPrimitive)?.longOrNull
+        this[name]?.jsonPrimitive?.longOrNull
 }
 
 private fun JsonElement?.asJsonObjectOrNull(): JsonObject? = this as? JsonObject

@@ -54,14 +54,13 @@ internal fun PlayerScreenRuntime.applyPreferredServerAudioTrack() {
     if (serverAudioTracks.isEmpty() || isUserExplicitAudioSelection) return
     val key = "$activeSourceIdentityKey:$activeVideoId"
     if (serverAudioPreferenceKey == key) return
+    serverAudioPreferenceKey = key
     val index = preferredServerAudioIndex(
         tracks = serverAudioTracks,
         preference = PlayerTrackPreferenceStorage.load(parentMetaId),
         targets = preferredAudioLanguageTargets,
-    )
-    // A switch requested while another one runs is queued, not dropped, so consuming the key here is safe.
-    serverAudioPreferenceKey = key
-    if (index != null) switchServerAudioTrack(index)
+    ) ?: return
+    switchServerAudioTrack(index)
 }
 
 internal fun preferredServerAudioIndex(
@@ -73,30 +72,23 @@ internal fun preferredServerAudioIndex(
         ?: targets.firstNotNullOfOrNull { target -> tracks.firstOrNull { audioTrackMatchesLanguage(it, target) }?.index }
 
 internal fun PlayerScreenRuntime.selectServerAudioTrack(index: Int) {
-    val pickedTrack = serverAudioTracks.firstOrNull { it.index == index }
-    persistAudioPreference(pickedTrack)
+    persistAudioPreference(serverAudioTracks.firstOrNull { it.index == index })
     switchServerAudioTrack(index)
 }
 
 internal fun PlayerScreenRuntime.selectServerSubtitleTrack(index: Int) {
     if (serverSubtitleTracks.any { it.isSelected && it.index == index }) return
-    // The local selection state changes only once the server accepted the switch, so a failed
-    // restart does not leave the UI saying "off" while the old track is still burned in.
-    restartServerStream(
-        failureMessage = Res.string.servers_subtitle_switch_failed,
-        onSuccess = {
-            isUserExplicitSubtitleSelection = true
-            preferredSubtitleSelectionApplied = true
-            selectedSubtitleIndex = -1
-            selectedAddonSubtitleId = null
-            if (useCustomSubtitles) {
-                playerController?.clearExternalSubtitleAndSelect(-1)
-            } else {
-                playerController?.selectSubtitleTrack(-1)
-            }
-            useCustomSubtitles = false
-        },
-    ) { url -> ServerPlayback.switchSubtitle(url, index) }
+    isUserExplicitSubtitleSelection = true
+    preferredSubtitleSelectionApplied = true
+    selectedSubtitleIndex = -1
+    selectedAddonSubtitleId = null
+    if (useCustomSubtitles) {
+        playerController?.clearExternalSubtitleAndSelect(-1)
+    } else {
+        playerController?.selectSubtitleTrack(-1)
+    }
+    useCustomSubtitles = false
+    restartServerStream(Res.string.servers_subtitle_switch_failed) { url -> ServerPlayback.switchSubtitle(url, index) }
 }
 
 internal fun PlayerScreenRuntime.clearServerSubtitleTrack() {
@@ -108,55 +100,27 @@ private fun PlayerScreenRuntime.switchServerAudioTrack(index: Int) {
     restartServerStream(Res.string.servers_audio_switch_failed) { url -> ServerPlayback.switchAudio(url, index) }
 }
 
-internal class PendingServerTrackSwitch(
-    val sourceKey: String,
-    val failureMessage: StringResource,
-    val onSuccess: () -> Unit,
-    val restart: suspend (String) -> ServerPlaybackSession?,
-)
-
 private fun PlayerScreenRuntime.restartServerStream(
     failureMessage: StringResource,
-    onSuccess: () -> Unit = {},
     restart: suspend (String) -> ServerPlaybackSession?,
 ) {
-    val request = PendingServerTrackSwitch(currentServerSourceKey(), failureMessage, onSuccess, restart)
-    if (serverTrackSwitchJob?.isActive == true) {
-        // Latest choice wins; it runs as soon as the current switch is done.
-        pendingServerTrackSwitch = request
-        return
-    }
-    serverTrackSwitchJob = scope.launch {
-        var next: PendingServerTrackSwitch? = request
-        while (next != null) {
-            runServerTrackSwitch(next)
-            next = pendingServerTrackSwitch
-            pendingServerTrackSwitch = null
-        }
-    }
-}
-
-private fun PlayerScreenRuntime.currentServerSourceKey(): String = "$activeSourceIdentityKey:$activeVideoId"
-
-private suspend fun PlayerScreenRuntime.runServerTrackSwitch(request: PendingServerTrackSwitch) {
-    // A queued choice belongs to the source it was made on; the track index means nothing on another one.
-    if (request.sourceKey != currentServerSourceKey()) return
+    if (serverTrackSwitchJob?.isActive == true) return
     val url = activeSourceUrl
-    val positionMs = if (initialSeekApplied) playbackSnapshot.positionMs.coerceAtLeast(0L) else activeInitialPositionMs
-    val playback = request.restart(url)
-    if (playback == null) {
-        NuvioToastController.show(getString(request.failureMessage))
-        return
+    val reachedPositionMs = reachedPositionMs()
+    serverTrackSwitchJob = scope.launch {
+        val playback = restart(url)
+        if (playback == null) {
+            NuvioToastController.show(getString(failureMessage))
+            return@launch
+        }
+        if (activeSourceUrl != url) {
+            ServerPlayback.stop(playback.url)
+            return@launch
+        }
+        externalSubtitles = playback.subtitles
+        activeSourceUrl = playback.url
+        activeSourceHeaders = playback.headers
+        continueFrom(reachedPositionMs)
+        trackPreferenceRestoreApplied = false
     }
-    if (activeSourceUrl != url) {
-        ServerPlayback.stop(playback.url)
-        return
-    }
-    request.onSuccess()
-    externalSubtitles = playback.subtitles
-    activeSourceUrl = playback.url
-    activeSourceHeaders = playback.headers
-    activeInitialPositionMs = positionMs
-    activeInitialProgressFraction = null
-    trackPreferenceRestoreApplied = false
 }

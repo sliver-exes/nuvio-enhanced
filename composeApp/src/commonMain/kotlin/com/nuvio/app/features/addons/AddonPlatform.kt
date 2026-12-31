@@ -5,9 +5,8 @@ internal expect object AddonStorage {
     fun saveInstalledAddonUrls(profileId: Int, urls: List<String>)
     fun loadAddonEnabledStates(profileId: Int): Map<String, Boolean>
     fun saveAddonEnabledStates(profileId: Int, states: Map<String, Boolean>)
-    /** Last addon list known to match the server, the base of the pull merge. */
-    fun loadSyncedAddonUrls(profileId: Int): List<String>
-    fun saveSyncedAddonUrls(profileId: Int, urls: List<String>)
+    fun loadPendingEdits(profileId: Int): String?
+    fun savePendingEdits(profileId: Int, payload: String?)
 }
 
 data class RawHttpResponse(
@@ -23,30 +22,28 @@ data class RawHttpResponse(
 /** Default safety limit for generic and plugin-provided HTTP responses. */
 internal const val DefaultRawHttpResponseMaxBytes = 1024 * 1024
 
-// The platform side of the HTTP helpers. Callers use httpGetText and friends (AddonHttp.kt), which add the shared
-// per-service rate limit for TMDB, AniList, Kitsu and Trakt and pass every other host straight through.
-expect suspend fun platformHttpGetText(url: String): String
+expect suspend fun httpGetText(url: String): String
 
-expect suspend fun platformHttpPostJson(url: String, body: String): String
+expect suspend fun httpPostJson(url: String, body: String): String
 
-expect suspend fun platformHttpGetTextWithHeaders(
+expect suspend fun httpGetTextWithHeaders(
     url: String,
     headers: Map<String, String>,
 ): String
 
-expect suspend fun platformHttpPostJsonWithHeaders(
+expect suspend fun httpPostJsonWithHeaders(
     url: String,
     body: String,
     headers: Map<String, String>,
 ): String
 
-expect suspend fun platformHttpRequestRaw(
+expect suspend fun httpRequestRaw(
     method: String,
     url: String,
     headers: Map<String, String>,
     body: String,
-    followRedirects: Boolean,
-    maxResponseBodyBytes: Int,
+    followRedirects: Boolean = true,
+    maxResponseBodyBytes: Int = DefaultRawHttpResponseMaxBytes,
     /** When present, sends these bytes verbatim instead of UTF-8 encoding [body]. */
-    bodyBytes: ByteArray?,
+    bodyBytes: ByteArray? = null,
 ): RawHttpResponse

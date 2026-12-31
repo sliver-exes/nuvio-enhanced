@@ -20,6 +20,7 @@ internal data class StoredLibraryPayload(
     val deltaInitialized: Boolean = false,
     val pendingUpsertKeys: List<LibrarySyncKey> = emptyList(),
     val pendingDeleteKeys: List<LibrarySyncKey> = emptyList(),
+    val snapshotVersion: Int = 0,
 )
 
 internal class LibraryPayloadDecode(
@@ -73,6 +74,7 @@ internal object LibraryStoragePayloadCodec {
                 deltaInitialized = snapshot.deltaInitialized,
                 pendingUpsertKeys = snapshot.pendingUpsertKeys,
                 pendingDeleteKeys = snapshot.pendingDeleteKeys,
+                snapshotVersion = snapshot.snapshotVersion,
             ),
         )
 }

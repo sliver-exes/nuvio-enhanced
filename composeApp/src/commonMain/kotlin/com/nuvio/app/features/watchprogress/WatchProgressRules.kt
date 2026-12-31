@@ -23,7 +23,6 @@ internal data class StoredWatchProgressPayload(
     val deltaCursorEventId: Long = 0L,
     val deltaInitialized: Boolean = false,
     val dirtyProgressKeys: Set<String> = emptySet(),
-    val pendingDeletes: List<WatchProgressEntry> = emptyList(),
 )
 
 internal object WatchProgressCodec {
@@ -48,9 +47,6 @@ internal object WatchProgressCodec {
                     dirtyProgressKeys = storedPayload.dirtyProgressKeys.intersect(
                         migratedEntries.mapTo(mutableSetOf()) { entry -> entry.resolvedProgressKey() },
                     ),
-                    pendingDeletes = storedPayload.pendingDeletes
-                        .map { entry -> entry.withResolvedProgressKey() }
-                        .distinctBy { entry -> entry.resolvedProgressKey() },
                 )
             }
         }.getOrDefault(StoredWatchProgressPayload())
@@ -69,7 +65,6 @@ internal object WatchProgressCodec {
         deltaCursorEventId: Long,
         deltaInitialized: Boolean,
         dirtyProgressKeys: Set<String> = emptySet(),
-        pendingDeletes: List<WatchProgressEntry> = emptyList(),
     ): String =
         json.encodeToString(
             StoredWatchProgressPayload(
@@ -81,7 +76,6 @@ internal object WatchProgressCodec {
                 deltaCursorEventId = deltaCursorEventId,
                 deltaInitialized = deltaInitialized,
                 dirtyProgressKeys = dirtyProgressKeys,
-                pendingDeletes = pendingDeletes,
             ),
         )
 }
@@ -95,12 +89,12 @@ internal fun isWatchProgressComplete(
     positionMs: Long,
     durationMs: Long,
     isEnded: Boolean,
-    outroStartMs: Long? = null,
+    completionFraction: Double? = null,
 ): Boolean = isProgressComplete(
     positionMs = positionMs,
     durationMs = durationMs,
     isEnded = isEnded,
-    outroStartMs = outroStartMs,
+    completionFraction = completionFraction,
 )
 
 internal fun List<WatchProgressEntry>.resumeEntryForSeries(metaId: String): WatchProgressEntry? {

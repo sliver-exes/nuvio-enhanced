@@ -31,7 +31,7 @@ internal class EmbyProvider(
         Endpoint("/Users/${pathSegment(userId)}/PlayedItems/${pathSegment(itemId)}")
 
     override fun downloadEndpoint(itemId: String, mediaSourceId: String?) =
-        Endpoint("/Items/${pathSegment(itemId)}/Download", mediaSourceId?.let { mapOf("MediaSourceId" to it) } ?: emptyMap())
+        Endpoint("/Items/${pathSegment(itemId)}/Download")
 
     override fun titleLookupQuery(query: ServerTitleQuery): Map<String, String>? {
         val ids = listOfNotNull(

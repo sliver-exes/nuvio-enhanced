@@ -1,15 +1,19 @@
 package com.nuvio.app.features.player.skip
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -28,13 +32,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,7 +58,6 @@ import nuvio.composeapp.generated.resources.player_skip_recap
 import nuvio.composeapp.generated.resources.player_skip_movie_credits
 import nuvio.composeapp.generated.resources.player_skip_to_post_credits
 import org.jetbrains.compose.resources.stringResource
-import com.nuvio.app.core.ui.glass.ambientLiquidGlass
 import kotlinx.coroutines.withContext
 
 private object FixedMotionDurationScale : MotionDurationScale {
@@ -113,25 +124,82 @@ fun SkipIntroButton(
 
     val isVisible = shouldShow && (!autoHidden || controlsVisible)
 
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val animatedOffsetX by animateFloatAsState(
+        targetValue = dragOffsetX,
+        animationSpec = if (dragging) snap() else tween(160),
+        label = "skip_intro_swipe",
+    )
+    val dismissThreshold = with(LocalDensity.current) { 60.dp.toPx() }
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val swipeEnabled = isVisible && !controlsVisible
+    val emphasized = isVisible && !controlsVisible
+    val containerColor by animateColorAsState(
+        targetValue = if (!emphasized) Color(0xFF1E1E1E).copy(alpha = 0.85f) else MaterialTheme.colorScheme.primary,
+        label = "skip_intro_container",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (!emphasized) Color.White else MaterialTheme.colorScheme.onPrimary,
+        label = "skip_intro_content",
+    )
+
+    LaunchedEffect(isVisible, controlsVisible) {
+        if (isVisible) {
+            dragging = false
+            dragOffsetX = 0f
+        }
+    }
+
     AnimatedVisibility(
         visible = isVisible,
-        enter = fadeIn(tween(300)) + scaleIn(tween(300), initialScale = 0.8f),
-        exit = fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.8f),
+        enter = scaleIn(tween(300), initialScale = 0.8f),
+        exit = scaleOut(tween(200), targetScale = 0.8f),
         modifier = modifier,
     ) {
+        val contentAlpha by transition.animateFloat(
+            transitionSpec = { tween(if (targetState == EnterExitState.Visible) 300 else 200) },
+            label = "skip_intro_alpha",
+        ) { state -> if (state == EnterExitState.Visible) 1f else 0f }
         val shape = RoundedCornerShape(16.dp)
         Column(
             modifier = Modifier
                 .width(IntrinsicSize.Max)
+                .graphicsLayer {
+                    translationX = animatedOffsetX
+                    alpha = contentAlpha
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
                 .clip(shape)
-                .ambientLiquidGlass(
-                    shape = shape,
-                    tint = Color(0xFF1E1E1E).copy(alpha = 0.6f),
-                    fallback = Color(0xFF1E1E1E).copy(alpha = 0.85f),
-                    blurRadius = 18.dp,
-                    refractionHeight = 10.dp,
-                    refractionAmount = 14.dp,
-                )
+                .background(containerColor)
+                .pointerInput(swipeEnabled, dismissThreshold) {
+                    if (!swipeEnabled) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            dragOffsetX = animatedOffsetX
+                            dragging = true
+                        },
+                        onHorizontalDrag = { change, amount ->
+                            change.consume()
+                            dragOffsetX += amount
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            if (kotlin.math.abs(dragOffsetX) >= dismissThreshold) {
+                                currentOnDismiss()
+                            } else {
+                                dragOffsetX = 0f
+                            }
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            dragOffsetX = 0f
+                        },
+                    )
+                }
+                .semantics {
+                    if (swipeEnabled) dismiss { currentOnDismiss(); true }
+                }
                 .clickable(enabled = canSkip) { onSkip() },
         ) {
             Row(
@@ -141,12 +209,12 @@ fun SkipIntroButton(
                 Icon(
                     imageVector = Icons.Default.SkipNext,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = contentColor,
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
                     text = skipLabel(lastType, lastSkipsToPostCredits),
-                    color = Color.White,
+                    color = contentColor,
                     fontSize = 14.sp,
                     modifier = Modifier.padding(start = 8.dp),
                 )
@@ -175,14 +243,14 @@ fun SkipIntroButton(
 
 @Composable
 private fun skipLabel(type: String?, skipsToPostCredits: Boolean): String =
-    when (skipLabelKind(type)) {
-        SkipLabelKind.INTRO -> stringResource(Res.string.player_skip_intro)
-        SkipLabelKind.CREDITS -> stringResource(
+    when (type?.lowercase()) {
+        "intro", "op", "mixed-op" -> stringResource(Res.string.player_skip_intro)
+        "outro", "ed", "mixed-ed", "credits" -> stringResource(
             if (skipsToPostCredits) Res.string.player_skip_to_post_credits else Res.string.player_skip_outro,
         )
-        SkipLabelKind.RECAP -> stringResource(Res.string.player_skip_recap)
-        SkipLabelKind.MOVIE_CREDITS -> stringResource(
+        "recap" -> stringResource(Res.string.player_skip_recap)
+        "movie-credits" -> stringResource(
             if (skipsToPostCredits) Res.string.player_skip_to_post_credits else Res.string.player_skip_movie_credits,
         )
-        SkipLabelKind.GENERIC -> stringResource(Res.string.player_skip)
+        else -> stringResource(Res.string.player_skip)
     }

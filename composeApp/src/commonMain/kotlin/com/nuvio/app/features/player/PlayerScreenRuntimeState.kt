@@ -1,6 +1,5 @@
 package com.nuvio.app.features.player
 
-import com.nuvio.app.features.home.MetaPreview
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,11 +10,11 @@ import androidx.compose.ui.unit.dp
 import com.nuvio.app.features.addons.AddonPlayerAction
 import com.nuvio.app.features.addons.AddonPlayerEventTarget
 import com.nuvio.app.features.addons.AddonsUiState
+import com.nuvio.app.features.autosync.AutoSyncOverride
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaDetailsUiState
 import com.nuvio.app.features.details.MetaScreenSettingsUiState
 import com.nuvio.app.features.details.MetaVideo
-import com.nuvio.app.features.livetv.LiveTvUiState
 import com.nuvio.app.features.p2p.P2pSettingsUiState
 import com.nuvio.app.features.p2p.P2pStreamingState
 import com.nuvio.app.features.player.skip.NextEpisodeInfo
@@ -23,7 +22,6 @@ import com.nuvio.app.features.player.skip.SkipInterval
 import com.nuvio.app.features.streams.StreamsUiState
 import com.nuvio.app.features.tracking.TrackingMediaReference
 import com.nuvio.app.features.watched.WatchedUiState
-import com.nuvio.app.features.webresolver.WebResolverOffer
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import com.nuvio.app.features.watchprogress.WatchProgressUiState
 import kotlinx.coroutines.CoroutineScope
@@ -83,7 +81,6 @@ internal class PlayerScreenRuntime(
     val initialProgressFraction: Float? get() = args.initialProgressFraction
     var externalSubtitles by mutableStateOf(args.externalSubtitles)
     val isSeries: Boolean get() = parentMetaType == "series"
-    val isLiveTvPlayback: Boolean get() = contentType == "live"
 
     lateinit var scope: CoroutineScope
     lateinit var hapticFeedback: HapticFeedback
@@ -94,7 +91,6 @@ internal class PlayerScreenRuntime(
     var metaScreenSettingsUiState: MetaScreenSettingsUiState = MetaScreenSettingsUiState()
     var watchedUiState: WatchedUiState = WatchedUiState()
     var watchProgressUiState: WatchProgressUiState = WatchProgressUiState()
-    var liveTvUiState: LiveTvUiState = LiveTvUiState()
     var sourceStreamsState by mutableStateOf(StreamsUiState())
     var episodeStreamsRepoState by mutableStateOf(StreamsUiState())
     var metaUiState: MetaDetailsUiState = MetaDetailsUiState()
@@ -123,24 +119,8 @@ internal class PlayerScreenRuntime(
     var controlsVisible by mutableStateOf(false)
     var showRemainingTime by mutableStateOf(false)
     var playerControlsLocked by mutableStateOf(false)
-    // Live TV plays an HLS master as it is, so ExoPlayer can switch quality with the connection.
-    private val shouldResolveInitialPlayerQuality: Boolean
-        get() = !isLiveTvPlayback &&
-            torrentInfoHash == null &&
-            sourceAudioUrl == null &&
-            sourceUrl.contains(".m3u8", ignoreCase = true)
-
     var activeSourceUrl by mutableStateOf(sourceUrl)
-    var selectedPlayerQualityId by mutableStateOf<String?>(null)
     var activeSourceAudioUrl by mutableStateOf(sourceAudioUrl)
-
-    var activePlaybackSourceUrl by mutableStateOf<String?>(
-        if (shouldResolveInitialPlayerQuality) null else sourceUrl,
-    )
-    var playerQualityState by mutableStateOf(
-        PlayerQualitySelectionState(isLoading = shouldResolveInitialPlayerQuality, sourceUrl = sourceUrl),
-    )
-
     var activeSourceHeaders by mutableStateOf(sanitizePlaybackHeaders(sourceHeaders))
     var activeSourceResponseHeaders by mutableStateOf(sanitizePlaybackResponseHeaders(sourceResponseHeaders))
     var activeStreamType by mutableStateOf(streamType)
@@ -161,7 +141,6 @@ internal class PlayerScreenRuntime(
     var activeStreamFilename by mutableStateOf(sourceFilenameFromUrl(sourceUrl))
     var activeProviderName by mutableStateOf(providerName)
     var activeProviderAddonId by mutableStateOf(providerAddonId)
-    var activeLogo by mutableStateOf(logo)
     var activeStream by mutableStateOf(args.stream)
     var currentStreamBingeGroup by mutableStateOf(initialBingeGroup)
     var currentStreamFilename by mutableStateOf(args.stream?.behaviorHints?.filename)
@@ -187,22 +166,14 @@ internal class PlayerScreenRuntime(
     var activeInitialProgressFraction by mutableStateOf(percentOnlyResumeFraction ?: initialProgressFraction)
     var shouldPlay by mutableStateOf(true)
     var resizeMode by mutableStateOf(playerSettingsUiState.resizeMode)
-    var videoZoom by mutableStateOf(1f)
-    var rawVideoZoom: Float = 1f
     var layoutSize by mutableStateOf(IntSize.Zero)
     var playbackSnapshot by mutableStateOf(PlayerPlaybackSnapshot())
     var playbackSnapshotKey by mutableStateOf<PlaybackKey?>(null)
     var playerController by mutableStateOf<PlayerEngineController?>(null)
     var playerControllerSourceUrl by mutableStateOf<String?>(null)
-    /** The playback that already showed the "seeking isn't available" hint. */
-    var seekHintPlaybackKey by mutableStateOf<PlaybackKey?>(null)
     var errorMessage by mutableStateOf<String?>(null)
-    /** Set when the failed source is a web page the person can click through; see [offerWebResolver]. */
-    var webResolverOffer by mutableStateOf<WebResolverOffer?>(null)
     var isScrubbingTimeline by mutableStateOf(false)
-    var isTouchingTimeline by mutableStateOf(false)
     var scrubbingPositionMs by mutableStateOf<Long?>(null)
-    var abruptEndPositionMs by mutableStateOf<Long?>(null)
     var pausedOverlayVisible by mutableStateOf(false)
     var gestureFeedback by mutableStateOf<GestureFeedbackState?>(null)
     var liveGestureFeedback by mutableStateOf<GestureFeedbackState?>(null)
@@ -213,7 +184,6 @@ internal class PlayerScreenRuntime(
     var seekProgressSyncJob by mutableStateOf<Job?>(null)
     var accumulatedSeekState by mutableStateOf<PlayerAccumulatedSeekState?>(null)
     var initialLoadCompleted by mutableStateOf(false)
-    var isMiniPresentation by mutableStateOf(false)
     var speedBoostRestoreSpeed by mutableStateOf<Float?>(null)
     var isHoldToSpeedGestureActive by mutableStateOf(false)
     var initialSeekApplied by mutableStateOf(
@@ -222,20 +192,22 @@ internal class PlayerScreenRuntime(
     var lastProgressPersistEpochMs by mutableStateOf(0L)
     var previousIsPlaying by mutableStateOf(false)
     var hasRequestedScrobbleStartForCurrentItem by mutableStateOf(false)
+    /** A start was sent for this item while the playback was already past the completion bar. */
+    var hasSentStartAboveCompletionBarForCurrentItem by mutableStateOf(false)
     var scrobbleStartRequestGeneration by mutableStateOf(0L)
     var pendingSeekScrobbleRestart by mutableStateOf(false)
     var hasSentCompletionScrobbleForCurrentItem by mutableStateOf(false)
+    /** A playback session was opened for this item, even if a pause has since closed it. */
+    var hasOpenedScrobbleSessionForCurrentItem by mutableStateOf(false)
+    var scrobblePlaybackId by mutableStateOf(0L)
+    var scrobbleStartProgressPercent by mutableStateOf<Double?>(null)
     var currentTrackingMedia by mutableStateOf<TrackingMediaReference?>(null)
     var activeAddonPlayerEventTarget: AddonPlayerEventTarget? = null
     var lastAddonPlayerAction: AddonPlayerAction? = null
 
     var showSourcesPanel by mutableStateOf(false)
-    var showQualityPanel by mutableStateOf(false)
-    var showSpeedPanel by mutableStateOf(false)
     var showEpisodesPanel by mutableStateOf(false)
     var showChaptersPanel by mutableStateOf(false)
-    var showDiscTitlesPanel by mutableStateOf(false)
-    var showLiveChannelsPanel by mutableStateOf(false)
     /** The file's chapters, sorted; empty when it has fewer than two. */
     var chapters by mutableStateOf<List<PlayerChapter>>(emptyList())
     /** The source whose chapters [chapters] holds, so a rebuffer does not read them again. */
@@ -248,14 +220,15 @@ internal class PlayerScreenRuntime(
     var episodeStreamsPanelState by mutableStateOf(EpisodeStreamsPanelState())
     var playerMetaVideos by mutableStateOf<List<MetaVideo>>(emptyList())
     var playerMeta by mutableStateOf<MetaDetails?>(null)
-    var playerMoreLikeThis by mutableStateOf<List<MetaPreview>?>(null)
-    val isAnimePlayback: Boolean
-        get() {
-            val genres = playerMeta?.genres.orEmpty()
-            val country = playerMeta?.country
-            return isAnimeContent(activeVideoId, genres, country) || isAnimeContent(parentMetaId, genres, country)
-        }
     var skipIntervals by mutableStateOf<List<SkipInterval>>(emptyList())
+    /**
+     * The credits marker of the current item, resolved even when the skip buttons are turned off.
+     *
+     * It answers a second question, where a playback really ends, so that the tracker does not have to
+     * rely on a percentage alone. The repository caches what it finds, so with skipping on this is the
+     * same answer the skip button asked for, not another request.
+     */
+    var contentEndIntervals by mutableStateOf<List<SkipInterval>>(emptyList())
     var chapterSkipIntervals: List<SkipInterval> = emptyList()
     var apiSkipIntervals: List<SkipInterval> = emptyList()
     var skipDetectionChapters: List<PlayerChapter> = emptyList()
@@ -271,10 +244,6 @@ internal class PlayerScreenRuntime(
     var nextEpisodeInfo by mutableStateOf<NextEpisodeInfo?>(null)
     var showNextEpisodeCard by mutableStateOf(false)
     var nextEpisodeCardDismissed by mutableStateOf(false)
-    var showMovieRecommendationCard by mutableStateOf(false)
-    var movieRecommendationDismissedStage by mutableStateOf(0)
-    var movieRecommendationStage by mutableStateOf(0)
-    val isMoviePlayback: Boolean get() = parentMetaType == "movie" && !isLiveTvPlayback
     var nextEpisodeAutoPlaySearching by mutableStateOf(false)
     var nextEpisodeAutoPlaySourceName by mutableStateOf<String?>(null)
     var nextEpisodeAutoPlayCountdown by mutableStateOf<Int?>(null)
@@ -299,35 +268,25 @@ internal class PlayerScreenRuntime(
     /** Automatic Usenet fallback of the release playing now, from the stream screen or a source switch. */
     var usenetFallbackSession: UsenetFallbackSession? = null
     var usenetFallbackJob: Job? = null
-    /** Newest slow source resolve; an older result whose token no longer matches is dropped. */
-    var sourceResolveJob: Job? = null
-    var sourceResolveToken = 0
 
     var showAudioModal by mutableStateOf(false)
     var showSubtitleModal by mutableStateOf(false)
     var showVideoSettingsModal by mutableStateOf(false)
-    var showToolbarCustomizer by mutableStateOf(false)
-    var showStreamInfoModal by mutableStateOf(false)
-    var showUserRatingSheet by mutableStateOf(false)
     var showStreamInfo by mutableStateOf(false)
     var showPartyPanel by mutableStateOf(false)
     var showPartyChat by mutableStateOf(false)
     val isPanelOpen: Boolean
-        get() = showAudioModal || showSubtitleModal || showVideoSettingsModal || showToolbarCustomizer ||
-            showStreamInfo || showPartyPanel || showSourcesPanel || showEpisodesPanel || showSubmitIntroModal ||
-            // Fork panels
-            showChaptersPanel || showQualityPanel || showSpeedPanel || showLiveChannelsPanel ||
-            showDiscTitlesPanel || showStreamInfoModal || showUserRatingSheet
+        get() = showAudioModal || showSubtitleModal || showVideoSettingsModal || showStreamInfo ||
+            showPartyPanel || showSourcesPanel || showEpisodesPanel || showSubmitIntroModal
     var partyBehind by mutableStateOf(false)
     var partyBehindMs by mutableStateOf<Long?>(null)
     var partyRateNudge: Float? = null
     var partyPreviousKey: String? = null
     var partyAppInBackground = false
     var playbackSnapshotMark: TimeMark? = null
+    val reachedPosition = ReachedPlaybackPosition()
     var pendingSeekTarget: Pair<Long, TimeMark>? = null
-    val reachedPlayback = ReachedPlaybackPosition()
     var streamMediaInfo by mutableStateOf(PlayerMediaInfo())
-    var hdrVideo by mutableStateOf(false)
     var playbackEngineOverride by mutableStateOf<AndroidPlaybackEngine?>(null)
     var engineFailoverTriggered by mutableStateOf(false)
     var engineFailoverDisarmed by mutableStateOf(false)
@@ -337,7 +296,6 @@ internal class PlayerScreenRuntime(
     var serverAudioTracks by mutableStateOf<List<AudioTrack>>(emptyList())
     var serverSubtitleTracks by mutableStateOf<List<SubtitleTrack>>(emptyList())
     var serverTrackSwitchJob by mutableStateOf<Job?>(null)
-    var pendingServerTrackSwitch: PendingServerTrackSwitch? = null
     var serverAudioPreferenceKey: String? = null
     var subtitleTracks by mutableStateOf<List<SubtitleTrack>>(emptyList())
     var selectedAudioIndex by mutableStateOf(-1)
@@ -356,39 +314,13 @@ internal class PlayerScreenRuntime(
     var audioDelayMs by mutableStateOf(0)
     /** Output the audio delay is remembered for; null while that setting is off. */
     var audioOutputKey: String? = null
-    /** Set once the user moves the delay slider, so a stream's own hint no longer replaces it. */
-    var audioDelayUserSet = false
     var audioAmplificationDb by mutableStateOf(0)
     var centerMixLevelDb by mutableStateOf(0)
     var centerMixAvailable by mutableStateOf(false)
     var subtitleAutoSyncState by mutableStateOf(SubtitleAutoSyncUiState())
-    var showSubtitleSyncByEar by mutableStateOf(false)
-    var subtitleSyncHeardPositionMs by mutableStateOf<Long?>(null)
-    var subtitleSyncSawPositionMs by mutableStateOf<Long?>(null)
-    var isAutoSubtitleShowing by mutableStateOf(false)
-    var autoSubtitleRewindWatermarkMs by mutableStateOf<Long?>(null)
-    var isAutoSubtitleMuteActive by mutableStateOf(false)
-    var wasAutoSubtitleVolumeMuted by mutableStateOf(false)
-    var autoSubtitleMuteActivationJob by mutableStateOf<Job?>(null)
-
-    val isAnyOverlayVisible: Boolean
-        get() = showAudioModal ||
-            showSubtitleModal ||
-            showVideoSettingsModal ||
-            showToolbarCustomizer ||
-            showStreamInfoModal ||
-            showStreamInfo ||
-            showUserRatingSheet ||
-            showSourcesPanel ||
-            showQualityPanel ||
-            showSpeedPanel ||
-            showEpisodesPanel ||
-            showChaptersPanel ||
-            showDiscTitlesPanel ||
-            showLiveChannelsPanel ||
-            showSubmitIntroModal ||
-            showParentalGuide ||
-            episodeStreamsPanelState.showStreams
+    var subtitleSyncPanel by mutableStateOf<SubtitleSyncPanelState?>(null)
+    val autoSyncOverrides = mutableMapOf<String, AutoSyncOverride>()
+    var subtitleBeforeToggleOff: SubtitleBeforeToggleOff? = null
 
     var lastSyncedSettingsResizeMode: PlayerResizeMode? = null
     var lastResetPlaybackIdentity: PlaybackKey? = null

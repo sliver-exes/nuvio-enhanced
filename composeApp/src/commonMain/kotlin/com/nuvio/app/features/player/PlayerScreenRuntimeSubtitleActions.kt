@@ -2,14 +2,13 @@ package com.nuvio.app.features.player
 
 import com.nuvio.app.core.i18n.localizedNoSubtitleLinesFound
 import com.nuvio.app.core.i18n.localizedSubtitleLinesLoadError
-import com.nuvio.app.features.autosync.AutoSyncSubtitleHttp
+import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import com.nuvio.app.features.autosync.AutoSyncPlayerController
-import com.nuvio.app.features.downloads.isLocalPlaybackSource
 import com.nuvio.app.features.streams.StreamLinkCacheRepository
 import kotlinx.coroutines.launch
 
 internal fun PlayerScreenRuntime.fetchAddonSubtitlesForActiveItem() {
-    if (isLocalPlaybackSource(activeSourceUrl) && externalSubtitles.isNotEmpty()) {
+    if (activeSourceUrl.startsWith("file:") && externalSubtitles.isNotEmpty()) {
         SubtitleRepository.clear()
         return
     }
@@ -69,8 +68,6 @@ internal fun PlayerScreenRuntime.setSubtitleDelay(delayMs: Int) {
     playerController?.setSubtitleDelayMs(clamped)
 }
 
-private const val SUBTITLE_CUE_FETCH_MAX_BYTES = 4 * 1024 * 1024
-
 internal fun PlayerScreenRuntime.loadSubtitleAutoSyncCues(force: Boolean = false) {
     val subtitle = selectedAddonSubtitle ?: return
     if (!force && subtitleAutoSyncState.cues.isNotEmpty()) return
@@ -79,15 +76,11 @@ internal fun PlayerScreenRuntime.loadSubtitleAutoSyncCues(force: Boolean = false
     subtitleAutoSyncState = subtitleAutoSyncState.copy(isLoading = true, errorMessage = null)
     scope.launch {
         val result = runCatching {
-            // Decode from bytes with charset detection so legacy encodings are not read as UTF-8.
-            val response = AutoSyncSubtitleHttp.get(
+            val body = httpGetTextWithHeaders(
                 url = subtitle.url,
-                headers = mapOf("Accept" to "*/*") + sanitizePlaybackHeaders(activeSourceHeaders),
-                maxResponseBodyBytes = SUBTITLE_CUE_FETCH_MAX_BYTES,
-                languageHint = subtitle.language,
+                headers = sanitizePlaybackHeaders(activeSourceHeaders),
             )
-            check(response.status in 200..299) { "HTTP ${response.status}" }
-            PlayerSubtitleCueParser.parse(response.body, subtitle.url)
+            fixSubtitleSyncCuesForDisplay(PlayerSubtitleCueParser.parse(body, subtitle.url))
         }
         result.fold(
             onSuccess = { cues ->
@@ -121,38 +114,4 @@ internal fun PlayerScreenRuntime.applySubtitleAutoSyncCue(cue: SubtitleSyncCue) 
         .toInt()
         .coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS)
     setSubtitleDelay(newDelayMs)
-}
-
-internal fun PlayerScreenRuntime.openSubtitleSyncByEar() {
-    subtitleSyncHeardPositionMs = null
-    subtitleSyncSawPositionMs = null
-    showSubtitleModal = false
-    showSubtitleSyncByEar = true
-}
-
-internal fun PlayerScreenRuntime.closeSubtitleSyncByEar() {
-    showSubtitleSyncByEar = false
-    subtitleSyncHeardPositionMs = null
-    subtitleSyncSawPositionMs = null
-}
-
-internal fun PlayerScreenRuntime.captureSubtitleSyncHeard() {
-    subtitleSyncHeardPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
-    applySubtitleSyncByEarIfReady()
-}
-
-internal fun PlayerScreenRuntime.captureSubtitleSyncSaw() {
-    subtitleSyncSawPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
-    applySubtitleSyncByEarIfReady()
-}
-
-private fun PlayerScreenRuntime.applySubtitleSyncByEarIfReady() {
-    val heardMs = subtitleSyncHeardPositionMs ?: return
-    val sawMs = subtitleSyncSawPositionMs ?: return
-    val newDelayMs = (subtitleDelayMs.toLong() + heardMs - sawMs)
-        .coerceIn(SUBTITLE_DELAY_MIN_MS.toLong(), SUBTITLE_DELAY_MAX_MS.toLong())
-        .toInt()
-    setSubtitleDelay(newDelayMs)
-    subtitleSyncHeardPositionMs = null
-    subtitleSyncSawPositionMs = null
 }

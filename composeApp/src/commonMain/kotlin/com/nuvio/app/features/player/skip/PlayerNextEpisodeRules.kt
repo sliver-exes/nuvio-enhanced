@@ -1,7 +1,5 @@
 package com.nuvio.app.features.player.skip
 
-import com.nuvio.app.core.time.EpisodeReleaseDatePlatform
-import com.nuvio.app.core.time.isEpisodeReleaseAired
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 
@@ -45,7 +43,7 @@ object PlayerNextEpisodeRules {
             if (durationMs <= 0L) return false
 
             // Use the same post-credits detection as the skip button so the
-            // next-episode card never appears over a post-credits scene.
+            // next-episode card never appears over a known post-credits scene.
             val latestOutro = outroSegments.maxByOrNull { it.endTime }
             val postCreditsScene = latestOutro?.findFollowingPostCreditsScene(skipIntervals, durationMs)
 
@@ -56,13 +54,12 @@ object PlayerNextEpisodeRules {
                     durationMs, thresholdMode, thresholdPercent, thresholdMinutesBeforeEnd
                 )
                 val isHeuristic = postCreditsScene.provider == "heuristic"
-                // A heuristic tail (a short preview after the ending) must not hold the card back
-                // until the file ends: show it at the user's trigger point.
-                return if (isHeuristic) {
-                    positionMs >= userTriggerMs
+                val earliestCardMs = if (isHeuristic) {
+                    (postCreditsScene.startTime * 1_000.0).toLong()
                 } else {
-                    positionMs >= maxOf(sceneEndMs, userTriggerMs)
+                    sceneEndMs
                 }
+                return positionMs >= maxOf(earliestCardMs, userTriggerMs)
             }
 
             val latestOutroEndMs = (outroSegments.maxOf { it.endTime } * 1_000.0).toLong()
@@ -113,31 +110,6 @@ object PlayerNextEpisodeRules {
         }
     }
 
-    /**
-     * How far a movie is into its ending, for the More Like This card:
-     * 0 = not yet, 1 = last 4 minutes, 2 = last 30 seconds, 3 = playback ended.
-     * The card shows while the stage is above the one the user last dismissed it at, so a
-     * dismissal in the 4-minute window brings it back at 30 seconds, and it always returns
-     * when playback really ends.
-     */
-    fun movieRecommendationStage(positionMs: Long, durationMs: Long, isEnded: Boolean): Int {
-        if (isEnded) return MOVIE_RECOMMENDATION_STAGE_ENDED
-        if (durationMs <= 0L) return 0
-        val remainingMs = durationMs - positionMs
-        return when {
-            remainingMs <= MOVIE_RECOMMENDATION_FINAL_MS -> 2
-            remainingMs <= MOVIE_RECOMMENDATION_FIRST_MS -> 1
-            else -> 0
-        }
-    }
-
-    /** A card dismissed at [dismissedStage] stays hidden until a later stage is reached. */
-    fun movieRecommendationShown(stage: Int, dismissedStage: Int): Boolean = stage > dismissedStage
-
-    const val MOVIE_RECOMMENDATION_STAGE_ENDED = 3
-    private const val MOVIE_RECOMMENDATION_FIRST_MS = 4L * 60_000L
-    private const val MOVIE_RECOMMENDATION_FINAL_MS = 30_000L
-
     fun postCreditsSkipStartMs(
         skipIntervals: List<SkipInterval>,
         durationMs: Long,
@@ -149,15 +121,31 @@ object PlayerNextEpisodeRules {
             }
             .minOfOrNull { (it.startTime * 1_000.0).toLong() }
 
-    /**
-     * Whether an episode's release has passed. Zoned timestamps use their exact instant and plain
-     * dates mean UTC midnight, like the calendar and the availability badges. Blank or unparseable
-     * values count as aired.
-     */
-    fun hasEpisodeAired(
-        raw: String?,
-        nowEpochMs: Long = EpisodeReleaseDatePlatform.nowEpochMs(),
-    ): Boolean = isEpisodeReleaseAired(raw, nowEpochMs) ?: true
+    fun hasEpisodeAired(raw: String?): Boolean {
+        val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return true
+        val dateStr = when {
+            value.length >= 10 -> value.substring(0, 10)
+            else -> return true
+        }
+        // Parse YYYY-MM-DD
+        val parts = dateStr.split("-")
+        if (parts.size != 3) return true
+        val year = parts[0].toIntOrNull() ?: return true
+        val month = parts[1].toIntOrNull() ?: return true
+        val day = parts[2].toIntOrNull() ?: return true
+
+        val today = currentDateComponents()
+        return compareDate(year, month, day, today.year, today.month, today.day) <= 0
+    }
+
+    private fun compareDate(
+        y1: Int, m1: Int, d1: Int,
+        y2: Int, m2: Int, d2: Int,
+    ): Int {
+        if (y1 != y2) return y1.compareTo(y2)
+        if (m1 != m2) return m1.compareTo(m2)
+        return d1.compareTo(d2)
+    }
 
     val OUTRO_SEGMENT_TYPES = setOf("outro", "ed", "mixed-ed")
 
@@ -206,3 +194,7 @@ object PlayerNextEpisodeRules {
         }
     }
 }
+
+internal expect fun currentDateComponents(): DateComponents
+
+data class DateComponents(val year: Int, val month: Int, val day: Int)

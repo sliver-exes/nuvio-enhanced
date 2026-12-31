@@ -4,6 +4,14 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.RawHttpResponse
 import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.library.LibraryItem
+import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.tracking.TrackingProfileStore
+import com.nuvio.app.features.tracking.TrackingProviderId
+import com.nuvio.app.features.tracking.TrackingProviderRegistry
+import com.nuvio.app.features.tracking.TrackingRefreshIntent
+import kotlin.concurrent.Volatile
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +22,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -37,9 +48,10 @@ private const val PERSONAL_LIST_PREFIX = "trakt:list:"
 private const val LIST_FETCH_CONCURRENCY = 3
 private const val TRAKT_PAGE_LIMIT = 1_000
 private const val SNAPSHOT_CACHE_TTL_MS = 60_000L
-private const val LIST_TABS_CACHE_TTL_MS = 60_000L
+private const val FULL_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1_000L
 private const val FORCE_REFRESH_DEDUP_MS = 10_000L
 private const val MAX_VISIBLE_ERROR_MESSAGE_LENGTH = 240
+private const val STORAGE_VERSION = 1
 
 data class TraktLibraryUiState(
     val listTabs: List<TraktListTab> = emptyList(),
@@ -63,29 +75,49 @@ object TraktLibraryRepository {
     val uiState: StateFlow<TraktLibraryUiState> = _uiState.asStateFlow()
 
     private var hasLoaded = false
-    private val refreshJobMutex = Mutex()
+    private val stateLock = SynchronizedObject()
     private val refreshMutex = Mutex()
     private var refreshJob: Job? = null
-    private var generation: Long = 0L
     private var lastRefreshAtMs: Long = 0L
-    private var lastListTabsRefreshAtMs: Long = 0L
+    private var refreshJobMode = RefreshMode.AUTOMATIC
+    private val activeMutations = MutableStateFlow(0)
+    private var mutationVersion = 0L
+    @Volatile
+    private var hasCompleteSnapshot = false
+    @Volatile
+    private var markers = TraktLibraryMarkers()
+    @Volatile
+    private var profileGeneration = 0L
+    @Volatile
+    private var storedContent: Triple<List<TraktListTab>, Map<String, List<LibraryItem>>, TraktLibraryMarkers>? = null
+    internal var storage: TraktLibraryPayloadStore = PlatformTraktLibraryPayloadStore
+    internal var http = TraktWriteHttp { method, url, headers, body ->
+        httpRequestRaw(method = method, url = url, headers = headers, body = body, followRedirects = true)
+    }
+    internal var headers: suspend () -> Map<String, String>? = { TraktAuthRepository.authorizedHeaders() }
+    internal var isAuthenticated: () -> Boolean = { TraktAuthRepository.isAuthenticated.value }
+    internal var now: () -> Long = TraktPlatformClock::nowEpochMs
+    internal var watchlistTitle: suspend () -> String = { getString(Res.string.trakt_watchlist) }
 
-    // What the last complete fetch saw: the revision of each personal list, the watchlist's
-    // last activity and the entries themselves, so unchanged lists are not downloaded again.
-    private var fetchedListRevisions: Map<String, String> = emptyMap()
-    private var fetchedWatchlistActivity: String? = null
-    private var fetchedEntriesByList: Map<String, List<LibraryItem>> = emptyMap()
+    private enum class RefreshMode { AUTOMATIC, CHANGED, FULL }
 
-    /** Lists whose last fetch failed: their entries are the previous ones and only they are fetched again. */
-    private var failedListKeys: Set<String> = emptySet()
-    private var firstListFailure: Throwable? = null
-
-    private fun resetFetchedState() {
-        failedListKeys = emptySet()
-        firstListFailure = null
-        fetchedListRevisions = emptyMap()
-        fetchedWatchlistActivity = null
-        fetchedEntriesByList = emptyMap()
+    init {
+        TrackingProviderRegistry.registerProfileStore(TraktLibraryProfileStore)
+        scope.launch {
+            var lastMarker: Pair<Int, String>? = null
+            TraktSyncRepository.state
+                .map { state -> state.snapshot.activities?.let { "${it.watchlistUpdatedAt}|${it.listsUpdatedAt}" } }
+                .distinctUntilChanged()
+                .collect { marker ->
+                    if (marker == null) return@collect
+                    val profileId = ProfileRepository.activeProfileId
+                    val previous = lastMarker
+                    lastMarker = profileId to marker
+                    if (previous != null && previous.first == profileId && previous.second != marker) {
+                        refresh(RefreshMode.CHANGED)
+                    }
+                }
+        }
     }
 
     fun ensureLoaded() {
@@ -107,26 +139,36 @@ object TraktLibraryRepository {
     }
 
     fun onProfileChanged() {
-        generation += 1L
-        refreshJob?.cancel()
-        hasLoaded = false
-        lastRefreshAtMs = 0L
-        lastListTabsRefreshAtMs = 0L
-        resetFetchedState()
-        _uiState.value = TraktLibraryUiState()
+        resetMemory()
         ensureLoaded()
     }
 
     fun clearLocalState() {
-        generation += 1L
-        refreshJob?.cancel()
-        hasLoaded = false
-        lastRefreshAtMs = 0L
-        lastListTabsRefreshAtMs = 0L
-        resetFetchedState()
-        _uiState.value = TraktLibraryUiState()
-        TraktLibraryStorage.savePayload("")
+        resetMemory(clearStorage = true)
     }
+
+    fun clearCurrentProfile() {
+        resetMemory(clearStorage = true, loaded = true)
+    }
+
+    private fun resetMemory(clearStorage: Boolean = false, loaded: Boolean = false) {
+        synchronized(stateLock) {
+            profileGeneration += 1L
+            refreshJob?.cancel()
+            refreshJob = null
+            activeMutations.value = 0
+            storedContent = null
+            if (clearStorage) storage.save("")
+            hasLoaded = loaded
+            lastRefreshAtMs = 0L
+            hasCompleteSnapshot = false
+            markers = TraktLibraryMarkers()
+            _uiState.value = TraktLibraryUiState()
+        }
+    }
+
+    private fun isCurrent(profileId: Int, generation: Long): Boolean =
+        profileId == ProfileRepository.activeProfileId && generation == profileGeneration
 
     fun currentListTabs(): List<TraktListTab> = _uiState.value.listTabs
 
@@ -136,11 +178,11 @@ object TraktLibraryRepository {
     }
 
     suspend fun refreshNow() {
-        refresh(force = true)
+        refresh(RefreshMode.FULL)
     }
 
     suspend fun ensureFresh() {
-        refresh(force = false)
+        refresh(RefreshMode.AUTOMATIC)
     }
 
     private suspend fun preloadListTabs() {
@@ -148,127 +190,198 @@ object TraktLibraryRepository {
         refreshMutex.withLock {
             if (_uiState.value.listTabs.isNotEmpty()) return
 
-            val headers = TraktAuthRepository.authorizedHeaders() ?: return
-            val tabs = fetchListTabs(headers)
+            val headers = headers() ?: return
+            val tabs = fetchListTabs(headers).tabs
             _uiState.value = _uiState.value.copy(
                 listTabs = tabs,
                 errorMessage = null,
             )
-            lastListTabsRefreshAtMs = TraktPlatformClock.nowEpochMs()
         }
     }
 
-    private suspend fun refresh(force: Boolean) {
+    private suspend fun refresh(mode: RefreshMode) {
         ensureLoaded()
-        val job = refreshJobMutex.withLock {
-            val runningRefresh = refreshJob?.takeIf(Job::isActive)
-            if (runningRefresh != null) {
-                // Automatic callers must not queue behind an already running request: while the
-                // network is unavailable the request can stay suspended and every queued waiter
-                // would be retained, eventually exhausting the heap.
-                if (!force) return
-                runningRefresh
-            } else {
-                scope.launch { refreshOnce(force) }.also { refreshJob = it }
+        while (true) {
+            val (job, isCovered) = synchronized(stateLock) {
+                val runningRefresh = refreshJob?.takeIf(Job::isActive)
+                if (runningRefresh != null) {
+                    // Automatic callers must not queue behind an already running request: while the
+                    // network is unavailable the request can stay suspended and every queued waiter
+                    // would be retained, eventually exhausting the heap.
+                    if (mode == RefreshMode.AUTOMATIC) return
+                    runningRefresh to (mode == RefreshMode.FULL && refreshJobMode == RefreshMode.FULL)
+                } else {
+                    refreshJobMode = mode
+                    scope.launch { refreshOnce(mode) }.also { refreshJob = it } to true
+                }
             }
+            job.join()
+            if (isCovered) return
         }
-        job.join()
     }
 
-    private suspend fun refreshOnce(force: Boolean) {
+    private suspend fun refreshOnce(mode: RefreshMode) {
+        val profileId = ProfileRepository.activeProfileId
+        val generation = profileGeneration
         refreshMutex.withLock {
-            val startGeneration = generation
-            val now = TraktPlatformClock.nowEpochMs()
+            if (!isCurrent(profileId, generation)) return
+            val now = now()
             val current = _uiState.value
-            val cacheWindowMs = if (force) FORCE_REFRESH_DEDUP_MS else SNAPSHOT_CACHE_TTL_MS
-            if (
-                current.hasLoaded &&
-                current.errorMessage == null &&
-                now - lastRefreshAtMs <= cacheWindowMs
-            ) {
-                return
+            val isRecent = when (mode) {
+                RefreshMode.AUTOMATIC -> now - lastRefreshAtMs <= SNAPSHOT_CACHE_TTL_MS
+                RefreshMode.CHANGED -> false
+                RefreshMode.FULL -> now - markers.fullRefreshAtMs <= FORCE_REFRESH_DEDUP_MS
             }
+            if (hasCompleteSnapshot && current.errorMessage == null && isRecent) return
 
-            val headers = TraktAuthRepository.authorizedHeaders()
-            if (startGeneration != generation) return
+            val headers = headers()
+            if (!isCurrent(profileId, generation)) return
             if (headers == null) {
                 _uiState.value = TraktLibraryUiState()
                 lastRefreshAtMs = 0L
-                lastListTabsRefreshAtMs = 0L
-                resetFetchedState()
+                hasCompleteSnapshot = false
+                markers = TraktLibraryMarkers()
                 return
             }
 
-            _uiState.value = current.copy(isLoading = true, errorMessage = null)
+            if (mode == RefreshMode.AUTOMATIC && hasCompleteSnapshot) {
+                TraktSyncRepository.refresh(TrackingRefreshIntent.AUTOMATIC)
+                if (!isCurrent(profileId, generation)) return
+            }
+            val full = mode == RefreshMode.FULL ||
+                !hasCompleteSnapshot ||
+                current.errorMessage != null ||
+                now - markers.fullRefreshAtMs >= FULL_REFRESH_INTERVAL_MS
+            if (!full && !hasRemoteChanges()) {
+                lastRefreshAtMs = now
+                return
+            }
 
-            val result = runCatching {
-                fetchSnapshot(headers) { partialState ->
-                    if (startGeneration != generation) return@fetchSnapshot
-                    _uiState.value = partialState.copy(
-                        isLoading = true,
+            synchronized(stateLock) {
+                if (!isCurrent(profileId, generation)) return
+                _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
+            }
+
+            val result = runCatching { fetchAndPublish(profileId, generation, headers, full) }
+            result.exceptionOrNull()?.let { error ->
+                if (error is CancellationException) throw error
+                log.w(error) { "Failed to refresh Trakt library" }
+                val message = traktLibraryLoadErrorMessage(error)
+                synchronized(stateLock) {
+                    if (!isCurrent(profileId, generation)) return
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        hasLoaded = true,
+                        errorMessage = message,
+                    )
+                }
+                return
+            }
+
+            if (!result.getOrThrow()) return
+            persistSnapshot(profileId, generation, _uiState.value)
+            lastRefreshAtMs = now
+        }
+    }
+
+    private suspend fun fetchAndPublish(
+        profileId: Int,
+        generation: Long,
+        headers: Map<String, String>,
+        full: Boolean,
+    ): Boolean {
+        while (true) {
+            activeMutations.first { it == 0 }
+            val (version, previous) = synchronized(stateLock) {
+                if (!isCurrent(profileId, generation)) return false
+                mutationVersion to _uiState.value
+            }
+            val (snapshot, fetchedMarkers) = fetchSnapshot(headers, previous, full) { partialState ->
+                synchronized(stateLock) {
+                    if (isCurrent(profileId, generation) && isUnmodifiedSince(version)) {
+                        _uiState.value = partialState.copy(
+                            isLoading = true,
+                            hasLoaded = true,
+                            errorMessage = null,
+                        )
+                    }
+                }
+            }
+            synchronized(stateLock) {
+                if (!isCurrent(profileId, generation)) return false
+                if (isUnmodifiedSince(version)) {
+                    _uiState.value = snapshot.copy(
+                        isLoading = false,
                         hasLoaded = true,
                         errorMessage = null,
                     )
+                    markers = fetchedMarkers
+                    hasCompleteSnapshot = true
+                    return true
                 }
             }
-            result.exceptionOrNull()?.let { error ->
-                if (error is CancellationException) throw error
-                if (startGeneration != generation) return
-                log.w(error) { "Failed to refresh Trakt library" }
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    hasLoaded = true,
-                    errorMessage = traktLibraryLoadErrorMessage(error),
-                )
-                return
-            }
+        }
+    }
 
-            // The profile changed or the account was cleared while fetching; discard this snapshot.
-            if (startGeneration != generation) return
-            val snapshot = result.getOrThrow()
-            _uiState.value = snapshot.copy(
-                isLoading = false,
-                hasLoaded = true,
-                // Lists that did load are shown; the message stays so the next refresh retries the failed ones.
-                errorMessage = firstListFailure?.let { traktLibraryLoadErrorMessage(it) },
-            )
-            persistSnapshot(_uiState.value)
-            lastRefreshAtMs = now
+    private fun isUnmodifiedSince(version: Long): Boolean =
+        version == mutationVersion && activeMutations.value == 0
+
+    private fun hasRemoteChanges(): Boolean {
+        val activities = TraktSyncRepository.state.value.snapshot.activities
+        return isChanged(markers.watchlistUpdatedAt, activities?.watchlistUpdatedAt) ||
+            isChanged(markers.listsUpdatedAt, activities?.listsUpdatedAt)
+    }
+
+    private fun isChanged(stored: String?, current: String?): Boolean =
+        stored == null || (current != null && stored != current)
+
+    private suspend fun ensureAvailable() {
+        if (hasCompleteSnapshot) {
+            scope.launch { ensureFresh() }
+        } else {
+            refreshNow()
         }
     }
 
     suspend fun getMembershipSnapshot(item: LibraryItem): TraktMembershipSnapshot {
         ensureLoaded()
-        if (TraktAuthRepository.isAuthenticated.value) {
-            ensureFresh()
+        if (isAuthenticated()) {
+            ensureAvailable()
         }
-        val itemMembership = _uiState.value.membershipByContent[contentKey(item.id, item.type)].orEmpty()
-        val map = _uiState.value.listTabs.associate { tab ->
+        val state = _uiState.value
+        val itemMembership = state.membershipByContent[contentKey(item.id, item.type)].orEmpty()
+        val map = state.listTabs.associate { tab ->
             tab.key to itemMembership.contains(tab.key)
         }
         return TraktMembershipSnapshot(listMembership = map)
     }
 
     suspend fun applyMembershipChanges(item: LibraryItem, changes: TraktMembershipChanges) {
+        val profileId = ProfileRepository.activeProfileId
+        val generation = profileGeneration
         ensureLoaded()
-        val headers = TraktAuthRepository.authorizedHeaders() ?: return
-        ensureFresh()
+        val headers = headers() ?: return
+        if (!isCurrent(profileId, generation)) return
 
         val current = getMembershipSnapshot(item).listMembership
         val desired = changes.desiredMembership
-        val keys = (current.keys + desired.keys).distinct()
-        val previousState = _uiState.value
-
-        _uiState.value = applyOptimisticMembershipChanges(
-            state = previousState,
-            item = item,
-            desiredMembership = desired,
-        )
+        val previousState = synchronized(stateLock) {
+            if (!isCurrent(profileId, generation)) return
+            val previousState = _uiState.value
+            _uiState.value = applyOptimisticMembershipChanges(
+                state = previousState,
+                item = item,
+                desiredMembership = desired,
+            )
+            mutationVersion += 1L
+            activeMutations.value += 1
+            previousState
+        }
 
         try {
-            for (key in keys) {
+            for ((key, after) in desired) {
+                if (!isCurrent(profileId, generation)) return
                 val before = current[key] == true
-                val after = desired[key] == true
                 if (before == after) continue
 
                 if (key == WATCHLIST_KEY) {
@@ -288,9 +401,21 @@ object TraktLibraryRepository {
                 }
             }
         } catch (error: Throwable) {
-            _uiState.value = previousState
+            synchronized(stateLock) {
+                if (isCurrent(profileId, generation)) {
+                    _uiState.value = previousState.copy(
+                        isLoading = _uiState.value.isLoading,
+                        errorMessage = _uiState.value.errorMessage,
+                    )
+                }
+            }
             throw error
+        } finally {
+            synchronized(stateLock) {
+                if (generation == profileGeneration) activeMutations.value -= 1
+            }
         }
+        if (hasCompleteSnapshot) persistSnapshot(profileId, generation, _uiState.value)
     }
 
     private fun applyOptimisticMembershipChanges(
@@ -303,11 +428,9 @@ object TraktLibraryRepository {
         val contentKey = contentKey(item.id, item.type)
         val currentMembership = state.membershipByContent[contentKey].orEmpty()
         val updatedEntriesByList = state.entriesByList.toMutableMap()
-        val keys = (currentMembership + desiredMembership.keys).distinct()
 
-        keys.forEach { listKey ->
+        desiredMembership.forEach { (listKey, after) ->
             val before = currentMembership.contains(listKey)
-            val after = desiredMembership[listKey] == true
             if (before == after) return@forEach
 
             if (after) {
@@ -326,7 +449,7 @@ object TraktLibraryRepository {
         return rebuildUiState(
             listTabs = state.listTabs,
             entriesByList = updatedEntriesByList,
-        )
+        ).copy(isLoading = state.isLoading, errorMessage = state.errorMessage)
     }
 
     private fun resolveOptimisticItem(
@@ -393,117 +516,106 @@ object TraktLibraryRepository {
 
     private suspend fun fetchSnapshot(
         headers: Map<String, String>,
-        onPartialState: ((TraktLibraryUiState) -> Unit)? = null,
-    ): TraktLibraryUiState = withContext(Dispatchers.Default) {
-        val now = TraktPlatformClock.nowEpochMs()
-        val startGeneration = generation
-        val cachedTabs = _uiState.value.listTabs
-        val tabsAreFresh = !(
-            cachedTabs.isNotEmpty() &&
-            now - lastListTabsRefreshAtMs <= LIST_TABS_CACHE_TTL_MS
-        )
-        val allTabs = if (!tabsAreFresh) {
-            cachedTabs
+        previous: TraktLibraryUiState,
+        full: Boolean,
+        onPartialState: (TraktLibraryUiState) -> Unit,
+    ): Pair<TraktLibraryUiState, TraktLibraryMarkers> = withContext(Dispatchers.Default) {
+        val startedAtMs = now()
+        val previousMarkers = markers
+        val activities = TraktSyncRepository.state.value.snapshot.activities
+        val fetchWatchlist = full || isChanged(previousMarkers.watchlistUpdatedAt, activities?.watchlistUpdatedAt)
+        val fetchLists = full || isChanged(previousMarkers.listsUpdatedAt, activities?.listsUpdatedAt)
+        val lists = if (fetchLists) {
+            fetchListTabs(headers)
         } else {
-            fetchListTabs(headers).also {
-                lastListTabsRefreshAtMs = now
+            FetchedListTabs(previous.listTabs, previousMarkers.listUpdatedAt)
+        }
+        val changedKeys = lists.tabs.filter { tab ->
+            when {
+                full -> true
+                tab.key == WATCHLIST_KEY -> fetchWatchlist
+                !fetchLists -> false
+                else -> hasListChanged(tab, lists.updatedAt[tab.key], previous, previousMarkers)
             }
-        }
-
-        // Cached tabs may be a minute old, so only freshly fetched revisions can prove a list unchanged.
-        val watchlistActivity = if (tabsAreFresh) fetchWatchlistActivity(headers) else null
-        val retryOnly = failedListKeys
-        val reusable = when {
-            tabsAreFresh -> unchangedEntries(allTabs, watchlistActivity)
-            // Cached tabs cannot prove a list unchanged, but after a partial failure only the failed lists are retried.
-            retryOnly.isNotEmpty() -> fetchedEntriesByList.filterKeys { it !in retryOnly }
-            else -> emptyMap()
-        }
+        }.map { it.key }.toSet()
 
         val entriesByList = fetchEntriesByList(
             headers = headers,
-            allTabs = allTabs,
-            reusable = reusable,
-            onProgress = onPartialState?.let { emitPartial ->
-                { partialEntriesByList ->
-                    emitPartial(
-                        rebuildUiState(
-                            listTabs = allTabs,
-                            entriesByList = partialEntriesByList,
-                        ),
-                    )
-                }
+            allTabs = lists.tabs,
+            previousEntries = previous.entriesByList,
+            changedKeys = changedKeys,
+            onProgress = { partialEntriesByList ->
+                onPartialState(
+                    rebuildUiState(
+                        listTabs = lists.tabs,
+                        entriesByList = partialEntriesByList,
+                    ),
+                )
             },
         )
 
-        if (startGeneration == generation) {
-            fetchedListRevisions = allTabs
-                .filter { tab -> tab.type == TraktListType.PERSONAL && tab.revision != null && tab.key !in failedListKeys }
-                .associate { tab -> tab.key to tab.revision.orEmpty() }
-            fetchedWatchlistActivity = watchlistActivity
-            fetchedEntriesByList = entriesByList
-        }
-
         rebuildUiState(
-            listTabs = allTabs,
+            listTabs = lists.tabs,
             entriesByList = entriesByList,
+        ) to TraktLibraryMarkers(
+            watchlistUpdatedAt = activities?.watchlistUpdatedAt ?: previousMarkers.watchlistUpdatedAt,
+            listsUpdatedAt = activities?.listsUpdatedAt ?: previousMarkers.listsUpdatedAt,
+            listUpdatedAt = lists.updatedAt,
+            fullRefreshAtMs = if (full) startedAtMs else previousMarkers.fullRefreshAtMs,
         )
     }
 
-    private fun unchangedEntries(
-        tabs: List<TraktListTab>,
-        watchlistActivity: String?,
-    ): Map<String, List<LibraryItem>> {
-        val known = fetchedEntriesByList
-        val unchanged = linkedMapOf<String, List<LibraryItem>>()
-        tabs.forEach { tab ->
-            val entries = known[tab.key] ?: return@forEach
-            val same = when (tab.type) {
-                TraktListType.WATCHLIST -> watchlistActivity != null && watchlistActivity == fetchedWatchlistActivity
-                TraktListType.PERSONAL -> tab.revision != null && fetchedListRevisions[tab.key] == tab.revision
-            }
-            if (same) unchanged[tab.key] = entries
-        }
-        return unchanged
+    private fun hasListChanged(
+        tab: TraktListTab,
+        updatedAt: String?,
+        previous: TraktLibraryUiState,
+        previousMarkers: TraktLibraryMarkers,
+    ): Boolean {
+        if (updatedAt == null || previousMarkers.listUpdatedAt[tab.key] != updatedAt) return true
+        val stored = previous.listTabs.firstOrNull { it.key == tab.key } ?: return true
+        return stored.sortBy != tab.sortBy || stored.sortHow != tab.sortHow || tab.key !in previous.entriesByList
     }
 
-    private suspend fun fetchWatchlistActivity(headers: Map<String, String>): String? =
-        try {
-            json.decodeFromString<TraktLibraryLastActivitiesDto>(
-                getJson(headers = headers, url = "$BASE_URL/sync/last_activities"),
-            ).watchlist?.updatedAt
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            null
-        }
-
     private fun loadSnapshotFromDisk() {
-        val payload = TraktLibraryStorage.loadPayload().orEmpty().trim()
+        val payload = storage.load().orEmpty().trim()
         if (payload.isBlank()) return
 
         val cached = runCatching {
             json.decodeFromString<StoredTraktLibraryPayload>(payload)
         }.onFailure {
             log.w { "Failed to parse cached Trakt library payload: ${it.message}" }
-        }.getOrNull() ?: return
+        }.getOrNull()?.takeIf { it.version == STORAGE_VERSION } ?: return
 
-        fetchedListRevisions = cached.listRevisions
-        fetchedEntriesByList = cached.entriesByList
+        val watchlistTitle = runCatching { localizedString(Res.string.trakt_watchlist) }.getOrNull()
         val state = rebuildUiState(
-            listTabs = cached.listTabs,
+            listTabs = cached.listTabs.map { tab ->
+                if (tab.key == WATCHLIST_KEY && watchlistTitle != null) tab.copy(title = watchlistTitle) else tab
+            },
             entriesByList = cached.entriesByList,
         )
+        storedContent = Triple(cached.listTabs, cached.entriesByList, cached.markers)
+        markers = cached.markers
+        hasCompleteSnapshot = true
         _uiState.value = state.copy(isLoading = false, errorMessage = null, hasLoaded = true)
     }
 
-    private fun persistSnapshot(state: TraktLibraryUiState) {
-        val payload = StoredTraktLibraryPayload(
-            listTabs = state.listTabs,
-            entriesByList = state.entriesByList,
-            listRevisions = fetchedListRevisions,
+    private fun persistSnapshot(profileId: Int, generation: Long, state: TraktLibraryUiState) {
+        val storedMarkers = markers
+        val content = Triple(state.listTabs, state.entriesByList, storedMarkers)
+        if (!isCurrent(profileId, generation) || storedContent == content) return
+        val payload = json.encodeToString(
+            StoredTraktLibraryPayload(
+                version = STORAGE_VERSION,
+                listTabs = state.listTabs,
+                entriesByList = state.entriesByList,
+                markers = storedMarkers,
+            ),
         )
-        TraktLibraryStorage.savePayload(json.encodeToString(payload))
+        synchronized(stateLock) {
+            if (!isCurrent(profileId, generation)) return
+            storage.save(payload)
+            storedContent = content
+        }
     }
 
     private suspend fun traktLibraryLoadErrorMessage(error: Throwable): String {
@@ -527,92 +639,88 @@ object TraktLibraryRepository {
         }
     }
 
-    private suspend fun fetchListTabs(headers: Map<String, String>): List<TraktListTab> {
+    private suspend fun fetchListTabs(headers: Map<String, String>): FetchedListTabs {
         val watchlistTabs = listOf(
             TraktListTab(
                 key = WATCHLIST_KEY,
-                title = getString(Res.string.trakt_watchlist),
+                title = watchlistTitle(),
                 type = TraktListType.WATCHLIST,
                 sortBy = "rank",
                 sortHow = "asc",
             ),
         )
-        return watchlistTabs + fetchPersonalLists(headers)
+        val personalLists = fetchPersonalLists(headers)
+        return personalLists.copy(tabs = watchlistTabs + personalLists.tabs)
     }
 
     private suspend fun fetchEntriesByList(
         headers: Map<String, String>,
         allTabs: List<TraktListTab>,
-        reusable: Map<String, List<LibraryItem>> = emptyMap(),
-        onProgress: ((Map<String, List<LibraryItem>>) -> Unit)? = null,
+        previousEntries: Map<String, List<LibraryItem>>,
+        changedKeys: Set<String>,
+        onProgress: (Map<String, List<LibraryItem>>) -> Unit,
     ): Map<String, List<LibraryItem>> = coroutineScope {
         val entriesByList = linkedMapOf<String, List<LibraryItem>>()
         allTabs.forEach { tab ->
-            entriesByList[tab.key] = emptyList()
+            entriesByList[tab.key] = previousEntries[tab.key].orEmpty()
         }
         val listSemaphore = Semaphore(LIST_FETCH_CONCURRENCY)
-        val failedNow = mutableSetOf<String>()
-        var firstFailure: Throwable? = null
-        val personalTabs = allTabs.filter { it.type == TraktListType.PERSONAL }
+        val personalTabs = allTabs.filter { it.type == TraktListType.PERSONAL && it.key in changedKeys }
 
-        val watchlistDeferred = async {
-            reusable[WATCHLIST_KEY] ?: listSemaphore.withPermit {
-                fetchWatchlistItems(headers)
+        val watchlistDeferred = if (WATCHLIST_KEY in changedKeys) {
+            async {
+                listSemaphore.withPermit {
+                    fetchWatchlistItems(headers)
+                }
             }
+        } else {
+            null
         }
         val personalEntries = personalTabs.associate { tab ->
             tab.key to async {
                 val listId = tab.traktListId?.toString() ?: tab.slug.orEmpty()
-                val unchanged = reusable[tab.key]
-                if (unchanged != null) {
-                    ListFetch(unchanged, null)
-                } else if (listId.isBlank()) {
-                    ListFetch(emptyList(), null)
+                if (listId.isBlank()) {
+                    emptyList()
                 } else {
-                    fetchListKeepingPrevious(fetchedEntriesByList[tab.key]) {
-                        listSemaphore.withPermit { fetchPersonalListItems(headers, tab) }
+                    listSemaphore.withPermit {
+                        fetchPersonalListItems(headers, tab)
                     }
                 }
             }
         }
 
-        entriesByList[WATCHLIST_KEY] = watchlistDeferred.await()
-        onProgress?.invoke(entriesByList.toMap())
+        watchlistDeferred?.let { entriesByList[WATCHLIST_KEY] = it.await() }
+        onProgress(entriesByList.toMap())
 
         val pendingEntries = personalEntries.toMutableMap()
         while (pendingEntries.isNotEmpty()) {
-            val (listKey, fetched) = select<Pair<String, ListFetch>> {
+            val (listKey, listItems) = select<Pair<String, List<LibraryItem>>> {
                 pendingEntries.forEach { (key, deferred) ->
                     deferred.onAwait { key to it }
                 }
             }
-            entriesByList[listKey] = fetched.items
-            fetched.failure?.let { failure ->
-                failedNow += listKey
-                if (firstFailure == null) firstFailure = failure
-            }
+            entriesByList[listKey] = listItems
             pendingEntries.remove(listKey)
-            onProgress?.invoke(entriesByList.toMap())
+            onProgress(entriesByList.toMap())
         }
 
-        failedListKeys = failedNow
-        firstListFailure = firstFailure
         entriesByList.toMap()
     }
 
-    private suspend fun fetchPersonalLists(headers: Map<String, String>): List<TraktListTab> {
+    private suspend fun fetchPersonalLists(headers: Map<String, String>): FetchedListTabs {
         val payload = getJson(headers = headers, url = "$BASE_URL/users/me/lists")
         val lists = json.decodeFromString<List<TraktListSummaryDto>>(payload)
-        return lists
+        val updatedAt = mutableMapOf<String, String>()
+        val tabs = lists
             .filter { it.type.equals("personal", ignoreCase = true) }
             .mapNotNull { list ->
                 val traktId = list.ids?.trakt
                 val listIdPath = traktId?.toString() ?: list.ids?.slug ?: return@mapNotNull null
-                val fallbackTitle = traktId?.let { getString(Res.string.trakt_list_fallback_title, it) }
-                    ?: "List $listIdPath"
                 TraktListTab(
                     key = "$PERSONAL_LIST_PREFIX$listIdPath",
-                    title = list.name?.ifBlank { null } ?: fallbackTitle,
+                    title = list.name?.ifBlank { null }
+                        ?: traktId?.let { getString(Res.string.trakt_list_fallback_title, it) }
+                        ?: "List $listIdPath",
                     type = TraktListType.PERSONAL,
                     traktListId = traktId,
                     slug = list.ids?.slug,
@@ -620,9 +728,9 @@ object TraktLibraryRepository {
                     privacy = TraktListPrivacy.fromApi(list.privacy),
                     sortBy = list.sortBy,
                     sortHow = list.sortHow,
-                    revision = list.updatedAt?.let { "$it|${list.itemCount ?: -1}" },
-                )
+                ).also { tab -> list.updatedAt?.let { updatedAt[tab.key] = it } }
             }
+        return FetchedListTabs(tabs, updatedAt)
     }
 
     private suspend fun fetchWatchlistItems(headers: Map<String, String>): List<LibraryItem> {
@@ -713,7 +821,12 @@ object TraktLibraryRepository {
         headers: Map<String, String>,
         url: String,
     ): RawHttpResponse {
-        val response = traktGetWithRetry(url = url, headers = headers)
+        val response = http.send(
+            method = "GET",
+            url = url,
+            headers = mapOf("Accept" to "application/json") + headers,
+            body = "",
+        )
         if (response.status !in 200..299) {
             throw IllegalStateException(errorMessageForStatus(response.status, localizedString(Res.string.trakt_error_request_failed)))
         }
@@ -728,7 +841,7 @@ object TraktLibraryRepository {
         body: String,
         headers: Map<String, String>,
     ): RawHttpResponse {
-        val response = httpRequestRaw(
+        val response = http.send(
             method = "POST",
             url = url,
             headers = mapOf(
@@ -736,7 +849,6 @@ object TraktLibraryRepository {
                 "Content-Type" to "application/json",
             ) + headers,
             body = body,
-            followRedirects = true,
         )
         if (response.status !in 200..299) {
             throw IllegalStateException(errorMessageForStatus(response.status, localizedString(Res.string.trakt_error_request_failed)))
@@ -959,11 +1071,50 @@ object TraktLibraryRepository {
         )
 }
 
+internal interface TraktLibraryPayloadStore {
+    fun load(): String?
+    fun save(payload: String)
+}
+
+private object PlatformTraktLibraryPayloadStore : TraktLibraryPayloadStore {
+    override fun load(): String? = TraktLibraryStorage.loadPayload()
+
+    override fun save(payload: String) {
+        TraktLibraryStorage.savePayload(payload)
+    }
+}
+
+private object TraktLibraryProfileStore : TrackingProfileStore {
+    override val providerId: TrackingProviderId = TrackingProviderId.TRAKT
+
+    override fun onProfileChanged() = Unit
+
+    override fun clearLocalState() = Unit
+
+    override fun removeStoredProfile(profileId: Int) {
+        TraktLibraryStorage.removeProfile(profileId)
+    }
+}
+
 @Serializable
 private data class StoredTraktLibraryPayload(
+    val version: Int = 0,
     val listTabs: List<TraktListTab> = emptyList(),
     val entriesByList: Map<String, List<LibraryItem>> = emptyMap(),
-    val listRevisions: Map<String, String> = emptyMap(),
+    val markers: TraktLibraryMarkers = TraktLibraryMarkers(),
+)
+
+@Serializable
+private data class TraktLibraryMarkers(
+    val watchlistUpdatedAt: String? = null,
+    val listsUpdatedAt: String? = null,
+    val listUpdatedAt: Map<String, String> = emptyMap(),
+    val fullRefreshAtMs: Long = 0L,
+)
+
+private data class FetchedListTabs(
+    val tabs: List<TraktListTab>,
+    val updatedAt: Map<String, String>,
 )
 
 @Serializable
@@ -975,18 +1126,7 @@ private data class TraktListSummaryDto(
     @SerialName("sort_by") val sortBy: String? = null,
     @SerialName("sort_how") val sortHow: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
-    @SerialName("item_count") val itemCount: Int? = null,
     val ids: TraktListIdsDto? = null,
-)
-
-@Serializable
-private data class TraktLibraryLastActivitiesDto(
-    val watchlist: TraktLibraryWatchlistActivityDto? = null,
-)
-
-@Serializable
-private data class TraktLibraryWatchlistActivityDto(
-    @SerialName("updated_at") val updatedAt: String? = null,
 )
 
 @Serializable
@@ -1057,17 +1197,3 @@ private data class TraktListShowRequestItemDto(
     val year: Int? = null,
     val ids: TraktIdsDto? = null,
 )
-
-internal class ListFetch(val items: List<LibraryItem>, val failure: Throwable?)
-
-/** One list's fetch: a failure keeps that list's previous entries (or none) instead of failing the whole refresh. */
-internal suspend fun fetchListKeepingPrevious(
-    previous: List<LibraryItem>?,
-    fetch: suspend () -> List<LibraryItem>,
-): ListFetch = try {
-    ListFetch(fetch(), null)
-} catch (error: CancellationException) {
-    throw error
-} catch (error: Exception) {
-    ListFetch(previous.orEmpty(), error)
-}

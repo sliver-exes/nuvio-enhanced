@@ -10,8 +10,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.DialogButton
 import com.nuvio.app.core.ui.DialogButtonStyle
@@ -21,6 +19,24 @@ import com.nuvio.app.core.ui.Menu
 import com.nuvio.app.core.ui.MenuItem
 import com.nuvio.app.core.ui.NuvioInputField
 import kotlinx.serialization.json.*
+
+internal data class PluginSettingOption(val label: String, val value: String)
+
+/** Plugins return the layout as free-form JSON, so entries of an unexpected type are left out. */
+internal fun pluginSettingOptions(options: JsonElement?): List<PluginSettingOption> =
+    (options as? JsonArray).orEmpty().mapNotNull { option ->
+        if (option is JsonObject) {
+            val label = option["label"].textOrNull()
+            val value = option["value"].textOrNull()
+            (label ?: value)?.let { PluginSettingOption(label = it, value = value ?: "") }
+        } else {
+            option.textOrNull()?.let { PluginSettingOption(label = it, value = it) }
+        }
+    }
+
+internal fun JsonElement?.textOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
+
+internal fun JsonElement?.booleanOrNull(): Boolean? = (this as? JsonPrimitive)?.booleanOrNull
 
 @Composable
 fun PluginSettingsDialog(
@@ -53,10 +69,10 @@ fun PluginSettingsDialog(
         ) {
             layout.forEach { element ->
                 val field = element as? JsonObject ?: return@forEach
-                val type = field.str("type") ?: "info"
-                val key = field.str("key") ?: ""
-                val label = field.str("label") ?: ""
-                val description = field.str("description")
+                val type = field["type"].textOrNull() ?: "info"
+                val key = field["key"].textOrNull() ?: ""
+                val label = field["label"].textOrNull() ?: ""
+                val description = field["description"].textOrNull()
 
                 when (type) {
                     "header" -> {
@@ -75,15 +91,13 @@ fun PluginSettingsDialog(
                         )
                     }
                     "text" -> {
-                        val value = currentSettings[key].asString() ?: ""
-                        val isPassword = (field["isPassword"] as? JsonPrimitive)?.booleanOrNull ?: false
+                        val value = currentSettings[key].textOrNull() ?: ""
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(text = label, style = MaterialTheme.typography.labelLarge)
                             NuvioInputField(
                                 value = value,
                                 onValueChange = { currentSettings[key] = JsonPrimitive(it) },
-                                placeholder = field.str("placeholder") ?: "",
-                                visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+                                placeholder = field["placeholder"].textOrNull() ?: ""
                             )
                             description?.let {
                                 Text(
@@ -95,9 +109,9 @@ fun PluginSettingsDialog(
                         }
                     }
                     "select" -> {
-                        val options = (field["options"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
-                        val defaultValue = field.str("defaultValue") ?: ""
-                        val currentValue = currentSettings[key].asString() ?: defaultValue
+                        val options = pluginSettingOptions(field["options"])
+                        val defaultValue = field["defaultValue"].textOrNull() ?: ""
+                        val currentValue = currentSettings[key].textOrNull() ?: defaultValue
                         
                         var expanded by remember { mutableStateOf(false) }
 
@@ -115,9 +129,7 @@ fun PluginSettingsDialog(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        val selectedLabel = options.find {
-                                            it.str("value") == currentValue
-                                        }?.str("label") ?: currentValue
+                                        val selectedLabel = options.find { it.value == currentValue }?.label ?: currentValue
                                         
                                         Text(text = selectedLabel.ifBlank { "Select option" })
                                         Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
@@ -128,9 +140,7 @@ fun PluginSettingsDialog(
                                     onDismissRequest = { expanded = false },
                                     modifier = Modifier.fillMaxWidth(0.8f)
                                 ) {
-                                    options.forEach { option ->
-                                        val optionLabel = option.str("label") ?: ""
-                                        val optionValue = option.str("value") ?: ""
+                                    options.forEach { (optionLabel, optionValue) ->
                                         MenuItem(
                                             text = optionLabel,
                                             selected = optionValue == currentValue,
@@ -152,9 +162,7 @@ fun PluginSettingsDialog(
                         }
                     }
                     "toggle" -> {
-                        val value = (currentSettings[key] as? JsonPrimitive)?.booleanOrNull
-                            ?: (field["defaultValue"] as? JsonPrimitive)?.booleanOrNull
-                            ?: false
+                        val value = currentSettings[key].booleanOrNull() ?: field["defaultValue"].booleanOrNull() ?: false
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -198,7 +206,3 @@ fun PluginSettingsDialog(
         }
     }
 }
-
-private fun JsonElement?.asString(): String? = (this as? JsonPrimitive)?.contentOrNull
-
-private fun JsonObject.str(name: String): String? = this[name].asString()

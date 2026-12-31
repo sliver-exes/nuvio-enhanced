@@ -2,7 +2,7 @@ package com.nuvio.app.features.plugins
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.network.SupabaseProvider
-import com.nuvio.app.features.addons.httpGetTextWithHeaders
+import com.nuvio.app.features.addons.httpGetText
 import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.features.profiles.ProfilePreload
 import com.nuvio.app.features.profiles.ProfileRepository
@@ -14,7 +14,6 @@ import io.github.jan.supabase.postgrest.rpc
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,7 +29,6 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
@@ -71,8 +69,6 @@ private data class LoadedPluginState(
     val requiresMigration: Boolean,
 )
 
-private val PLUGIN_NO_CACHE_HEADERS = mapOf("Cache-Control" to "no-cache")
-
 actual object PluginRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val log = Logger.withTag("PluginRepository")
@@ -86,7 +82,8 @@ actual object PluginRepository {
     private val statePreload = ProfilePreload<LoadedPluginState>()
     private var preloadedState: LoadedPluginState? = null
     private val activeRefreshJobs = mutableMapOf<String, Job>()
-    private val activeRefreshJobsLock = SynchronizedObject()
+    private val refreshLock = SynchronizedObject()
+    private var refreshSession = 0
     private val persistenceGeneration = atomic(0L)
     private val persistenceRevision = atomic(0L)
     private val persistenceLock = SynchronizedObject()
@@ -98,8 +95,11 @@ actual object PluginRepository {
         ensureStateLoadedForProfile(effectiveProfileId)
         if (!shouldRefreshStoredRepos) return
 
-        // Same as addons: re-read manifests and scraper code on every cold start/profile switch.
-        _uiState.value.repositories.forEach { repo ->
+        val state = _uiState.value
+        val nowEpochMs = currentEpochMillis()
+        state.repositories.filter { repo ->
+            shouldRefreshRepository(repo, state.scrapers, nowEpochMs)
+        }.forEach { repo ->
             refreshRepositoryInternal(repo.manifestUrl, pushAfterRefresh = false, ensureInitialized = false)
         }
     }
@@ -177,7 +177,6 @@ actual object PluginRepository {
                 groupStreamsByRepository = _uiState.value.groupStreamsByRepository,
                 repositories = nextRepos,
                 scrapers = nextScrapers,
-                scraperStateOverrides = _uiState.value.scraperStateOverrides,
             )
             persist()
 
@@ -208,7 +207,6 @@ actual object PluginRepository {
             val (repo, scrapers) = fetchRepositoryData(
                 manifestUrl = manifestUrl,
                 previousScrapers = previousById,
-                stateOverrides = _uiState.value.scraperStateOverrides,
             )
             _uiState.update { state ->
                 state.copy(
@@ -255,66 +253,62 @@ actual object PluginRepository {
         if (ensureInitialized) {
             initialize()
         }
-        val existingJob = synchronized(activeRefreshJobsLock) { activeRefreshJobs[manifestUrl] }
+        val existingJob = activeRefreshJobs[manifestUrl]
         if (existingJob?.isActive == true) return
 
         markRefreshing(manifestUrl)
+        val session = synchronized(refreshLock) { refreshSession }
         var refreshJob: Job? = null
         refreshJob = scope.launch {
             try {
-                val launchProfileId = currentProfileId
-                val result = try {
+                val result = runCatching {
                     val previous = _uiState.value.scrapers.associateBy { it.id }
-                    Result.success(fetchRepositoryData(manifestUrl, previous, _uiState.value.scraperStateOverrides))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Result.failure(e)
+                    fetchRepositoryData(manifestUrl, previous)
                 }
-                // The profile changed while this refresh ran; its result belongs to the old profile.
-                if (currentProfileId != launchProfileId) return@launch
-
-                _uiState.update { state ->
-                    if (state.repositories.none { it.manifestUrl == manifestUrl }) return@update state
-                    result.fold(
-                        onSuccess = { (repo, scrapers) ->
-                            val updatedRepos = state.repositories.map { existing ->
-                                if (existing.manifestUrl == manifestUrl) repo else existing
-                            }
-                            state.copy(
-                                repositories = updatedRepos,
-                                scrapers = state.scrapers.filterNot { it.repositoryUrl == manifestUrl } + scrapers,
-                            )
-                        },
-                        onFailure = { error ->
-                            state.copy(
-                                repositories = state.repositories.map { existing ->
-                                    if (existing.manifestUrl == manifestUrl) {
-                                        existing.copy(
-                                            isRefreshing = false,
-                                            errorMessage = error.message ?: runBlocking { getString(Res.string.plugins_repository_refresh_failed) },
-                                        )
-                                    } else {
-                                        existing
-                                    }
-                                },
-                            )
-                        },
-                    )
-                }
-                persist()
-                if (pushAfterRefresh) {
-                    pushToServer()
+                synchronized(refreshLock) {
+                    // After a profile switch the state belongs to the next profile, whose plugins this
+                    // would overwrite. That includes a cancelled refresh, which runCatching lets continue.
+                    if (session != refreshSession) return@synchronized
+                    _uiState.update { state ->
+                        if (state.repositories.none { it.manifestUrl == manifestUrl }) return@update state
+                        result.fold(
+                            onSuccess = { (repo, scrapers) ->
+                                val updatedRepos = state.repositories.map { existing ->
+                                    if (existing.manifestUrl == manifestUrl) repo else existing
+                                }
+                                state.copy(
+                                    repositories = updatedRepos,
+                                    scrapers = state.scrapers.filterNot { it.repositoryUrl == manifestUrl } + scrapers,
+                                )
+                            },
+                            onFailure = { error ->
+                                state.copy(
+                                    repositories = state.repositories.map { existing ->
+                                        if (existing.manifestUrl == manifestUrl) {
+                                            existing.copy(
+                                                isRefreshing = false,
+                                                errorMessage = error.message ?: runBlocking { getString(Res.string.plugins_repository_refresh_failed) },
+                                            )
+                                        } else {
+                                            existing
+                                        }
+                                    },
+                                )
+                            },
+                        )
+                    }
+                    persist()
+                    if (pushAfterRefresh) {
+                        pushToServer()
+                    }
                 }
             } finally {
-                synchronized(activeRefreshJobsLock) {
-                    if (activeRefreshJobs[manifestUrl] === refreshJob) {
-                        activeRefreshJobs.remove(manifestUrl)
-                    }
+                if (activeRefreshJobs[manifestUrl] === refreshJob) {
+                    activeRefreshJobs.remove(manifestUrl)
                 }
             }
         }
-        synchronized(activeRefreshJobsLock) { activeRefreshJobs[manifestUrl] = refreshJob }
+        activeRefreshJobs[manifestUrl] = refreshJob
     }
 
     actual fun toggleScraper(scraperId: String, enabled: Boolean) {
@@ -328,25 +322,8 @@ actual object PluginRepository {
                         scraper
                     }
                 },
-                scraperStateOverrides = if (state.scrapers.any { it.id == scraperId && it.manifestEnabled }) {
-                    state.scraperStateOverrides + (scraperId to enabled)
-                } else {
-                    state.scraperStateOverrides
-                },
             )
         }
-        persist()
-    }
-
-    actual fun exportSyncState(): JsonObject {
-        ensureStateLoadedForProfile(resolveEffectiveProfileId(ProfileRepository.activeProfileId))
-        return _uiState.value.toSyncState()
-    }
-
-    actual fun applySyncState(state: JsonObject) {
-        if (state.isEmpty()) return
-        ensureStateLoadedForProfile(resolveEffectiveProfileId(ProfileRepository.activeProfileId))
-        _uiState.update { it.withSyncState(state) }
         persist()
     }
 
@@ -449,11 +426,10 @@ actual object PluginRepository {
     private suspend fun fetchRepositoryData(
         manifestUrl: String,
         previousScrapers: Map<String, PluginScraper>,
-        stateOverrides: Map<String, Boolean>,
     ): Pair<PluginRepositoryItem, List<PluginScraper>> {
         val storageProfileId = currentProfileId
         return withContext(Dispatchers.Default) {
-            val payload = httpGetTextWithHeaders(manifestUrl, PLUGIN_NO_CACHE_HEADERS)
+            val payload = httpGetText(manifestUrl)
             val manifest = PluginManifestParser.parse(payload)
             val baseUrl = manifestUrl.substringBefore("?").removeSuffix("/manifest.json")
 
@@ -465,9 +441,9 @@ actual object PluginRepository {
                     } else {
                         "$baseUrl/${info.filename.trimStart('/')}"
                     }
-                    val scraperId = "${manifestUrl.lowercase()}:${info.id}"
-                    try {
-                        val code = httpGetTextWithHeaders(codeUrl, PLUGIN_NO_CACHE_HEADERS)
+                    runCatching {
+                        val code = httpGetText(codeUrl)
+                        val scraperId = "${manifestUrl.lowercase()}:${info.id}"
                         val cached = PluginStorage.saveScraperCode(
                             profileId = storageProfileId,
                             scraperId = scraperId,
@@ -481,7 +457,6 @@ actual object PluginRepository {
                         val enabled = when {
                             !info.enabled -> false
                             previous != null -> previous.enabled
-                            stateOverrides[scraperId] != null -> stateOverrides.getValue(scraperId)
                             else -> info.enabled
                         }
 
@@ -501,13 +476,7 @@ actual object PluginRepository {
                             formats = info.formats ?: info.supportedFormats,
                             code = code,
                         )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        // Keep the cached scraper and its enabled flag instead of dropping it on a transient failure.
-                        log.w { "Failed to fetch plugin scraper $scraperId: ${e.message}" }
-                        previousScrapers[scraperId]
-                    }
+                    }.getOrNull()
                 }
 
             val repo = PluginRepositoryItem(
@@ -555,9 +524,12 @@ actual object PluginRepository {
     }
 
     private fun pushToServer() {
+        // Read before the launch: a profile switch could pair one profile's list with another's id.
+        val profileId = currentProfileId
+        val repositories = _uiState.value.repositories
         scope.launch {
             runCatching {
-                val repos = _uiState.value.repositories.mapIndexed { index, repo ->
+                val repos = repositories.mapIndexed { index, repo ->
                     PluginPushItem(
                         url = repo.manifestUrl,
                         name = repo.name,
@@ -567,7 +539,7 @@ actual object PluginRepository {
                 }
 
                 val params = buildJsonObject {
-                    put("p_profile_id", currentProfileId)
+                    put("p_profile_id", profileId)
                     put("p_plugins", json.encodeToJsonElement(repos))
                 }
                 SupabaseProvider.client.postgrest.rpc("sync_push_plugins", params)
@@ -632,10 +604,9 @@ actual object PluginRepository {
     }
 
     private fun cancelActiveRefreshes() {
-        val jobs = synchronized(activeRefreshJobsLock) {
-            activeRefreshJobs.values.toList().also { activeRefreshJobs.clear() }
-        }
-        jobs.forEach(Job::cancel)
+        synchronized(refreshLock) { refreshSession++ }
+        activeRefreshJobs.values.forEach(Job::cancel)
+        activeRefreshJobs.clear()
     }
 
     private fun ensureStateLoadedForProfile(profileId: Int) {
@@ -685,7 +656,6 @@ actual object PluginRepository {
                     }
                     ?: emptyList(),
                 scrapers = scrapers,
-                scraperStateOverrides = stored?.scraperStateOverrides ?: emptyMap(),
             ),
             requiresMigration = requiresMigration,
         )

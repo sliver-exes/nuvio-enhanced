@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
+import com.nuvio.app.navigation.nativeNavigationBarVisible
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_back
 import nuvio.composeapp.generated.resources.calendar_title
@@ -114,18 +115,22 @@ private fun CompactToolbar(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.nuvio.colors
+    val nativeBar = nativeNavigationBarVisible()
     val showMonth = viewMode == CalendarViewMode.MONTH && state.daysByDate.isNotEmpty()
+    if (nativeBar && !showMonth) return
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        IconButton(onClick = onBack) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = stringResource(Res.string.action_back),
-                tint = colors.textPrimary,
-            )
+        if (!nativeBar) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = stringResource(Res.string.action_back),
+                    tint = colors.textPrimary,
+                )
+            }
         }
         if (showMonth) {
             MonthNavigation(
@@ -145,7 +150,9 @@ private fun CompactToolbar(
                 modifier = Modifier.weight(1f),
             )
         }
-        ViewModeButton(viewMode, onViewModeChange)
+        if (!nativeBar) {
+            ViewModeButton(viewMode, onViewModeChange)
+        }
     }
 }
 

@@ -82,7 +82,7 @@ class FloatingNavigationBarGestureTest {
                     selected = index == 0,
                     onClick = { clicks += index },
                     content = if (index == 3) {
-                        { onClick, _ ->
+                        { onClick ->
                             Box(
                                 Modifier.size(28.dp)
                                     .clickable(onClick = onClick)
@@ -107,7 +107,7 @@ class FloatingNavigationBarGestureTest {
                             detectJellyTabGestures(motion, 1f, { items }, { isRtl })
                         },
                     ) {
-                        JellyTabTargets(items, 1f, motion, false, jellyTabLabelHeight(items, false), Modifier.matchParentSize())
+                        JellyTabTargets(items, jellyTabLabelHeight(items, false), 1f, motion, false, Modifier.matchParentSize())
                     }
                 }
             }

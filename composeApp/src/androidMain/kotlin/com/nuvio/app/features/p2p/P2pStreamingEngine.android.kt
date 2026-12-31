@@ -2,22 +2,17 @@ package com.nuvio.app.features.p2p
 
 import android.app.ActivityManager
 import android.content.Context
-import android.os.StatFs
 import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
-import com.nuvio.app.core.i18n.localizedP2pCacheReduced
-import com.nuvio.app.core.i18n.localizedP2pStorageLow
 import com.nuvio.app.core.i18n.localizedP2pUnknownTorrentError
-import com.nuvio.app.core.logging.InAppLogger
-import com.nuvio.app.core.logging.loggingExceptionHandler
-import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.engine.NuvioEngine
 import com.nuvio.engine.NuvioEngineConfig
 import com.nuvio.engine.NuvioEventType
 import com.nuvio.engine.NuvioStorageMode
 import com.nuvio.engine.NuvioStream
+import com.nuvio.engine.NuvioStreamMode
 import com.nuvio.engine.NuvioTorrentProfile
 import com.nuvio.engine.NuvioUploadMode
 import java.io.File
@@ -35,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -44,7 +40,6 @@ import kotlinx.coroutines.withContext
 private const val TAG = "P2pStreamingEngine"
 private const val DIAGNOSTIC_TAG = "NuvioP2PDiag"
 private const val DIAGNOSTIC_SAMPLE_INTERVAL_MS = 1_000L
-private const val BYTES_PER_MB = 1024L * 1024L
 
 internal fun buildNuvioEngineConfig(
     stateDirectory: File,
@@ -155,7 +150,7 @@ actual object P2pStreamingEngine {
     private val _cacheState = MutableStateFlow(P2pCacheUiState())
     actual val cacheState: StateFlow<P2pCacheUiState> = _cacheState.asStateFlow()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + loggingExceptionHandler("P2p"))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleLock = Any()
     private val startMutex = Mutex()
     private var statsJob: Job? = null
@@ -170,7 +165,8 @@ actual object P2pStreamingEngine {
     @Volatile
     private var engine: NuvioEngine? = null
     private var engineConfigurationKey: EngineConfigurationKey? = null
-    private val knownTorrentIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val knownTorrentIds = mutableSetOf<String>()
+    private val downloadStreamIds = mutableSetOf<String>()
     private var diagnosticRequestSequence = 0L
 
     fun initialize(context: Context) {
@@ -182,12 +178,6 @@ actual object P2pStreamingEngine {
         }
     }
 
-    /** The engine's own cache figures for the playback memory log line; null while no engine runs. */
-    fun memorySummary(): String? {
-        val stats = engine?.stats?.value ?: return null
-        return "engineMem=${stats.memoryCacheUsedBytes / BYTES_PER_MB}MB engineDisk=${stats.diskCacheUsedBytes / BYTES_PER_MB}MB"
-    }
-
     actual suspend fun startStream(request: P2pStreamRequest): String = withContext(Dispatchers.IO) {
         startMutex.withLock { startStreamLocked(request) }
     }
@@ -197,6 +187,9 @@ actual object P2pStreamingEngine {
             check(_state.value !is P2pStreamingState.Streaming &&
                 _state.value !is P2pStreamingState.Connecting) {
                 "Torrent cache cannot be cleared during active playback"
+            }
+            check(synchronized(lifecycleLock) { downloadStreamIds.isEmpty() }) {
+                "Torrent cache cannot be cleared while torrents are downloading"
             }
             _cacheState.value = _cacheState.value.copy(isClearing = true)
             try {
@@ -215,6 +208,67 @@ actual object P2pStreamingEngine {
             } finally {
                 _cacheState.value = _cacheState.value.copy(isClearing = false)
             }
+        }
+    }
+
+    actual suspend fun openDownloadStream(request: P2pStreamRequest): P2pDownloadStream = withContext(Dispatchers.IO) {
+        val torrentHash = canonicalP2pInfoHash(request.infoHash)
+        var opened: P2pDownloadStream? = null
+        while (opened == null) {
+            _state.first { currentTorrentId != torrentHash }
+            opened = startMutex.withLock {
+                cleanupJob?.join()
+                if (currentTorrentId == torrentHash) return@withLock null
+                val activeEngine = ensureEngine()
+                val torrentId = if (torrentHash in knownTorrentIds) {
+                    torrentHash
+                } else {
+                    withP2pMetadataTimeout {
+                        activeEngine.addMagnet(
+                            buildP2pMagnetUri(request.infoHash, (DEFAULT_TRACKERS + request.trackers).distinct()),
+                        )
+                    }.also { knownTorrentIds += it }
+                }
+                val stream = activeEngine.prepareStream(
+                    torrentId = torrentId,
+                    fileIndex = request.fileIdx,
+                    filenameHint = request.filename,
+                    mode = NuvioStreamMode.DOWNLOAD,
+                )
+                synchronized(lifecycleLock) { downloadStreamIds += stream.id }
+                P2pDownloadStream(id = stream.id, url = stream.url)
+            }
+        }
+        opened
+    }
+
+    actual suspend fun downloadStreamStats(streamId: String): P2pDownloadStreamStats? = withContext(Dispatchers.IO) {
+        val activeEngine = synchronized(lifecycleLock) {
+            engine.takeIf { streamId in downloadStreamIds }
+        } ?: return@withContext null
+        try {
+            val stats = activeEngine.currentStreamStats(streamId)
+            P2pDownloadStreamStats(
+                connectedPeers = stats.connectedPeers,
+                connectedSeeds = stats.connectedSeeds,
+                downloadRateBytesPerSecond = stats.downloadRateBytesPerSecond,
+            )
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            Log.w(TAG, "Error sampling Nuvio Engine download stream", error)
+            null
+        }
+    }
+
+    actual suspend fun closeDownloadStream(streamId: String): Unit = withContext(NonCancellable + Dispatchers.IO) {
+        startMutex.withLock {
+            val (activeEngine, idle) = synchronized(lifecycleLock) {
+                if (!downloadStreamIds.remove(streamId)) return@withLock
+                engine to (downloadStreamIds.isEmpty() && currentStreamId == null)
+            }
+            stopPreparedStream(activeEngine, streamId)
+            if (idle) closeEngine(activeEngine)
         }
     }
 
@@ -239,11 +293,14 @@ actual object P2pStreamingEngine {
         var startupStatsJob: Job? = null
         return try {
             phase.set("build_magnet")
-            val magnetUri = magnetForRequest(request)
+            val magnetUri = buildP2pMagnetUri(
+                request.infoHash,
+                (DEFAULT_TRACKERS + request.trackers).distinct(),
+            )
             logPhase(requestSequence, startedAtMs, phase.get())
 
             phase.set("ensure_engine")
-            val resolvedEngine = ensureEngine(fitStorage = true)
+            val resolvedEngine = ensureEngine()
             activeEngine = resolvedEngine
             payloadDownloadBaseline = resolvedEngine.stats.value.totalPayloadDownloadBytes
             ensureCurrentGeneration(generation)
@@ -267,10 +324,7 @@ actual object P2pStreamingEngine {
             val torrentId = if (reusedTorrent) {
                 canonicalHash
             } else {
-                resolvedEngine.addMagnetRacingCache(request.infoHash, magnetUri).also {
-                    // A shutdown during the add has already cleared the set; its engine is gone with the torrent.
-                    if (engine === resolvedEngine) knownTorrentIds += it
-                }
+                resolvedEngine.addMagnet(magnetUri).also { knownTorrentIds += it }
             }
             ensureCurrentGeneration(generation)
             Log.i(
@@ -278,15 +332,6 @@ actual object P2pStreamingEngine {
                 "start request=$requestSequence phase=${phase.get()} complete elapsedMs=${elapsedSince(startedAtMs)} " +
                     "torrent=${diagnosticId(torrentId)} cached=$reusedTorrent",
             )
-
-            val fileIndex = if (request.fileIdx == null && request.episode != null) {
-                val files = resolvedEngine.files(torrentId).map { P2pTorrentFile(it.index, it.path, it.size) }
-                pickP2pTorrentFile(files, null, request.filename, request.season, request.episode)
-                    ?: throw P2pStreamingException("No file in this torrent matches episode ${request.episode}")
-            } else {
-                request.fileIdx
-            }
-            ensureCurrentGeneration(generation)
 
             phase.set("prepare_stream")
             Log.i(
@@ -296,7 +341,7 @@ actual object P2pStreamingEngine {
             )
             val stream = resolvedEngine.prepareStream(
                 torrentId = torrentId,
-                fileIndex = fileIndex,
+                fileIndex = request.fileIdx,
                 filenameHint = request.filename,
             )
             preparedStream = stream
@@ -468,7 +513,7 @@ actual object P2pStreamingEngine {
         detached.streamId?.let { streamId ->
             stopPreparedStream(detached.engine, streamId)
         }
-        if (shutdownEngine) {
+        if (shutdownEngine && synchronized(lifecycleLock) { downloadStreamIds.isEmpty() }) {
             closeEngine(detached.engine)
         }
     }
@@ -500,16 +545,18 @@ actual object P2pStreamingEngine {
         }
     }
 
-    private suspend fun ensureEngine(fitStorage: Boolean = false): NuvioEngine {
+    private suspend fun ensureEngine(): NuvioEngine {
         val startedAtMs = SystemClock.elapsedRealtime()
         P2pSettingsRepository.ensureLoaded()
         val settings = P2pSettingsRepository.uiState.value
         val configurationKey = EngineConfigurationKey(
             uploadEnabled = settings.enableUpload,
             torrentProfile = settings.torrentProfile,
-            cacheSize = if (fitStorage) fitCacheToStorage(settings.cacheSize) else settings.cacheSize,
+            cacheSize = settings.cacheSize,
         )
-        engine?.takeIf { engineConfigurationKey == configurationKey }?.let {
+        engine?.takeIf {
+            engineConfigurationKey == configurationKey || synchronized(lifecycleLock) { downloadStreamIds.isNotEmpty() }
+        }?.let {
             Log.i(
                 DIAGNOSTIC_TAG,
                 "engine reuse configuration=$configurationKey elapsedMs=${elapsedSince(startedAtMs)}",
@@ -545,7 +592,6 @@ actual object P2pStreamingEngine {
         ).also { created ->
             engine = created
             engineConfigurationKey = configurationKey
-            knownTorrentIds.clear()
             observeEngineEvents(created)
             Log.i(
                 TAG,
@@ -557,33 +603,6 @@ actual object P2pStreamingEngine {
                     "version=${NuvioEngine.version} backend=${NuvioEngine.protocolBackendVersion}",
             )
         }
-    }
-
-    /**
-     * The cache size the free storage can carry. The budget is a ceiling the engine fills while it
-     * streams, so a phone that is nearly full runs out of space for everything else (databases,
-     * preferences) long before the engine stops. Shrinks the cache and says so, or refuses when even
-     * the smallest does not fit.
-     */
-    private fun fitCacheToStorage(requested: P2pCacheSize): P2pCacheSize {
-        val context = requireContext()
-        val cacheRoot = File(context.cacheDir, "nuvio-engine")
-        val free = runCatching { StatFs(context.cacheDir.path).availableBytes }.getOrNull() ?: return requested
-        val alreadyCached = runCatching { measureP2pPayloadBytes(cacheRoot) }.getOrDefault(0L)
-        val fitted = affordableCacheSize(requested, free + alreadyCached)
-        if (fitted == null) {
-            InAppLogger.warn("P2p/Storage", "refusing to stream: free=${free / BYTES_PER_MB}MB cached=${alreadyCached / BYTES_PER_MB}MB")
-            throw P2pStreamingException(localizedP2pStorageLow())
-        }
-        if (fitted != requested) {
-            InAppLogger.warn(
-                "P2p/Storage",
-                "cache reduced from ${requested.name} to ${fitted.name}: free=${free / BYTES_PER_MB}MB cached=${alreadyCached / BYTES_PER_MB}MB",
-            )
-            val message = localizedP2pCacheReduced((fitted.bytes / (1024L * BYTES_PER_MB)).toInt())
-            scope.launch(Dispatchers.Main) { NuvioToastController.show(message, durationMillis = 4000L) }
-        }
-        return fitted
     }
 
     private suspend fun closeEngine(target: NuvioEngine?) {
@@ -893,7 +912,7 @@ actual object P2pStreamingEngine {
         }
     }
 
-    internal fun memoryStorageCapacityBytes(context: Context): Long {
+    private fun memoryStorageCapacityBytes(context: Context): Long {
         val activityManager = context.getSystemService(ActivityManager::class.java)
         val memoryInfo = ActivityManager.MemoryInfo()
         activityManager?.getMemoryInfo(memoryInfo)
@@ -912,7 +931,7 @@ actual object P2pStreamingEngine {
         }
     }
 
-    internal fun requireContext(): Context =
+    private fun requireContext(): Context =
         appContext ?: throw P2pStreamingException("P2P streaming engine is not initialized")
 
     private fun logPhase(requestSequence: Long, startedAtMs: Long, phase: String) {
@@ -936,5 +955,26 @@ actual object P2pStreamingEngine {
     private fun diagnosticMessage(value: String?): String =
         value?.replace('\n', ' ')?.replace('\r', ' ')?.take(160) ?: "none"
 
-    internal val DEFAULT_TRACKERS = P2P_PUBLIC_TRACKERS
+    private val DEFAULT_TRACKERS = listOf(
+        "udp://zer0day.ch:1337/announce",
+        "udp://tracker.publictracker.xyz:6969/announce",
+        "udp://tracker.opentrackr.org:1337/announce",
+        "udp://open.demonii.com:1337/announce",
+        "udp://open.stealth.si:80/announce",
+        "http://tracker.renfei.net:8080/announce",
+        "udp://udp.tracker.projectk.org:23333/announce",
+        "udp://tracker.tryhackx.org:6969/announce",
+        "udp://tracker.torrent.eu.org:451/announce",
+        "udp://tracker.theoks.net:6969/announce",
+        "udp://tracker.startwork.cv:1337/announce",
+        "udp://tracker.qu.ax:6969/announce",
+        "udp://tracker.plx.im:6969/announce",
+        "udp://tracker.nyaa.vc:6969/announce",
+        "udp://tracker.iperson.xyz:6969/announce",
+        "udp://tracker.gmi.gd:6969/announce",
+        "udp://tracker.fnix.net:6969/announce",
+        "udp://tracker.flatuslifir.is:6969/announce",
+        "udp://tracker.ducks.party:1984/announce",
+        "udp://tracker.bluefrog.pw:2710/announce",
+    )
 }

@@ -20,17 +20,12 @@ internal data class SubtitleFont(val id: String, val name: String, val legacyIds
 internal object SubtitleFonts {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun installed(): List<SubtitleFont> = installedOrNull().orEmpty()
-
-    /** Null when the list exists but cannot be read, so callers do not overwrite it with an empty one. */
-    private fun installedOrNull(): List<SubtitleFont>? = runCatching {
-        val bytes = SubtitleFontStorage.read("fonts.json") ?: return@runCatching emptyList<SubtitleFont>()
-        migrateLegacyIds(
-            json.decodeFromString<List<SubtitleFont>>(bytes.decodeToString()).filter {
-                it.id.matches(Regex("custom-[a-f0-9-]{36}"))
-            },
-        )
-    }.getOrNull()
+    fun installed(): List<SubtitleFont> = runCatching {
+        val bytes = SubtitleFontStorage.read("fonts.json") ?: return emptyList()
+        migrateLegacyIds(json.decodeFromString<List<SubtitleFont>>(bytes.decodeToString()).filter {
+            it.id.matches(Regex("custom-[a-f0-9-]{36}"))
+        })
+    }.getOrDefault(emptyList())
 
     /** Maps an id saved before ids were derived from the file to the id the same font has now. */
     fun currentId(id: String): String =
@@ -55,42 +50,25 @@ internal object SubtitleFonts {
     }
 
     fun remove(id: String) {
-        installedOrNull()?.let { fonts ->
-            SubtitleFontStorage.write("fonts.json", Json.encodeToString(fonts.filterNot { it.id == id }).encodeToByteArray())
-            SubtitleFontStorage.remove(id)
-        }
+        SubtitleFontStorage.write("fonts.json", Json.encodeToString(installed().filterNot { it.id == id }).encodeToByteArray())
+        SubtitleFontStorage.remove(id)
     }
 
-    /**
-     * Fonts imported with a random id are moved to the id of their content, so the same file has the
-     * same id on every device. The old id stays in [SubtitleFont.legacyIds] for saved choices.
-     */
+    // Random ids made the synced font choice point to a file missing on every other device.
     private fun migrateLegacyIds(fonts: List<SubtitleFont>): List<SubtitleFont> {
         if (fonts.all { isContentId(it.id) }) return fonts
-        val migrated = LinkedHashMap<String, SubtitleFont>()
-        val oldFiles = mutableListOf<String>()
-        for (font in fonts) {
-            val bytes = if (isContentId(font.id)) null else SubtitleFontStorage.read(font.id)
-            if (bytes == null) {
-                // Already content-addressed, or the file cannot be read: keep the entry as it is.
-                val existing = migrated[font.id]
-                migrated[font.id] = if (existing == null) font else existing.copy(legacyIds = (existing.legacyIds + font.legacyIds).distinct())
-                continue
-            }
+        val migrated = fonts.map { font ->
+            if (isContentId(font.id)) return@map font
+            val bytes = SubtitleFontStorage.read(font.id) ?: return@map font
             val id = subtitleFontId(bytes)
             SubtitleFontStorage.write(id, bytes)
-            oldFiles += font.id
-            val existing = migrated[id]
-            val legacyIds = (font.legacyIds + font.id + existing?.legacyIds.orEmpty()).distinct()
-            migrated[id] = SubtitleFont(id, existing?.name ?: font.name, legacyIds)
-        }
-        val result = migrated.values.toList()
-        SubtitleFontStorage.write("fonts.json", Json.encodeToString(result).encodeToByteArray())
-        oldFiles.forEach { SubtitleFontStorage.remove(it) }
-        return result
+            SubtitleFontStorage.remove(font.id)
+            SubtitleFont(id, font.name, font.legacyIds + font.id)
+        }.distinctBy { it.id }
+        SubtitleFontStorage.write("fonts.json", Json.encodeToString(migrated).encodeToByteArray())
+        return migrated
     }
 
-    // Version nibble 8 marks an id built by subtitleFontId; random ids are version 4.
     private fun isContentId(id: String): Boolean = id.getOrNull("custom-".length + 14) == '8'
 }
 
@@ -121,6 +99,12 @@ internal fun isSupportedSubtitleFont(name: String, bytes: ByteArray): Boolean {
 }
 
 @Composable
+internal fun rememberSubtitleLineHeightEm(id: String): Float? =
+    produceState<Float?>(null, id) {
+        value = withContext(Dispatchers.Default) { runCatching { SubtitleFontStorage.lineHeightEm(id) }.getOrNull() }
+    }.value
+
+@Composable
 internal fun rememberSubtitleFontFamily(id: String): FontFamily {
     val family = produceState<FontFamily>(FontFamily.SansSerif, id) {
         value = withContext(Dispatchers.Default) {
@@ -142,7 +126,35 @@ internal expect object SubtitleFontStorage {
     fun write(name: String, bytes: ByteArray)
     fun remove(name: String)
     fun fontFamily(id: String): FontFamily?
+    fun lineHeightEm(id: String): Float?
 }
 
 @Composable
 internal expect fun rememberSubtitleFontImporter(onResult: (Result<SubtitleFont>) -> Unit): () -> Unit
+
+internal fun subtitleFontLineHeightEm(bytes: ByteArray): Float? {
+    if (bytes.size < 12) return null
+    fun uint16(offset: Int) = ((bytes[offset].toInt() and 255) shl 8) or (bytes[offset + 1].toInt() and 255)
+    fun int16(offset: Int) = uint16(offset).toShort().toInt()
+    fun uint32(offset: Int): Long = (0..3).fold(0L) { value, i -> (value shl 8) or (bytes[offset + i].toLong() and 255) }
+    fun table(tag: String, minLength: Int): Int? {
+        val count = uint16(4)
+        if (12L + count * 16L > bytes.size) return null
+        return (0 until count).firstNotNullOfOrNull { index ->
+            val record = 12 + index * 16
+            val start = uint32(record + 8)
+            if (bytes.decodeToString(record, record + 4) == tag && start + minLength <= bytes.size) start.toInt() else null
+        }
+    }
+    val head = table("head", 20) ?: return null
+    val unitsPerEm = uint16(head + 18).takeIf { it > 0 } ?: return null
+    val os2 = table("OS/2", 78)
+    val winHeight = os2?.let { int16(it + 74) + int16(it + 76) } ?: 0
+    val height = if (winHeight != 0) {
+        winHeight
+    } else {
+        val hhea = table("hhea", 8) ?: return null
+        int16(hhea + 4) - int16(hhea + 6)
+    }
+    return (height.toFloat() / unitsPerEm).takeIf { it > 0f }
+}

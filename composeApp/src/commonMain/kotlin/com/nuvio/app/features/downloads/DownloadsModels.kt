@@ -1,100 +1,24 @@
 package com.nuvio.app.features.downloads
 
-import com.nuvio.app.features.streams.StreamAutoPlaySource
 import com.nuvio.app.features.player.SubtitleAddonRequest
 import com.nuvio.app.features.streams.StreamSubtitle
 import kotlinx.serialization.Serializable
 import kotlinx.coroutines.runBlocking
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.downloads_enqueue_missing_url
+import nuvio.composeapp.generated.resources.downloads_enqueue_p2p_disabled
 import nuvio.composeapp.generated.resources.downloads_enqueue_replaced
-import nuvio.composeapp.generated.resources.downloads_enqueue_queued
 import nuvio.composeapp.generated.resources.downloads_enqueue_started
-import nuvio.composeapp.generated.resources.downloads_enqueue_torrents_disabled
 import nuvio.composeapp.generated.resources.downloads_enqueue_unsupported_format
 import org.jetbrains.compose.resources.getString
-import org.jetbrains.compose.resources.StringResource
-import nuvio.composeapp.generated.resources.downloads_resolution_720p
-import nuvio.composeapp.generated.resources.downloads_resolution_1080p
-import nuvio.composeapp.generated.resources.downloads_resolution_2160p
 
 @Serializable
 enum class DownloadStatus {
-    Queued,
     Downloading,
     Paused,
     Completed,
     Failed,
 }
-
-enum class DownloadPreferredResolution(
-    val resolution: Int,
-    val label: StringResource,
-) {
-    P720(720, Res.string.downloads_resolution_720p),
-    P1080(1080, Res.string.downloads_resolution_1080p),
-    P2160(2160, Res.string.downloads_resolution_2160p);
-
-    companion object {
-        val DEFAULT = P1080
-
-        fun fromStorage(value: String?): DownloadPreferredResolution =
-            entries.firstOrNull { it.name == value?.trim() } ?: DEFAULT
-    }
-}
-
-/** A user-adjustable cap on how many downloads may run at once. */
-enum class DownloadConcurrencyLimit(
-    val storageKey: String,
-    val defaultValue: Int,
-) {
-    TotalDownloads("max_download_concurrency", 3),
-    EpisodesPerShow("max_series_episode_concurrency", 3),
-    ConcurrentShows("max_concurrent_shows", 3);
-
-    fun clamp(value: Int): Int = value.coerceIn(1, MAX_VALUE)
-
-    companion object {
-        const val MAX_VALUE = DownloadQueuePolicy.MAX_ACTIVE_DOWNLOADS
-    }
-}
-
-@Serializable
-data class SmartDownloadsSettings(
-    val enabled: Boolean = false,
-    val autoDeleteWatched: Boolean = false,
-    val autoDownloadNext: Boolean = false,
-    val autoDownloadTriggerPercent: Int = DEFAULT_TRIGGER_PERCENT,
-    val sourceScope: StreamAutoPlaySource = StreamAutoPlaySource.ALL_SOURCES,
-    val selectedAddons: Set<String> = emptySet(),
-    val selectedPlugins: Set<String> = emptySet(),
-) {
-    val searchesAllSources: Boolean
-        get() = sourceScope == StreamAutoPlaySource.ALL_SOURCES && selectedAddons.isEmpty() && selectedPlugins.isEmpty()
-
-    val isEnabled: Boolean
-        get() = autoDeleteWatched || autoDownloadNext
-
-    companion object {
-        const val START_TRIGGER_PERCENT = 5
-        const val DEFAULT_TRIGGER_PERCENT = 25
-        val TRIGGER_PERCENT_OPTIONS: List<Int> = listOf(5, 10, 25, 50, 75, 90)
-
-        fun normalizeTriggerPercent(percent: Int): Int {
-            if (percent in TRIGGER_PERCENT_OPTIONS) return percent
-            return TRIGGER_PERCENT_OPTIONS.minByOrNull { kotlin.math.abs(it - percent) } ?: DEFAULT_TRIGGER_PERCENT
-        }
-    }
-}
-
-/** Intro/outro range saved at download time so skipping works offline. */
-@Serializable
-data class DownloadSkipInterval(
-    val startTime: Double,
-    val endTime: Double,
-    val type: String,
-    val provider: String,
-)
 
 @Serializable
 data class DownloadItem(
@@ -115,16 +39,13 @@ data class DownloadItem(
     val streamSubtitle: String? = null,
     val providerName: String,
     val providerAddonId: String? = null,
-    val bingeGroup: String? = null,
     val sourceUrl: String,
-    /** Set when the file comes from a torrent, which the P2P engine serves while the download runs. */
-    val torrent: DownloadTorrentSource? = null,
     val sourceHeaders: Map<String, String> = emptyMap(),
     val sourceResponseHeaders: Map<String, String> = emptyMap(),
+    val torrentSource: DownloadTorrentSource? = null,
     val subtitleRequests: List<SubtitleAddonRequest> = emptyList(),
     val sourceSubtitles: List<StreamSubtitle> = emptyList(),
     val localFileUri: String? = null,
-    val skipIntervals: List<DownloadSkipInterval> = emptyList(),
     val fileName: String,
     val status: DownloadStatus,
     val downloadedBytes: Long = 0L,
@@ -132,42 +53,12 @@ data class DownloadItem(
     val errorMessage: String? = null,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
-    /**
-     * The finished download this one re-downloads. It stays playable until this download completes,
-     * then its file is deleted; if this one is cancelled it comes back as the record.
-     */
-    val replaces: DownloadItem? = null,
-    /**
-     * File name of an earlier download of the same content whose partial file this one continues.
-     * The platform adopts that file and checks it overlaps the new source before resuming.
-     */
-    val resumeFromFileName: String? = null,
-    /**
-     * Display only, never stored: the archive of this finished download is being unpacked. The repository shows
-     * such a record as Downloading with the unpacked bytes, so every progress view reads it like a download.
-     */
-    @kotlinx.serialization.Transient
-    val extracting: Boolean = false,
 ) {
-    val contentId: String
-        get() = parentMetaId.trim().ifBlank { id }
-
     val isEpisode: Boolean
         get() = seasonNumber != null && episodeNumber != null
 
-    val isActive: Boolean
-        get() = status == DownloadStatus.Downloading || status == DownloadStatus.Queued
-
-    /** Paused or failed: resuming continues a paused download and retries a failed one. */
-    val isResumable: Boolean
-        get() = status == DownloadStatus.Paused || status == DownloadStatus.Failed
-
     val isPlayable: Boolean
         get() = status == DownloadStatus.Completed && !localFileUri.isNullOrBlank()
-
-    /** A finished download whose skip segments were never saved (lookup failed or ran offline). */
-    val needsSkipBackfill: Boolean
-        get() = isPlayable && skipIntervals.isEmpty()
 
     val displaySubtitle: String
         get() = episodeTitle.orEmpty()
@@ -198,47 +89,30 @@ data class DownloadsUiState(
         get() = items.filter { it.status == DownloadStatus.Completed }
 }
 
+@Serializable
+data class DownloadTorrentSource(
+    val infoHash: String,
+    val fileIdx: Int? = null,
+    val filename: String? = null,
+    val trackers: List<String> = emptyList(),
+)
+
 enum class DownloadEnqueueResult {
     Started,
     Replaced,
-    Queued,
     MissingUrl,
     UnsupportedFormat,
-    TorrentsDisabled;
-
-    val isSuccess: Boolean
-        get() = this == Started || this == Replaced || this == Queued
+    P2pDisabled;
 
     fun toastMessage(): String = runBlocking {
         when (this@DownloadEnqueueResult) {
             Started -> getString(Res.string.downloads_enqueue_started)
             Replaced -> getString(Res.string.downloads_enqueue_replaced)
-            Queued -> getString(Res.string.downloads_enqueue_queued)
             MissingUrl -> getString(Res.string.downloads_enqueue_missing_url)
             UnsupportedFormat -> getString(Res.string.downloads_enqueue_unsupported_format)
-            TorrentsDisabled -> getString(Res.string.downloads_enqueue_torrents_disabled)
+            P2pDisabled -> getString(Res.string.downloads_enqueue_p2p_disabled)
         }
     }
-}
-
-/** How many downloads are in each unfinished state. */
-internal data class DownloadStatusCounts(
-    val downloading: Int = 0,
-    val queued: Int = 0,
-    val paused: Int = 0,
-    val failed: Int = 0,
-) {
-    val hasActive: Boolean get() = downloading > 0 || queued > 0
-}
-
-internal fun List<DownloadItem>.statusCounts(): DownloadStatusCounts {
-    val byStatus = groupingBy { it.status }.eachCount()
-    return DownloadStatusCounts(
-        downloading = byStatus[DownloadStatus.Downloading] ?: 0,
-        queued = byStatus[DownloadStatus.Queued] ?: 0,
-        paused = byStatus[DownloadStatus.Paused] ?: 0,
-        failed = byStatus[DownloadStatus.Failed] ?: 0,
-    )
 }
 
 internal fun List<DownloadItem>.sortedForSeriesDownloads(): List<DownloadItem> =
@@ -250,29 +124,3 @@ internal val downloadSeriesEpisodeComparator: Comparator<DownloadItem> =
         .thenBy { it.episodeTitle?.trim().orEmpty().lowercase() }
         .thenBy { it.title.trim().lowercase() }
         .thenBy { it.id }
-
-internal fun DownloadItem.displayTitle(): String =
-    if (isEpisode) {
-        episodeTitle?.trim()?.takeIf { it.isNotBlank() } ?: title
-    } else {
-        title
-    }
-
-/** Notification title: "Show · S1E1 · Episode title" for episodes, the plain title for movies. */
-internal fun DownloadItem.notificationTitle(): String {
-    val code = episodeCode() ?: return title
-    return listOfNotNull(
-        title.trim().takeIf { it.isNotBlank() },
-        code,
-        episodeTitle?.trim()?.takeIf { it.isNotBlank() },
-    ).joinToString(" · ")
-}
-
-/** Source labels the player shows for a played download; records saved before they existed are blank. */
-internal fun DownloadItem.offlineStreamTitle(): String = streamTitle.ifBlank { displayTitle() }
-
-internal fun DownloadItem.offlineProviderName(downloadedLabel: String): String =
-    providerName.ifBlank { downloadedLabel }
-
-internal fun isDownloadableDirectUrl(url: String?): Boolean =
-    url?.trim()?.takeIf { it.isNotBlank() }?.isSupportedDownloadUrl() == true

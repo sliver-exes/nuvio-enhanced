@@ -346,20 +346,13 @@ class WatchingPoliciesTest {
     }
 
     @Test
-    fun leavingBeforeKnownOutroIsNotComplete() {
+    fun leavingBeforeTheKnownCreditsIsNotComplete() {
         val durationMs = 2_860_000L
-        val outroStartMs = 2_795_000L
+        val creditsFraction = 2_795_000.0 / durationMs
 
-        assertFalse(isProgressComplete(2_580_000L, durationMs, isEnded = false, outroStartMs = outroStartMs))
+        assertFalse(isProgressComplete(2_580_000L, durationMs, isEnded = false, completionFraction = creditsFraction))
         assertTrue(isProgressComplete(2_580_000L, durationMs, isEnded = false))
-        assertTrue(isProgressComplete(2_800_000L, durationMs, isEnded = false, outroStartMs = outroStartMs))
-        assertTrue(isProgressComplete(2_580_000L, durationMs, isEnded = true, outroStartMs = outroStartMs))
-    }
-
-    @Test
-    fun outroAtTheVeryEndDoesNotHoldCompletion() {
-        val durationMs = 2_860_000L
-
-        assertTrue(isProgressComplete(2_580_000L, durationMs, isEnded = false, outroStartMs = 2_850_000L))
+        assertTrue(isProgressComplete(2_800_000L, durationMs, isEnded = false, completionFraction = creditsFraction))
+        assertTrue(isProgressComplete(2_580_000L, durationMs, isEnded = true, completionFraction = creditsFraction))
     }
 }

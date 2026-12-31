@@ -27,6 +27,15 @@ object StreamBadgePresentation {
         }
     }
 
+    /** A plain stream list (the player's sources, a downloaded copy) presented with the same badge rules as the groups. */
+    fun applyToStreams(streams: List<StreamItem>, rules: StreamBadgeRules): List<StreamItem> { // fork:streams:applyToStreams
+        if (streams.isEmpty() || compiledFilters(rules).isEmpty()) return streams
+        return streams.map { stream ->
+            val key = StreamBadgeMatcher.matchKey(stream)
+            withBadges(stream, cachedBadges(key, rules) ?: match(stream, key, rules))
+        }
+    }
+
     fun hasFilters(rules: StreamBadgeRules): Boolean = compiledFilters(rules).isNotEmpty()
 
     /** The badges a stream with [key] matched under [rules], or null when none has been matched yet. */

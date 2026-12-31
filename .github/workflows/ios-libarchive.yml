@@ -35,35 +35,10 @@ jobs:
       - name: Select Xcode
         run: ./scripts/ci-select-xcode.sh
 
-      - name: Probe what the iOS SDK gives libarchive's crypto switch
-        run: |
-          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
-          printf '#include <AvailabilityMacros.h>\n#ifdef MAC_OS_X_VERSION_MAX_ALLOWED\nPROBE_MAX_ALLOWED=MAC_OS_X_VERSION_MAX_ALLOWED\n#else\nPROBE_MAX_ALLOWED=undefined\n#endif\n#ifdef __APPLE__\nPROBE_APPLE=defined\n#endif\n' \
-            | xcrun --sdk iphoneos clang -arch arm64 -isysroot "${sdk}" -miphoneos-version-min=16.1 -E -x c - | grep '^PROBE_'
-          find "${sdk}/usr/include/CommonCrypto" -name '*.h' | sort | tr '\n' ' '; echo
-
       - name: Build libarchive (device, simulator, macOS test slice)
         env:
           NUVIO_LIBARCHIVE_MACOS: '1'
         run: ./scripts/build-ios-libarchive.sh 2>&1 | tee libarchive-build.log
-
-      - name: Dump the crypto members of every slice
-        if: ${{ !cancelled() }}
-        run: |
-          for slice in arm64 arm64-simulator macos; do
-            lib="build/libarchive/ios/${slice}/lib/libarchive.a"
-            echo "== ${slice}: nm -u check as the old script ran it"
-            nm -u "${lib}" | head -3 || true
-            nm -u "${lib}" | wc -l || true
-            nm -u "${lib}" | grep -q _CCKeyDerivationPBKDF || echo "pipeline status: ${PIPESTATUS[*]}"
-            echo "== ${slice}: members"
-            ar -t "${lib}" | grep -E 'crypt|hmac|digest' || true
-            echo "== ${slice}: archive_cryptor / archive_hmac symbols"
-            nm -A "${lib}" > "nmall-${slice}.txt" 2>&1 || true
-            grep -E 'archive_(cryptor|hmac)\.o' "nmall-${slice}.txt" | head -40 || true
-            echo "== ${slice}: any _CC or pbkdf symbol"
-            grep -E ' _CC|pbkdf|PBKDF' "nmall-${slice}.txt" | head -20 || true
-          done
 
       - name: The crypto symbols are linked into every slice
         run: |
@@ -72,7 +47,7 @@ jobs:
             nm -A "${lib}" > "nm-${slice}.txt"
             echo "${slice}: undefined CommonCrypto references:"
             grep -E ' U _CC' "nm-${slice}.txt" | sort -u || true
-            for symbol in _CCKeyDerivationPBKDF _CCHmac _CCCryptorCreateWithMode; do
+            for symbol in _CCKeyDerivationPBKDF _CCHmacInit _CCCryptorCreateWithMode; do
               grep -q -E " U ${symbol}\$" "nm-${slice}.txt" || { echo "${slice}: ${symbol} is not referenced by ${lib}" >&2; exit 1; }
             done
           done

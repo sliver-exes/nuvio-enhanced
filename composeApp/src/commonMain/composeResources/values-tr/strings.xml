@@ -2651,22 +2651,6 @@ Bu özelliği tamamen kendi sorumluluğunuzda kullanırsınız. P2P istediğiniz
     <string name="theme_blossom">Çiçek</string>
     <string name="theme_lagoon">Lagün</string>
     <string name="theme_sunset">Gün batımı</string>
-    <plurals name="downloads_episodes">
-        <item quantity="one">%1$d bölüm</item>
-        <item quantity="other">%1$d bölüm</item>
-    </plurals>
-    <plurals name="downloads_titles">
-        <item quantity="one">%1$d içerik</item>
-        <item quantity="other">%1$d içerik</item>
-    </plurals>
     <string name="settings_playback_exo_native_memory">ExoPlayer yerel bellek</string>
     <string name="settings_playback_exo_native_memory_description">Oynatma arabelleğini Java yığını yerine yerel bellekte tutar. Büyük dosyalar bellek baskısı olmadan daha ileri yüklenebilir.</string>
-    <plurals name="cw_premiere_in_days">
-        <item quantity="one">%1$d gün içinde prömiyer</item>
-        <item quantity="other">%1$d gün içinde prömiyer</item>
-    </plurals>
-    <plurals name="settings_homescreen_addon_catalog_count">
-        <item quantity="one">%1$d katalog</item>
-        <item quantity="other">%1$d katalog</item>
-    </plurals>
 </resources>

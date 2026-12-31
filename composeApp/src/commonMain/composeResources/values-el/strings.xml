@@ -2672,16 +2672,4 @@
     <string name="theme_blossom">Άνθος</string>
     <string name="theme_lagoon">Λιμνοθάλασσα</string>
     <string name="theme_sunset">Ηλιοβασίλεμα</string>
-    <plurals name="settings_homescreen_addon_catalog_count">
-        <item quantity="one">%1$d κατάλογος</item>
-        <item quantity="other">%1$d κατάλογοι</item>
-    </plurals>
-    <plurals name="cw_premiere_in_days">
-        <item quantity="one">Πρεμιέρα σε %1$d ημέρα</item>
-        <item quantity="other">Πρεμιέρα σε %1$d ημέρες</item>
-    </plurals>
-    <plurals name="calendar_episode_count">
-        <item quantity="one">%1$d επεισόδιο</item>
-        <item quantity="other">%1$d επεισόδια</item>
-    </plurals>
 </resources>

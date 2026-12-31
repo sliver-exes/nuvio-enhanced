@@ -47,6 +47,20 @@ jobs:
           NUVIO_LIBARCHIVE_MACOS: '1'
         run: ./scripts/build-ios-libarchive.sh 2>&1 | tee libarchive-build.log
 
+      - name: Dump the crypto members of every slice
+        if: ${{ !cancelled() }}
+        run: |
+          for slice in arm64 arm64-simulator macos; do
+            lib="build/libarchive/ios/${slice}/lib/libarchive.a"
+            echo "== ${slice}: members"
+            ar -t "${lib}" | grep -E 'crypt|hmac|digest' || true
+            echo "== ${slice}: archive_cryptor / archive_hmac symbols"
+            nm -A "${lib}" > "nmall-${slice}.txt" 2>&1 || true
+            grep -E 'archive_(cryptor|hmac)\.o' "nmall-${slice}.txt" | head -40 || true
+            echo "== ${slice}: any _CC or pbkdf symbol"
+            grep -E ' _CC|pbkdf|PBKDF' "nmall-${slice}.txt" | head -20 || true
+          done
+
       - name: The crypto symbols are linked into every slice
         run: |
           for slice in arm64 arm64-simulator macos; do

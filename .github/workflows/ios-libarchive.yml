@@ -52,6 +52,10 @@ jobs:
         run: |
           for slice in arm64 arm64-simulator macos; do
             lib="build/libarchive/ios/${slice}/lib/libarchive.a"
+            echo "== ${slice}: nm -u check as the old script ran it"
+            nm -u "${lib}" | head -3 || true
+            nm -u "${lib}" | wc -l || true
+            nm -u "${lib}" | grep -q _CCKeyDerivationPBKDF || echo "pipeline status: ${PIPESTATUS[*]}"
             echo "== ${slice}: members"
             ar -t "${lib}" | grep -E 'crypt|hmac|digest' || true
             echo "== ${slice}: archive_cryptor / archive_hmac symbols"
@@ -65,11 +69,11 @@ jobs:
         run: |
           for slice in arm64 arm64-simulator macos; do
             lib="build/libarchive/ios/${slice}/lib/libarchive.a"
-            nm -u "${lib}" > "nm-${slice}.txt"
+            nm -A "${lib}" > "nm-${slice}.txt"
             echo "${slice}: undefined CommonCrypto references:"
-            grep -E ' _CC' "nm-${slice}.txt" | sort -u || true
+            grep -E ' U _CC' "nm-${slice}.txt" | sort -u || true
             for symbol in _CCKeyDerivationPBKDF _CCHmac _CCCryptorCreateWithMode; do
-              grep -q -E " ${symbol}( |$)" "nm-${slice}.txt" || { echo "${slice}: ${symbol} is not referenced by ${lib}" >&2; exit 1; }
+              grep -q -E " U ${symbol}\$" "nm-${slice}.txt" || { echo "${slice}: ${symbol} is not referenced by ${lib}" >&2; exit 1; }
             done
           done
 

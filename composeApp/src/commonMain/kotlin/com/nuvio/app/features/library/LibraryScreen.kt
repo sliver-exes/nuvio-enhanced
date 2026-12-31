@@ -96,6 +96,7 @@ import com.nuvio.app.features.watching.application.WatchingState
 import com.nuvio.app.core.poster.CustomPosterScreen
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.core.poster.withCustomPosterUrl
+import com.nuvio.app.fork.ForkLibraryHooks // fork:library
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -111,14 +112,17 @@ fun LibraryScreen(
     onSectionViewAllClick: ((LibrarySection, LibrarySortOption) -> Unit)? = null,
     onCloudFilePlay: ((CloudLibraryItem, CloudLibraryFile) -> Unit)? = null,
     onConnectCloudClick: (() -> Unit)? = null,
+    onConnectRcloneClick: (() -> Unit)? = null, // fork:library:rclone-link
     onCatalogClick: ((HomeCatalogSection) -> Unit)? = null,
     onPreviewClick: ((MetaPreview) -> Unit)? = null,
     onPreviewLongClick: ((MetaPreview) -> Unit)? = null,
     onDownloadsClick: (() -> Unit)? = null,
+    onBrowserClick: (() -> Unit)? = null, // fork:library:browser-icon
+    onOpenDownload: ((com.nuvio.app.features.downloads.DownloadItem) -> Unit)? = null, // fork:library:downloaded-tab
     onCalendarClick: (() -> Unit)? = null,
     disintegrationRequest: DisintegrationRequest<String>? = null,
 ) {
-    val uiState by remember {
+    val rawUiState by remember {
         LibraryRepository.ensureLoaded()
         LibraryRepository.uiState
     }.collectAsStateWithLifecycle()
@@ -157,6 +161,10 @@ fun LibraryScreen(
             .takeUnless { it == LibraryViewMode.Servers && !hasServers }
             ?: LibraryViewMode.Saved
     }
+    // fork:library:downloaded-tab (the Downloaded tab reads the saved flow through a state holding the downloaded titles)
+    val downloadedTab = ForkLibraryHooks.rememberDownloadedTab(sourceMode, rawUiState, onOpenDownload)
+    val uiState = downloadedTab.uiState
+    val rclone = ForkLibraryHooks.rememberRcloneCloudTab(sourceMode == LibraryViewMode.Cloud, onConnectRcloneClick) // fork:library:rclone-link
     var serverShelves by remember { mutableStateOf<List<LibraryServerShelf>?>(null) }
     var serverShelvesRequest by remember { mutableStateOf(0) }
     var selectedProviderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -182,7 +190,7 @@ fun LibraryScreen(
         selected = displaySettings.sortOption,
         sourceMode = uiState.sourceMode,
     )
-    val orderListKeys = if (sourceMode != LibraryViewMode.Saved) emptyList() else {
+    val orderListKeys = if (!sourceMode.showsLibrarySections) emptyList() else { // fork:library:downloaded-tab
         if (displaySettings.layoutMode == LibraryLayoutMode.HORIZONTAL) uiState.sections.map { it.type }
         else listOfNotNull(uiState.sections.firstOrNull { it.type == displaySettings.selectedSectionKey }?.type
             ?: uiState.sections.firstOrNull()?.type)
@@ -190,7 +198,7 @@ fun LibraryScreen(
     val providerOrders = rememberLibraryProviderOrders(uiState.sourceMode, orderListKeys, effectiveSortOption)
     val visibleSortOption = if (providerOrders.failed) LibrarySortOption.DEFAULT else effectiveSortOption
     val sortedSections = remember(uiState.sections, displaySettings, uiState.sourceMode, sourceMode, providerOrders) {
-        if (sourceMode == LibraryViewMode.Saved && displaySettings.layoutMode == LibraryLayoutMode.HORIZONTAL) {
+        if (sourceMode.showsLibrarySections && displaySettings.layoutMode == LibraryLayoutMode.HORIZONTAL) { // fork:library:downloaded-tab
             sortLibrarySections(
                 sections = uiState.sections,
                 selected = visibleSortOption,
@@ -213,7 +221,7 @@ fun LibraryScreen(
         sourceMode,
         providerOrders,
     ) {
-        if (sourceMode == LibraryViewMode.Saved && displaySettings.layoutMode == LibraryLayoutMode.VERTICAL) {
+        if (sourceMode.showsLibrarySections && displaySettings.layoutMode == LibraryLayoutMode.VERTICAL) { // fork:library:downloaded-tab
             buildLibraryVerticalProjection(
                 sections = uiState.sections,
                 sourceMode = uiState.sourceMode,
@@ -297,7 +305,7 @@ fun LibraryScreen(
 
     val disintegration = remember { LibraryDisintegrationHolder() }
     val librarySectionsDisplay = if (
-        sourceMode == LibraryViewMode.Saved &&
+        sourceMode.showsLibrarySections && // fork:library:downloaded-tab
         displaySettings.layoutMode == LibraryLayoutMode.HORIZONTAL &&
         uiState.isLoaded &&
         sortedSections.isNotEmpty()
@@ -339,7 +347,9 @@ fun LibraryScreen(
                             .padding(LocalVerticalBarPadding.current),
                     ) {
                         NuvioScreenHeader(
-                            title = if (sourceMode != LibraryViewMode.Saved) {
+                            title = if (sourceMode == LibraryViewMode.Downloaded) {
+                                stringResource(Res.string.compose_settings_root_downloads_title) // fork:library:downloaded-tab
+                            } else if (sourceMode != LibraryViewMode.Saved) {
                                 stringResource(Res.string.library_title)
                             } else {
                                 when (uiState.sourceMode) {
@@ -347,12 +357,13 @@ fun LibraryScreen(
                                     LibrarySourceMode.TRAKT -> stringResource(Res.string.library_trakt_title)
                                     LibrarySourceMode.SIMKL -> stringResource(Res.string.library_simkl_title)
                                     LibrarySourceMode.MDBLIST -> stringResource(Res.string.library_mdblist_title)
+                                    else -> ForkLibraryHooks.sourceTitle(uiState.sourceMode) // fork:library:tracker-sources
                                 }
                             },
                             modifier = Modifier.padding(horizontal = 16.dp),
                             actions = {
-                                if (sourceMode == LibraryViewMode.Saved) {
-                                    LibraryListManagementButton()
+                                if (sourceMode.showsLibrarySections) { // fork:library:downloaded-tab
+                                    if (sourceMode == LibraryViewMode.Saved) LibraryListManagementButton()
                                     val targetLayout = if (displaySettings.layoutMode == LibraryLayoutMode.HORIZONTAL) {
                                         LibraryLayoutMode.VERTICAL
                                     } else {
@@ -393,6 +404,8 @@ fun LibraryScreen(
                                         )
                                     }
                                 }
+                                downloadedTab.HeaderActions() // fork:library:downloaded-tab
+                                ForkLibraryHooks.BrowserButton(onBrowserClick) // fork:library:browser-icon
                                 if (onDownloadsClick != null) {
                                     LibraryDownloadsButton(onClick = onDownloadsClick)
                                 }
@@ -412,6 +425,7 @@ fun LibraryScreen(
             }
 
             if (sourceMode == LibraryViewMode.Cloud) {
+                if (selectedCloudItemKey == null) rclone.Row(this) // fork:library:rclone-link (the rclone remotes row)
                 cloudLibraryContent(
                     uiState = cloudUiState,
                     selectedProviderId = selectedProviderId,
@@ -442,6 +456,7 @@ fun LibraryScreen(
                     onBackToItems = { selectedCloudItemKey = null },
                     onRefresh = { CloudLibraryRepository.refresh() },
                     onConnectCloudClick = onConnectCloudClick,
+                    forkRcloneConfigured = rclone.configured, // fork:library:rclone-link
                 )
             } else if (sourceMode == LibraryViewMode.Servers) {
                 serverLibraryContent(
@@ -483,6 +498,7 @@ fun LibraryScreen(
                                         LibrarySourceMode.TRAKT -> stringResource(Res.string.library_trakt_load_failed)
                                         LibrarySourceMode.SIMKL -> stringResource(Res.string.library_simkl_load_failed)
                                         LibrarySourceMode.MDBLIST -> stringResource(Res.string.library_mdblist_load_failed)
+                                        else -> ForkLibraryHooks.loadFailedTitle(uiState.sourceMode) // fork:library:tracker-sources
                                     },
                                     message = uiState.errorMessage.orEmpty(),
                                     actionLabel = stringResource(Res.string.action_retry),
@@ -496,17 +512,19 @@ fun LibraryScreen(
                         item {
                             HomeEmptyStateCard(
                                 modifier = Modifier.padding(horizontal = 16.dp),
-                                title = when (uiState.sourceMode) {
+                                title = ForkLibraryHooks.downloadedEmptyTitle(sourceMode) ?: when (uiState.sourceMode) { // fork:library:downloaded-tab
                                     LibrarySourceMode.LOCAL -> stringResource(Res.string.library_empty_title)
                                     LibrarySourceMode.TRAKT -> stringResource(Res.string.library_trakt_empty_title)
                                     LibrarySourceMode.SIMKL -> stringResource(Res.string.library_simkl_empty_title)
                                     LibrarySourceMode.MDBLIST -> stringResource(Res.string.library_mdblist_empty_title)
+                                    else -> ForkLibraryHooks.emptyTitle(uiState.sourceMode) // fork:library:tracker-sources
                                 },
-                                message = when (uiState.sourceMode) {
+                                message = ForkLibraryHooks.downloadedEmptyMessage(sourceMode) ?: when (uiState.sourceMode) { // fork:library:downloaded-tab
                                     LibrarySourceMode.LOCAL -> stringResource(Res.string.library_empty_message)
                                     LibrarySourceMode.TRAKT -> stringResource(Res.string.library_trakt_empty_message)
                                     LibrarySourceMode.SIMKL -> stringResource(Res.string.library_simkl_empty_message)
                                     LibrarySourceMode.MDBLIST -> stringResource(Res.string.library_mdblist_empty_message)
+                                    else -> ForkLibraryHooks.emptyMessage(uiState.sourceMode) // fork:library:tracker-sources
                                 },
                             )
                         }
@@ -514,7 +532,7 @@ fun LibraryScreen(
 
                     else -> {
                         item(
-                            key = "library-saved-controls:${uiState.sourceMode}:" +
+                            key = "library-saved-controls:${sourceMode}:${uiState.sourceMode}:" + // fork:library:downloaded-tab
                                 "${displaySettings.layoutMode}:$effectiveSortOption",
                         ) {
                             LibrarySavedControls(
@@ -540,12 +558,28 @@ fun LibraryScreen(
                                 fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
                                 sortOption = effectiveSortOption,
                                 posterPattern = effectivePosterPattern,
-                                onPosterClick = onPosterClick,
-                                onSectionViewAllClick = onSectionViewAllClick,
-                                onPosterLongClick = onPosterLongClick,
+                                onPosterClick = downloadedTab.posterClick(onPosterClick), // fork:library:downloaded-tab
+                                onSectionViewAllClick = if (downloadedTab.active) null else onSectionViewAllClick, // fork:library:downloaded-tab
+                                onPosterLongClick = downloadedTab.posterLongClick(onPosterLongClick), // fork:library:downloaded-tab
                                 onDisintegrated = disintegration::onExited,
+                                activeDownloadItemFor = downloadedTab.activeDownloadItemFor, // fork:library:downloaded-tab
+                                onActiveDownloadTogglePause = downloadedTab::togglePause, // fork:library:downloaded-tab
                             )
-                            LibraryLayoutMode.VERTICAL -> libraryVerticalContent(
+                            LibraryLayoutMode.VERTICAL -> if (downloadedTab.active) {
+                                // fork:library:downloaded-tab (filling posters for active downloads)
+                                libraryVerticalContent(
+                                    projection = verticalProjection,
+                                    columns = gridColumns,
+                                    releaseInfoFor = { item -> item.releaseInfo.orEmpty() },
+                                    watchedKeys = watchedUiState.watchedKeys,
+                                    fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                                    posterPattern = effectivePosterPattern,
+                                    onPosterClick = downloadedTab.posterClick(onPosterClick),
+                                    onPosterLongClick = downloadedTab.posterLongClick(onPosterLongClick),
+                                    activeDownloadItemFor = downloadedTab.activeDownloadItemFor,
+                                    onActiveDownloadTogglePause = downloadedTab::togglePause,
+                                )
+                            } else libraryVerticalContent(
                                 projection = verticalProjection,
                                 columns = gridColumns,
                                 watchedKeys = watchedUiState.watchedKeys,
@@ -560,6 +594,8 @@ fun LibraryScreen(
             }
         }
     }
+
+    downloadedTab.Dialogs() // fork:library:downloaded-tab
 }
 
 private fun LazyListScope.cloudLibraryContent(
@@ -576,6 +612,7 @@ private fun LazyListScope.cloudLibraryContent(
     onBackToItems: () -> Unit,
     onRefresh: () -> Unit,
     onConnectCloudClick: (() -> Unit)?,
+    forkRcloneConfigured: Boolean = false, // fork:library:rclone-link
 ) {
     when {
         !uiState.isLoaded -> {
@@ -598,7 +635,9 @@ private fun LazyListScope.cloudLibraryContent(
             item {
                 HomeEmptyStateCard(
                     modifier = Modifier.padding(horizontal = 16.dp),
-                    title = stringResource(Res.string.cloud_library_connect_title),
+                    title = stringResource(
+                        if (forkRcloneConfigured) Res.string.cloud_library_no_debrid_title else Res.string.cloud_library_connect_title, // fork:library:rclone-link
+                    ),
                     message = stringResource(Res.string.cloud_library_connect_message),
                     actionLabel = stringResource(Res.string.cloud_library_connect_action),
                     onActionClick = onConnectCloudClick,
@@ -776,6 +815,11 @@ private fun LibrarySourceSwitch(
             label = stringResource(Res.string.library_source_saved),
             selected = selectedMode == LibraryViewMode.Saved,
             onClick = { onModeSelected(LibraryViewMode.Saved) },
+        )
+        LibraryChip( // fork:library:downloaded-tab
+            label = stringResource(Res.string.library_source_downloaded),
+            selected = selectedMode == LibraryViewMode.Downloaded,
+            onClick = { onModeSelected(LibraryViewMode.Downloaded) },
         )
         LibraryChip(
             label = stringResource(Res.string.library_source_cloud),
@@ -1249,11 +1293,7 @@ private fun CloudLibrarySkeletonRow(
     }
 }
 
-private enum class LibraryViewMode {
-    Saved,
-    Cloud,
-    Servers,
-}
+// fork:library:downloaded-tab: LibraryViewMode (with Downloaded) lives in LibraryDisplaySettings.kt
 
 private fun LazyListScope.librarySections(
     displaySections: List<LibraryDisplaySection>,
@@ -1265,6 +1305,8 @@ private fun LazyListScope.librarySections(
     onSectionViewAllClick: ((LibrarySection, LibrarySortOption) -> Unit)?,
     onPosterLongClick: ((LibraryItem, LibrarySection) -> Unit)?,
     onDisintegrated: (String) -> Unit,
+    activeDownloadItemFor: ((LibraryItem) -> ActiveDownloadCard?)? = null, // fork:library:downloaded-tab
+    onActiveDownloadTogglePause: ((ActiveDownloadCard) -> Unit)? = null, // fork:library:downloaded-tab
 ) {
     items(
         items = displaySections,
@@ -1290,11 +1332,19 @@ private fun LazyListScope.librarySections(
                 }
             }
             val entrySource = entry.section
+            val activeDownload = activeDownloadItemFor?.invoke(item) // fork:library:downloaded-tab
             DisintegratingContainer(
                 disintegrating = entry.exiting,
                 onDisintegrated = { onDisintegrated(entry.globalKey) },
             ) {
-                HomePosterCard(
+                if (activeDownload != null) { // fork:library:downloaded-tab
+                    ActiveDownloadPosterCard(
+                        item = activeDownload,
+                        posterPattern = posterPattern,
+                        onClick = { if (!entry.exiting) onPosterClick?.invoke(item) },
+                        onTogglePause = onActiveDownloadTogglePause?.let { callback -> { callback(activeDownload) } },
+                    )
+                } else HomePosterCard(
                     item = posterItem,
                     isWatched = WatchingState.isPosterWatched(
                         watchedKeys = watchedKeys,

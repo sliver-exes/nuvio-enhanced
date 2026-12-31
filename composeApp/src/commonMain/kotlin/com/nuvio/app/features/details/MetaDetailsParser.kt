@@ -15,7 +15,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
@@ -35,11 +34,15 @@ internal object MetaDetailsParser {
             type = meta.requiredString("type"),
             name = meta.requiredString("name"),
             imdbId = meta.string("imdb_id"),
+            tvdbId = listOf("_tvdbId", "tvdb_id").firstNotNullOfOrNull { key -> // fork:streams:details-parser
+                (meta[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotBlank)
+            },
             poster = meta.string("poster"),
             background = meta.string("background") ?: meta.string("landscapePoster")?.takeIf(String::isNotBlank),
             logo = meta.string("logo"),
             description = meta.string("description"),
             releaseInfo = meta.string("releaseInfo"),
+            released = meta.string("released"), // fork:streams:details-parser
             lastAirDate = meta.string("lastAirDate"),
             status = meta.string("status"),
             imdbRating = meta.string("imdbRating"),
@@ -63,21 +66,21 @@ internal object MetaDetailsParser {
     }
 
     private fun JsonObject.requiredString(name: String): String =
-        this[name]?.jsonPrimitive?.contentOrNull ?: error("Missing required field '$name'")
+        (this[name] as? JsonPrimitive)?.contentOrNull ?: error("Missing required field '$name'") // fork:streams:details-parser
 
     private fun JsonObject.string(name: String): String? =
-        this[name]?.jsonPrimitive?.contentOrNull
+        (this[name] as? JsonPrimitive)?.contentOrNull // fork:streams:details-parser
 
     private fun JsonObject.array(name: String): JsonArray =
         this[name] as? JsonArray ?: JsonArray(emptyList())
 
     private fun JsonObject.stringList(name: String): List<String> =
-        array(name).mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf(String::isNotBlank) }
+        array(name).mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) } // fork:streams:details-parser
 
     private fun JsonObject.stringListOrCsv(name: String): List<String> {
         val value = this[name] ?: return emptyList()
         return when (value) {
-            is JsonArray -> value.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf(String::isNotBlank) }
+            is JsonArray -> value.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) } // fork:streams:details-parser
             is JsonPrimitive -> value.contentOrNull
                 ?.split(',')
                 ?.map(String::trim)
@@ -97,10 +100,10 @@ internal object MetaDetailsParser {
         }
 
     private fun JsonObject.int(name: String): Int? =
-        this[name]?.jsonPrimitive?.intOrNull
+        (this[name] as? JsonPrimitive)?.intOrNull // fork:streams:details-parser
 
     private fun JsonObject.boolean(name: String): Boolean? =
-        this[name]?.jsonPrimitive?.booleanOrNull
+        (this[name] as? JsonPrimitive)?.booleanOrNull // fork:streams:details-parser
 
     private fun JsonObject.behaviorHints(): JsonObject =
         this["behaviorHints"] as? JsonObject ?: JsonObject(emptyMap())
@@ -256,10 +259,10 @@ internal object MetaDetailsParser {
                 streams = video.embeddedStreams(),
                 // Anime catalogs number episodes their own way and give the IMDb id and numbering
                 // beside them. Read leniently, so one addon's unusual form cannot fail the whole meta.
-                imdbId = (video["imdb_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+                imdbId = ((video["imdb_id"] ?: video["imdbId"]) as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
                     ?.takeIf { IMDB_ID.matches(it) },
-                imdbSeason = video.wholeNumber("imdbSeason"),
-                imdbEpisode = video.wholeNumber("imdbEpisode"),
+                imdbSeason = video.wholeNumber("imdbSeason") ?: video.wholeNumber("imdb_season"), // fork:streams:details-parser
+                imdbEpisode = video.wholeNumber("imdbEpisode") ?: video.wholeNumber("imdb_episode"), // fork:streams:details-parser
             )
         }
 
@@ -487,7 +490,7 @@ internal object MetaDetailsParser {
     }
 
     private fun JsonObject.long(name: String): Long? =
-        this[name]?.jsonPrimitive?.longOrNull
+        (this[name] as? JsonPrimitive)?.longOrNull // fork:streams:details-parser
 }
 
 private fun JsonElement?.asJsonObjectOrNull(): JsonObject? = this as? JsonObject

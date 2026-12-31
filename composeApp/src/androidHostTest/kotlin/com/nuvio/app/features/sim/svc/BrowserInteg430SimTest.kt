@@ -235,12 +235,23 @@ class BrowserInteg430SimTest {
         val queued = DownloadsRepository.uiState.value.items.single { it.id !in before }
         val done = driveToCompleted(queued.id, queued.fileName)
         val zipName = File(java.net.URI(assertNotNull(done.localFileUri))).name
-        // afterDownload runs on its own scope and repoints the record at the unpacked video.
-        waitFor("ArchiveAutoExtract to repoint the item at the video", timeoutMs = 90_000) {
-            item(queued.id)?.localFileUri?.substringBefore('?')?.endsWith(".mkv") == true
+        // afterDownload runs on its own scope; while it unpacks, the list shows the item as Downloading (DownloadExtraction.kt:15),
+        // and when it ends the record points at the video.
+        val where = {
+            val now = item(queued.id)
+            "item status=${now?.status} uri=${now?.localFileUri} file=${now?.fileName} err=${now?.errorMessage}; " +
+                "zip was $zipName; directory=${DownloadsPlatformDownloader.scheduler(context).directory.list()?.toList()}"
+        }
+        val deadline = System.currentTimeMillis() + 90_000
+        while (System.currentTimeMillis() < deadline) {
+            val now = item(queued.id)
+            if (now?.status == DownloadStatus.Completed && now.localFileUri?.substringBefore('?')?.endsWith(".mkv") == true) break
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(25)
         }
         val final = assertNotNull(item(queued.id))
-        assertEquals(DownloadStatus.Completed, final.status)
+        assertEquals(DownloadStatus.Completed, final.status, "ArchiveAutoExtract did not finish: ${where()}")
+        assertTrue(final.localFileUri.orEmpty().substringBefore('?').endsWith(".mkv"), "the item still points at the archive: ${where()}")
         val extracted = File(java.net.URI(assertNotNull(final.localFileUri)))
         assertTrue(video.contentEquals(extracted.readBytes()), "extracted video (from $zipName) equals the zip's video")
         assertDownloadedShowsFileName(final, "Pack.Name", "MKV")

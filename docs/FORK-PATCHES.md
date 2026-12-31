@@ -11,7 +11,7 @@ Map for the next upstream merge. Nuvio 4.4.0 = official 1.1.0 as is, plus the fo
 ## Integration notes (4.4.0)
 - Tests adapted to upstream's equivalents: AddonMergeTest, AddonDuplicateMergeTest and customAddonName tests (upstream edit log + ManagedAddon.displayTitle; AddonEditTest got the replaced-URL case), TraktPendingSyncTest tombstone tests (upstream TraktTrackingProgressProvider.applyOptimisticRemoval, TraktSimTest), TraktWatchedSyncAdapterTest (single-status traktHistoryPushFailed; anime remap is local now), NextUpEpisodeFocusTest (new play-action params).
 - iOS DownloadsPlatformDownloader.ios.kt: the fork's file (own torrent engine hand-off, resume validators, folder bookmarks, background session); upstream's iOS torrent background-task pause not taken.
-- Home hero (fork:home:hero-*): features/fork/ForkHomeHeroHooks.kt (card style + in-app trailer, default off), settings rows in features/settings/ForkHomeHeroSettings.kt (hook `forkHomeHeroSettings` in HomescreenSettingsPage), HomeScreen passes `forkHero = ForkHomeHeroHooks.config()`. Card style shows the bare artwork with the page dots inside the card (the pre-merge fork drew the dots below it).
+- Home hero (fork:home:hero-*): features/fork/ForkHomeHeroHooks.kt (card style + in-app trailer, default off), settings rows in features/settings/ForkHomeHeroSettings.kt (hook `forkHomeHeroSettings` in HomescreenSettingsPage), HomeScreen passes `forkHero = ForkHomeHeroHooks.config()`. Card style shows the bare artwork with the page dots under the card, as in 4.3.1 (hero-dots), and its loading skeleton is the same card (hero-skeleton).
 
 
 ## App shell (O6)
@@ -201,3 +201,5 @@ Each change below was made to satisfy a failing test or a lost fork behaviour; m
 
 ## part/up110-fix3 and notif-scroll
 See FIX3-440.md in the integration notes; markers: fork:player:rating, fork:services:addon-sync, fork:services:addon-url-redaction, fork:trakt:partial-failure, fork:trakt:list-isolation, fork:trakt:cache-migrate, fork:trakt:batch-removal, fork:trakt:watched-threshold, fork:trakt:defer-playback, fork:player:heuristic-tail, fork:streams:episode-scroll, ForkNscHooks (download banner, scroll back to the played stream, DownloadItem.sourceStreamKey).
+
+- home:hero-dots (HomeHeroSection wraps its body in ForkHomeHeroHooks.CardDots; the inner dots are skipped in card style) and home:hero-skeleton (HomeSkeletonLoading.HomeSkeletonHero calls ForkHomeHeroHooks.SkeletonCard first; HomeScreen passes forkHero).

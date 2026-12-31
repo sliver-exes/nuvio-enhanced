@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.SkeletonBlock
+import com.nuvio.app.fork.ForkHomeHeroConfig
+import com.nuvio.app.fork.ForkHomeHeroHooks
 import com.nuvio.app.core.ui.SkeletonPosterRow
 import com.nuvio.app.core.ui.landscapePosterHeightForWidth
 import com.nuvio.app.core.ui.landscapePosterWidth
@@ -34,7 +36,9 @@ fun HomeSkeletonHero(
     modifier: Modifier = Modifier,
     viewportHeight: Dp? = null,
     mobileBelowSectionHeightHint: Dp? = null,
+    forkHero: ForkHomeHeroConfig = ForkHomeHeroConfig(), // fork:home:hero-config
 ) {
+    if (ForkHomeHeroHooks.SkeletonCard(forkHero, modifier, viewportHeight)) return // fork:home:hero-skeleton
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()

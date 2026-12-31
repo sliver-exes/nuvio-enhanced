@@ -150,6 +150,7 @@ fun HomeHeroSection(
         pagerState.animateScrollToPage(nextPage)
     }
 
+    ForkHomeHeroHooks.CardDots(forkHero, items.size, pagerState, coroutineScope) { // fork:home:hero-dots
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -351,7 +352,7 @@ fun HomeHeroSection(
                         }
                     }
 
-                    if (items.size > 1) {
+                    if (items.size > 1 && !ForkHomeHeroHooks.bareArtwork(forkHero)) { // fork:home:hero-dots
                         if (!ForkHomeHeroHooks.bareArtwork(forkHero)) // fork:home:hero-card
                         Spacer(modifier = Modifier.height(if (layout.isTablet) 14.dp else 12.dp))
                         Row(
@@ -387,6 +388,7 @@ fun HomeHeroSection(
             }
         }
     }
+    } // fork:home:hero-dots
 }
 
 private data class HeroPageLayer(

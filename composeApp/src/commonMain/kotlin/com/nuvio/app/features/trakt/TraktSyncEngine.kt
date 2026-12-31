@@ -30,18 +30,46 @@ internal class TraktSyncEngine(
             activities.showsRatedAt != previous.showsRatedAt ||
             activities.episodesRatedAt != previous.episodesRatedAt
 
-        val watchedMovies = async { if (moviesChanged) remote.fetchWatchedMovies() else current.watchedMovies }
-        val watchedShows = async { if (episodesChanged) remote.fetchWatchedShows() else current.watchedShows }
-        val playback = async { if (playbackChanged) remote.fetchPlayback() else current.playback }
-        val droppedShows = async { if (droppedChanged) remote.fetchDroppedShows() else current.droppedShows }
-        val ratings = async { if (ratingsChanged) remote.fetchRatings() else current.ratings }
+        // fork:trakt:partial-failure - one failing endpoint keeps its previous data and is retried on the
+        // next pass; the others still update. Only a pass where everything that was asked for failed throws.
+        suspend fun <T> kotlinx.coroutines.CoroutineScope.part(changed: Boolean, keep: T, fetch: suspend () -> T) =
+            async {
+                if (!changed) return@async Result.success(keep) to false
+                try {
+                    Result.success(fetch()) to true
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Result.failure<T>(error) to true
+                }
+            }
+        val watchedMovies = part(moviesChanged, current.watchedMovies) { remote.fetchWatchedMovies() }
+        val watchedShows = part(episodesChanged, current.watchedShows) { remote.fetchWatchedShows() }
+        val playback = part(playbackChanged, current.playback) { remote.fetchPlayback() }
+        val droppedShows = part(droppedChanged, current.droppedShows) { remote.fetchDroppedShows() }
+        val ratings = part(ratingsChanged, current.ratings) { remote.fetchRatings() }
+        val movies = watchedMovies.await()
+        val shows = watchedShows.await()
+        val playbackResult = playback.await()
+        val dropped = droppedShows.await()
+        val ratingsResult = ratings.await()
+        val attempted = listOf(movies, shows, playbackResult, dropped, ratingsResult).filter { it.second }
+        if (attempted.isNotEmpty() && attempted.all { it.first.isFailure }) throw attempted.first().first.exceptionOrNull()!!
+        // A failed part leaves its activity stamps unset, so the next pass sees it as changed again.
+        var stamped = activities
+        if (movies.first.isFailure) stamped = stamped.copy(moviesWatchedAt = null)
+        if (shows.first.isFailure) stamped = stamped.copy(episodesWatchedAt = null)
+        if (playbackResult.first.isFailure) stamped = stamped.copy(moviesPausedAt = null, episodesPausedAt = null)
+        if (dropped.first.isFailure) stamped = stamped.copy(showsDroppedAt = null, showsHiddenAt = null)
+        if (ratingsResult.first.isFailure) stamped = stamped.copy(moviesRatedAt = null, showsRatedAt = null, episodesRatedAt = null)
+        if (stamped != activities) stamped = stamped.copy(all = null)
         val updated = current.copy(
-            activities = activities,
-            watchedMovies = watchedMovies.await(),
-            watchedShows = watchedShows.await(),
-            playback = playback.await(),
-            droppedShows = droppedShows.await(),
-            ratings = ratings.await(),
+            activities = stamped,
+            watchedMovies = movies.first.getOrDefault(current.watchedMovies),
+            watchedShows = shows.first.getOrDefault(current.watchedShows),
+            playback = playbackResult.first.getOrDefault(current.playback),
+            droppedShows = dropped.first.getOrDefault(current.droppedShows),
+            ratings = ratingsResult.first.getOrDefault(current.ratings),
         )
         val now = nowEpochMs()
         updated.copy(lastSyncedAtEpochMs = now, lastCheckedAtEpochMs = now)

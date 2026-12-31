@@ -1,6 +1,7 @@
 package com.nuvio.app.features.trakt
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.features.player.skip.SimklIdResolver
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tracking.TrackingMediaKind
 import com.nuvio.app.features.tracking.TrackingMediaReference
@@ -60,10 +61,16 @@ internal object TraktRatings : TrackingRatingProvider {
     override val changes: Flow<Any?>
         get() = combine(TraktSyncRepository.state, traktEpisodes) { state, episodes -> state to episodes }
 
+    // fork:tracking:season-rating - Trakt takes a season rating (the ratings list does not carry them, so a saved one
+    // shows from the session's own record only).
+    override val supportsSeasonRatings: Boolean get() = true
+
     override fun supports(media: TrackingMediaReference): Boolean =
-        media.traktIds() != null && (media.episode == null || media.episode.season != null)
+        (media.traktIds() != null && (media.episode == null || media.episode.season != null)) ||
+            media.animeRemapSource() != null // fork:tracking:anime-remap
 
     override fun rating(media: TrackingMediaReference): Double? {
+        if (media.isSeasonRating()) return null // fork:tracking:season-rating
         TraktSyncRepository.ensureLoaded()
         val ratings = TraktSyncRepository.state.value.snapshot.ratings ?: return null
         val ids = media.traktIds() ?: return null
@@ -79,7 +86,20 @@ internal object TraktRatings : TrackingRatingProvider {
     override suspend fun rate(profileId: Int, media: TrackingMediaReference, rating: Int?): TrackingMutationResult {
         if (profileId != ProfileRepository.activeProfileId) return notFound()
         TraktSyncRepository.awaitLoaded()
-        val ids = media.traktIds() ?: return notFound()
+        // fork:tracking:anime-remap - an anime known only by kitsu/mal/anilist/anidb ids goes through Simkl to its IMDb id
+        // and, for a later cour, to the matching season
+        var ids = media.traktIds()
+        var remappedSeason: Int? = null
+        if (ids == null) {
+            val remap = remapAnime(media) ?: return notFound()
+            ids = remap.first
+            remappedSeason = remap.second
+        }
+        if (media.episode == null && media.kind != TrackingMediaKind.MOVIE) {
+            val season = remappedSeason ?: media.ratingSeason
+            if (season != null) return rateSeason(ids, season, rating) // fork:tracking:season-rating
+        }
+        if (remappedSeason != null) return notFound()
         val type = media.ratingType()
         val episode = if (type == TraktRatingType.EPISODE) resolveTraktEpisode(media) ?: return notFound() else null
         val authorization = TraktHistoryService.headers() ?: return notFound()
@@ -117,6 +137,55 @@ internal object TraktRatings : TrackingRatingProvider {
         )
         TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
         return TrackingMutationResult(attemptedCount = 1)
+    }
+
+    private suspend fun remapAnime(media: TrackingMediaReference): Pair<TraktSyncIds, Int?>? {
+        val (source, id) = media.animeRemapSource() ?: return null
+        val resolved = try {
+            SimklIdResolver.resolveIds(source, id.toString(), "anime")
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val imdb = resolved.imdb?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) } ?: return null
+        return TraktSyncIds(imdb = imdb) to resolved.tvdbSeason?.takeIf { it > 1 }
+    }
+
+    // fork:tracking:season-rating
+    private suspend fun rateSeason(ids: TraktSyncIds, season: Int, rating: Int?): TrackingMutationResult {
+        val authorization = TraktHistoryService.headers() ?: return notFound()
+        val path = if (rating == null) "/sync/ratings/remove" else "/sync/ratings"
+        val body = json.encodeToString(
+            TraktRatingsRequestDto(
+                shows = listOf(
+                    TraktRatingMediaDto(
+                        ids = ids.toDto(),
+                        seasons = listOf(TraktRatingSeasonDto(number = season, rating = rating)),
+                    ),
+                ),
+            ),
+        )
+        val response = try {
+            TraktHistoryService.http.send(
+                "POST",
+                "$TRAKT_RATINGS_API_URL$path",
+                mapOf("Accept" to "application/json", "Content-Type" to "application/json") + authorization,
+                body,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log.w { "Trakt season rating request failed: ${error.message}" }
+            return notFound()
+        }
+        val result = response.body.takeIf(String::isNotBlank)
+            ?.let { runCatching { json.decodeFromString<TraktHistoryResultDto>(it) }.getOrNull() }
+        return if (response.status in 200..299 && result?.notFound.isEmpty()) {
+            TrackingMutationResult(attemptedCount = 1)
+        } else {
+            notFound()
+        }
     }
 
     override fun onEnabled() {
@@ -169,6 +238,21 @@ internal object TraktRatings : TrackingRatingProvider {
     private fun notFound() = TrackingMutationResult(attemptedCount = 1, notFoundCount = 1)
 }
 
+/** The id an anime without any Trakt-usable id can be resolved from, as `source to id`. */
+private fun TrackingMediaReference.animeRemapSource(): Pair<String, Long>? {
+    if (kind != TrackingMediaKind.ANIME || episode != null || traktIds() != null) return null
+    return when {
+        ids.kitsu != null -> "kitsu" to ids.kitsu
+        ids.mal != null -> "mal" to ids.mal
+        ids.anilist != null -> "anilist" to ids.anilist
+        ids.anidb != null -> "anidb" to ids.anidb
+        else -> null
+    }
+}
+
+private fun TrackingMediaReference.isSeasonRating(): Boolean =
+    ratingSeason != null && episode == null && kind != TrackingMediaKind.MOVIE
+
 private fun TrackingMediaReference.ratingType(): TraktRatingType = when {
     episode != null -> TraktRatingType.EPISODE
     kind == TrackingMediaKind.MOVIE -> TraktRatingType.MOVIE
@@ -220,7 +304,8 @@ internal data class TraktRatingMediaDto(
 @Serializable
 internal data class TraktRatingSeasonDto(
     @SerialName("number") val number: Int,
-    @SerialName("episodes") val episodes: List<TraktRatingEpisodeDto>,
+    @SerialName("episodes") val episodes: List<TraktRatingEpisodeDto>? = null,
+    @SerialName("rating") val rating: Int? = null, // fork:tracking:season-rating
 )
 
 @Serializable

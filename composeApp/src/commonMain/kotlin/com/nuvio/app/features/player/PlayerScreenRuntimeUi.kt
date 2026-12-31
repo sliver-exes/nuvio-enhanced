@@ -67,6 +67,9 @@ import com.nuvio.app.features.usenet.UsenetPlayback
 import kotlinx.coroutines.launch
 import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
 import com.nuvio.app.features.tracking.TrackingRatingTarget
+import com.nuvio.app.features.details.components.RatingSheet
+import com.nuvio.app.features.details.components.rememberRatingState
+import kotlin.math.roundToInt
 import com.nuvio.app.features.livetv.LiveTvRepository
 import com.nuvio.app.features.livetv.currentProgram
 import com.nuvio.app.features.livetv.rememberLiveTvEpgNowMillis
@@ -566,9 +569,11 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     LaunchedEffect(seekPreview, playbackSnapshot.isLoading) {
         seekPreview?.playbackBuffering = playbackSnapshot.isLoading
     }
-    // The fork's own in-player rating went with its ratings package; 1.1.0 has no in-player rating (dropped, fork:player:rating).
-    val canRate = false
-    val userRating: Int? = null
+    // fork:player:rating - in-player Rate button on upstream's tracking rating state
+    val ratingMedia = if (isLiveTvPlayback) null else currentTrackingMedia()
+    val ratingState by rememberRatingState(ratingMedia ?: currentTrackingMedia())
+    val canRate = ratingMedia != null && ratingState.isAvailable
+    val userRating: Int? = if (canRate) ratingState.rating?.roundToInt() else null
     val liveTvEpgNowMillis = rememberLiveTvEpgNowMillis()
     LaunchedEffect(isLiveTvPlayback) {
         if (isLiveTvPlayback) LiveTvRepository.ensureChannelsLoaded()
@@ -1329,6 +1334,24 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         onAction = { action -> applySubtitleSyncAction(action) },
         onDismiss = { subtitleSyncPanel = null },
     )
+    if (showUserRatingSheet && !isLiveTvPlayback) {
+        val ratingTarget = currentTrackingMedia()
+        RatingSheet(
+            media = ratingTarget,
+            title = activeEpisodeTitle?.takeIf { ratingTarget.episode != null && it.isNotBlank() } ?: title,
+            state = rememberRatingState(ratingTarget).value,
+            subtitle = if (ratingTarget.episode != null) {
+                listOfNotNull(
+                    title,
+                    ratingTarget.episode?.let { ep -> ep.season?.let { localizedSeasonEpisodeCode(it, ep.number) } },
+                ).joinToString(" · ")
+            } else null,
+            onDismiss = {
+                showUserRatingSheet = false
+                controlsVisible = true
+            },
+        )
+    } // fork:player:rating
     StreamInfoOverlay(
         visible = showStreamInfo,
         addonName = activeProviderName,

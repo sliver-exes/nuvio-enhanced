@@ -425,6 +425,7 @@ internal fun AppGate() {
                         playAnimation = introAnimated && !introHoldElapsed,
                         onAnimationFinished = { introHoldElapsed = true },
                         modifier = Modifier.fillMaxSize(),
+                        upstreamIntroPlayed = introAnimated,
                     )
                 }
                 AppGateScreen.Auth.name -> {

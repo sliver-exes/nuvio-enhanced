@@ -1,5 +1,6 @@
 package com.nuvio.app.features.trakt
 
+import com.nuvio.app.core.memory.PlaybackActivity
 import co.touchlab.kermit.Logger
 import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.profiles.ProfileRepository
@@ -134,6 +135,8 @@ internal object TraktSyncRepository : TrackingProfileStore {
     }
 
     suspend fun refresh(intent: TrackingRefreshIntent) {
+        // fork:trakt:defer-playback - the background loop waits while a player is open
+        if (intent == TrackingRefreshIntent.AUTOMATIC) PlaybackActivity.awaitIdle()
         awaitLoaded()
         val generation = profileGeneration
         val profileId = activeProfileId()

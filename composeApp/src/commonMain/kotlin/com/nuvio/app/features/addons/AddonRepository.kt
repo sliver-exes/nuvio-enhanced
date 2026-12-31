@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
+import com.nuvio.app.core.sync.SYNC_DIRTY_ADDONS
+import com.nuvio.app.core.sync.SyncDirtyStorage
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -108,12 +110,22 @@ object AddonRepository {
         val (rows, count) = synchronized(stateLock) {
             if (!isCurrent(target)) return
             val edits = target.pending
-            val merged = remote.applyEdits(edits)
+            val afterEdits = remote.applyEdits(edits)
+            // fork:services:addon-sync - keep unsynced local add-ons (4.3.1 dirty flag + synced baseline)
+            val plan = reconcileAddonPull(
+                afterEdits = afterEdits,
+                local = _uiState.value.addons.map { AddonRow(it.manifestUrl, it.userSetName, it.enabled) },
+                baseline = AddonStorage.loadSyncedAddonUrls(target.profileId),
+                dirty = SyncDirtyStorage.isDirty(SYNC_DIRTY_ADDONS, target.profileId),
+            )
+            val merged = plan.rows
             applyRows(merged)
             persist()
-            if (edits.isEmpty() || isUsingPrimaryAddonsFromSecondaryProfile()) return
-            if (merged == remote) {
+            if ((edits.isEmpty() && !plan.push) || isUsingPrimaryAddonsFromSecondaryProfile()) return
+            if (merged == remote && !plan.push) {
                 target.acknowledge(edits.size)
+                AddonStorage.saveSyncedAddonUrls(target.profileId, remote.map(AddonRow::manifestUrl))
+                SyncDirtyStorage.setDirty(SYNC_DIRTY_ADDONS, target.profileId, false)
                 return
             }
             merged to edits.size
@@ -122,7 +134,13 @@ object AddonRepository {
         currentCoroutineContext().ensureActive()
         if (!target.push(rows)) return
         synchronized(stateLock) {
-            if (isCurrent(target)) target.acknowledge(count)
+            if (isCurrent(target)) {
+                target.acknowledge(count)
+                if (target.pending.isEmpty()) {
+                    AddonStorage.saveSyncedAddonUrls(target.profileId, rows.map(AddonRow::manifestUrl))
+                    SyncDirtyStorage.setDirty(SYNC_DIRTY_ADDONS, target.profileId, false)
+                }
+            }
         }
     }
 
@@ -415,6 +433,7 @@ object AddonRepository {
     private fun edited(edit: AddonEdit) {
         persist()
         if (sync.account == null) return
+        SyncDirtyStorage.setDirty(SYNC_DIRTY_ADDONS, sync.profileId, true) // fork:services:addon-sync
         sync.enqueue(edit)
         schedulePush(sync)
     }

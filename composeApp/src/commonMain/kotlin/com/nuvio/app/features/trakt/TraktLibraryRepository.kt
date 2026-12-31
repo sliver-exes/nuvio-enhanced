@@ -52,6 +52,7 @@ private const val FULL_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1_000L
 private const val FORCE_REFRESH_DEDUP_MS = 10_000L
 private const val MAX_VISIBLE_ERROR_MESSAGE_LENGTH = 240
 private const val STORAGE_VERSION = 1
+private const val LEGACY_STORAGE_VERSION = 0 // fork:trakt:cache-migrate
 
 data class TraktLibraryUiState(
     val listTabs: List<TraktListTab> = emptyList(),
@@ -539,11 +540,13 @@ object TraktLibraryRepository {
             }
         }.map { it.key }.toSet()
 
+        val failedListKeys = mutableSetOf<String>() // fork:trakt:list-isolation
         val entriesByList = fetchEntriesByList(
             headers = headers,
             allTabs = lists.tabs,
             previousEntries = previous.entriesByList,
             changedKeys = changedKeys,
+            failedKeys = failedListKeys,
             onProgress = { partialEntriesByList ->
                 onPartialState(
                     rebuildUiState(
@@ -559,8 +562,13 @@ object TraktLibraryRepository {
             entriesByList = entriesByList,
         ) to TraktLibraryMarkers(
             watchlistUpdatedAt = activities?.watchlistUpdatedAt ?: previousMarkers.watchlistUpdatedAt,
-            listsUpdatedAt = activities?.listsUpdatedAt ?: previousMarkers.listsUpdatedAt,
-            listUpdatedAt = lists.updatedAt,
+            // a failed list leaves the markers unset so the next pass fetches it again
+            listsUpdatedAt = if (failedListKeys.isEmpty()) {
+                activities?.listsUpdatedAt ?: previousMarkers.listsUpdatedAt
+            } else {
+                null
+            },
+            listUpdatedAt = lists.updatedAt - failedListKeys,
             fullRefreshAtMs = if (full) startedAtMs else previousMarkers.fullRefreshAtMs,
         )
     }
@@ -584,7 +592,10 @@ object TraktLibraryRepository {
             json.decodeFromString<StoredTraktLibraryPayload>(payload)
         }.onFailure {
             log.w { "Failed to parse cached Trakt library payload: ${it.message}" }
-        }.getOrNull()?.takeIf { it.version == STORAGE_VERSION } ?: return
+        }.getOrNull()?.takeIf { it.version == STORAGE_VERSION || it.version == LEGACY_STORAGE_VERSION } ?: return
+        // fork:trakt:cache-migrate - a 4.3.1 payload carries no version: show its lists at once, but
+        // drop its markers and treat it as incomplete so the next refresh revalidates every list.
+        val migrated = cached.version == LEGACY_STORAGE_VERSION
 
         val watchlistTitle = runCatching { localizedString(Res.string.trakt_watchlist) }.getOrNull()
         val state = rebuildUiState(
@@ -593,9 +604,9 @@ object TraktLibraryRepository {
             },
             entriesByList = cached.entriesByList,
         )
-        storedContent = Triple(cached.listTabs, cached.entriesByList, cached.markers)
-        markers = cached.markers
-        hasCompleteSnapshot = true
+        markers = if (migrated) TraktLibraryMarkers() else cached.markers
+        storedContent = Triple(cached.listTabs, cached.entriesByList, markers)
+        hasCompleteSnapshot = !migrated
         _uiState.value = state.copy(isLoading = false, errorMessage = null, hasLoaded = true)
     }
 
@@ -659,12 +670,14 @@ object TraktLibraryRepository {
         previousEntries: Map<String, List<LibraryItem>>,
         changedKeys: Set<String>,
         onProgress: (Map<String, List<LibraryItem>>) -> Unit,
+        failedKeys: MutableSet<String>, // fork:trakt:list-isolation
     ): Map<String, List<LibraryItem>> = coroutineScope {
         val entriesByList = linkedMapOf<String, List<LibraryItem>>()
         allTabs.forEach { tab ->
             entriesByList[tab.key] = previousEntries[tab.key].orEmpty()
         }
         val listSemaphore = Semaphore(LIST_FETCH_CONCURRENCY)
+        val failedMutex = Mutex() // fork:trakt:list-isolation
         val personalTabs = allTabs.filter { it.type == TraktListType.PERSONAL && it.key in changedKeys }
 
         val watchlistDeferred = if (WATCHLIST_KEY in changedKeys) {
@@ -682,8 +695,18 @@ object TraktLibraryRepository {
                 if (listId.isBlank()) {
                     emptyList()
                 } else {
-                    listSemaphore.withPermit {
-                        fetchPersonalListItems(headers, tab)
+                    // fork:trakt:list-isolation - one list that answers 403/404 keeps its previous entries and is
+                    // retried on its own next pass; its siblings are not cancelled.
+                    try {
+                        listSemaphore.withPermit {
+                            fetchPersonalListItems(headers, tab)
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        log.w(error) { "Trakt list ${tab.key} failed, keeping its previous entries" }
+                        failedMutex.withLock { failedKeys += tab.key }
+                        previousEntries[tab.key].orEmpty()
                     }
                 }
             }

@@ -3,6 +3,7 @@ package com.nuvio.app.features.calendar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +53,7 @@ import kotlin.math.roundToInt
 private val GridGap = 4.dp
 private const val CELL_ASPECT = 0.72f
 private const val FOLDED_ROW_ALPHA = 0.35f
+private const val SWIPE_THRESHOLD_PX = 48f
 
 @Composable
 internal fun MonthPanel(
@@ -63,7 +66,24 @@ internal fun MonthPanel(
     onDaySelected: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
+    // fork:calendar:swipe - swipe left/right to change month
+    val canGoBack = month > state.firstMonth
+    val canGoForward = month < state.lastMonth
+    val swipe = Modifier.pointerInput(month, canGoBack, canGoForward) {
+        var totalDrag = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { totalDrag = 0f },
+            onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount },
+            onDragEnd = {
+                when {
+                    totalDrag <= -SWIPE_THRESHOLD_PX && canGoForward -> onMonthChange(month.plus(1))
+                    totalDrag >= SWIPE_THRESHOLD_PX && canGoBack -> onMonthChange(month.plus(-1))
+                }
+            },
+            onDragCancel = { totalDrag = 0f },
+        )
+    }
+    Column(modifier = swipe.then(modifier).fillMaxWidth()) {
         MonthNavigation(
             state = state,
             month = month,

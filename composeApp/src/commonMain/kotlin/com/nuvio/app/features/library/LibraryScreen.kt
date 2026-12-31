@@ -77,6 +77,7 @@ import com.nuvio.app.core.ui.shimmer
 import com.nuvio.app.core.ui.LocalVerticalBarPadding
 import com.nuvio.app.core.ui.nuvioHorizontalScrollBleed
 import com.nuvio.app.features.cloud.CloudLibraryFile
+import com.nuvio.app.features.cloud.TorboxCloudConnectDialog
 import com.nuvio.app.features.cloud.CloudLibraryItem
 import com.nuvio.app.features.cloud.CloudLibraryItemType
 import com.nuvio.app.features.cloud.CloudLibraryRepository
@@ -155,6 +156,7 @@ fun LibraryScreen(
         ServerRepository.uiState
     }.collectAsStateWithLifecycle()
     val hasServers = serversUiState.connections.any { it.enabled }
+    var showTorboxConnectDialog by rememberSaveable { mutableStateOf(false) } // fork:library:torbox-key-dialog
     var sourceModeName by rememberSaveable { mutableStateOf(LibraryViewMode.Saved.name) }
     val sourceMode = remember(sourceModeName, hasServers) {
         runCatching { LibraryViewMode.valueOf(sourceModeName) }.getOrDefault(LibraryViewMode.Saved)
@@ -457,6 +459,7 @@ fun LibraryScreen(
                     onRefresh = { CloudLibraryRepository.refresh() },
                     onConnectCloudClick = onConnectCloudClick,
                     forkRcloneConfigured = rclone.configured, // fork:library:rclone-link
+                    forkOnConnectTorboxKey = { showTorboxConnectDialog = true }, // fork:library:torbox-key-dialog
                 )
             } else if (sourceMode == LibraryViewMode.Servers) {
                 serverLibraryContent(
@@ -596,6 +599,12 @@ fun LibraryScreen(
     }
 
     downloadedTab.Dialogs() // fork:library:downloaded-tab
+    if (showTorboxConnectDialog) { // fork:library:torbox-key-dialog
+        TorboxCloudConnectDialog(
+            onDismiss = { showTorboxConnectDialog = false },
+            onConnected = { selectedCloudItemKey = null },
+        )
+    }
 }
 
 private fun LazyListScope.cloudLibraryContent(
@@ -613,6 +622,7 @@ private fun LazyListScope.cloudLibraryContent(
     onRefresh: () -> Unit,
     onConnectCloudClick: (() -> Unit)?,
     forkRcloneConfigured: Boolean = false, // fork:library:rclone-link
+    forkOnConnectTorboxKey: (() -> Unit)? = null, // fork:library:torbox-key-dialog
 ) {
     when {
         !uiState.isLoaded -> {
@@ -640,7 +650,7 @@ private fun LazyListScope.cloudLibraryContent(
                     ),
                     message = stringResource(Res.string.cloud_library_connect_message),
                     actionLabel = stringResource(Res.string.cloud_library_connect_action),
-                    onActionClick = onConnectCloudClick,
+                    onActionClick = forkOnConnectTorboxKey ?: onConnectCloudClick, // fork:library:torbox-key-dialog
                 )
             }
         }

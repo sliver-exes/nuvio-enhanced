@@ -2,7 +2,9 @@ package com.nuvio.app.features.sim.svc
 
 import android.app.Application
 import com.nuvio.app.features.rclone.IndexHit
+import com.nuvio.app.features.rclone.RcloneIndexing
 import com.nuvio.app.features.rclone.RcloneItemRef
+import com.nuvio.app.features.rclone.sim.SimIndexStore
 import com.nuvio.app.features.rclone.RcloneTracking
 import com.nuvio.app.features.tracking.TrackingExternalIds
 import com.nuvio.app.features.tracking.TrackingEpisode
@@ -79,6 +81,8 @@ class TraktSimTest {
         val present = TraktConfig.CLIENT_ID.isNotBlank()
         if (!present) check(System.getenv("NUVIO_SIM_SVC") != "1") { "NUVIO_SIM_SVC=1 but TRAKT_CLIENT_ID is blank in the build" }
         Assume.assumeTrue("TRAKT_CLIENT_ID is blank in this build; the Trakt simulation is skipped", present)
+        // The cloud-mark lookup reads the rclone index; a host JVM has no sqlite native library, so use the in-memory store.
+        RcloneIndexing.storeProvider = { SimIndexStore() }
         server = SimServer()
         TraktMock.defaults(server)
         SimHttp.install(mapOf("api.trakt.tv" to server.port), server.port)
@@ -98,6 +102,7 @@ class TraktSimTest {
     @After
     fun tearDown() {
         SimHttp.restore()
+        RcloneIndexing.storeProvider = null
         TraktHistoryService.traktEpisode = defaultTraktEpisode
         if (::server.isInitialized) server.close()
         // Leave no signed-in Trakt behind: other host tests in this JVM (ExternalPlaybackProgressTest) would push to it.
@@ -437,7 +442,15 @@ class TraktSimTest {
         assertTrue(first.allItems.any { it.id == "tt0000102" }, "the list loaded: ${first.errorMessage}")
 
         server.on("GET", "/users/me/lists/11/items/movie", SimReply.status(404))
-        runBlocking { withTimeout(120_000) { TraktLibraryRepository.refreshNow() } }
+        // Upstream skips a forced refresh that follows another within 10 s (FORCE_REFRESH_DEDUP_MS), so
+        // move the clock past it; the real wait would only slow the sim down.
+        val realNow = TraktLibraryRepository.now
+        TraktLibraryRepository.now = { realNow() + 60_000L }
+        try {
+            runBlocking { withTimeout(120_000) { TraktLibraryRepository.refreshNow() } }
+        } finally {
+            TraktLibraryRepository.now = realNow
+        }
         val second = TraktLibraryRepository.uiState.value
         assertTrue(second.allItems.any { it.id == "tt0000101" }, "the watchlist that loaded stays")
         assertNotNull(second.errorMessage, "the failed list is reported")

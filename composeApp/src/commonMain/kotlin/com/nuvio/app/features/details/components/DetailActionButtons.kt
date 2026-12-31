@@ -207,13 +207,15 @@ fun DetailActionButtons(
             }
 
             if (hasSecondaryActions) {
+                val moreGlass = ForkStreamsHooks.glassActive(!actionsExpanded) // fork:ui:glass
                 Surface(
-                    modifier = Modifier.size(iconButtonSize),
+                    modifier = Modifier.size(iconButtonSize)
+                        .then(ForkStreamsHooks.glassModifier(moreGlass, CircleShape, 0.5f)), // fork:ui:glass
                     shape = CircleShape,
                     color = if (actionsExpanded) {
                         MaterialTheme.colorScheme.onBackground
                     } else {
-                        backdropControlColor(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f))
+                        ForkStreamsHooks.glassColor(moreGlass, backdropControlColor(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f))) // fork:ui:glass
                     },
                     contentColor = if (actionsExpanded) {
                         MaterialTheme.colorScheme.background
@@ -312,17 +314,18 @@ private fun DetailIconAction(
     size: Dp,
     onLongClick: (() -> Unit)? = null,
 ) {
+    val glass = ForkStreamsHooks.glassActive(!action.isActive) // fork:ui:glass
     Surface(
         modifier = modifier.graphicsLayer {
             alpha = progress
             scaleX = 0.86f + (0.14f * progress)
             scaleY = 0.86f + (0.14f * progress)
-        },
+        }.then(ForkStreamsHooks.glassModifier(glass, CircleShape, 0.55f)), // fork:ui:glass
         shape = CircleShape,
         color = if (action.isActive) {
             MaterialTheme.colorScheme.onBackground
         } else {
-            backdropControlColor(MaterialTheme.colorScheme.surfaceVariant)
+            ForkStreamsHooks.glassColor(glass, backdropControlColor(MaterialTheme.colorScheme.surfaceVariant)) // fork:ui:glass
         },
         contentColor = if (action.isActive) {
             MaterialTheme.colorScheme.background

@@ -3,7 +3,11 @@ package com.nuvio.app.fork
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.nuvio.app.features.cloud.CloudLibraryContentType
+import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.downloads.BatchDownloadCoordinator
+import com.nuvio.app.features.downloads.SmartDownloadsManager
 import com.nuvio.app.features.livetv.LiveTvRepository
+import com.nuvio.app.features.player.SubtitleDevicePreferencesRepository
 import com.nuvio.app.features.party.PartyAutoplaySettings
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.plugins.toSyncState
@@ -123,11 +127,28 @@ object ForkSyncHooks {
         PinnedStreamSourcesRepository.onProfileChanged()
         LiveTvRepository.onProfileChanged()
         ContinueWatchingCardDisplayRepository.onProfileChanged()
+        clearProfileScopedState()
+    }
+
+    // fork:sync:profile-clear - meta cached under the previous profile's TMDB/language settings, Smart Downloads
+    // pending deletions and an open batch plan must not outlive a profile switch (4.3.1 cleared all three)
+    internal var profileScopedClears: List<() -> Unit> = listOf(
+        { MetaDetailsRepository.clear() },
+        { SmartDownloadsManager.clearLocalState() },
+        { BatchDownloadCoordinator.clearLocalState() },
+    )
+
+    internal fun clearProfileScopedState() = profileScopedClears.forEach { it() }
+
+    // fork:sync:profile-delete - a new profile reusing the index must not inherit the old subtitle style
+    internal fun forgetProfileLocalSettings(profileIndex: Int) {
+        SubtitleDevicePreferencesRepository.removeProfile(profileIndex)
     }
 
     // fork:sync:profile-delete - the deleted profile's tracker logins and lockout state go, and a
     // deleted active profile hands over to the profile the list now points at
     internal suspend fun profileDeleted(profileIndex: Int, wasActive: Boolean, userId: String = "") {
+        forgetProfileLocalSettings(profileIndex)
         ProfilePinLockout.clear(profileIndex)
         forgetLocalProfileLock(profileIndex, userId, clearPinCache = true)
         com.nuvio.app.core.tracking.ensureTrackingProvidersRegistered()

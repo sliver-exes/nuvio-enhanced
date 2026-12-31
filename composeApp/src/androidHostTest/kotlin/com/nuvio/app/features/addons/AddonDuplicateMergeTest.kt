@@ -58,4 +58,30 @@ class AddonDuplicateMergeTest {
         val list = listOf(ManagedAddon("p"), ManagedAddon("q"))
         assertEquals(2, mergeDuplicateAddons(list).size)
     }
+
+    @Test
+    fun foldQueuesRemoveForTheDroppedUrlAndInstallForTheKeptOne() {
+        val list = listOf(
+            addon("x", "a/manifest.json", name = "Mine"),
+            addon("y", "c/manifest.json"),
+            addon("x", "b/manifest.json"),
+        )
+        val fold = foldDuplicateAddons(list)
+        assertEquals(listOf("b/manifest.json", "c/manifest.json"), fold.addons.map { it.manifestUrl })
+        assertEquals(
+            listOf(AddonEdit.Install("b/manifest.json", "Mine"), AddonEdit.Remove("a/manifest.json")),
+            fold.edits,
+        )
+        // the folded edits applied to a server holding both urls leave one row for the id
+        val server = listOf(AddonRow("a/manifest.json"), AddonRow("c/manifest.json"), AddonRow("b/manifest.json"))
+        assertEquals(listOf("c/manifest.json", "b/manifest.json"), server.applyEdits(fold.edits).map { it.manifestUrl })
+    }
+
+    @Test
+    fun foldWithoutDuplicatesQueuesNothing() {
+        val list = listOf(addon("x", "a/manifest.json"), addon("y", "c/manifest.json"))
+        val fold = foldDuplicateAddons(list)
+        assertEquals(list, fold.addons)
+        assertEquals(emptyList(), fold.edits)
+    }
 }

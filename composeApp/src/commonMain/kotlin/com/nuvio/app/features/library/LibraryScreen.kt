@@ -4,6 +4,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import com.nuvio.app.core.ui.background.appBackgroundCover // fork:ui:glass
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -341,7 +342,7 @@ fun LibraryScreen(
                     Box(
                         modifier = Modifier
                             .matchParentSize()
-                            .background(MaterialTheme.colorScheme.background)
+                            .appBackgroundCover(MaterialTheme.colorScheme.background) // fork:ui:glass - blurred app background under the glass theme, plain colour otherwise
                             .nuvioConsumePointerEvents(),
                     )
                     androidx.compose.foundation.layout.Column(

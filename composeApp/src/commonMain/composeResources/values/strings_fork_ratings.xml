@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_tracking_rating_provider">Rate on %1$s</string>
+    <string name="settings_tracking_rating_provider_description">Send your ratings to %1$s. Turn off to keep them out of that account.</string>
+</resources>

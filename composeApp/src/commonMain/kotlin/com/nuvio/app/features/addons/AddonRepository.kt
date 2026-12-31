@@ -257,6 +257,7 @@ object AddonRepository {
             } else {
                 persist()
             }
+            foldDuplicates() // fork:services:addon-fold
             return AddAddonResult.Success(manifest)
         }
         return AddAddonResult.Error(getString(error))
@@ -450,8 +451,17 @@ object AddonRepository {
                     },
                 )
             }
+            foldDuplicates() // fork:services:addon-fold
         }
         activeRefreshJobs.start(manifestUrl, refreshJob)
+    }
+
+    // fork:services:addon-fold - addons that share a manifest id fold into one, and the server's copy follows
+    private fun foldDuplicates(): Unit = synchronized(stateLock) {
+        val fold = foldDuplicateAddons(_uiState.value.addons)
+        if (fold.edits.isEmpty()) return
+        _uiState.update { it.copy(addons = fold.addons) }
+        if (canEdit()) fold.edits.forEach(::edited) else persist()
     }
 
     private fun edited(edit: AddonEdit) {

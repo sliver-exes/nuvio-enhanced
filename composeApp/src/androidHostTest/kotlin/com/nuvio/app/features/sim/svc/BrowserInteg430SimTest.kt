@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import androidx.work.testing.WorkManagerTestInitHelper
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -70,6 +71,9 @@ class BrowserInteg430SimTest {
         context = RuntimeEnvironment.getApplication()
         registerAmpleStorage(context)
         DownloadsSettingsStorage.initialize(context)
+        // ArchiveJobs.start schedules a background worker; a JVM that ran other WorkManager tests left it uninitialised
+        // ("WorkManager is not initialized properly", seen in Check run 52965043109).
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
         page = SimServer("127.0.0.1")
         PlaybackNetworkState.acquire(context)
         runCatching {

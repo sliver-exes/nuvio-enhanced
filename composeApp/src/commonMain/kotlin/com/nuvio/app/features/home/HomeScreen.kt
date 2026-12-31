@@ -50,7 +50,9 @@ import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.cloud.CloudLibraryUiState
 import com.nuvio.app.features.cloud.findPlaybackTargetForProgress
 import com.nuvio.app.features.details.MetaDetails
+import com.nuvio.app.core.ui.DynamicArtworkBackground // fork:streams:home-dynamic-bg
 import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.fork.ForkStreamsHooks // fork:streams:next-up-dedupe
 import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.details.SeriesPrimaryAction
 import com.nuvio.app.features.details.seriesPrimaryAction
@@ -277,6 +279,7 @@ fun HomeScreen(
                     WatchProgressRepository.isDroppedShow(contentId)
             },
             simklRewatchRuns = simklRewatchRuns,
+            canonicalSeedContentId = WatchProgressRepository::nextUpSeedContentId, // fork:streams:next-up-dedupe
         )
     }
 
@@ -534,10 +537,23 @@ fun HomeScreen(
                 item.nextUpSeedEpisodeNumber,
             ) !in dismissedNextUpKeys
         }
-        mergeHomeNextUpItemsWithCache(
-            resolvedItems = liveNextUpItems,
-            cachedItems = cachedNextUpItems,
-            conclusivelyProcessedContentIds = processedNextUpContentIds,
+        ForkStreamsHooks.dropNextUpItemsClaimedByOtherSeries( // fork:streams:next-up-dedupe
+            nextUpItemsBySeries = mergeHomeNextUpItemsWithCache(
+                resolvedItems = liveNextUpItems,
+                cachedItems = cachedNextUpItems,
+                conclusivelyProcessedContentIds = processedNextUpContentIds,
+            ),
+            canonicalSeedContentId = WatchProgressRepository::nextUpSeedContentId,
+            seriesIdentityIds = { item ->
+                if (effectiveWatchProgressSource != WatchProgressSource.SIMKL) {
+                    emptyList()
+                } else {
+                    MetaDetailsRepository.peek(item.parentMetaType, item.parentMetaId)
+                        ?.tvdbId
+                        ?.let { tvdbId -> listOf("tvdb:$tvdbId") }
+                        .orEmpty()
+                }
+            },
         )
     }
 
@@ -1105,6 +1121,8 @@ fun HomeScreen(
             Modifier
         }
 
+        var forkHeroArtworkUrl by remember { mutableStateOf<String?>(null) } // fork:streams:home-dynamic-bg
+        DynamicArtworkBackground(artworkUrl = forkHeroArtworkUrl) { // fork:streams:home-dynamic-bg
         NuvioScreen(
             modifier = Modifier.fillMaxSize().then(heroStretchModifier),
             horizontalPadding = 0.dp,
@@ -1138,6 +1156,7 @@ fun HomeScreen(
                                 showMdbListRatings = homeHeroState.showMdbListRatings,
                                 ratingOrder = homeHeroState.ratingOrder,
                                 onItemClick = onPosterClick,
+                                onActiveArtworkChange = { forkHeroArtworkUrl = it }, // fork:streams:home-dynamic-bg
                             )
 
                             else -> HomeHeroReservedSpace(
@@ -1323,6 +1342,7 @@ fun HomeScreen(
                 }
             }
         }
+        } // fork:streams:home-dynamic-bg
     }
 }
 
@@ -1432,6 +1452,7 @@ internal fun buildHomeNextUpSeedCandidates(
     },
     isContentHidden: (String) -> Boolean = { false },
     simklRewatchRuns: List<RewatchRunPosition> = emptyList(),
+    canonicalSeedContentId: (String) -> String = { it }, // fork:streams:next-up-dedupe
 ): List<CompletedSeriesCandidate> {
     val hiddenByContentId = HashMap<String, Boolean>()
     val isHidden = { contentId: String -> hiddenByContentId.getOrPut(contentId) { isContentHidden(contentId) } }
@@ -1456,7 +1477,7 @@ internal fun buildHomeNextUpSeedCandidates(
         }
     }
 
-    return applyRewatchRunPositions(
+    val seeds = applyRewatchRunPositions( // fork:streams:next-up-dedupe
         candidates = WatchingState.latestCompletedBySeries(
             progressEntries = progressSeeds,
             watchedItems = watchedSeeds,
@@ -1478,6 +1499,7 @@ internal fun buildHomeNextUpSeedCandidates(
         ),
         runs = simklRewatchRuns,
     )
+    return with(ForkStreamsHooks) { seeds.distinctBySeedIdentity(canonicalSeedContentId) } // fork:streams:next-up-dedupe
 }
 
 /**

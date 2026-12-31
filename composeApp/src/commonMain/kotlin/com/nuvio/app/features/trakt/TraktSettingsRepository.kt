@@ -70,6 +70,10 @@ data class TraktSettingsUiState(
     val simklWatchedThresholdPercent: Int = SIMKL_WATCHED_THRESHOLD_DEFAULT_PERCENT,
     val mdbListWatchedThresholdPercent: Int = SIMKL_WATCHED_THRESHOLD_DEFAULT_PERCENT,
     val ratingSource: TrackingProviderId? = null,
+    /** With a LOCAL library source, also push library adds and removes to connected trackers. */
+    val mirrorLibraryToTrackers: Boolean = true, // fork:sync:library-mirror
+    /** The one-time copy of the existing library to the trackers has run. */
+    val libraryMirrorInitialCopyDone: Boolean = false, // fork:sync:library-mirror
 )
 
 @Serializable
@@ -83,6 +87,8 @@ private data class StoredTraktSettings(
     val simklWatchedThresholdPercent: Int? = null,
     val mdbListWatchedThresholdPercent: Int? = null,
     val ratingSource: String? = null,
+    val mirrorLibraryToTrackers: Boolean = true, // fork:sync:library-mirror
+    val libraryMirrorInitialCopyDone: Boolean = false, // fork:sync:library-mirror
 )
 
 object TraktSettingsRepository {
@@ -141,6 +147,22 @@ object TraktSettingsRepository {
         ensureLoaded()
         if (_uiState.value.librarySourceMode == mode) return
         _uiState.value = _uiState.value.copy(librarySourceMode = mode)
+        persist()
+    }
+
+    // fork:sync:library-mirror
+    fun markLibraryMirrorCopied() {
+        ensureLoaded()
+        if (_uiState.value.libraryMirrorInitialCopyDone) return
+        _uiState.value = _uiState.value.copy(libraryMirrorInitialCopyDone = true)
+        persist()
+    }
+
+    // fork:sync:library-mirror
+    fun setMirrorLibraryToTrackers(enabled: Boolean) {
+        ensureLoaded()
+        if (_uiState.value.mirrorLibraryToTrackers == enabled) return
+        _uiState.value = _uiState.value.copy(mirrorLibraryToTrackers = enabled)
         persist()
     }
 
@@ -220,6 +242,8 @@ object TraktSettingsRepository {
                     stored.mdbListWatchedThresholdPercent ?: SIMKL_WATCHED_THRESHOLD_DEFAULT_PERCENT,
                 ),
                 ratingSource = TrackingProviderId.fromStorage(stored.ratingSource),
+                mirrorLibraryToTrackers = stored.mirrorLibraryToTrackers, // fork:sync:library-mirror
+                libraryMirrorInitialCopyDone = stored.libraryMirrorInitialCopyDone, // fork:sync:library-mirror
             )
         } else {
             TraktSettingsUiState()
@@ -239,6 +263,8 @@ object TraktSettingsRepository {
                     simklWatchedThresholdPercent = state.simklWatchedThresholdPercent,
                     mdbListWatchedThresholdPercent = state.mdbListWatchedThresholdPercent,
                     ratingSource = state.ratingSource?.storageId,
+                    mirrorLibraryToTrackers = state.mirrorLibraryToTrackers, // fork:sync:library-mirror
+                    libraryMirrorInitialCopyDone = state.libraryMirrorInitialCopyDone, // fork:sync:library-mirror
                 ),
             ),
         )

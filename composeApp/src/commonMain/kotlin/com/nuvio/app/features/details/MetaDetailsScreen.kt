@@ -119,6 +119,11 @@ import com.nuvio.app.features.details.components.DetailMetaInfo
 import com.nuvio.app.features.details.components.DetailPosterRailSection
 import com.nuvio.app.features.details.components.DetailProductionSection
 import com.nuvio.app.features.details.components.DetailSeriesContent
+import com.nuvio.app.features.details.components.isEpisodeWatchedForNavigator // fork:streams:detail-actions
+import com.nuvio.app.fork.ForkStreamsHooks // fork:streams:hooks
+import com.kyant.backdrop.Backdrop // fork:streams:header-glass
+import com.nuvio.app.core.ui.glass.nuvioBackdropSource // fork:streams:header-glass
+import com.nuvio.app.core.ui.glass.rememberNuvioBackdrop // fork:streams:header-glass
 import com.nuvio.app.features.details.components.DetailSeriesListEpisode
 import com.nuvio.app.features.details.components.DetailSeriesListHeader
 import com.nuvio.app.features.details.components.DetailTrailersSection
@@ -774,6 +779,7 @@ fun MetaDetailsScreen(
                     heroTrailerCandidate?.id,
                     heroTrailerCandidate?.key,
                     deferredMetaWorkAllowed,
+                    metaScreenSettingsUiState.heroTrailerStartDelaySeconds, // fork:streams:trailer-delay
                 ) {
                     heroTrailerPlaybackSource = null
                     heroTrailerReady = false
@@ -781,11 +787,13 @@ fun MetaDetailsScreen(
                     if (!deferredMetaWorkAllowed || !heroTrailerPlaybackEnabled || heroTrailerCandidate == null) {
                         return@LaunchedEffect
                     }
-                    val resolvedSource = heroTrailerCandidate.url?.let { url ->
-                        TrailerPlaybackSource(videoUrl = url)
-                    } ?: runCatching {
-                        TrailerPlaybackResolver.resolveFromYouTubeUrl(heroTrailerCandidate.youtubePlaybackUrl())
-                    }.getOrNull()
+                    val resolvedSource = ForkStreamsHooks.withHeroTrailerDelay(metaScreenSettingsUiState.heroTrailerStartDelaySeconds) { // fork:streams:trailer-delay
+                        heroTrailerCandidate.url?.let { url ->
+                            TrailerPlaybackSource(videoUrl = url)
+                        } ?: runCatching {
+                            TrailerPlaybackResolver.resolveFromYouTubeUrl(heroTrailerCandidate.youtubePlaybackUrl())
+                        }.getOrNull()
+                    }
                     if (resolvedSource == null) {
                         heroTrailerFinished = true
                     } else {
@@ -1201,6 +1209,19 @@ fun MetaDetailsScreen(
                         label = "detail_dominant_backdrop_color",
                     )
                     val heroGradientColor = dominantBackdropColor.takeIf { dominantColorEnabled }
+                    val forkGlassHeader = backgroundMode == MetaScreenBackgroundMode.Cinematic // fork:streams:header-glass
+                    val forkGlassContentBackdrop = rememberNuvioBackdrop() // fork:streams:header-glass
+                    val forkEpisodeHost = ForkStreamsHooks.rememberEpisodeListHost( // fork:streams:episode-navigator
+                        metaId = meta.id,
+                        listState = listState,
+                        leadingItemCount = 1,
+                        stickyBackground = heroGradientColor ?: colorScheme.background,
+                    )
+                    val forkDetailActions = ForkStreamsHooks.detailExtraActions( // fork:streams:detail-actions
+                        meta = meta,
+                        season = forkEpisodeHost.navigator.selectedSeason,
+                        onBeforeOpen = {},
+                    )
                     val heroTrailerPlayWhenReady = {
                         heroTrailerSourceUrl != null &&
                             selectedTrailer == null &&
@@ -1225,7 +1246,12 @@ fun MetaDetailsScreen(
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
-                        Box(Modifier.fillMaxSize().detailsContentReveal(metaScreenSettingsUiState.posterTransitionEnabled)) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .detailsContentReveal(metaScreenSettingsUiState.posterTransitionEnabled)
+                                .then(if (forkGlassHeader) Modifier.nuvioBackdropSource(forkGlassContentBackdrop) else Modifier), // fork:streams:header-glass
+                        ) {
                             if (useTabletLayout) {
                                 TabletDetailBackdrop(
                                     meta = meta,
@@ -1256,7 +1282,10 @@ fun MetaDetailsScreen(
                                     )
                                 }
                             }
-                            CompositionLocalProvider(LocalOnBackdrop provides backgroundMode.usesBackdropBackground) {
+                            CompositionLocalProvider(
+                                LocalOnBackdrop provides backgroundMode.usesBackdropBackground,
+                                ForkStreamsHooks.LocalDetailActions provides forkDetailActions, // fork:streams:detail-actions
+                            ) {
                                 LazyColumn(
                                     state = listState,
                                     modifier = Modifier
@@ -1417,7 +1446,17 @@ fun MetaDetailsScreen(
                                         onCompanyClick = onCompanyClick,
                                         sharedTransitionScope = sharedTransitionScope,
                                         animatedVisibilityScope = animatedVisibilityScope,
+                                        forkEpisodes = forkEpisodeHost, // fork:streams:episode-navigator
                                     )
+
+                                    with(ForkStreamsHooks) { // fork:streams:rclone-rows
+                                        rcloneDetailRows(
+                                            meta = meta,
+                                            season = forkEpisodeHost.navigator.selectedSeason,
+                                            horizontalPadding = contentHorizontalPadding,
+                                            isSeries = meta.type == "series" || hasEpisodes,
+                                        )
+                                    }
 
                                     item(key = "detail-bottom-spacer") {
                                         Spacer(modifier = Modifier.height(nuvioSafeBottomPadding(32.dp)))
@@ -1470,8 +1509,16 @@ fun MetaDetailsScreen(
                             } else {
                                 null
                             },
+                            glassBackdrop = forkGlassContentBackdrop.takeIf { forkGlassHeader && it.isReady }, // fork:streams:header-glass
                             onBack = onBackFromDetails,
                             onToggleSaved = toggleSaved,
+                        )
+
+                        ForkStreamsHooks.BatchDownloadHost( // fork:streams:detail-actions
+                            isEpisodeWatched = { ep ->
+                                meta.isEpisodeWatchedForNavigator(ep, progressByVideoId, watchedUiState.watchedKeys)
+                            },
+                            scope = detailsScope,
                         )
 
                         selectedEpisodeForActions
@@ -1991,6 +2038,7 @@ private fun DetailHeaderOverlay(
     headerBackground: (@Composable () -> Unit)?,
     onBack: () -> Unit,
     onToggleSaved: () -> Unit,
+    glassBackdrop: Backdrop? = null, // fork:streams:header-glass
 ) {
     val headerTarget = if (isHeroCollapsed.value) 1f else 0f
     val headerProgress by animateFloatAsState(
@@ -2024,6 +2072,7 @@ private fun DetailHeaderOverlay(
             progress = headerProgress,
             backgroundColor = backgroundColor,
             background = headerBackground,
+            glassBackdrop = glassBackdrop, // fork:streams:header-glass
             onBack = onBack,
             onToggleSaved = onToggleSaved,
             modifier = Modifier.zIndex(2f),
@@ -2233,8 +2282,11 @@ private fun LazyListScope.configuredMetaSectionItems(
     onCompanyClick: ((MetaCompany, String) -> Unit)?,
     sharedTransitionScope: SharedTransitionScope?,
     animatedVisibilityScope: AnimatedVisibilityScope?,
+    forkEpisodes: ForkStreamsHooks.EpisodeListHost? = null, // fork:streams:episode-navigator
 ) {
+    var forkEmittedItems = 0 // fork:streams:episode-navigator (items before the episode list, for the sticky bar)
     fun addSectionItem(group: DetailSectionGroup) {
+        forkEmittedItems += 1 // fork:streams:episode-navigator
         item(key = group.key) {
             DetailSectionContainer(
                 horizontalPadding = contentHorizontalPadding,
@@ -2300,6 +2352,29 @@ private fun LazyListScope.configuredMetaSectionItems(
     }
 
     fun addLazyEpisodeListItems(key: String) {
+        val forkEmitted = with(ForkStreamsHooks) { // fork:streams:episode-navigator
+            episodeNavigatorList(
+                host = forkEpisodes,
+                firstItemIndex = forkEmittedItems,
+                meta = meta,
+                horizontalPadding = contentHorizontalPadding,
+                contentMaxWidth = contentMaxWidth,
+                preferredSeasonNumber = preferredEpisodeSeasonNumber,
+                preferredEpisodeNumber = preferredEpisodeNumber,
+                progressByVideoId = progressByVideoId,
+                watchedKeys = watchedKeys,
+                episodeRatings = episodeImdbRatings,
+                episodeRatingsVisibility = settings.episodeRatingsVisibility,
+                blurUnwatchedEpisodes = blurUnwatchedEpisodes,
+                onEpisodeClick = onEpisodeClick,
+                onEpisodeLongPress = onEpisodeLongPress,
+                onSeasonLongPress = onSeasonLongPress,
+            )
+        }
+        if (forkEmitted > 0) {
+            forkEmittedItems += forkEmitted
+            return
+        }
         val currentSeason = episodeListCurrentSeason ?: return
         val episodes = episodeListGroupedEpisodes[currentSeason].orEmpty()
         if (episodes.isEmpty()) return

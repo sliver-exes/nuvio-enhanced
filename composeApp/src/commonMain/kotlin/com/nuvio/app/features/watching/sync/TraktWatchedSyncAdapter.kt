@@ -10,6 +10,7 @@ import com.nuvio.app.features.trakt.TraktSnapshotProjection
 import com.nuvio.app.features.trakt.TraktSyncRepository
 import com.nuvio.app.features.trakt.TraktWatchedEpisodeMappings
 import com.nuvio.app.features.watched.WatchedItem
+import com.nuvio.app.fork.ForkSyncHooks
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -60,7 +61,7 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         items: Collection<WatchedItem>,
     ) {
         if (items.isEmpty() || profileId != ProfileRepository.activeProfileId) return
-        TraktHistoryService.addToHistory(items.filter(WatchedItem::shouldSyncToTraktHistory))
+        TraktHistoryService.addToHistory(ForkSyncHooks.traktHistoryItems(items.filter(WatchedItem::shouldSyncToTraktHistory))) // fork:sync:history-items
     }
 
     override suspend fun delete(
@@ -68,7 +69,7 @@ object TraktWatchedSyncAdapter : TrackingWatchedProvider {
         items: Collection<WatchedItem>,
     ) {
         if (items.isEmpty() || profileId != ProfileRepository.activeProfileId) return
-        TraktHistoryService.removeFromHistory(items.filter(WatchedItem::shouldSyncToTraktHistory))
+        TraktHistoryService.removeFromHistory(ForkSyncHooks.traktHistoryItems(items.filter(WatchedItem::shouldSyncToTraktHistory))) // fork:sync:history-items
     }
 }
 

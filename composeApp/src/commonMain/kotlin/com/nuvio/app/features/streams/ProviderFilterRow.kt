@@ -80,10 +80,10 @@ internal fun ProviderFilterRow(
     refreshChip: @Composable (Boolean, () -> Unit) -> Unit = { isLoading, onClick ->
         RefreshChip(isLoading = isLoading, onClick = onClick)
     },
-    keepEmptyTabs: Boolean = false,
+    keepEmptyTabs: Boolean = false, // fork:streams:provider-tabs
     filterChip: (@Composable (AddonStreamGroup?, Boolean, () -> Unit) -> Unit)? = null,
 ) {
-    val addonGroups = groups.chipGroups().providerTabs(keepEmptyTabs)
+    val addonGroups = groups.chipGroups().providerTabs(keepEmptyTabs) // fork:streams:pinned-chips
     val pinnedSourceIds by rememberPinnedStreamSourceIds()
     var pinSheetTarget by remember { mutableStateOf<PinTarget?>(null) }
     val chip: @Composable (AddonStreamGroup?, Boolean, () -> Unit) -> Unit =
@@ -113,9 +113,9 @@ internal fun ProviderFilterRow(
         if (onRefresh != null) {
             refreshChip(isRefreshing, onRefresh)
         }
-        chip(null, selectedFilter == null) { onFilterSelected(null) }
+        chip(null, selectedFilter == null) { onFilterSelected(null) } // fork:streams:pinned-chips
         addonGroups.forEach { group ->
-            chip(group, selectedFilter == group.addonId) { onFilterSelected(group.addonId) }
+            chip(group, selectedFilter == group.addonId) { onFilterSelected(group.addonId) } // fork:streams:pinned-chips
         }
     }
 
@@ -245,15 +245,15 @@ private fun RefreshChip(
 }
 
 @Composable
-internal fun FilterChip(
+internal fun FilterChip( // fork:streams:filter-chip
     label: String? = null,
     icon: ImageVector? = null,
     contentDescription: String? = null,
     iconModifier: Modifier = Modifier,
     isSelected: Boolean,
-    isPinned: Boolean = false,
+    isPinned: Boolean = false, // fork:streams:filter-chip
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null, // fork:streams:filter-chip
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -288,7 +288,7 @@ internal fun FilterChip(
             }
             .height(36.dp)
             .clip(RoundedCornerShape(16.dp))
-            .ambientLiquidGlass(
+            .ambientLiquidGlass( // fork:streams:glass-chip
                 shape = RoundedCornerShape(16.dp),
                 tint = if (isSelected) containerColor else StreamGlassTint,
                 fallback = containerColor,
@@ -300,7 +300,7 @@ internal fun FilterChip(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
-                onLongClick = onLongClick,
+                onLongClick = onLongClick, // fork:streams:pin-gesture
             )
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
@@ -317,7 +317,7 @@ internal fun FilterChip(
                     modifier = Modifier.size(20.dp).then(iconModifier),
                 )
             }
-            if (isPinned) {
+            if (isPinned) { // fork:streams:pin-gesture
                 Icon(
                     imageVector = Icons.Rounded.PushPin,
                     contentDescription = stringResource(Res.string.streams_pinned_source),

@@ -1,7 +1,7 @@
 package com.nuvio.app.core.memory
 
 import com.nuvio.app.features.details.MetaDetailsRepository
-import com.nuvio.app.features.home.components.HomeHeroTrailerPlaybackController
+import com.nuvio.app.fork.ForkAppHooks
 import com.nuvio.app.features.streams.StreamSearchSessions
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -29,7 +29,7 @@ object AppMemoryRelief {
     }
 
     fun beforeSourceScraping() {
-        HomeHeroTrailerPlaybackController.forceStop()
+        ForkAppHooks.stopHeroTrailer() // fork:app:hero-trailer
         MetaDetailsRepository.trimCachedMetadata()
         platformRelease?.invoke()
     }

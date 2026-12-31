@@ -208,7 +208,10 @@ fun MetaDetailsScreen(
     onBack: () -> Unit,
     onPlay: ((type: String, videoId: String, parentMetaId: String, parentMetaType: String, title: String, logo: String?, poster: String?, background: String?, seasonNumber: Int?, episodeNumber: Int?, episodeTitle: String?, episodeThumbnail: String?, pauseDescription: String?, resumePositionMs: Long?) -> Unit)? = null,
     onPlayManually: ((type: String, videoId: String, parentMetaId: String, parentMetaType: String, title: String, logo: String?, poster: String?, background: String?, seasonNumber: Int?, episodeNumber: Int?, episodeTitle: String?, episodeThumbnail: String?, pauseDescription: String?, resumePositionMs: Long?) -> Unit)? = null,
+    onPlayExternally: ((type: String, videoId: String, parentMetaId: String, parentMetaType: String, title: String, logo: String?, poster: String?, background: String?, seasonNumber: Int?, episodeNumber: Int?, episodeTitle: String?, episodeThumbnail: String?, pauseDescription: String?, resumePositionMs: Long?) -> Unit)? = null, // fork:streams:play-actions
+    onPlayFromStart: ((type: String, videoId: String, parentMetaId: String, parentMetaType: String, title: String, logo: String?, poster: String?, background: String?, seasonNumber: Int?, episodeNumber: Int?, episodeTitle: String?, episodeThumbnail: String?, pauseDescription: String?, resumePositionMs: Long?) -> Unit)? = null, // fork:streams:play-actions
     onOpenMeta: ((MetaPreview) -> Unit)? = null,
+    onOpenMoreLikeThis: ((MetaDetails) -> Unit)? = null, // fork:streams:more-like-this
     onCastClick: ((MetaPerson, String?) -> Unit)? = null,
     onCompanyClick: ((MetaCompany, String) -> Unit)? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
@@ -926,6 +929,26 @@ fun MetaDetailsScreen(
                         }
                     }
                 }
+                fun runPlayAction(handler: ((type: String, videoId: String, parentMetaId: String, parentMetaType: String, title: String, logo: String?, poster: String?, background: String?, seasonNumber: Int?, episodeNumber: Int?, episodeTitle: String?, episodeThumbnail: String?, pauseDescription: String?, resumePositionMs: Long?) -> Unit)?, resumePositionMs: Long?) { // fork:streams:play-actions
+                    handler ?: return
+                    if ((meta.type == "series" || hasEpisodes) && seriesAction != null) {
+                        handler(
+                            meta.type, seriesStreamVideoId ?: seriesAction.videoId, meta.id, meta.type, meta.name,
+                            meta.logo, meta.poster, meta.background, seriesAction.seasonNumber, seriesAction.episodeNumber,
+                            seriesAction.episodeTitle, seriesAction.episodeThumbnail, seriesPauseDescription, resumePositionMs,
+                        )
+                    } else {
+                        handler(
+                            meta.type, meta.id, meta.id, meta.type, meta.name,
+                            meta.logo, meta.poster, meta.background, null, null, null, null, meta.description, resumePositionMs,
+                        )
+                    }
+                }
+                val activeResumePositionMs = if ((meta.type == "series" || hasEpisodes) && seriesAction != null) { // fork:streams:play-actions
+                    seriesAction.resumePositionMs
+                } else {
+                    movieProgress?.lastPositionMs
+                }
                 val manualPlayHandler = onPlayManually
                 val showManualPlayOption = manualPlayHandler != null && StreamAutoPlayPolicy.isEffectivelyEnabled(playerSettingsUiState)
                 val onPrimaryPlayLongClick: (() -> Unit)? = manualPlayHandler
@@ -1224,6 +1247,10 @@ fun MetaDetailsScreen(
                         meta = meta,
                         season = forkEpisodeHost.navigator.selectedSeason,
                         onBeforeOpen = {},
+                        onPlayFromStart = onPlayFromStart
+                            ?.takeIf { (activeResumePositionMs ?: 0L) > 0L }
+                            ?.let { handler -> { runPlayAction(handler, 0L) } },
+                        onPlayExternally = onPlayExternally?.let { handler -> { runPlayAction(handler, activeResumePositionMs) } },
                     )
                     val heroTrailerPlayWhenReady = {
                         heroTrailerSourceUrl != null &&
@@ -1446,6 +1473,7 @@ fun MetaDetailsScreen(
                                         },
                                         onSeasonLongPress = { season -> selectedSeasonForActions = season },
                                         onOpenMeta = onOpenMeta,
+                                        onOpenMoreLikeThis = onOpenMoreLikeThis, // fork:streams:more-like-this
                                         onCastClick = onCastClick,
                                         onCompanyClick = onCompanyClick,
                                         sharedTransitionScope = sharedTransitionScope,
@@ -2282,6 +2310,7 @@ private fun LazyListScope.configuredMetaSectionItems(
     onEpisodeLongPress: (MetaVideo) -> Unit,
     onSeasonLongPress: (Int) -> Unit,
     onOpenMeta: ((MetaPreview) -> Unit)?,
+    onOpenMoreLikeThis: ((MetaDetails) -> Unit)? = null, // fork:streams:more-like-this
     onCastClick: ((MetaPerson, String?) -> Unit)?,
     onCompanyClick: ((MetaCompany, String) -> Unit)?,
     sharedTransitionScope: SharedTransitionScope?,
@@ -2347,6 +2376,7 @@ private fun LazyListScope.configuredMetaSectionItems(
                     onEpisodeLongPress = onEpisodeLongPress,
                     onSeasonLongPress = onSeasonLongPress,
                     onOpenMeta = onOpenMeta,
+                    onOpenMoreLikeThis = onOpenMoreLikeThis, // fork:streams:more-like-this
                     onCastClick = onCastClick,
                     onCompanyClick = onCompanyClick,
                     sharedTransitionScope = sharedTransitionScope,
@@ -2554,6 +2584,7 @@ private fun ConfiguredMetaSections(
     onEpisodeLongPress: (MetaVideo) -> Unit,
     onSeasonLongPress: (Int) -> Unit,
     onOpenMeta: ((MetaPreview) -> Unit)?,
+    onOpenMoreLikeThis: ((MetaDetails) -> Unit)? = null, // fork:streams:more-like-this
     onCastClick: ((MetaPerson, String?) -> Unit)?,
     onCompanyClick: ((MetaCompany, String) -> Unit)?,
     sharedTransitionScope: SharedTransitionScope?,
@@ -2687,6 +2718,9 @@ private fun ConfiguredMetaSections(
                         showHeader = showHeader,
                         horizontalScrollPadding = horizontalScrollPadding,
                         sourceLabel = sourceLabel,
+                        onViewAllClick = onOpenMoreLikeThis // fork:streams:more-like-this
+                            ?.takeIf { meta.moreLikeThisHasMore && meta.moreLikeThisSource != null }
+                            ?.let { open -> { open(meta) } },
                         onPosterClick = onOpenMeta,
                     )
                 }

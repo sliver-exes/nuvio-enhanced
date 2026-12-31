@@ -103,6 +103,15 @@ object ProfileRepository {
         return _state.value.profiles.isNotEmpty()
     }
 
+    // fork:sync:restore-active-profile
+    fun restoreActiveProfileFromCache() {
+        if (_state.value.isLoaded) return
+        val stored = decodeStoredPayload() ?: return
+        activeProfileIndex = stored.profiles.find { it.profileIndex == stored.activeProfileIndex }?.profileIndex
+            ?: stored.profiles.minOfOrNull { it.profileIndex }
+            ?: stored.activeProfileIndex
+    }
+
     fun ensureLoaded(userId: String) {
         if (loadedCacheForUserId == userId && _state.value.isLoaded) return
 

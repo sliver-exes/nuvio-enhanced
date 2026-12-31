@@ -124,7 +124,13 @@ object AddonRepository {
             val merged = plan.rows
             applyRows(merged)
             persist()
-            if ((edits.isEmpty() && !plan.push) || isUsingPrimaryAddonsFromSecondaryProfile()) return
+            if (isUsingPrimaryAddonsFromSecondaryProfile()) return
+            if (edits.isEmpty() && !plan.push) {
+                // fork:services:addon-sync - a clean pull is the new synced baseline
+                AddonStorage.saveSyncedAddonUrls(target.profileId, remote.map(AddonRow::manifestUrl))
+                SyncDirtyStorage.setDirty(SYNC_DIRTY_ADDONS, target.profileId, false)
+                return
+            }
             if (merged == remote && !plan.push) {
                 target.acknowledge(edits.size)
                 AddonStorage.saveSyncedAddonUrls(target.profileId, remote.map(AddonRow::manifestUrl))

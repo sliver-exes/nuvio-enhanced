@@ -86,6 +86,8 @@ object TraktLibraryRepository {
     @Volatile
     private var hasCompleteSnapshot = false
     @Volatile
+    private var listFailure: Throwable? = null // fork:trakt:list-isolation
+    @Volatile
     private var markers = TraktLibraryMarkers()
     @Volatile
     private var profileGeneration = 0L
@@ -308,13 +310,14 @@ object TraktLibraryRepository {
                     }
                 }
             }
+            val failureMessage = listFailure?.let { traktLibraryLoadErrorMessage(it) } // fork:trakt:list-isolation
             synchronized(stateLock) {
                 if (!isCurrent(profileId, generation)) return false
                 if (isUnmodifiedSince(version)) {
                     _uiState.value = snapshot.copy(
                         isLoading = false,
                         hasLoaded = true,
-                        errorMessage = null,
+                        errorMessage = failureMessage, // fork:trakt:list-isolation
                     )
                     markers = fetchedMarkers
                     hasCompleteSnapshot = true
@@ -541,6 +544,7 @@ object TraktLibraryRepository {
         }.map { it.key }.toSet()
 
         val failedListKeys = mutableSetOf<String>() // fork:trakt:list-isolation
+        listFailure = null
         val entriesByList = fetchEntriesByList(
             headers = headers,
             allTabs = lists.tabs,
@@ -706,6 +710,7 @@ object TraktLibraryRepository {
                     } catch (error: Exception) {
                         log.w(error) { "Trakt list ${tab.key} failed, keeping its previous entries" }
                         failedMutex.withLock { failedKeys += tab.key }
+                        listFailure = error // fork:trakt:list-isolation: shown after the pass, the other lists stay
                         previousEntries[tab.key].orEmpty()
                     }
                 }

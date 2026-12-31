@@ -108,9 +108,9 @@ internal object TraktHistoryService {
         episode: Int?,
         refreshBefore: Boolean = true,
         refreshAfter: Boolean = true,
-    ) {
+    ): Boolean {
         if (refreshBefore) TraktSyncRepository.refresh(TrackingRefreshIntent.INVALIDATED)
-        val target = parseTraktContentIds(contentId).toSyncIds() ?: return
+        val target = parseTraktContentIds(contentId).toSyncIds() ?: return false
         val canonical = traktCanonicalContentId(contentId)
         val contentType = if (season != null) {
             "series"
@@ -136,7 +136,7 @@ internal object TraktHistoryService {
                 item.episode.matchesEpisode(season, episode, mappedEpisode)
             movieMatch || showMatch
         }
-        val authorization = headers() ?: return
+        val authorization = headers() ?: return false
         val removed = linkedSetOf<Long>()
         var retryLater = false // fork:sync:removal-queue
         matches.forEach { item ->
@@ -163,6 +163,7 @@ internal object TraktHistoryService {
                 TraktSyncRepository.commit(TraktMutationReceipt.PlaybackRemoved(removed))
             }
         }
+        return removed.isNotEmpty()
     }
 
     private suspend fun commitAndRefresh(receipt: TraktMutationReceipt) {

@@ -87,11 +87,18 @@ class PlayerNextEpisodeRulesTest {
         thresholdMinutesBeforeEnd = 1f,
     )
 
+    // 1.1.0 (b6bd7bf02) held the card back until the outro ended; the fork shows it at the user's trigger point instead
+    // (fork:player:heuristic-tail), so a short preview after the ending does not delay it.
     @Test
-    fun aShortHeuristicTailShowsTheCardOnceTheOutroEnds() {
+    fun aShortHeuristicTailShowsTheCardAtTheUsersTrigger() {
+        val triggerMs = mapOf(
+            NextEpisodeThresholdMode.PERCENTAGE to 2_548_260L, // 99 % of 2_574_000
+            NextEpisodeThresholdMode.MINUTES_BEFORE_END to 2_514_000L, // 1 minute before the end
+        )
         for (mode in NextEpisodeThresholdMode.entries) {
-            assertFalse(cardAt(2_562_999L, mode))
-            assertTrue(cardAt(2_563_000L, mode))
+            val trigger = triggerMs.getValue(mode)
+            assertFalse(cardAt(trigger - 1_000L, mode))
+            assertTrue(cardAt(trigger + 1_000L, mode))
             assertTrue(cardAt(2_574_000L, mode))
         }
     }

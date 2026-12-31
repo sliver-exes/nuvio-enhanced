@@ -1,5 +1,6 @@
 package com.nuvio.app.features.cloud
 
+import com.nuvio.app.features.profiles.ProfilePinCacheStorage
 import com.nuvio.app.features.player.SubtitleDevicePreferencesStorage
 import android.app.Application
 import com.nuvio.app.core.storage.LocalAccountDataCleaner
@@ -52,6 +53,7 @@ class CloudLibrarySessionTest {
     fun setUp() {
         val context = RuntimeEnvironment.getApplication()
         SubtitleDevicePreferencesStorage.initialize(context)
+        ProfilePinCacheStorage.initialize(context)
         PlatformMdbListAuthPersistence.initialize(context)
         PlatformMdbListSyncStorage.initialize(context)
         // wipe() clears every tracker's stored profiles, so each store needs its backing preferences.

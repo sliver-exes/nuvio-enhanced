@@ -218,7 +218,13 @@ internal object TraktSyncRepository : TrackingProfileStore {
         val stored = store(profileId, previous.snapshot, result)
         if (isCurrent(profileId, generation)) {
             _projection.value = projection
-            _state.value = TraktSyncState(snapshot = stored, hasLoaded = true)
+            // fork:trakt:partial-failure - a part that failed keeps its old data but is reported
+            val partial = engine.partialFailure
+            _state.value = TraktSyncState(
+                snapshot = stored,
+                hasLoaded = true,
+                errorMessage = partial?.let { it.message ?: "Unable to sync Trakt" },
+            )
         }
     }
 

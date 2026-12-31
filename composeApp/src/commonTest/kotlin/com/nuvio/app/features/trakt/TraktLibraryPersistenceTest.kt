@@ -46,9 +46,21 @@ class TraktLibraryPersistenceTest {
         assertTrue(TraktLibraryRepository.isInAnyList("tt0903747", "series"))
     }
 
+    // 4.3.1 stored the library without a version; fork:trakt:cache-migrate shows it at once and revalidates it,
+    // so an update does not start with an empty Library tab.
     @Test
-    fun `a library stored without the current version is ignored`() {
+    fun `a library stored without a version is shown and revalidated`() {
         store.payload = payload(version = null)
+
+        TraktLibraryRepository.onProfileChanged()
+
+        assertTrue(TraktLibraryRepository.uiState.value.hasLoaded)
+        assertEquals(listOf("trakt:watchlist", "trakt:list:7"), TraktLibraryRepository.uiState.value.listTabs.map { it.key })
+    }
+
+    @Test
+    fun `a library stored with an unknown version is ignored`() {
+        store.payload = payload(version = 99)
 
         TraktLibraryRepository.onProfileChanged()
 

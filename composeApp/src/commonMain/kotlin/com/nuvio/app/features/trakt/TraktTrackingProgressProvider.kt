@@ -138,16 +138,17 @@ object TraktTrackingProgressProvider : TrackingProgressProvider {
             .filter { entry -> isTraktCompatibleId(entry.parentMetaId) }
             .distinctBy { entry -> Triple(entry.parentMetaId, entry.seasonNumber, entry.episodeNumber) }
         if (targets.isEmpty()) return
+        var removedAny = false
         try {
             targets.forEachIndexed { index, entry ->
                 try {
-                    TraktHistoryService.removePlayback(
+                    removedAny = TraktHistoryService.removePlayback(
                         contentId = entry.parentMetaId,
                         season = entry.seasonNumber,
                         episode = entry.episodeNumber,
                         refreshBefore = index == 0,
                         refreshAfter = false,
-                    )
+                    ) || removedAny
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Throwable) {
@@ -155,7 +156,8 @@ object TraktTrackingProgressProvider : TrackingProgressProvider {
                 }
             }
         } finally {
-            TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
+            // A failed delete is queued and replayed by the next refresh; refreshing now would spend that attempt at once.
+            if (removedAny) TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
         }
     }
 

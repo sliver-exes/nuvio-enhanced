@@ -7,7 +7,13 @@ internal class TraktSyncEngine(
     private val remote: TraktSyncRemote,
     private val nowEpochMs: () -> Long,
 ) {
+    /** The failure of a part that was skipped in the last pass (fork:trakt:partial-failure); the repository shows it. */
+    @kotlin.concurrent.Volatile
+    var partialFailure: Throwable? = null
+        private set
+
     suspend fun synchronize(current: TraktSyncSnapshot): TraktSyncSnapshot = coroutineScope {
+        partialFailure = null
         val activities = remote.fetchActivities()
         val previous = current.activities
         if (!current.isInitialized || previous == null || current.schemaVersion < TRAKT_SNAPSHOT_SCHEMA_VERSION) {
@@ -55,6 +61,7 @@ internal class TraktSyncEngine(
         val ratingsResult = ratings.await()
         val attempted = listOf(movies, shows, playbackResult, dropped, ratingsResult).filter { it.second }
         if (attempted.isNotEmpty() && attempted.all { it.first.isFailure }) throw attempted.first().first.exceptionOrNull()!!
+        partialFailure = attempted.firstNotNullOfOrNull { it.first.exceptionOrNull() }
         // A failed part leaves its activity stamps unset, so the next pass sees it as changed again.
         var stamped = activities
         if (movies.first.isFailure) stamped = stamped.copy(moviesWatchedAt = null)

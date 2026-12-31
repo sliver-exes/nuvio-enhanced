@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d links</string>
+    <string name="browser_mirror_title">Files on this page</string>
+    <string name="browser_mirror_checking">Checking links…</string>
+    <string name="browser_mirror_none">No working file link found.</string>
+    <string name="browser_mirror_play">Play</string>
+    <string name="browser_mirror_download">Download</string>
+    <string name="browser_mirror_dead_no_answer">No answer</string>
+    <string name="browser_mirror_dead_page">Web page, not a file</string>
+    <string name="browser_mirror_dead_other">Not a video or archive</string>
+    <string name="browser_mirror_dead_http">Link failed (HTTP %1$s)</string>
+    <string name="browser_mirror_archive_no_range">Archive: download only</string>
+    <string name="browser_mirror_notice_started">Download started</string>
+    <string name="browser_mirror_notice_queued">Download queued</string>
+    <string name="browser_mirror_notice_failed">This link cannot be downloaded</string>
+    <string name="browser_mirror_notice_cannot_play">This file cannot be played from the link. Download it instead.</string>
+</resources>

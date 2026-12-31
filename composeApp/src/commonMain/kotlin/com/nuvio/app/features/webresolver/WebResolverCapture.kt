@@ -19,6 +19,8 @@ internal data class WebResolverOffer(
 internal data class WebResolverCapture(
     val url: String,
     val headers: Map<String, String>,
+    val sizeBytes: Long? = null,
+    val fileName: String? = null,
 )
 
 /** What a web view knows about a navigation response when it has to decide whether it is the file. */

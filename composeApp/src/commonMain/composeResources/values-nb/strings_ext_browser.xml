@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_links_open_in_title">Åpne nettlenker i</string>
+    <string name="web_links_open_in_nuvio">Nuvio-nettleser</string>
+    <string name="web_links_open_in_external">Ekstern nettleser</string>
+</resources>

@@ -30,10 +30,12 @@ import platform.WebKit.WKNavigationTypeLinkActivated
 import platform.WebKit.WKNavigationDelegateProtocol
 import platform.WebKit.WKNavigationResponse
 import platform.WebKit.WKNavigationResponsePolicy
+import platform.WebKit.WKUIDelegateProtocol
 import platform.WebKit.WKUserScript
 import platform.WebKit.WKUserScriptInjectionTime
 import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration
+import platform.WebKit.WKWindowFeatures
 import platform.WebKit.WKWebsiteDataStore
 import platform.darwin.NSObject
 import com.nuvio.app.features.browser.AdBlockList
@@ -93,6 +95,7 @@ internal actual fun WebResolverWebView(
             customUserAgent = userAgent
             state.userAgent = userAgent
             navigationDelegate = delegate
+            UIDelegate = delegate
             state.goBackAction = { if (canGoBack) goBack() }
             state.goForwardAction = { if (canGoForward) goForward() }
             state.reloadAction = { reload() }
@@ -153,7 +156,7 @@ private class WebResolverNavigationDelegate(
     private val adBlock: AdBlockList?,
     private val browser: Boolean,
     private val onCapture: (WebResolverCapture) -> Unit,
-) : NSObject(), WKNavigationDelegateProtocol, WKDownloadDelegateProtocol {
+) : NSObject(), WKNavigationDelegateProtocol, WKDownloadDelegateProtocol, WKUIDelegateProtocol {
 
     override fun webView(
         webView: WKWebView,
@@ -180,6 +183,26 @@ private class WebResolverNavigationDelegate(
             }
             else -> decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyAllow)
         }
+    }
+
+    /**
+     * window.open from a page script. Without a UI delegate WebKit drops it, which is how a file host's Download
+     * button (a script that opens the file link in a new window) did nothing. WebKit only calls this for a window
+     * opened within a user gesture (javaScriptCanOpenWindowsAutomatically is off), so the link loads in this view,
+     * where the capture below takes the file; nothing opens a second web view.
+     */
+    override fun webView(
+        webView: WKWebView,
+        createWebViewWithConfiguration: WKWebViewConfiguration,
+        forNavigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures,
+    ): WKWebView? {
+        val urlRequest = forNavigationAction.request
+        val url = urlRequest.URL?.absoluteString.orEmpty()
+        if (browser && isAllowedWebUrl(url) && adBlock?.shouldBlock(url, state.typedUrl) != true) {
+            webView.loadRequest(urlRequest)
+        }
+        return null
     }
 
     override fun webView(

@@ -9,6 +9,7 @@ import com.nuvio.app.features.webresolver.DOM_SCAN_SCRIPT
 import com.nuvio.app.features.webresolver.WebResolverBrowserState
 import com.nuvio.app.features.webresolver.HiddenWebResolverHost
 import com.nuvio.app.features.webresolver.WebResolverCapture
+import com.nuvio.app.features.webresolver.WebResolverHost
 import com.nuvio.app.features.webresolver.WebResolverRequest
 import com.nuvio.app.features.webresolver.platformWebResolverHttp
 import kotlinx.coroutines.withTimeoutOrNull
@@ -37,7 +38,17 @@ internal data class BrowserMirrorState(
     val mirrors: List<ProbedMirror> = emptyList(),
     val sheetOpen: Boolean = false,
     val notice: MirrorNotice? = null,
+    /** What the person last did with a file from this site (see [HostFileMemory]); null when nothing is remembered. */
+    val remembered: MirrorAction? = null,
+    /** "Finding direct link…": the hidden page is being searched. */
+    val finding: Boolean = false,
+    /** Set when the search ended without a file; the sheet says why and offers "Open in browser" at [openUrl]. */
+    val findFailure: FindFailure? = null,
+    val openUrl: String? = null,
 ) {
+    /** The leading button of the best file's row. */
+    val primary: MirrorAction get() = primaryActionFor(remembered, files.firstOrNull())
+
     val workingCount: Int get() = mirrors.count { it.alive }
 
     /** Working files, best first: the first is shown, the rest sit behind "Other working links (N)". */
@@ -69,6 +80,7 @@ internal class MirrorActions(
         { url, headers, fileName -> DownloadsRepository.enqueueFromUrl(url, headers, fileName) },
     val openPage: (String) -> Unit = { url -> BrowserPlayRequests.openPage?.invoke(url) },
     val profileId: () -> Int = { ProfileRepository.activeProfileId },
+    val openBrowser: (String) -> Unit = { url -> WebResolverHost.openBrowser(url) },
     val archiveProxy: suspend (url: String, headers: Map<String, String>, nameHint: String?) -> String? =
         { url, headers, nameHint -> ArchiveStreamGate.proxied(url, headers, nameHint) },
 )
@@ -82,6 +94,9 @@ internal class BrowserMirrorController(
     private val scope: CoroutineScope,
     private val http: MirrorProbeHttp = platformMirrorProbeHttp,
     private val actions: MirrorActions = MirrorActions(),
+    private val memory: HostFileMemory = HostFileMemory(),
+    /** The automatic search for the direct link behind a web page. */
+    private val autoResolve: suspend (String) -> AutoResult = ::defaultAutoResolve,
     /** The hidden web view, tried once for a page with no links of its own; null in tests. */
     private val hiddenTier: (suspend (String, Map<String, String>) -> WebResolverCapture?)? = { url, headers ->
         withTimeoutOrNull(HIDDEN_TIER_MS) {
@@ -139,7 +154,42 @@ internal class BrowserMirrorController(
 
     fun dismiss() {
         probeJob?.cancel()
-        _state.update { it.copy(sheetOpen = false, probing = false, notice = null) }
+        _state.update { it.copy(sheetOpen = false, probing = false, finding = false, notice = null) }
+    }
+
+    /**
+     * A web page link was tapped: the sheet opens on "Finding direct link…" while the hidden page is searched
+     * ([autoFindDirectLink]). A verified file leads straight to Play / Download; otherwise the sheet says why and
+     * offers [openInBrowser].
+     */
+    fun findDirectLink(url: String) {
+        probeJob?.cancel()
+        val generation = ++probeGeneration
+        _state.value = BrowserMirrorState(pageUrl = url, sheetOpen = true, finding = true, openUrl = url, remembered = memory.entry(url)?.action)
+        probeJob = scope.launch {
+            val result = try {
+                autoResolve(url)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                AutoResult.Failed(FindFailure.NothingFound, url, 0)
+            }
+            if (generation != probeGeneration) return@launch
+            when (result) {
+                is AutoResult.Found -> {
+                    result.files.firstOrNull()?.let { memory.rememberKind(url, it.kind) }
+                    _state.update { it.copy(finding = false, mirrors = result.files, candidateCount = result.files.size) }
+                }
+                is AutoResult.Failed -> _state.update { it.copy(finding = false, findFailure = result.reason, openUrl = result.pageUrl) }
+            }
+        }
+    }
+
+    /** "Open in browser": the visible in-app browser (ad list on) at the page the search stopped on; same cookies. */
+    fun openInBrowser() {
+        val target = _state.value.openUrl ?: _state.value.pageUrl ?: return
+        actions.openBrowser(target)
+        dismiss()
     }
 
     private fun publishCount(pageUrl: String?) {
@@ -152,7 +202,7 @@ internal class BrowserMirrorController(
         val browser = attached
         val pageUrl = _state.value.pageUrl ?: browser?.currentUrl?.invoke() ?: captures.values.firstOrNull()?.url ?: return
         val candidates = (captures.keys + pageCandidates).toList()
-        _state.update { it.copy(probing = true, mirrors = emptyList()) }
+        _state.update { it.copy(probing = true, mirrors = emptyList(), remembered = memory.entry(pageUrl)?.action) }
         val generation = ++probeGeneration
         probeJob = scope.launch {
             try {
@@ -171,7 +221,11 @@ internal class BrowserMirrorController(
                 throw cancelled
             } finally {
                 // A probe cancelled by a newer one must not switch "probing" off under it.
-                if (generation == probeGeneration) _state.update { it.copy(probing = false) }
+                if (generation == probeGeneration) {
+                    _state.update { it.copy(probing = false) }
+                    // The kind this site's page handed over ("a video inside a ZIP") is remembered with the site.
+                    _state.value.files.firstOrNull()?.let { memory.rememberKind(pageUrl, it.kind) }
+                }
             }
         }
     }
@@ -205,6 +259,7 @@ internal class BrowserMirrorController(
      */
     fun play(mirror: ProbedMirror) {
         if (!mirror.canPlay()) return
+        remember(MirrorAction.Play, mirror)
         scope.launch {
             val (good, fellBack) = reverified(mirror) ?: run {
                 _state.update { it.copy(notice = MirrorNotice.AllDied) }
@@ -229,6 +284,7 @@ internal class BrowserMirrorController(
     /** Download: the link is verified again (falling back like Play), then queued under its file name; a finished archive is unpacked by the repository's completion hook. */
     fun download(mirror: ProbedMirror) {
         if (!mirror.alive) return
+        remember(MirrorAction.Download, mirror)
         scope.launch {
             val (good, fellBack) = reverified(mirror) ?: run {
                 _state.update { it.copy(notice = MirrorNotice.AllDied) }
@@ -243,6 +299,14 @@ internal class BrowserMirrorController(
             }
             _state.update { it.copy(notice = notice) }
         }
+    }
+
+    /** The person's choice becomes this site's primary button next time. */
+    private fun remember(action: MirrorAction, mirror: ProbedMirror) {
+        val site = _state.value.pageUrl ?: attached?.currentUrl?.invoke() ?: mirror.viaPage ?: mirror.url
+        memory.rememberAction(site, action)
+        memory.rememberKind(site, mirror.kind)
+        _state.update { it.copy(remembered = action) }
     }
 
     /** "Open page": the page needs the person (a button, a countdown, a captcha); the visible browser loads it. */

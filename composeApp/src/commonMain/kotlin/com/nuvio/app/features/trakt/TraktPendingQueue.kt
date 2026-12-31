@@ -83,7 +83,7 @@ internal object TraktPendingQueue {
         }
     }
 
-    private suspend fun replayStops(profileId: Int) = stopReplayMutex.withLock {
+    private suspend fun replayStops(profileId: Int): Unit = stopReplayMutex.withLock {
         val pending = TraktPendingSync.snapshot().stops.filter { it.profileId == profileId }
         if (pending.isEmpty()) return
         val headers = TraktScrobbleRepository.authorizedHeaders() ?: return

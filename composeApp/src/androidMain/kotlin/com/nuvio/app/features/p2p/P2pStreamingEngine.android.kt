@@ -912,7 +912,7 @@ actual object P2pStreamingEngine {
         }
     }
 
-    private fun memoryStorageCapacityBytes(context: Context): Long {
+    internal fun memoryStorageCapacityBytes(context: Context): Long { // fork:services:engine-internal
         val activityManager = context.getSystemService(ActivityManager::class.java)
         val memoryInfo = ActivityManager.MemoryInfo()
         activityManager?.getMemoryInfo(memoryInfo)
@@ -931,7 +931,7 @@ actual object P2pStreamingEngine {
         }
     }
 
-    private fun requireContext(): Context =
+    internal fun requireContext(): Context = // fork:services:engine-internal
         appContext ?: throw P2pStreamingException("P2P streaming engine is not initialized")
 
     private fun logPhase(requestSequence: Long, startedAtMs: Long, phase: String) {

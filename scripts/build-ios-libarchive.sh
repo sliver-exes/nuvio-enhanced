@@ -118,7 +118,11 @@ build_slice() { # slice sdk target-flags
     echo "${stamp}" > "${prefix}/stamp"
 }
 
-if slice_is_built arm64 && slice_is_built arm64-simulator; then
+# CI only (ios-libarchive.yml): a macOS slice made with the same flags, so a test binary can open real archives.
+with_macos=0
+[[ "${NUVIO_LIBARCHIVE_MACOS:-}" == "1" ]] && with_macos=1
+
+if slice_is_built arm64 && slice_is_built arm64-simulator && { [[ "${with_macos}" == 0 ]] || slice_is_built macos; }; then
     exit 0
 fi
 
@@ -128,3 +132,6 @@ fetch "${zstd_url}" "${zstd_sha256}" zstd.tar.gz
 
 slice_is_built arm64 || build_slice arm64 iphoneos "-miphoneos-version-min=${min_ios}"
 slice_is_built arm64-simulator || build_slice arm64-simulator iphonesimulator "-mios-simulator-version-min=${min_ios}"
+if [[ "${with_macos}" == 1 ]]; then
+    slice_is_built macos || build_slice macos macosx "-mmacosx-version-min=13.0"
+fi

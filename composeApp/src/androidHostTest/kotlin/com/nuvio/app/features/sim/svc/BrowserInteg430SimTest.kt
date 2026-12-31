@@ -2,7 +2,10 @@ package com.nuvio.app.features.sim.svc
 
 import android.content.Context
 import android.os.Looper
+import com.nuvio.app.features.archive.ArchiveBackground
 import com.nuvio.app.features.archive.ArchiveExtractors
+import com.nuvio.app.features.archive.ArchiveJobStore
+import com.nuvio.app.features.archive.PersistedArchiveJob
 import com.nuvio.app.features.archive.ArchiveJobs
 import com.nuvio.app.features.archive.ArchivePlatform
 import com.nuvio.app.features.archive.peekVideoPlan
@@ -255,7 +258,9 @@ class BrowserInteg430SimTest {
         val where = {
             val now = item(queued.id)
             "item status=${now?.status} uri=${now?.localFileUri} file=${now?.fileName} err=${now?.errorMessage}; " +
-                "sniff: ${sniff()}; archive job=${ArchiveJobs.states.value[queued.id]}; settings=${ArchiveSettings.current()}; " +
+                "sniff: ${sniff()}; scheduleBackground=${runCatching { ArchiveBackground.schedule() }.exceptionOrNull()}; " +
+                "jobStoreAdd=${runCatching { ArchiveJobStore.add(PersistedArchiveJob("diag", "diag", "file:///none", 0, profileId = 1)) }.exceptionOrNull()}; " +
+                "sniff2: ${sniff()}; archive job=${ArchiveJobs.states.value[queued.id]}; settings=${ArchiveSettings.current()}; " +
                 "zip was $zipName; directory=${DownloadsPlatformDownloader.scheduler(context).directory.list()?.toList()}"
         }
         val deadline = System.currentTimeMillis() + 90_000

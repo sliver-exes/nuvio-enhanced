@@ -7,7 +7,11 @@ import com.nuvio.app.features.player.PlayerLaunch
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.webresolver.DOM_SCAN_SCRIPT
 import com.nuvio.app.features.webresolver.WebResolverBrowserState
+import com.nuvio.app.features.webresolver.HiddenWebResolverHost
 import com.nuvio.app.features.webresolver.WebResolverCapture
+import com.nuvio.app.features.webresolver.WebResolverRequest
+import com.nuvio.app.features.webresolver.platformWebResolverHttp
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -19,8 +23,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
+private const val HIDDEN_TIER_MS = 15_000L
+
 /** A short message the sheet shows after a row action. */
-internal enum class MirrorNotice { DownloadStarted, DownloadQueued, DownloadFailed, CannotPlay }
+internal enum class MirrorNotice { DownloadStarted, DownloadQueued, DownloadFailed, CannotPlay, FellBack, AllDied }
 
 internal data class BrowserMirrorState(
     val pageUrl: String? = null,
@@ -33,6 +39,15 @@ internal data class BrowserMirrorState(
     val notice: MirrorNotice? = null,
 ) {
     val workingCount: Int get() = mirrors.count { it.alive }
+
+    /** Working files, best first: the first is shown, the rest sit behind "Other working links (N)". */
+    val files: List<ProbedMirror> get() = mirrors.rankedFiles()
+
+    /** Pages that need the person: shown as "Open page". */
+    val pages: List<ProbedMirror> get() = mirrors.filter { it.status == MirrorStatus.Page }
+
+    /** True once probing ended with nothing to offer: the sheet says "No working link found". */
+    val noneFound: Boolean get() = !probing && files.isEmpty() && pages.isEmpty()
 }
 
 /** True when Play makes sense: a video or manifest, or an archive the server serves by Range. */
@@ -42,6 +57,9 @@ internal fun ProbedMirror.canPlay(): Boolean =
 /** The player's hand-off, set once by the screen that owns navigation (it stores the launch and opens the player route). */
 internal object BrowserPlayRequests {
     var handler: ((PlayerLaunch) -> Unit)? = null
+
+    /** Loads a page in the visible browser ("Open page"); set by the browser screen. */
+    var openPage: ((String) -> Unit)? = null
 }
 
 /** What the controller calls out to; the defaults are the app's real downloads, archive gate and player hand-off. */
@@ -49,6 +67,7 @@ internal class MirrorActions(
     val play: (PlayerLaunch) -> Boolean = { launch -> BrowserPlayRequests.handler?.also { it(launch) } != null },
     val download: (url: String, headers: Map<String, String>, fileName: String?) -> DownloadEnqueueResult =
         { url, headers, fileName -> DownloadsRepository.enqueueFromUrl(url, headers, fileName) },
+    val openPage: (String) -> Unit = { url -> BrowserPlayRequests.openPage?.invoke(url) },
     val profileId: () -> Int = { ProfileRepository.activeProfileId },
     val archiveProxy: suspend (url: String, headers: Map<String, String>, nameHint: String?) -> String? =
         { url, headers, nameHint -> ArchiveStreamGate.proxied(url, headers, nameHint) },
@@ -63,6 +82,12 @@ internal class BrowserMirrorController(
     private val scope: CoroutineScope,
     private val http: MirrorProbeHttp = platformMirrorProbeHttp,
     private val actions: MirrorActions = MirrorActions(),
+    /** The hidden web view, tried once for a page with no links of its own; null in tests. */
+    private val hiddenTier: (suspend (String, Map<String, String>) -> WebResolverCapture?)? = { url, headers ->
+        withTimeoutOrNull(HIDDEN_TIER_MS) {
+            HiddenWebResolverHost.resolve(WebResolverRequest(url, headers, acceptArchives = true), platformWebResolverHttp)
+        }
+    },
 ) {
     private val _state = MutableStateFlow(BrowserMirrorState())
     val state: StateFlow<BrowserMirrorState> = _state.asStateFlow()
@@ -136,6 +161,7 @@ internal class BrowserMirrorController(
                     cookieFor = { url -> cookieOf(browser, url) },
                     userAgent = browser?.userAgent,
                     http = http,
+                    hiddenTier = hiddenTier,
                     headersFor = { url -> captures[url]?.headers },
                     onResult = { mirror -> _state.update { it.copy(mirrors = it.mirrors + mirror) } },
                 )
@@ -153,35 +179,73 @@ internal class BrowserMirrorController(
     }
 
     /**
-     * Play: a video or manifest goes to the player with its headers; an archive the server serves by Range
-     * goes through [ArchiveStreamGate.proxied] (with its Content-Disposition name as the hint) and the
-     * player gets the loopback address; anything else has no Play.
+     * Checks [mirror] again with the strict GET right before it is used. If it died, it is dropped from the list and
+     * the next working link (best first) is tried; null when none is left. [fellBack] tells the caller a different
+     * link than the tapped one is used.
+     */
+    private suspend fun reverified(mirror: ProbedMirror): Pair<ProbedMirror, Boolean>? {
+        val order = listOf(mirror) + _state.value.files.filter { it.url != mirror.url }
+        for ((index, candidate) in order.withIndex()) {
+            val fresh = probeMirror(candidate.url, candidate.headers, http)
+            if (fresh.status == MirrorStatus.File) {
+                return fresh.copy(viaPage = candidate.viaPage) to (index > 0)
+            }
+            _state.update { st -> st.copy(mirrors = st.mirrors.filter { it.url != candidate.url }) }
+        }
+        return null
+    }
+
+    /**
+     * Play: the link is verified again, then a video or manifest goes to the player with its headers; an archive the
+     * server serves by Range goes through [ArchiveStreamGate.proxied] (its Content-Disposition name is the hint) and
+     * the player gets the loopback address. A link that died falls back to the next working one.
      */
     fun play(mirror: ProbedMirror) {
         if (!mirror.canPlay()) return
         scope.launch {
-            val target: Pair<String, Map<String, String>>? = when (mirror.kind) {
-                MirrorKind.Archive -> actions.archiveProxy(mirror.url, mirror.headers, mirror.fileName)?.let { it to emptyMap() }
-                else -> mirror.url to mirror.headers
+            val (good, fellBack) = reverified(mirror) ?: run {
+                _state.update { it.copy(notice = MirrorNotice.AllDied) }
+                return@launch
             }
-            if (target == null || !actions.play(playerLaunchFor(mirror, target.first, target.second, actions.profileId()))) {
+            if (!good.canPlay()) {
+                _state.update { it.copy(notice = MirrorNotice.CannotPlay) }
+                return@launch
+            }
+            val target: Pair<String, Map<String, String>>? = when (good.kind) {
+                MirrorKind.Archive -> actions.archiveProxy(good.url, good.headers, good.fileName)?.let { it to emptyMap() }
+                else -> good.url to good.headers
+            }
+            if (target == null || !actions.play(playerLaunchFor(good, target.first, target.second, actions.profileId()))) {
                 _state.update { it.copy(notice = MirrorNotice.CannotPlay) }
             } else {
-                _state.update { it.copy(sheetOpen = false) }
+                _state.update { it.copy(sheetOpen = false, notice = if (fellBack) MirrorNotice.FellBack else null) }
             }
         }
     }
 
-    /** Download: the link goes to the downloads queue under its file name; a finished archive is unpacked by the repository's completion hook. */
+    /** Download: the link is verified again (falling back like Play), then queued under its file name; a finished archive is unpacked by the repository's completion hook. */
     fun download(mirror: ProbedMirror) {
         if (!mirror.alive) return
-        val result = actions.download(mirror.url, mirror.headers, mirror.fileName.ifBlank { null })
-        val notice = when {
-            !result.isSuccess -> MirrorNotice.DownloadFailed
-            result == DownloadEnqueueResult.Queued -> MirrorNotice.DownloadQueued
-            else -> MirrorNotice.DownloadStarted
+        scope.launch {
+            val (good, fellBack) = reverified(mirror) ?: run {
+                _state.update { it.copy(notice = MirrorNotice.AllDied) }
+                return@launch
+            }
+            val result = actions.download(good.url, good.headers, good.fileName.ifBlank { null })
+            val notice = when {
+                !result.isSuccess -> MirrorNotice.DownloadFailed
+                fellBack -> MirrorNotice.FellBack
+                result == DownloadEnqueueResult.Queued -> MirrorNotice.DownloadQueued
+                else -> MirrorNotice.DownloadStarted
+            }
+            _state.update { it.copy(notice = notice) }
         }
-        _state.update { it.copy(notice = notice) }
+    }
+
+    /** "Open page": the page needs the person (a button, a countdown, a captcha); the visible browser loads it. */
+    fun openPage(page: ProbedMirror) {
+        actions.openPage(page.url)
+        _state.update { it.copy(sheetOpen = false) }
     }
 }
 

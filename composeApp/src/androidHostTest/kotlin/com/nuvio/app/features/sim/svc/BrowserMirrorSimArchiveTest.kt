@@ -77,14 +77,14 @@ class BrowserMirrorSimArchiveTest {
         PlaybackNetworkState.release()
     }
 
-    private val video = ByteArray(300_000) { (it * 31 % 253).toByte() }.also { it[0] = 0x1A; it[1] = 0x45; it[2] = 0xDF.toByte(); it[3] = 0xA3.toByte() }
+    private val video = fakeMkv(300_000)
 
-    private fun probe(url: String, pageUrl: String, cookie: String?): ProbedMirror = runBlocking {
+    private fun probe(urls: List<String>, pageUrl: String, cookie: String?): List<ProbedMirror> = runBlocking {
         withTimeout(60_000) {
             probeAllCandidates(
-                candidates = listOf(url), pageHeaders = emptyMap(), pageUrl = pageUrl, cookieFor = { cookie },
+                candidates = urls, pageHeaders = emptyMap(), pageUrl = pageUrl, cookieFor = { cookie },
                 userAgent = "SimBrowser/1.0", http = platformMirrorProbeHttp,
-            ).single()
+            )
         }
     }
 
@@ -92,13 +92,12 @@ class BrowserMirrorSimArchiveTest {
     @Test
     fun b7_a_zip_streams_over_http_through_proxied_with_the_cookie_and_referer() {
         val pageUrl = "${page.base}/post"
-        val video = ByteArray(300_000) { (it * 31 % 253).toByte() }.also { it[0] = 0x1A; it[1] = 0x45; it[2] = 0xDF.toByte(); it[3] = 0xA3.toByte() }
         val zip = storedZip("film.mkv", video)
         val handler = simFile(zip, "application/octet-stream", cookie = "sid=zz", referer = pageUrl, disposition = "attachment; filename=\"pack.zip\"")
         cdn.on("GET", "/get.php", handler)
         cdn.on("HEAD", "/get.php", handler)
         val url = "${cdn.base}/get.php?f=9"
-        val mirror = probe(listOf(url), pageUrl = pageUrl, cookie = "sid=zz").single()
+        val mirror = probe(listOf(url), pageUrl, "sid=zz").single()
         assertTrue(mirror.alive && mirror.kind == MirrorKind.Archive && mirror.supportsRange, mirror.deadReason)
         cdn.requests.clear()
         val served = runBlocking { withTimeout(60_000) { ArchiveStreamGate.proxied(mirror.url, mirror.headers, mirror.fileName) } }
@@ -129,7 +128,7 @@ class BrowserMirrorSimArchiveTest {
         val handler = simFile(zip, "application/octet-stream", cookie = "sid=dd", referer = pageUrl, disposition = "attachment; filename=\"Pack.Name.zip\"")
         cdn.on("GET", "/get.php", handler)
         cdn.on("HEAD", "/get.php", handler)
-        val mirror = probe("${cdn.base}/get.php?f=5", pageUrl, "sid=dd")
+        val mirror = probe(listOf("${cdn.base}/get.php?f=5"), pageUrl, "sid=dd").single()
         assertTrue(mirror.alive && mirror.kind == MirrorKind.Archive, mirror.deadReason)
 
         val item = buildUrlDownloadItem("sim-b8", mirror.url, mirror.headers, mirror.fileName, now = 1L)

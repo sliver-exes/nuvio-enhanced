@@ -7,10 +7,12 @@ import com.nuvio.app.core.diagnostics.SentryNetworkBreadcrumbInterceptor
 import com.nuvio.app.core.network.API_RESPONSE_MAX_BYTES
 import com.nuvio.app.core.network.IPv4FirstDns
 import com.nuvio.app.core.network.NetworkErrorInterceptor
+import com.nuvio.app.core.network.SharedOkHttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import nuvio.composeapp.generated.resources.Res
@@ -18,6 +20,10 @@ import nuvio.composeapp.generated.resources.network_empty_response_body
 import nuvio.composeapp.generated.resources.network_request_failed_http
 import org.jetbrains.compose.resources.getString
 import okhttp3.Cache
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Dispatcher
+import okhttp3.Response
 import okhttp3.ResponseBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -34,6 +40,7 @@ actual object AddonStorage {
     private const val preferencesName = "nuvio_addons"
     private const val addonUrlsKey = "installed_manifest_urls"
     private const val addonEnabledStatesKey = "installed_manifest_enabled_states"
+    private const val syncedAddonUrlsKey = "synced_manifest_urls"
     private const val pendingEditsKey = "pending_addon_edits"
 
     private var preferences: SharedPreferences? = null
@@ -76,6 +83,22 @@ actual object AddonStorage {
             ?.apply()
     }
 
+    actual fun loadSyncedAddonUrls(profileId: Int): List<String> =
+        preferences
+            ?.getString("${syncedAddonUrlsKey}_$profileId", null)
+            .orEmpty()
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+
+    actual fun saveSyncedAddonUrls(profileId: Int, urls: List<String>) {
+        preferences
+            ?.edit()
+            ?.putString("${syncedAddonUrlsKey}_$profileId", urls.joinToString(separator = "\n"))
+            ?.apply()
+    }
+
     actual fun loadPendingEdits(profileId: Int): String? =
         preferences?.getString("${pendingEditsKey}_$profileId", null)
 
@@ -111,12 +134,18 @@ internal object AddonHttpClientProvider {
     fun get(): OkHttpClient = client
 }
 
+private val addonDispatcher = Dispatcher().apply {
+    maxRequests = 128
+    maxRequestsPerHost = 8
+}
+
 private fun buildAddonHttpClient(cache: Cache? = null): OkHttpClient =
-    OkHttpClient.Builder()
+    SharedOkHttpClient.base.newBuilder()
+        .dispatcher(addonDispatcher)
         .dns(IPv4FirstDns())
-        .connectTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .addInterceptor { chain ->
@@ -224,26 +253,65 @@ private suspend fun executeTextRequest(
         builder.method(normalizedMethod, null)
     }.build()
 
-    AddonHttpClientProvider.get().newCall(request).execute().use { response ->
-        val payload = readResponseBody(response.body)
-        if (!response.isSuccessful) {
-            error(runBlocking { getString(Res.string.network_request_failed_http, response.code) })
+    val call = AddonHttpClientProvider.get().newCall(request)
+    suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation {
+            call.cancel()
         }
-        if (payload.isBlank()) {
-            throw IllegalStateException(runBlocking { getString(Res.string.network_empty_response_body) })
-        }
-        payload
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!continuation.isActive) return
+                    val failure = if (call.isCanceled()) {
+                        CancellationException("Cancelled HTTP request", e)
+                    } else {
+                        e
+                    }
+                    continuation.resumeWith(Result.failure(failure))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (!continuation.isActive) {
+                        response.close()
+                        return
+                    }
+                    val result = runCatching {
+                        response.use { current ->
+                            val payload = readResponseBody(current.body)
+                            if (!current.isSuccessful) {
+                                throw AddonHttpStatusException(
+                                    current.code,
+                                    runBlocking { getString(Res.string.network_request_failed_http, current.code) },
+                                    retryAfter = current.header("Retry-After"),
+                                )
+                            }
+                            if (payload.isBlank()) {
+                                throw IllegalStateException(runBlocking { getString(Res.string.network_empty_response_body) })
+                            }
+                            payload
+                        }
+                    }
+                    if (!continuation.isActive) return
+                    val failure = result.exceptionOrNull()
+                    if (failure != null && call.isCanceled() && failure !is CancellationException) {
+                        continuation.resumeWith(Result.failure(CancellationException("Cancelled HTTP request", failure)))
+                    } else {
+                        continuation.resumeWith(result)
+                    }
+                }
+            },
+        )
     }
 }
 
-actual suspend fun httpGetText(url: String): String =
+actual suspend fun platformHttpGetText(url: String): String =
     executeTextRequest(
         method = "GET",
         url = url,
         headers = mapOf("Accept" to "application/json"),
     )
 
-actual suspend fun httpPostJson(url: String, body: String): String =
+actual suspend fun platformHttpPostJson(url: String, body: String): String =
     executeTextRequest(
         method = "POST",
         url = url,
@@ -254,7 +322,7 @@ actual suspend fun httpPostJson(url: String, body: String): String =
         body = body,
     )
 
-actual suspend fun httpGetTextWithHeaders(
+actual suspend fun platformHttpGetTextWithHeaders(
     url: String,
     headers: Map<String, String>,
 ): String =
@@ -264,7 +332,7 @@ actual suspend fun httpGetTextWithHeaders(
         headers = mapOf("Accept" to "application/json") + headers,
     )
 
-actual suspend fun httpPostJsonWithHeaders(
+actual suspend fun platformHttpPostJsonWithHeaders(
     url: String,
     body: String,
     headers: Map<String, String>,
@@ -279,7 +347,7 @@ actual suspend fun httpPostJsonWithHeaders(
         body = body,
     )
 
-actual suspend fun httpRequestRaw(
+actual suspend fun platformHttpRequestRaw(
     method: String,
     url: String,
     headers: Map<String, String>,

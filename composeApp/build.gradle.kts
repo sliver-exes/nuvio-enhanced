@@ -673,6 +673,7 @@ kotlin {
             }
             implementation(libs.okio)
             implementation(libs.kyant.backdrop)
+            implementation("dev.chrisbanes.haze:haze:1.7.3") // fork:app:haze: upstream screens (details, streams tablet) still use Haze
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)

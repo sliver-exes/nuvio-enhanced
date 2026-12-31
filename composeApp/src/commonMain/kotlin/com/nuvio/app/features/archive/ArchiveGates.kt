@@ -116,11 +116,13 @@ internal object ArchiveStreamGate {
     }
 
     /** True when [url] is worth a peek: an http(s) link whose path ends in .zip and is not one of our own servers. */
-    fun worthProbing(url: String?): Boolean {
+    fun worthProbing(url: String?, nameHint: String? = null): Boolean {
         if (url == null) return false
         val lower = url.lowercase()
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
         if (lower.startsWith("http://127.0.0.1:") && "/$LOOPBACK_PATH_PREFIX/" in lower) return false
+        // A link like download.php?id=7 carries no extension; the caller may know the name from Content-Disposition.
+        if (nameHint != null && isArchiveUrl(nameHint.lowercase().trim())) return true
         return isArchiveUrl(lower.substringBefore('?').substringBefore('#'))
     }
 
@@ -130,14 +132,14 @@ internal object ArchiveStreamGate {
      * Stored entries are served in place (seeking works); compressed ones decode into a scratch file while the
      * player runs, starting after 8 MB, with seeks ahead of the decoder waiting.
      */
-    suspend fun proxied(url: String, headers: Map<String, String>): String? {
-        if (!worthProbing(url) || rejected.contains(url, now())) return null
+    suspend fun proxied(url: String, headers: Map<String, String>, nameHint: String? = null): String? {
+        if (!worthProbing(url, nameHint) || rejected.contains(url, now())) return null
         return withContext(Dispatchers.IO) {
             val served = guardedArchiveProbe {
                 val probe = ArchivePlatform.openRemoteSource(url, headers) ?: return@guardedArchiveProbe null
                 val result = try {
                     StreamMappers.map(
-                        StreamProbe(probe, SegmentSource.Remote(url, headers), url.substringBefore('?').substringAfterLast('/')),
+                        StreamProbe(probe, SegmentSource.Remote(url, headers), nameHint?.takeIf { it.isNotBlank() } ?: url.substringBefore('?').substringAfterLast('/')),
                     )
                 } finally {
                     probe.close()

@@ -11,6 +11,7 @@ import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.features.profiles.ProfileEditLockGate
 import com.nuvio.app.features.profiles.ProfilePinLockout
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.profiles.forgetLocalProfileLock
 import com.nuvio.app.features.streams.AnimePreferredAddonRepository
 import com.nuvio.app.features.streams.PinnedStreamSourcesRepository
 import com.nuvio.app.features.streams.StreamLanguagePreference
@@ -126,8 +127,9 @@ object ForkSyncHooks {
 
     // fork:sync:profile-delete - the deleted profile's tracker logins and lockout state go, and a
     // deleted active profile hands over to the profile the list now points at
-    internal fun profileDeleted(profileIndex: Int, wasActive: Boolean) {
+    internal suspend fun profileDeleted(profileIndex: Int, wasActive: Boolean, userId: String = "") {
         ProfilePinLockout.clear(profileIndex)
+        forgetLocalProfileLock(profileIndex, userId, clearPinCache = true)
         com.nuvio.app.core.tracking.ensureTrackingProvidersRegistered()
         TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
         if (!wasActive) return
@@ -136,6 +138,11 @@ object ForkSyncHooks {
         if (fallback.profileIndex == profileIndex || fallback.pinEnabled) return
         ProfileRepository.selectProfile(fallback.profileIndex)
     }
+
+    // fork:sync:pin-cleared - the server dropped the PIN: wipe the offline verifier and the biometric key;
+    // false when either could not be confirmed (the editor then shows profile_pin_clear_cleanup_failed)
+    internal suspend fun pinCleared(profileIndex: Int, userId: String): Boolean =
+        forgetLocalProfileLock(profileIndex, userId, clearPinCache = true)
 
     // fork:sync:pin-throttle - offline PIN checks lock out after repeated misses
     internal fun pinLockedSeconds(profileIndex: Int): Int = ProfilePinLockout.lockedSeconds(profileIndex)

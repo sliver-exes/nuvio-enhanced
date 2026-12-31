@@ -27,6 +27,7 @@ internal class ForkRatingAdapter(private val backend: ForkRatingBackend) : Track
 
     override val providerId: TrackingProviderId get() = backend.providerId
     override val changes: Flow<Any?> get() = records
+    override val supportsSeasonRatings: Boolean get() = TrackingRatingScope.SEASON in backend.supportedScopes
 
     override fun supports(media: TrackingMediaReference): Boolean =
         media.toRatingTarget()?.let(backend::canRate) == true
@@ -86,7 +87,17 @@ internal class ForkRatingAdapter(private val backend: ForkRatingBackend) : Track
 
 internal fun TrackingMediaReference.toRatingTarget(): TrackingRatingTarget? {
     val ep = episode
+    val ratedSeason = ratingSeason
     return when {
+        ratedSeason != null && ep == null && kind != TrackingMediaKind.MOVIE -> TrackingRatingTarget(
+            scope = TrackingRatingScope.SEASON,
+            kind = kind,
+            ids = ids,
+            title = title,
+            year = year,
+            season = ratedSeason,
+            catalog = catalog,
+        )
         ep != null -> {
             val season = ep.season ?: return null
             TrackingRatingTarget(

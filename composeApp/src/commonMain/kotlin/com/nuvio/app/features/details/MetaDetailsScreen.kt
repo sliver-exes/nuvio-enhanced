@@ -101,6 +101,8 @@ import com.nuvio.app.core.ui.PosterZoomAnchor
 import com.nuvio.app.core.ui.PosterZoomAnchorHolder
 import com.nuvio.app.core.ui.PosterZoomOverlayAction
 import com.nuvio.app.core.ui.ScreenActivityEffect
+import com.nuvio.app.core.ui.TitleAccentBoxWithConstraints // fork:streams:title-accent
+import com.nuvio.app.core.ui.rememberArtworkAccentColor // fork:streams:title-accent
 import com.nuvio.app.core.ui.TrackingListPickerDialog
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.core.ui.rememberArtworkBackdrop
@@ -120,6 +122,7 @@ import com.nuvio.app.features.details.components.DetailPosterRailSection
 import com.nuvio.app.features.details.components.DetailProductionSection
 import com.nuvio.app.features.details.components.DetailSeriesContent
 import com.nuvio.app.features.details.components.isEpisodeWatchedForNavigator // fork:streams:detail-actions
+import com.nuvio.app.fork.ForkLibraryHooks // fork:library:save-target
 import com.nuvio.app.fork.ForkStreamsHooks // fork:streams:hooks
 import com.kyant.backdrop.Backdrop // fork:streams:header-glass
 import com.nuvio.app.core.ui.glass.nuvioBackdropSource // fork:streams:header-glass
@@ -539,14 +542,16 @@ fun MetaDetailsScreen(
                 val meta = displayedMeta
                 val metaPreview = remember(meta) { meta.toMetaPreview() }
                 val todayIsoDate = CurrentDateProvider.todayIsoDate()
+                // A cloud file whose lookup found a title is saved as that title; any other page saves itself.
+                val saveMeta = remember(meta) { ForkLibraryHooks.saveTarget(meta) } // fork:library:save-target
                 val isSaved = remember(
                     libraryUiState.items,
                     libraryUiState.sections,
                     libraryUiState.sourceMode,
-                    meta.id,
-                    meta.type,
+                    saveMeta.id,
+                    saveMeta.type,
                 ) {
-                    LibraryRepository.isSaved(meta.id, meta.type)
+                    LibraryRepository.isSaved(saveMeta.id, saveMeta.type)
                 }
                 val isWatched = remember(watchedUiState.watchedKeys, fullyWatchedSeriesKeys, metaPreview) {
                     WatchingState.isPosterWatched(
@@ -555,9 +560,9 @@ fun MetaDetailsScreen(
                         fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
                     )
                 }
-                val openLibraryListPicker = remember(meta) {
+                val openLibraryListPicker = remember(saveMeta) {
                     {
-                        val libraryItem = meta.toLibraryItem(savedAtEpochMs = 0L)
+                        val libraryItem = saveMeta.toLibraryItem(savedAtEpochMs = 0L)
                         pickerTabs = LibraryRepository.libraryListTabs(libraryItem)
                         pickerMembership = pickerTabs.associate { it.key to false }
                         pickerPending = true
@@ -579,11 +584,11 @@ fun MetaDetailsScreen(
                         Unit
                     }
                 }
-                val toggleSaved = remember(meta, trackingListsUpdateFailedMessage) {
+                val toggleSaved = remember(saveMeta, trackingListsUpdateFailedMessage) {
                     {
                         detailsScope.launch {
                             toggleLibraryWithFeedback(
-                                item = meta.toLibraryItem(savedAtEpochMs = 0L),
+                                item = saveMeta.toLibraryItem(savedAtEpochMs = 0L),
                                 failureMessage = trackingListsUpdateFailedMessage,
                                 onRemovalConfirmation = { pending -> pendingTrackingRemoval = pending },
                             )
@@ -1121,7 +1126,10 @@ fun MetaDetailsScreen(
                     ?.audioUrl
                     ?.takeIf { heroTrailerSourceUrl != null && it.isNotBlank() }
 
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                TitleAccentBoxWithConstraints( // fork:streams:title-accent - page tinted with the title palette (sx e9f498999)
+                    accent = rememberArtworkAccentColor(meta.background ?: meta.poster),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                     val colorScheme = MaterialTheme.colorScheme
                     val useTabletLayout = minOf(maxWidth, maxHeight) >= 600.dp
                     val sectionSettings = if (useTabletLayout) {
@@ -1699,6 +1707,9 @@ fun MetaDetailsScreen(
                                         episodes = previousSeasonEpisodes,
                                         areCurrentlyWatched = false,
                                     )
+                                },
+                                ratingMedia = remember(meta, selectedSeason) { // fork:tracking:season-rating
+                                    selectedSeason.takeIf { it > 0 }?.let { meta.ratingReference().copy(ratingSeason = it) }
                                 },
                             )
                         }
@@ -2480,6 +2491,22 @@ private fun LazyListScope.configuredMetaSectionItems(
             addLazyEpisodeListItems(group.key)
         } else {
             addSectionItem(group)
+        }
+        if (hasEpisodes && group.sections.any { it.key == MetaScreenSectionKey.EPISODES }) { // fork:streams:rating-map
+            with(ForkStreamsHooks) {
+                episodeRatingMapItem(
+                    meta = meta,
+                    episodeRatingsVisibility = settings.episodeRatingsVisibility,
+                    enabled = settings.showRatingMap,
+                    horizontalPadding = contentHorizontalPadding,
+                    contentMaxWidth = contentMaxWidth,
+                    isEpisodeWatched = { episode ->
+                        isEpisodeWatchedForActions(meta, episode, watchedKeys, progressByVideoId)
+                    },
+                    onEpisodeClick = onEpisodeClick,
+                    onEpisodeLongPress = onEpisodeLongPress,
+                )
+            }
         }
     }
 }

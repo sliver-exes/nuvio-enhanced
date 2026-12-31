@@ -219,9 +219,12 @@ fun SeasonWatchedActionSheet(
     onDismiss: () -> Unit,
     onToggleSeasonWatched: () -> Unit,
     onMarkPreviousSeasonsWatched: () -> Unit,
+    ratingMedia: TrackingMediaReference? = null, // fork:tracking:season-rating
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
+    val seasonRatingState = ratingMedia?.let { rememberRatingState(it).value } ?: TrackingRatingState() // fork:tracking:season-rating
+    var showSeasonRating by remember { mutableStateOf(false) } // fork:tracking:season-rating
 
     NuvioModalBottomSheet(
         onDismissRequest = {
@@ -246,6 +249,19 @@ fun SeasonWatchedActionSheet(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             )
             NuvioBottomSheetDivider()
+            if (showSeasonRating && ratingMedia != null) { // fork:tracking:season-rating
+                RatingPanel(
+                    media = ratingMedia,
+                    state = seasonRatingState,
+                    onFinished = {
+                        coroutineScope.launch {
+                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
+                        }
+                    },
+                    modifier = Modifier.padding(top = 20.dp),
+                )
+                return@Column
+            }
             NuvioBottomSheetActionRow(
                 icon = Icons.Default.PlaylistAddCheckCircle,
                 title = if (isSeasonWatched) {
@@ -269,6 +285,26 @@ fun SeasonWatchedActionSheet(
                         coroutineScope.launch {
                             dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
                         }
+                    },
+                )
+            }
+            if (seasonRatingState.isAvailable) { // fork:tracking:season-rating
+                val rated = seasonRatingState.rating
+                NuvioBottomSheetActionRow(
+                    icon = if (rated != null) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    title = stringResource(Res.string.user_rating_rate_season, seasonLabel),
+                    onClick = { showSeasonRating = true },
+                    trailingContent = if (rated != null) {
+                        {
+                            Text(
+                                text = formatRating(rated),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.nuvio.colors.accent,
+                            )
+                        }
+                    } else {
+                        null
                     },
                 )
             }

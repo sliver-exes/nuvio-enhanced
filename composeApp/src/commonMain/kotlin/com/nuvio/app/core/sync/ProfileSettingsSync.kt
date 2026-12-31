@@ -194,9 +194,12 @@ object ProfileSettingsSync {
 
                 log.i { "pull(profileId=$profileId) — applied remote settings blob" }
                 true
-            } catch (error: Exception) {
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) { // fork:sync:pull-failure - the sync run must see the failed step
                 log.e(error) { "pull(profileId=$profileId) — FAILED" }
-                false
+                AuthRepository.signOutIfSessionInvalid(error, "Profile settings pull")
+                throw error
             } finally {
                 isServerSyncInFlight = false
             }

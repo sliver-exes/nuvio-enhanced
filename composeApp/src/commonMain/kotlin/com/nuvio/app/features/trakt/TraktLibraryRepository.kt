@@ -821,11 +821,17 @@ object TraktLibraryRepository {
         headers: Map<String, String>,
         url: String,
     ): RawHttpResponse {
-        val response = http.send(
-            method = "GET",
+        val response = traktGetWithRetry( // fork:sync:get-retry - wait out a 429/5xx (Retry-After) before giving up
             url = url,
-            headers = mapOf("Accept" to "application/json") + headers,
-            body = "",
+            headers = headers,
+            request = { requestUrl, requestHeaders ->
+                http.send(
+                    method = "GET",
+                    url = requestUrl,
+                    headers = mapOf("Accept" to "application/json") + requestHeaders,
+                    body = "",
+                )
+            },
         )
         if (response.status !in 200..299) {
             throw IllegalStateException(errorMessageForStatus(response.status, localizedString(Res.string.trakt_error_request_failed)))

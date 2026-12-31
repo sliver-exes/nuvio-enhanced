@@ -851,6 +851,8 @@ private fun MobileSettingsScreen(
                     items = homescreenItems,
                     isCatalogLoading = homescreenCatalogLoading,
                     catalogErrorMessage = homescreenCatalogErrorMessage,
+                    hiddenRowsExpanded = homescreenHiddenRowsExpanded, // fork:settings:hidden-rows
+                    onHiddenRowsExpandedChange = { homescreenHiddenRowsExpanded = it }, // fork:settings:hidden-rows
                 )
                 SettingsPage.MetaScreen -> metaScreenSettingsContent(
                     isTablet = false,
@@ -1332,6 +1334,8 @@ private fun TabletSettingsScreen(
                         items = homescreenItems,
                         isCatalogLoading = homescreenCatalogLoading,
                         catalogErrorMessage = homescreenCatalogErrorMessage,
+                        hiddenRowsExpanded = homescreenHiddenRowsExpanded, // fork:settings:hidden-rows
+                        onHiddenRowsExpandedChange = { homescreenHiddenRowsExpanded = it }, // fork:settings:hidden-rows
                     )
                     SettingsPage.MetaScreen -> metaScreenSettingsContent(
                         isTablet = true,

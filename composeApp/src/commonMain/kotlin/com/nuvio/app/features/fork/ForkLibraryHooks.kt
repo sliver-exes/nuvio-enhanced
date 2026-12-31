@@ -63,6 +63,10 @@ import org.jetbrains.compose.resources.stringResource
  * the map is docs/FORK-PATCHES.md. Everything here is a no-op while the fork feature is off.
  */
 internal object ForkLibraryHooks {
+    /** `// fork:library:save-target` - a matched cloud file is saved as its catalogue title, anything else as itself. */
+    fun saveTarget(meta: com.nuvio.app.features.details.MetaDetails): com.nuvio.app.features.details.MetaDetails =
+        com.nuvio.app.features.rclone.RcloneTracking.saveTarget(meta)
+
     private val log = Logger.withTag("ForkLibraryHooks")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 

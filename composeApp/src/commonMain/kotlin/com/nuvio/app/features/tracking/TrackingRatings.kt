@@ -20,6 +20,9 @@ interface TrackingRatingProvider {
 
     suspend fun rate(profileId: Int, media: TrackingMediaReference, rating: Int?): TrackingMutationResult
 
+    /** fork:tracking:season-rating - true when [rate] accepts a reference with [TrackingMediaReference.ratingSeason]. */
+    val supportsSeasonRatings: Boolean get() = false
+
     fun onEnabled() = Unit
 }
 
@@ -78,7 +81,9 @@ object TrackingRatings {
     private fun provider(media: TrackingMediaReference): TrackingRatingProvider? {
         val source = TrackingSettingsRepository.uiState.value.ratingSource ?: return null
         if (source !in TrackingProviderRegistry.connectedProviderIds.value) return null
-        return TrackingProviderRegistry.ratingProvider(source)?.takeIf { it.supports(media) }
+        return TrackingProviderRegistry.ratingProvider(source)
+            ?.takeIf { media.ratingSeason == null || it.supportsSeasonRatings } // fork:tracking:season-rating
+            ?.takeIf { it.supports(media) }
     }
 
     private fun TrackingMediaReference.ratingKey(provider: TrackingProviderId): String = buildString {
@@ -93,5 +98,6 @@ object TrackingRatings {
             append(':')
             append(it.number)
         }
+        ratingSeason?.let { append(":season:").append(it) } // fork:tracking:season-rating
     }
 }

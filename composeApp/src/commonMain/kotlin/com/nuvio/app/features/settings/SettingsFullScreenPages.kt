@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,6 +68,7 @@ fun CatalogsSettingsScreen(
     SyncHomeCatalogSettings()
     val addonsUiState by AddonRepository.uiState.collectAsStateWithLifecycle()
     val homescreenSettingsUiState by HomeCatalogSettingsRepository.uiState.collectAsStateWithLifecycle()
+    var hiddenRowsExpanded by rememberSaveable { mutableStateOf(false) } // fork:settings:hidden-rows
 
     NuvioScreen(
         modifier = Modifier.fillMaxSize(),
@@ -82,6 +86,8 @@ fun CatalogsSettingsScreen(
             items = homescreenSettingsUiState.items,
             isCatalogLoading = addonsUiState.addons.hasPendingEnabledManifests(),
             catalogErrorMessage = addonsUiState.addons.firstEnabledManifestError(),
+            hiddenRowsExpanded = hiddenRowsExpanded, // fork:settings:hidden-rows
+            onHiddenRowsExpandedChange = { hiddenRowsExpanded = it }, // fork:settings:hidden-rows
         )
     }
 }

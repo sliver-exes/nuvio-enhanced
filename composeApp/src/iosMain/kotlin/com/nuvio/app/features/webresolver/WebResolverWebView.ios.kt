@@ -26,7 +26,7 @@ import platform.WebKit.WKDownloadDelegateProtocol
 import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
 import platform.WebKit.WKNavigationActionPolicy
-import platform.WebKit.WKNavigationType
+import platform.WebKit.WKNavigationTypeLinkActivated
 import platform.WebKit.WKNavigationDelegateProtocol
 import platform.WebKit.WKNavigationResponse
 import platform.WebKit.WKNavigationResponsePolicy
@@ -172,7 +172,7 @@ private class WebResolverNavigationDelegate(
             // only for a link the person tapped; any other new window (a script popup) is dropped.
             decidePolicyForNavigationAction.targetFrame == null -> {
                 decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
-                if (!browser || decidePolicyForNavigationAction.navigationType == WKNavigationType.WKNavigationTypeLinkActivated) {
+                if (!browser || decidePolicyForNavigationAction.navigationType == WKNavigationTypeLinkActivated) {
                     webView.loadRequest(urlRequest)
                 }
             }
@@ -308,6 +308,10 @@ private fun loadWebPage(webView: WKWebView, url: String, headers: Map<String, St
 private fun installAdBlockRules(configuration: WKWebViewConfiguration, list: AdBlockList, onReady: () -> Unit) {
     val identifier = "nuvio-adblock-${list.hash}"
     val store = WKContentRuleListStore.defaultStore()
+    if (store == null) {
+        onReady()
+        return
+    }
     fun attach(rules: WKContentRuleList?) {
         if (rules != null) configuration.userContentController.addContentRuleList(rules)
         onReady()

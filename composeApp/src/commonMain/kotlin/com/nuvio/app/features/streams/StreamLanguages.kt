@@ -103,7 +103,7 @@ internal object StreamLanguages {
 
     /** English names, for chips of languages the app has no translated label for. */
     private val names: Map<String, String> = buildMap {
-        words.forEach { (word, code) -> putIfAbsent(code, word.replaceFirstChar { it.uppercase() }) }
+        words.forEach { (word, code) -> if (!containsKey(code)) put(code, word.replaceFirstChar { it.uppercase() }) }
         put("en", "English"); put("hi", "Hindi"); put("zh", "Chinese"); put("es", "Spanish"); put("fr", "French")
         put("bn", "Bengali"); put("pt", "Portuguese"); put("nl", "Dutch"); put("de", "German"); put("it", "Italian")
         put("ms", "Malay"); put("id", "Indonesian"); put("pa", "Punjabi")
@@ -192,7 +192,7 @@ internal object StreamLanguages {
                 }
             }
         }
-        return String(chars)
+        return chars.concatToString()
     }
 
     private class Token(val raw: String, val lower: String)

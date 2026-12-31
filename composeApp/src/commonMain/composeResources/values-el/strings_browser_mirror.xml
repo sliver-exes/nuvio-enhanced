@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d σύνδεσμοι</string>
+    <string name="browser_mirror_title">Αρχεία σε αυτή τη σελίδα</string>
+    <string name="browser_mirror_checking">Έλεγχος συνδέσμων…</string>
+    <string name="browser_mirror_none">Δεν βρέθηκε λειτουργικός σύνδεσμος</string>
+    <string name="browser_mirror_play">Αναπαραγωγή</string>
+    <string name="browser_mirror_download">Λήψη</string>
+    <string name="browser_mirror_archive_no_range">Αρχείο: μόνο λήψη</string>
+    <string name="browser_mirror_started">Η λήψη ξεκίνησε</string>
+    <string name="browser_mirror_queued">Η λήψη μπήκε στην ουρά</string>
+    <string name="browser_mirror_failed">Αυτός ο σύνδεσμος δεν μπορεί να ληφθεί</string>
+    <string name="browser_mirror_cannot_play">Αυτό το αρχείο δεν παίζει από τον σύνδεσμο. Κατεβάστε το.</string>
+    <string name="browser_mirror_other_links">Άλλοι λειτουργικοί σύνδεσμοι (%1$d)</string>
+    <string name="browser_mirror_open_page">Άνοιγμα σελίδας</string>
+    <string name="browser_mirror_page_hint">Το %1$s χρειάζεται κλικ ή έλεγχο από εσάς</string>
+    <string name="browser_mirror_fell_back">Ο σύνδεσμος σταμάτησε να λειτουργεί. Χρησιμοποιήθηκε ο επόμενος.</string>
+    <string name="browser_mirror_all_died">Οι σύνδεσμοι σταμάτησαν να λειτουργούν.</string>
+</resources>

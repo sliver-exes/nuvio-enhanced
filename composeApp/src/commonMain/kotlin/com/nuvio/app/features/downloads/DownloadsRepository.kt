@@ -477,6 +477,26 @@ object DownloadsRepository {
         }
     }
 
+    /**
+     * Downloads a bare link (the in-app browser's Download): no title or meta ids, the file is named after
+     * [fileName] (a Content-Disposition or URL name). A finished archive goes through [ArchiveAutoExtract]
+     * like any other download.
+     */
+    fun enqueueFromUrl(url: String, headers: Map<String, String>, fileName: String?): DownloadEnqueueResult {
+        ensureLoaded()
+        val sourceUrl = url.trim()
+        if (!sourceUrl.isSupportedDownloadUrl()) return DownloadEnqueueResult.UnsupportedFormat
+        val now = DownloadsClock.nowEpochMs()
+        val queuedItem = buildUrlDownloadItem(nextDownloadId(now), sourceUrl, headers, fileName, now)
+        val currentItems = _uiState.value.items.toMutableList()
+        currentItems.add(0, queuedItem)
+        publish(currentItems)
+        persist()
+        advanceDownloadQueue()
+        val item = _uiState.value.items.firstOrNull { it.id == queuedItem.id } ?: queuedItem
+        return if (item.status == DownloadStatus.Queued) DownloadEnqueueResult.Queued else DownloadEnqueueResult.Started
+    }
+
     private fun updateOfflineMetadata(
         meta: MetaDetails?, parentMetaId: String, parentMetaType: String, title: String,
         logo: String?, poster: String?, background: String?, videoId: String, episodeTitle: String?,
@@ -1487,6 +1507,44 @@ private fun buildFileName(
         append('.')
         append(extension)
     }
+}
+
+/** The record for a bare-link download (see [DownloadsRepository.enqueueFromUrl]); pure so a test can run it. */
+internal fun buildUrlDownloadItem(
+    downloadId: String,
+    sourceUrl: String,
+    headers: Map<String, String>,
+    fileName: String?,
+    now: Long,
+): DownloadItem {
+    val shownName = fileName?.trim()?.takeIf { it.isNotEmpty() }
+        ?: sourceUrl.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').ifBlank { "download" }
+    val title = shownName.substringBeforeLast('.', shownName).ifBlank { shownName }
+    return DownloadItem(
+        id = downloadId,
+        contentType = "movie",
+        parentMetaId = "browser:$downloadId",
+        parentMetaType = "movie",
+        videoId = "browser:$downloadId",
+        title = title,
+        streamTitle = shownName,
+        providerName = "Browser",
+        sourceUrl = sourceUrl,
+        sourceHeaders = sanitizeRequestHeaders(headers),
+        fileName = buildFileName(
+            title = title,
+            seasonNumber = null,
+            episodeNumber = null,
+            episodeTitle = null,
+            fallbackTitle = shownName,
+            sourceUrl = shownName,
+            sourceFileName = sourceUrl,
+            downloadId = downloadId,
+        ),
+        status = DownloadStatus.Queued,
+        createdAtEpochMs = now,
+        updatedAtEpochMs = now,
+    )
 }
 
 private fun String.sanitizeFileName(): String =

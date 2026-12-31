@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">Meerdere audiosporen</string>
+    <string name="streams_language_unlisted">Meerdere audiosporen / Taal niet vermeld (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Verbergen: Meerdere audiosporen / taal niet vermeld (%1$d)</string>
+</resources>

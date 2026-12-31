@@ -1,0 +1,88 @@
+name: iOS libarchive
+
+# Builds the iPhone libarchive from scripts/build-ios-libarchive.sh and proves encrypted zips open: the build must not
+# warn about CommonCrypto, the crypto symbols must be linked into both iOS slices, and a macOS build made with the same
+# script opens a ZipCrypto and a WinZip AES zip. Light (no Gradle), so it runs on every push that touches the script.
+
+on:
+  push:
+    branches: ['part/**', 'feature/**']
+    paths:
+      - scripts/build-ios-libarchive.sh
+      - ci/libarchive/**
+      - .github/workflows/ios-libarchive.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-libarchive-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  libarchive:
+    name: "libarchive encrypted zip"
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Select Xcode
+        run: ./scripts/ci-select-xcode.sh
+
+      - name: Build libarchive (device, simulator, macOS test slice)
+        env:
+          NUVIO_LIBARCHIVE_MACOS: '1'
+        run: ./scripts/build-ios-libarchive.sh 2>&1 | tee libarchive-build.log
+
+      - name: The crypto symbols are linked into every slice
+        run: |
+          for slice in arm64 arm64-simulator macos; do
+            lib="build/libarchive/ios/${slice}/lib/libarchive.a"
+            nm -A "${lib}" > "nm-${slice}.txt"
+            echo "${slice}: undefined CommonCrypto references:"
+            grep -E ' U _CC' "nm-${slice}.txt" | sort -u || true
+            for symbol in _CCKeyDerivationPBKDF _CCHmacInit _CCCryptorCreateWithMode; do
+              grep -q -E " U ${symbol}\$" "nm-${slice}.txt" || { echo "${slice}: ${symbol} is not referenced by ${lib}" >&2; exit 1; }
+            done
+          done
+
+      - name: Encrypted zips open (ZipCrypto and WinZip AES)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          head -c 3000000 /dev/urandom > "${work}/video.bin"
+          ( cd "${work}" && zip -q -P secret zipcrypto.zip video.bin )
+          python3 -m venv "${work}/venv"
+          "${work}/venv/bin/pip" install --quiet pyzipper
+          "${work}/venv/bin/python" - "${work}" <<'PY'
+          import sys, pyzipper
+          w = sys.argv[1]
+          with pyzipper.AESZipFile(f"{w}/aes.zip", "w", compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES) as z:
+              z.setpassword(b"secret")
+              z.setencryption(pyzipper.WZ_AES, nbits=256)
+              z.write(f"{w}/video.bin", "video.bin")
+          PY
+          prefix="build/libarchive/ios/macos"
+          clang -arch arm64 -I"${prefix}/include" ci/libarchive/zipcrypt-test.c -o "${work}/test" \
+            "${prefix}/lib/libarchive.a" "${prefix}/lib/liblzma.a" "${prefix}/lib/libzstd.a" -lz -lbz2 -liconv
+          for fixture in zipcrypto aes; do
+            "${work}/test" "${work}/${fixture}.zip" secret "${work}/${fixture}.out"
+            cmp "${work}/video.bin" "${work}/${fixture}.out"
+            echo "${fixture}: OK"
+            if "${work}/test" "${work}/${fixture}.zip" wrong "${work}/${fixture}.bad"; then
+              echo "${fixture}: the wrong password was accepted" >&2
+              exit 1
+            fi
+          done
+
+      - name: The build raised no CommonCrypto warning
+        if: ${{ !cancelled() }}
+        run: |
+          if grep -n "::warning::" libarchive-build.log; then exit 1; fi

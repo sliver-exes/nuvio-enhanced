@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">Browser</string>
+    <string name="browser_address_hint">Search or enter address</string>
+    <string name="browser_go">Go</string>
+    <string name="browser_forward">Forward</string>
+    <string name="browser_adblock_title">Ad host list</string>
+    <string name="browser_adblock_body">The built-in browser blocks ads with the AdAway default blocklist, licensed CC BY 3.0.</string>
+    <string name="browser_adblock_license">CC BY 3.0</string>
+</resources>

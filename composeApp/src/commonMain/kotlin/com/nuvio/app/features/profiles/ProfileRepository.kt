@@ -36,6 +36,7 @@ import com.nuvio.app.features.search.SearchRepository
 import com.nuvio.app.features.servers.ServerRepository
 import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.features.streams.AnimePreferredAddonRepository
+import com.nuvio.app.features.streams.StreamLanguagePreference
 import com.nuvio.app.features.streams.PinnedStreamSourcesRepository
 import com.nuvio.app.features.streams.epochMs
 import com.nuvio.app.features.streams.StreamBadgeSettingsRepository
@@ -235,6 +236,7 @@ object ProfileRepository {
         PlayerSettingsRepository.onProfileChanged()
         StreamBadgeSettingsRepository.onProfileChanged()
         AnimePreferredAddonRepository.onProfileChanged()
+        StreamLanguagePreference.onProfileChanged()
         com.nuvio.app.features.party.PartyAutoplaySettings.onProfileChanged()
         PinnedStreamSourcesRepository.onProfileChanged()
         P2pSettingsRepository.onProfileChanged()

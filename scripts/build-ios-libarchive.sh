@@ -111,14 +111,24 @@ build_slice() { # slice sdk target-flags
     for library in libarchive.a liblzma.a libzstd.a; do
         [[ -f "${prefix}/lib/${library}" ]] || { echo "libarchive: ${library} was not built (${slice})" >&2; exit 1; }
     done
-    # Encrypted rar5 and 7z need CommonCrypto; say so loudly if the build lost it.
-    if ! nm -u "${prefix}/lib/libarchive.a" 2>/dev/null | grep -q "_CCKeyDerivationPBKDF"; then
-        echo "::warning::libarchive (${slice}) was built without CommonCrypto: encrypted archives will not open." >&2
-    fi
+    # Encrypted zip (ZipCrypto, WinZip AES), rar5 and 7z need CommonCrypto; fail the build if the library lost it.
+    # nm goes to a file first: `nm -u lib | grep -q` ends the pipe at the first match, nm dies of SIGPIPE, and pipefail then
+    # reports the check as failed even though the symbol is there (CI run 52956984513: the symbol was linked, the warning came anyway).
+    nm -A "${prefix}/lib/libarchive.a" > "${src}/libarchive-symbols.txt" 2>&1
+    for symbol in _CCKeyDerivationPBKDF _CCHmacInit _CCCryptorCreateWithMode; do
+        grep -q -E " U ${symbol}\$" "${src}/libarchive-symbols.txt" || {
+            echo "libarchive (${slice}) does not reference ${symbol}: encrypted archives would not open." >&2
+            exit 1
+        }
+    done
     echo "${stamp}" > "${prefix}/stamp"
 }
 
-if slice_is_built arm64 && slice_is_built arm64-simulator; then
+# CI only (ios-libarchive.yml): a macOS slice made with the same flags, so a test binary can open real archives.
+with_macos=0
+[[ "${NUVIO_LIBARCHIVE_MACOS:-}" == "1" ]] && with_macos=1
+
+if slice_is_built arm64 && slice_is_built arm64-simulator && { [[ "${with_macos}" == 0 ]] || slice_is_built macos; }; then
     exit 0
 fi
 
@@ -128,3 +138,6 @@ fetch "${zstd_url}" "${zstd_sha256}" zstd.tar.gz
 
 slice_is_built arm64 || build_slice arm64 iphoneos "-miphoneos-version-min=${min_ios}"
 slice_is_built arm64-simulator || build_slice arm64-simulator iphonesimulator "-mios-simulator-version-min=${min_ios}"
+if [[ "${with_macos}" == 1 ]]; then
+    slice_is_built macos || build_slice macos macosx "-mmacosx-version-min=13.0"
+fi

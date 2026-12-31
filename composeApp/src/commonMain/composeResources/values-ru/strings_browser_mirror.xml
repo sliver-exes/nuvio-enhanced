@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">Ссылок: %1$d</string>
+    <string name="browser_mirror_title">Файлы на этой странице</string>
+    <string name="browser_mirror_checking">Проверка ссылок…</string>
+    <string name="browser_mirror_none">Рабочая ссылка не найдена</string>
+    <string name="browser_mirror_play">Воспроизвести</string>
+    <string name="browser_mirror_download">Скачать</string>
+    <string name="browser_mirror_archive_no_range">Архив: только скачивание</string>
+    <string name="browser_mirror_started">Загрузка началась</string>
+    <string name="browser_mirror_queued">Загрузка в очереди</string>
+    <string name="browser_mirror_failed">Эту ссылку нельзя скачать</string>
+    <string name="browser_mirror_cannot_play">Этот файл нельзя воспроизвести по ссылке. Скачайте его.</string>
+    <string name="browser_mirror_other_links">Другие рабочие ссылки (%1$d)</string>
+    <string name="browser_mirror_open_page">Открыть страницу</string>
+    <string name="browser_mirror_page_hint">%1$s требует вашего нажатия или проверки</string>
+    <string name="browser_mirror_fell_back">Эта ссылка перестала работать. Использована следующая.</string>
+    <string name="browser_mirror_all_died">Ссылки перестали работать.</string>
+</resources>

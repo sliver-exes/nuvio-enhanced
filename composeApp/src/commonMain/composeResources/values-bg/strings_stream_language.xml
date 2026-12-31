@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">Много аудио езици</string>
+    <string name="streams_language_unlisted">Много аудио езици / Език не е посочен (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Скрий: Много аудио езици / език не е посочен (%1$d)</string>
+</resources>

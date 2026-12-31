@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">Посилань: %1$d</string>
+    <string name="browser_mirror_title">Файли на цій сторінці</string>
+    <string name="browser_mirror_checking">Перевірка посилань…</string>
+    <string name="browser_mirror_none">Робоче посилання не знайдено</string>
+    <string name="browser_mirror_play">Відтворити</string>
+    <string name="browser_mirror_download">Завантажити</string>
+    <string name="browser_mirror_archive_no_range">Архів: лише завантаження</string>
+    <string name="browser_mirror_started">Завантаження розпочато</string>
+    <string name="browser_mirror_queued">Завантаження в черзі</string>
+    <string name="browser_mirror_failed">Це посилання не можна завантажити</string>
+    <string name="browser_mirror_cannot_play">Цей файл не можна відтворити за посиланням. Завантажте його.</string>
+    <string name="browser_mirror_other_links">Інші робочі посилання (%1$d)</string>
+    <string name="browser_mirror_open_page">Відкрити сторінку</string>
+    <string name="browser_mirror_page_hint">%1$s потребує вашого натискання або перевірки</string>
+    <string name="browser_mirror_fell_back">Це посилання перестало працювати. Використано наступне.</string>
+    <string name="browser_mirror_all_died">Посилання перестали працювати.</string>
+</resources>

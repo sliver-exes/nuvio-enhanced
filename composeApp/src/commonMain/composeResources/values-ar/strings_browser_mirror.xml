@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d روابط</string>
+    <string name="browser_mirror_title">الملفات في هذه الصفحة</string>
+    <string name="browser_mirror_checking">جارٍ فحص الروابط…</string>
+    <string name="browser_mirror_none">لم يتم العثور على رابط يعمل</string>
+    <string name="browser_mirror_play">تشغيل</string>
+    <string name="browser_mirror_download">تنزيل</string>
+    <string name="browser_mirror_archive_no_range">أرشيف: تنزيل فقط</string>
+    <string name="browser_mirror_started">بدأ التنزيل</string>
+    <string name="browser_mirror_queued">أُضيف التنزيل إلى قائمة الانتظار</string>
+    <string name="browser_mirror_failed">لا يمكن تنزيل هذا الرابط</string>
+    <string name="browser_mirror_cannot_play">لا يمكن تشغيل هذا الملف من الرابط. نزّله بدلاً من ذلك.</string>
+    <string name="browser_mirror_other_links">روابط أخرى تعمل (%1$d)</string>
+    <string name="browser_mirror_open_page">فتح الصفحة</string>
+    <string name="browser_mirror_page_hint">يحتاج %1$s إلى نقرة أو تحقق منك</string>
+    <string name="browser_mirror_fell_back">توقف هذا الرابط عن العمل. تم استخدام التالي.</string>
+    <string name="browser_mirror_all_died">توقفت الروابط عن العمل.</string>
+</resources>

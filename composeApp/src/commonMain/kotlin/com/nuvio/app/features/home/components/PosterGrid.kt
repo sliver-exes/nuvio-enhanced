@@ -20,6 +20,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.nuvio.app.features.library.BROWSER_DOWNLOAD_ID_PREFIX
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -147,6 +149,21 @@ internal fun PosterGridSkeletonRow(
     }
 }
 
+/**
+ * The glyph a poster card shows when it has no artwork: the cloud cards' (folder, archive, series, film), and a film
+ * for a download started from the in-app browser. Null for a title that should keep its plain look.
+ */
+internal fun posterPlaceholderGlyph(item: MetaPreview): ImageVector? = when {
+    RcloneItemRef.isRcloneId(item.id) -> when {
+        RcloneCloudIds.isFolderId(item.id) -> Icons.Rounded.Folder
+        RcloneItemRef.parse(item.id)?.let { RcloneArchiveRows.isArchive(RclonePaths.name(it.path)) } == true -> Icons.Rounded.FolderZip
+        item.type == "series" -> Icons.Rounded.Tv
+        else -> Icons.Rounded.Movie
+    }
+    item.id.startsWith(BROWSER_DOWNLOAD_ID_PREFIX) -> Icons.Rounded.Movie
+    else -> null
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PosterGridTile(
@@ -202,20 +219,16 @@ private fun PosterGridTile(
                     contentScale = ContentScale.Crop,
                 )
             }
-            if (item.poster == null && RcloneItemRef.isRcloneId(item.id)) {
-                // A cloud card without artwork (folder, unmatched film or series) is never blank: a glyph stands in.
-                Icon(
-                    imageVector = when {
-                        RcloneCloudIds.isFolderId(item.id) -> Icons.Rounded.Folder
-                        RcloneItemRef.parse(item.id)?.let { RcloneArchiveRows.isArchive(RclonePaths.name(it.path)) } == true ->
-                            Icons.Rounded.FolderZip
-                        item.type == "series" -> Icons.Rounded.Tv
-                        else -> Icons.Rounded.Movie
-                    },
-                    contentDescription = null,
-                    modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.4f).aspectRatio(1f),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (item.poster == null) {
+                // A card without artwork (cloud folder, unmatched film, browser download) is never blank: a glyph stands in.
+                posterPlaceholderGlyph(item)?.let { glyph ->
+                    Icon(
+                        imageVector = glyph,
+                        contentDescription = null,
+                        modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.4f).aspectRatio(1f),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (isSelected) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)))

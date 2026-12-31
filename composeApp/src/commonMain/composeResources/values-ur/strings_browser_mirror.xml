@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d لنکس</string>
+    <string name="browser_mirror_title">اس صفحے کی فائلیں</string>
+    <string name="browser_mirror_checking">لنکس چیک ہو رہے ہیں…</string>
+    <string name="browser_mirror_none">کوئی کام کرنے والا لنک نہیں ملا</string>
+    <string name="browser_mirror_play">چلائیں</string>
+    <string name="browser_mirror_download">ڈاؤن لوڈ</string>
+    <string name="browser_mirror_archive_no_range">آرکائیو: صرف ڈاؤن لوڈ</string>
+    <string name="browser_mirror_started">ڈاؤن لوڈ شروع ہو گیا</string>
+    <string name="browser_mirror_queued">ڈاؤن لوڈ قطار میں ہے</string>
+    <string name="browser_mirror_failed">یہ لنک ڈاؤن لوڈ نہیں ہو سکتا</string>
+    <string name="browser_mirror_cannot_play">یہ فائل لنک سے نہیں چل سکتی۔ اسے ڈاؤن لوڈ کریں۔</string>
+    <string name="browser_mirror_other_links">دیگر کام کرنے والے لنکس (%1$d)</string>
+    <string name="browser_mirror_open_page">صفحہ کھولیں</string>
+    <string name="browser_mirror_page_hint">%1$s کو آپ کے کلک یا تصدیق کی ضرورت ہے</string>
+    <string name="browser_mirror_fell_back">وہ لنک کام کرنا چھوڑ گیا۔ اگلا استعمال ہوا۔</string>
+    <string name="browser_mirror_all_died">لنکس کام کرنا چھوڑ گئے۔</string>
+</resources>

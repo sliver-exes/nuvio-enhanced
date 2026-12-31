@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d links</string>
+    <string name="browser_mirror_title">Ficheiros desta página</string>
+    <string name="browser_mirror_checking">A verificar links…</string>
+    <string name="browser_mirror_none">Nenhum link funcional encontrado</string>
+    <string name="browser_mirror_play">Reproduzir</string>
+    <string name="browser_mirror_download">Transferir</string>
+    <string name="browser_mirror_archive_no_range">Arquivo compactado: só transferência</string>
+    <string name="browser_mirror_started">Transferência iniciada</string>
+    <string name="browser_mirror_queued">Transferência em fila</string>
+    <string name="browser_mirror_failed">Este link não pode ser transferido</string>
+    <string name="browser_mirror_cannot_play">Este ficheiro não pode ser reproduzido a partir do link. Transfira-o em vez disso.</string>
+    <string name="browser_mirror_other_links">Outros links funcionais (%1$d)</string>
+    <string name="browser_mirror_open_page">Abrir página</string>
+    <string name="browser_mirror_page_hint">%1$s precisa de um clique ou de uma verificação sua</string>
+    <string name="browser_mirror_fell_back">Esse link deixou de funcionar. Foi usado o seguinte.</string>
+    <string name="browser_mirror_all_died">Os links deixaram de funcionar.</string>
+</resources>

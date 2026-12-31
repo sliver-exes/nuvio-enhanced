@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">Audio múltiple</string>
+    <string name="streams_language_unlisted">Audio múltiple / Idioma no indicado (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Ocultar: Audio múltiple / idioma no indicado (%1$d)</string>
+</resources>

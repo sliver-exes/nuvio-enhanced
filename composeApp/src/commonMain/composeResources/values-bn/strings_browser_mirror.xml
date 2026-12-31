@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$dটি লিংক</string>
+    <string name="browser_mirror_title">এই পেজের ফাইল</string>
+    <string name="browser_mirror_checking">লিংক যাচাই হচ্ছে…</string>
+    <string name="browser_mirror_none">কোনো কার্যকর লিংক পাওয়া যায়নি</string>
+    <string name="browser_mirror_play">চালান</string>
+    <string name="browser_mirror_download">ডাউনলোড</string>
+    <string name="browser_mirror_archive_no_range">আর্কাইভ: শুধু ডাউনলোড</string>
+    <string name="browser_mirror_started">ডাউনলোড শুরু হয়েছে</string>
+    <string name="browser_mirror_queued">ডাউনলোড সারিতে আছে</string>
+    <string name="browser_mirror_failed">এই লিংক ডাউনলোড করা যাবে না</string>
+    <string name="browser_mirror_cannot_play">এই ফাইল লিংক থেকে চালানো যাবে না। বরং ডাউনলোড করুন।</string>
+    <string name="browser_mirror_other_links">অন্যান্য কার্যকর লিংক (%1$d)</string>
+    <string name="browser_mirror_open_page">পেজ খুলুন</string>
+    <string name="browser_mirror_page_hint">%1$s-এর জন্য আপনার ক্লিক বা যাচাই দরকার</string>
+    <string name="browser_mirror_fell_back">সেই লিংক কাজ করা বন্ধ করেছে। পরেরটি ব্যবহার করা হয়েছে।</string>
+    <string name="browser_mirror_all_died">লিংকগুলো কাজ করা বন্ধ করেছে।</string>
+</resources>

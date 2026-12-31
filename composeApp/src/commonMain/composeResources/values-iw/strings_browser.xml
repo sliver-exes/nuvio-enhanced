@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">דפדפן</string>
+    <string name="browser_address_hint">חיפוש או הזנת כתובת</string>
+    <string name="browser_go">עבור</string>
+    <string name="browser_forward">קדימה</string>
+</resources>

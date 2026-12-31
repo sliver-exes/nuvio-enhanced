@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d tautan</string>
+    <string name="browser_mirror_title">File di halaman ini</string>
+    <string name="browser_mirror_checking">Memeriksa tautan…</string>
+    <string name="browser_mirror_none">Tidak ada tautan yang berfungsi</string>
+    <string name="browser_mirror_play">Putar</string>
+    <string name="browser_mirror_download">Unduh</string>
+    <string name="browser_mirror_archive_no_range">Arsip: hanya unduh</string>
+    <string name="browser_mirror_started">Unduhan dimulai</string>
+    <string name="browser_mirror_queued">Unduhan masuk antrean</string>
+    <string name="browser_mirror_failed">Tautan ini tidak dapat diunduh</string>
+    <string name="browser_mirror_cannot_play">File ini tidak dapat diputar dari tautan. Unduh saja.</string>
+    <string name="browser_mirror_other_links">Tautan berfungsi lainnya (%1$d)</string>
+    <string name="browser_mirror_open_page">Buka halaman</string>
+    <string name="browser_mirror_page_hint">%1$s memerlukan klik atau verifikasi dari Anda</string>
+    <string name="browser_mirror_fell_back">Tautan itu berhenti berfungsi. Tautan berikutnya dipakai.</string>
+    <string name="browser_mirror_all_died">Tautan berhenti berfungsi.</string>
+</resources>

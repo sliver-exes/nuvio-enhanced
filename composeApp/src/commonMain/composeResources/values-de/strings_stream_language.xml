@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">Mehrere Tonspuren</string>
+    <string name="streams_language_unlisted">Mehrere Tonspuren / Sprache nicht angegeben (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Ausblenden: Mehrere Tonspuren / Sprache nicht angegeben (%1$d)</string>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">Несколько звуковых дорожек</string>
+    <string name="streams_language_unlisted">Несколько звуковых дорожек / Язык не указан (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Скрыть: Несколько звуковых дорожек / язык не указан (%1$d)</string>
+</resources>

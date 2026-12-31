@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">Nhiều ngôn ngữ âm thanh</string>
+    <string name="streams_language_unlisted">Nhiều ngôn ngữ âm thanh / Chưa rõ ngôn ngữ (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Ẩn: Nhiều ngôn ngữ âm thanh / chưa rõ ngôn ngữ (%1$d)</string>
+</resources>

@@ -10,16 +10,23 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.readValue
 import platform.CoreGraphics.CGRectZero
+import platform.Foundation.NSError
 import platform.Foundation.NSHTTPCookie
 import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSMutableURLRequest
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLResponse
 import platform.Foundation.NSURLRequestUseProtocolCachePolicy
 import platform.Foundation.setValue
 import platform.Foundation.valueForHTTPHeaderField
+import platform.WebKit.WKContentRuleList
+import platform.WebKit.WKContentRuleListStore
+import platform.WebKit.WKDownload
+import platform.WebKit.WKDownloadDelegateProtocol
 import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
 import platform.WebKit.WKNavigationActionPolicy
+import platform.WebKit.WKNavigationTypeLinkActivated
 import platform.WebKit.WKNavigationDelegateProtocol
 import platform.WebKit.WKNavigationResponse
 import platform.WebKit.WKNavigationResponsePolicy
@@ -29,6 +36,8 @@ import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration
 import platform.WebKit.WKWebsiteDataStore
 import platform.darwin.NSObject
+import com.nuvio.app.features.browser.AdBlockList
+import com.nuvio.app.features.browser.BROWSER_BLANK_PAGE
 
 /** Sent when the request names no user agent, so the captured request can carry the one the page saw. */
 private const val IOS_SAFARI_USER_AGENT =
@@ -61,6 +70,8 @@ internal actual fun WebResolverWebView(
             acceptArchives = request.acceptArchives,
             userAgent = userAgent,
             state = state,
+            adBlock = request.adBlock?.takeIf { request.browser },
+            browser = request.browser,
             onCapture = { latestOnCapture.value(it) },
         )
     }
@@ -83,6 +94,13 @@ internal actual fun WebResolverWebView(
             state.userAgent = userAgent
             navigationDelegate = delegate
             state.goBackAction = { if (canGoBack) goBack() }
+            state.goForwardAction = { if (canGoForward) goForward() }
+            state.reloadAction = { reload() }
+            state.stopAction = { stopLoading() }
+            // iOS 15+; the app's deployment target is 16.1.
+            state.setMediaPaused = { paused -> setAllMediaPlaybackSuspended(paused, null) }
+            state.loadUrlAction = { target -> loadWebPage(this, target, emptyMap()) }
+            if (request.browser && request.url != BROWSER_BLANK_PAGE) state.typedUrl = request.url
             state.currentUrl = { URL?.absoluteString }
             state.readCookieHeader = { target, deliver ->
                 readCookieHeader(configuration.websiteDataStore, NSURL.URLWithString(target)?.host.orEmpty(), deliver)
@@ -90,16 +108,20 @@ internal actual fun WebResolverWebView(
             state.evaluateScript = { script, deliver ->
                 evaluateJavaScript(script) { result, _ -> deliver(result as? String) }
             }
-            NSURL.URLWithString(request.url)?.let { url ->
-                val pageRequest = NSMutableURLRequest(
-                    uRL = url,
-                    cachePolicy = NSURLRequestUseProtocolCachePolicy,
-                    timeoutInterval = PAGE_LOAD_TIMEOUT_SECONDS,
-                )
-                request.headers
-                    .filterKeys { !it.equals("User-Agent", ignoreCase = true) }
-                    .forEach { (name, value) -> pageRequest.setValue(value, forHTTPHeaderField = name) }
-                loadRequest(pageRequest)
+            val firstLoad = {
+                if (request.url == BROWSER_BLANK_PAGE) {
+                    // The empty browser shows nothing until an address is typed; no navigation callback fires for it.
+                    state.loading = false
+                } else {
+                    loadWebPage(this, request.url, request.headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
+                }
+            }
+            val adBlock = request.adBlock?.takeIf { request.browser }
+            if (adBlock == null) {
+                firstLoad()
+            } else {
+                // The rule list is compiled once per list content and cached by its hash; the first page waits for it.
+                installAdBlockRules(configuration, adBlock, onReady = firstLoad)
             }
         }
     }
@@ -128,8 +150,10 @@ private class WebResolverNavigationDelegate(
     private val acceptArchives: Boolean,
     private val userAgent: String,
     private val state: WebResolverBrowserState,
+    private val adBlock: AdBlockList?,
+    private val browser: Boolean,
     private val onCapture: (WebResolverCapture) -> Unit,
-) : NSObject(), WKNavigationDelegateProtocol {
+) : NSObject(), WKNavigationDelegateProtocol, WKDownloadDelegateProtocol {
 
     override fun webView(
         webView: WKWebView,
@@ -141,11 +165,18 @@ private class WebResolverNavigationDelegate(
         when {
             // intent-like schemes (itms-apps:, tel:, custom app links) never leave the page view.
             !isAllowedWebUrl(url) -> decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
-            // A link that wants a new window (target=_blank) loads in this view instead.
-            // A link that wants a new window (target=_blank, or window.open the page script lets through after a tap) loads in this view.
+            // A redirect hop or script navigation to a listed ad host; the typed site is never blocked.
+            adBlock?.shouldBlock(url, state.typedUrl) == true -> decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
+            // <a download>: WebKit turns it into a WKDownload; didBecomeDownload below reads its size and name.
+            browser && decidePolicyForNavigationAction.shouldPerformDownload ->
+                decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyDownload)
+            // A link that wants a new window (target=_blank) loads in this view instead. The browser does that
+            // only for a link the person tapped; any other new window (a script popup) is dropped.
             decidePolicyForNavigationAction.targetFrame == null -> {
                 decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
-                webView.loadRequest(urlRequest)
+                if (!browser || decidePolicyForNavigationAction.navigationType == WKNavigationTypeLinkActivated) {
+                    webView.loadRequest(urlRequest)
+                }
             }
             else -> decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyAllow)
         }
@@ -188,6 +219,50 @@ private class WebResolverNavigationDelegate(
                         sourceUrl = sourceUrl,
                         targetUrl = url,
                     ),
+                    sizeBytes = response.expectedContentLength.takeIf { it > 0 },
+                    fileName = contentDispositionFileName(disposition),
+                ),
+            )
+        }
+    }
+
+    /** An <a download> link became a WKDownload: read its response header, then drop the transfer. */
+    override fun webView(webView: WKWebView, navigationAction: WKNavigationAction, didBecomeDownload: WKDownload) {
+        didBecomeDownload.delegate = this
+    }
+
+    override fun webView(webView: WKWebView, navigationResponse: WKNavigationResponse, didBecomeDownload: WKDownload) {
+        didBecomeDownload.delegate = this
+    }
+
+    override fun download(
+        download: WKDownload,
+        decideDestinationUsingResponse: NSURLResponse,
+        suggestedFilename: String,
+        completionHandler: (NSURL?) -> Unit,
+    ) {
+        // No destination and a cancel: nothing is written; the app downloads it itself through its own queue.
+        completionHandler(null)
+        download.cancel(null)
+        val url = decideDestinationUsingResponse.URL?.absoluteString ?: download.originalRequest?.URL?.absoluteString.orEmpty()
+        if (!isAllowedWebUrl(url)) return
+        val webView = download.webView
+        val referer = webView?.URL?.absoluteString
+        val store = webView?.configuration?.websiteDataStore ?: return
+        readCookieHeader(store, decideDestinationUsingResponse.URL?.host.orEmpty()) { cookie ->
+            onCapture(
+                WebResolverCapture(
+                    url = url,
+                    headers = captureHeaders(
+                        pageHeaders = pageHeaders,
+                        userAgent = userAgent,
+                        referer = referer,
+                        cookie = cookie,
+                        sourceUrl = sourceUrl,
+                        targetUrl = url,
+                    ),
+                    sizeBytes = decideDestinationUsingResponse.expectedContentLength.takeIf { it > 0 },
+                    fileName = suggestedFilename.takeIf { it.isNotBlank() },
                 ),
             )
         }
@@ -203,12 +278,54 @@ private class WebResolverNavigationDelegate(
         state.loading = false
         state.canGoBack = webView.canGoBack
         state.title = webView.title
+        state.canGoForward = webView.canGoForward
+        state.onPageFinished?.invoke()
     }
 
     @ObjCSignatureOverride
     override fun webView(webView: WKWebView, didCommitNavigation: WKNavigation?) {
         state.canGoBack = webView.canGoBack
+        state.canGoForward = webView.canGoForward
         state.title = webView.title
+    }
+}
+
+/** Loads [url] in [webView] with [headers]; nothing happens for an address Foundation cannot parse. */
+@OptIn(ExperimentalForeignApi::class)
+private fun loadWebPage(webView: WKWebView, url: String, headers: Map<String, String>) {
+    val target = NSURL.URLWithString(url) ?: return
+    val pageRequest = NSMutableURLRequest(
+        uRL = target,
+        cachePolicy = NSURLRequestUseProtocolCachePolicy,
+        timeoutInterval = PAGE_LOAD_TIMEOUT_SECONDS,
+    )
+    headers.forEach { (name, value) -> pageRequest.setValue(value, forHTTPHeaderField = name) }
+    webView.loadRequest(pageRequest)
+}
+
+/**
+ * Adds the ad rule list to [configuration]: looked up by the list's hash first, compiled only when the
+ * store does not hold it yet. [onReady] runs once either way (a failed compile just loads without blocking).
+ */
+private fun installAdBlockRules(configuration: WKWebViewConfiguration, list: AdBlockList, onReady: () -> Unit) {
+    val identifier = "nuvio-adblock-${list.hash}"
+    val store = WKContentRuleListStore.defaultStore()
+    if (store == null) {
+        onReady()
+        return
+    }
+    fun attach(rules: WKContentRuleList?) {
+        if (rules != null) configuration.userContentController.addContentRuleList(rules)
+        onReady()
+    }
+    store.lookUpContentRuleListForIdentifier(identifier) { cached: WKContentRuleList?, _: NSError? ->
+        if (cached != null) {
+            attach(cached)
+        } else {
+            store.compileContentRuleListForIdentifier(identifier, list.contentRuleListJson()) { compiled: WKContentRuleList?, _: NSError? ->
+                attach(compiled)
+            }
+        }
     }
 }
 

@@ -119,4 +119,40 @@ class VersionUtilsTest {
             assertTrue(VersionUtils.isPrerelease("3.4.0-$word-1"))
         }
     }
+
+    @Test
+    fun `same version with a higher remote build is newer`() {
+        assertTrue(VersionUtils.isRemoteNewer("v4.2.1", "4.2.1", remoteBuild = 222, localBuild = 221))
+    }
+
+    @Test
+    fun `same version with equal builds is not newer so the offer ends after the install`() {
+        assertFalse(VersionUtils.isRemoteNewer("v4.2.1", "4.2.1", remoteBuild = 222, localBuild = 222))
+    }
+
+    @Test
+    fun `same version with a lower remote build is not newer`() {
+        assertFalse(VersionUtils.isRemoteNewer("v4.2.1", "4.2.1", remoteBuild = 220, localBuild = 221))
+    }
+
+    @Test
+    fun `same version with the remote build missing is not newer`() {
+        assertFalse(VersionUtils.isRemoteNewer("v4.2.1", "4.2.1", remoteBuild = null, localBuild = 221))
+        assertFalse(VersionUtils.isRemoteNewer("v4.2.1", "4.2.1", remoteBuild = 222, localBuild = null))
+    }
+
+    @Test
+    fun `a newer name wins whatever the builds say`() {
+        assertTrue(VersionUtils.isRemoteNewer("4.3.0", "4.2.1", remoteBuild = 100, localBuild = 221))
+        assertTrue(VersionUtils.isRemoteNewer("4.3.0", "4.2.1"))
+        assertFalse(VersionUtils.isRemoteNewer("4.2.0", "4.2.1", remoteBuild = 999, localBuild = 1))
+    }
+
+    @Test
+    fun `build comes from the last Updated build line of the notes`() {
+        assertEquals(222, VersionUtils.buildFromNotes("## Fixes\n- x\n\nUpdated build 222.\n"))
+        assertEquals(223, VersionUtils.buildFromNotes("Updated build 222.\nmore\nUpdated build 223."))
+        assertEquals(null, VersionUtils.buildFromNotes("## Fixes\n- Updated build 5.5 times faster"))
+        assertEquals(null, VersionUtils.buildFromNotes(null))
+    }
 }

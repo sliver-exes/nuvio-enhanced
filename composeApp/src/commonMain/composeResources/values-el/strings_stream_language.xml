@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">Πολλαπλός ήχος</string>
+    <string name="streams_language_unlisted">Πολλαπλός ήχος / Γλώσσα χωρίς ένδειξη (%1$d)</string>
+    <string name="streams_language_unlisted_hide">Απόκρυψη: Πολλαπλός ήχος / γλώσσα χωρίς ένδειξη (%1$d)</string>
+</resources>

@@ -57,8 +57,50 @@ internal class WebResolverBrowserState {
     /** Set by the platform web view; reports the Cookie header value its store holds for a URL (null for none). */
     var readCookieHeader: ((String, (String?) -> Unit) -> Unit)? = null
 
+    /** True when the page can step forward. */
+    var canGoForward by mutableStateOf(false)
+
+    /** The address the person typed or opened last; ad blocking never touches that site. */
+    var typedUrl: String? = null
+
+    /** Set by the platform web view; steps forward one page when [canGoForward]. */
+    var goForwardAction: (() -> Unit)? = null
+
+    /** Set by the platform web view; reloads the current page. */
+    var reloadAction: (() -> Unit)? = null
+
+    /** Set by the platform web view; true really pauses all media of the page, iframes included, false lets it run again. */
+    var setMediaPaused: ((Boolean) -> Unit)? = null
+
+    /** Set by the platform web view; stops a page that is still loading. */
+    var stopAction: (() -> Unit)? = null
+
+    /** Set by the platform web view; opens an address typed in the browser's bar. */
+    var loadUrlAction: ((String) -> Unit)? = null
+
+    /** Set by the platform web view; called after each page finished loading. */
+    var onPageFinished: (() -> Unit)? = null
+
     fun goBack() {
         goBackAction?.invoke()
+    }
+
+    fun goForward() {
+        goForwardAction?.invoke()
+    }
+
+    fun reload() {
+        reloadAction?.invoke()
+    }
+
+    fun stopLoading() {
+        stopAction?.invoke()
+    }
+
+    /** Opens [url] as the typed page. */
+    fun loadUrl(url: String) {
+        typedUrl = url
+        loadUrlAction?.invoke(url)
     }
 }
 

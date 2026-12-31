@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">Prohlížeč</string>
+    <string name="browser_address_hint">Hledat nebo zadat adresu</string>
+    <string name="browser_go">Přejít</string>
+    <string name="browser_forward">Vpřed</string>
+</resources>

@@ -9,6 +9,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
+import com.nuvio.app.features.browser.BrowserOverlayState
+import com.nuvio.app.features.browser.BrowserScreen
 
 private class PendingWebResolver(
     val request: WebResolverRequest,
@@ -29,6 +33,27 @@ private class PendingAutomaticResolve(
 internal object WebResolverHost {
     private var pending by mutableStateOf<PendingWebResolver?>(null)
     private var resolving by mutableStateOf<PendingAutomaticResolve?>(null)
+    private val browser = BrowserOverlayState()
+
+    /** Opens the general in-app browser, on [url] when given and on a blank page otherwise. */
+    fun openBrowser(url: String? = null) {
+        browser.open(url)
+    }
+
+    /** Closes the in-app browser for good. */
+    fun closeBrowser() {
+        browser.close()
+    }
+
+    /** Play in the browser: the page stays alive out of sight while the player is on top, and comes back after it. */
+    fun hideBrowserForPlayback() {
+        browser.hideForPlayback()
+    }
+
+    /** Tells the host whether the player route is on top, so a hidden browser can return when it is left. */
+    fun onPlayerRouteChanged(playerOpen: Boolean) {
+        browser.onPlayerOpen(playerOpen)
+    }
 
     /**
      * Runs the automatic tiers (plain HTTP, then a hidden page view) behind a compact "Resolving
@@ -78,6 +103,16 @@ internal object WebResolverHost {
                     job.onCancel()
                 })
             }
+        }
+        LaunchedEffect(browser.hidden, browser.opening) { browser.watchPlayerStart() }
+        browser.opening?.let { opening ->
+            BrowserScreen(
+                startUrl = opening.url,
+                onClose = { if (browser.opening === opening) browser.close() },
+                // Hidden = zero size, still composed: the web view is never recreated, so the page is not reloaded.
+                modifier = if (browser.hidden) Modifier.size(0.dp) else modifier,
+                hidden = browser.hidden,
+            )
         }
         val current = pending ?: return
         WebResolverScreen(

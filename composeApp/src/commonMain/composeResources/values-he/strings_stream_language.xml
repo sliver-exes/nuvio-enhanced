@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">אודיו מרובה</string>
+    <string name="streams_language_unlisted">אודיו מרובה / שפה לא צוינה (%1$d)</string>
+    <string name="streams_language_unlisted_hide">הסתר: אודיו מרובה / שפה לא צוינה (%1$d)</string>
+</resources>

@@ -54,7 +54,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -119,6 +122,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import com.nuvio.app.core.ui.glass.LocalLiquidGlassBackdrop
 import com.nuvio.app.core.ui.glass.ambientLiquidGlass
@@ -591,10 +595,12 @@ private fun MobileStreamsLayout(
                         onRefresh = onRefresh,
                         keepEmptyTabs = true,
                     )
+                    val languageFilter = rememberStreamLanguageFilter(uiState, listOfNotNull(title, episodeTitle).filter { it.isNotBlank() })
+                    StreamLanguageRow(languageFilter)
                     val smartSettings by SmartStreamSettingsRepository.state.collectAsStateWithLifecycle()
                     val smartStreams = if (smartSettings.smartSorting) {
                         rememberSmartStreams(
-                            listState = rememberStreamSearchResult(uiState, searchQuery, showSearchField).uiState,
+                            listState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles).uiState,
                             allState = uiState,
                             debridEnabled = debridEnabled,
                             isEpisode = isEpisode,
@@ -617,7 +623,7 @@ private fun MobileStreamsLayout(
                         )
                     }
 
-                    val listUiState = rememberStreamSearchResult(uiState, searchQuery, showSearchField)
+                    val listUiState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles)
                     if (listUiState.isEmptyBecauseOfSearch) {
                         StreamSearchEmptyBlock(modifier = Modifier.weight(1f))
                         return@Column
@@ -638,6 +644,7 @@ private fun MobileStreamsLayout(
                         resumePositionMs = resumePositionMs,
                         resumeProgressFraction = resumeProgressFraction,
                         modifier = Modifier.weight(1f),
+                        unlistedGroups = listUiState.unlistedGroups,
                     )
                 }
             }
@@ -874,12 +881,15 @@ internal fun StreamList(
     smartStreams: List<StreamItem>? = null,
     bestStream: StreamItem? = null,
     header: (@Composable () -> Unit)? = null,
+    unlistedGroups: List<AddonStreamGroup> = emptyList(),
 ) {
     val filteredGroups = uiState.filteredGroups
     val hasGroups = filteredGroups.isNotEmpty()
-    val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() }
+    val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() } || unlistedGroups.isNotEmpty()
+    var unlistedExpanded by remember { mutableStateOf(false) }
+    val unlistedCount = unlistedGroups.sumOf { it.streams.size }
     val anyLoading = filteredGroups.any { it.isLoading }
-    val selectedEmptyGroup = uiState.selectedFilter?.let { id ->
+    val selectedEmptyGroup = uiState.selectedFilter?.takeIf { unlistedGroups.isEmpty() }?.let { id ->
         uiState.groups.firstOrNull { it.addonId == id && it.streams.isEmpty() && !it.isLoading }
     }
     val torrentNotSupportedText = stringResource(Res.string.streams_torrent_not_supported)
@@ -1065,6 +1075,37 @@ internal fun StreamList(
                         resumeProgressFraction = resumeProgressFraction,
                     )
                 }
+                if (unlistedCount > 0) {
+                    item(key = "language_unlisted", contentType = "language_unlisted") {
+                        OtherSeasonsRow(
+                            count = unlistedCount,
+                            expanded = unlistedExpanded,
+                            onClick = { unlistedExpanded = !unlistedExpanded },
+                            showRes = Res.string.streams_language_unlisted,
+                            hideRes = Res.string.streams_language_unlisted_hide,
+                        )
+                    }
+                    if (unlistedExpanded) {
+                        unlistedGroups.forEachIndexed { groupIndex, group ->
+                            streamSection(
+                                sectionKey = "unlisted_" + streamSectionRenderKey(groupIndex = groupIndex, group = group),
+                                group = group,
+                                showHeader = uiState.selectedFilter == null,
+                                debridEnabled = debridEnabled,
+                                appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
+                                showFileSizeBadges = streamBadgeSettings.showFileSizeBadges,
+                                showAddonLogo = streamBadgeSettings.showAddonLogo,
+                                badgePlacement = streamBadgeSettings.badgePlacement,
+                                torrentNotSupportedText = torrentNotSupportedText,
+                                fetchingText = fetchingText,
+                                onStreamSelected = onStreamSelected,
+                                onStreamLongPress = onStreamLongPress,
+                                resumePositionMs = resumePositionMs,
+                                resumeProgressFraction = resumeProgressFraction,
+                            )
+                        }
+                    }
+                }
                 if (uiState.otherSeasonCount > 0) {
                     item(key = "other_seasons", contentType = "other_seasons") {
                         OtherSeasonsRow(uiState.otherSeasonCount, uiState.showOtherSeasons, StreamsRepository::toggleOtherSeasons)
@@ -1094,6 +1135,8 @@ internal fun OtherSeasonsRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.onBackground,
+    showRes: StringResource = Res.string.streams_show_other_seasons,
+    hideRes: StringResource = Res.string.streams_hide_other_seasons,
 ) {
     Box(
         modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -1102,7 +1145,7 @@ internal fun OtherSeasonsRow(
         TextButton(onClick = onClick) {
             Text(
                 text = stringResource(
-                    if (expanded) Res.string.streams_hide_other_seasons else Res.string.streams_show_other_seasons,
+                    if (expanded) hideRes else showRes,
                     count,
                 ),
                 color = color.copy(alpha = 0.75f),
@@ -1715,24 +1758,52 @@ private fun FooterLoadingBlock(
 internal data class StreamSearchResult(
     val uiState: StreamsUiState,
     val isEmptyBecauseOfSearch: Boolean,
+    /** With a language picked: streams naming no language, kept for a collapsed section. */
+    val unlistedGroups: List<AddonStreamGroup> = emptyList(),
 )
+
+/**
+ * The list after the search words and the picked languages. The "not listed" part is scoped exactly like the visible
+ * list (the addon tab and the season switch of [StreamsUiState.filteredGroups]), so it never offers another addon's or
+ * another season's streams.
+ */
+internal fun computeStreamSearchResult(
+    uiState: StreamsUiState,
+    query: String,
+    enabled: Boolean,
+    languages: Set<String>,
+    languageTitles: List<String>,
+): StreamSearchResult {
+    val terms = if (enabled) query.trim().lowercase().split(' ').filter { it.isNotEmpty() } else emptyList()
+    if (terms.isEmpty() && languages.isEmpty()) return StreamSearchResult(uiState, isEmptyBecauseOfSearch = false)
+    val searched = if (terms.isEmpty()) uiState.groups else uiState.groups.map { group ->
+        group.copy(streams = group.streams.filter { it.matchesSearchTerms(terms) })
+    }
+    val split = splitByLanguages(searched, languages, languageTitles)
+    val filtered = uiState.copy(groups = split.matching)
+    val unlisted = uiState.copy(groups = split.unlisted).filteredGroups.filter { it.streams.isNotEmpty() }
+    return StreamSearchResult(
+        uiState = filtered,
+        isEmptyBecauseOfSearch = uiState.hasAnyStreams && !filtered.hasAnyStreams && unlisted.isEmpty(),
+        unlistedGroups = unlisted,
+    )
+}
 
 @Composable
 internal fun rememberStreamSearchResult(
     uiState: StreamsUiState,
     query: String,
     enabled: Boolean,
-): StreamSearchResult = remember(uiState, query, enabled) {
-    val terms = if (enabled) query.trim().lowercase().split(' ').filter { it.isNotEmpty() } else emptyList()
-    if (terms.isEmpty()) return@remember StreamSearchResult(uiState, isEmptyBecauseOfSearch = false)
-    val groups = uiState.groups.map { group ->
-        group.copy(streams = group.streams.filter { it.matchesSearchTerms(terms) })
+    languages: Set<String> = emptySet(),
+    languageTitles: List<String> = emptyList(),
+): StreamSearchResult {
+    val terms = enabled && query.isNotBlank()
+    if (!terms && languages.isEmpty()) return remember(uiState) { StreamSearchResult(uiState, isEmptyBecauseOfSearch = false) }
+    // Detecting languages reads every stream's text: done off the main thread, and the previous result stays until the new one lands.
+    val result by produceState(StreamSearchResult(uiState, isEmptyBecauseOfSearch = false), uiState, query, enabled, languages, languageTitles) {
+        value = withContext(Dispatchers.Default) { computeStreamSearchResult(uiState, query, enabled, languages, languageTitles) }
     }
-    val filtered = uiState.copy(groups = groups)
-    StreamSearchResult(
-        uiState = filtered,
-        isEmptyBecauseOfSearch = uiState.hasAnyStreams && !filtered.hasAnyStreams,
-    )
+    return result
 }
 
 private fun StreamItem.matchesSearchTerms(terms: List<String>): Boolean {

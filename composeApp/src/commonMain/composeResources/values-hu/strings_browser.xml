@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">Böngésző</string>
+    <string name="browser_address_hint">Keresés vagy cím megadása</string>
+    <string name="browser_go">Mehet</string>
+    <string name="browser_forward">Előre</string>
+</resources>

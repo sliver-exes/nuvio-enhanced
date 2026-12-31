@@ -410,7 +410,8 @@ class TraktSimTest {
             first.listTabs.size,
             "watchlist + two personal lists; state: hasLoaded=${first.hasLoaded} isLoading=${first.isLoading} error=${first.errorMessage} " +
                 "authed=${runBlocking { TraktAuthRepository.authorizedHeaders() != null }} " +
-                "GET /users/me/lists x${server.count("GET", "/users/me/lists")} watchlist x${server.count("GET", "/users/me/watchlist/movies/rank")}",
+                "GET /users/me/lists x${server.count("GET", "/users/me/lists")} watchlist x${server.count("GET", "/users/me/watchlist/movies/rank")} " +
+                SimHttp.diagnostics(server),
         )
         assertEquals(1, first.entriesByList["trakt:watchlist"].orEmpty().size)
         assertEquals(1, first.entriesByList["trakt:list:11"].orEmpty().size)

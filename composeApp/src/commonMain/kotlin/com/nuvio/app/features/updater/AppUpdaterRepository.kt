@@ -128,6 +128,7 @@ internal object AppUpdaterRepository {
                 // A sideloader fetches the IPA itself, so it needs the public URL, never the API one.
                 assetUrl = assetDownloadUrl(asset, useApiAssetUrl && !ipa),
                 assetSizeBytes = asset.size,
+                build = VersionUtils.buildFromNotes(release.body),
             )
         }
         if (ipa) {

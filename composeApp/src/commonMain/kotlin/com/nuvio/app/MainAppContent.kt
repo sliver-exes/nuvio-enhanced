@@ -88,6 +88,7 @@ import com.nuvio.app.core.ui.NuvioPosterZoomActionOverlay
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.NuvioToastHost
+import com.nuvio.app.features.browser.BrowserPlayRequests
 import com.nuvio.app.features.webresolver.WebResolverHost
 import com.nuvio.app.core.ui.PosterZoomAnchor
 import com.nuvio.app.core.ui.PosterZoomAnchorHolder
@@ -373,6 +374,9 @@ internal fun MainAppContent(
     var streamLandscapeLoadingVisible by remember(currentRoute) { mutableStateOf(false) }
     val playerOpen = currentRoute is PlayerRoute || visiblePlayerEntries > 0 || streamLandscapeLoadingVisible
     LaunchedEffect(playerOpen) { AccentMotion.playerOpen = playerOpen }
+    // A browser hidden for playback comes back once the player route is left.
+    val playerRouteOnTop = currentRoute is PlayerRoute
+    LaunchedEffect(playerRouteOnTop) { WebResolverHost.onPlayerRouteChanged(playerRouteOnTop) }
     if (playerOpen) {
         LockPlayerToLandscape()
         HidePlayerSystemBars()
@@ -824,6 +828,12 @@ internal fun MainAppContent(
                         AppDeepLinkRepository.markConsumed(deepLink)
                     }
 
+                    is AppDeepLink.Browse -> {
+                        InAppLogger.info("App/DeepLink", "browse")
+                        WebResolverHost.openBrowser(deepLink.url)
+                        AppDeepLinkRepository.markConsumed(deepLink)
+                    }
+
                     is AppDeepLink.Party -> {
                         navController.navigate(PartyRoute(code = deepLink.code, title = watchPartyTitle)) {
                             launchSingleTop = true
@@ -1077,6 +1087,16 @@ internal fun MainAppContent(
                 navController.navigate(PlayerRoute(launchId = launchId, title = playerLaunch.title))
             }
             return true
+        }
+
+        // Play from the in-app browser's file sheet: the browser sits above the app, so it steps aside (alive, hidden) and the player opens.
+        DisposableEffect(navController) {
+            BrowserPlayRequests.handler = { launch ->
+                WebResolverHost.hideBrowserForPlayback()
+                val launchId = PlayerLaunchStore.put(launch)
+                navController.navigate(PlayerRoute(launchId = launchId, title = launch.title))
+            }
+            onDispose { BrowserPlayRequests.handler = null }
         }
 
         val batchPickRequest by BatchDownloadCoordinator.pickRequest.collectAsStateWithLifecycle()
@@ -1780,6 +1800,7 @@ internal fun MainAppContent(
                                     activateTab(AppScreenTab.Settings)
                                 },
                                 onDownloadsClick = { navController.navigate(DownloadsRoute(downloadsTitle)) },
+                                onBrowserClick = { WebResolverHost.openBrowser() },
                                 onOpenDownload = ::openDownloadedItem,
                                 onCalendarClick = { navController.navigate(CalendarRoute(calendarTitle)) },
                                 onContinueWatchingClick = onContinueWatchingClick,

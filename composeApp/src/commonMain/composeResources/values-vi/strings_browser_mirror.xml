@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d liên kết</string>
+    <string name="browser_mirror_title">Tệp trên trang này</string>
+    <string name="browser_mirror_checking">Đang kiểm tra liên kết…</string>
+    <string name="browser_mirror_none">Không tìm thấy liên kết hoạt động</string>
+    <string name="browser_mirror_play">Phát</string>
+    <string name="browser_mirror_download">Tải xuống</string>
+    <string name="browser_mirror_archive_no_range">Tệp nén: chỉ tải xuống</string>
+    <string name="browser_mirror_started">Đã bắt đầu tải xuống</string>
+    <string name="browser_mirror_queued">Đã xếp hàng tải xuống</string>
+    <string name="browser_mirror_failed">Không thể tải liên kết này</string>
+    <string name="browser_mirror_cannot_play">Không thể phát tệp này từ liên kết. Hãy tải xuống.</string>
+    <string name="browser_mirror_other_links">Các liên kết hoạt động khác (%1$d)</string>
+    <string name="browser_mirror_open_page">Mở trang</string>
+    <string name="browser_mirror_page_hint">%1$s cần bạn nhấp hoặc xác minh</string>
+    <string name="browser_mirror_fell_back">Liên kết đó đã ngừng hoạt động. Đã dùng liên kết tiếp theo.</string>
+    <string name="browser_mirror_all_died">Các liên kết đã ngừng hoạt động.</string>
+</resources>

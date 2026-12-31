@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d lenker</string>
+    <string name="browser_mirror_title">Filer på denne siden</string>
+    <string name="browser_mirror_checking">Sjekker lenker…</string>
+    <string name="browser_mirror_none">Fant ingen fungerende lenke</string>
+    <string name="browser_mirror_play">Spill av</string>
+    <string name="browser_mirror_download">Last ned</string>
+    <string name="browser_mirror_archive_no_range">Arkiv: bare nedlasting</string>
+    <string name="browser_mirror_started">Nedlastingen startet</string>
+    <string name="browser_mirror_queued">Nedlastingen står i kø</string>
+    <string name="browser_mirror_failed">Denne lenken kan ikke lastes ned</string>
+    <string name="browser_mirror_cannot_play">Denne filen kan ikke spilles av fra lenken. Last den ned i stedet.</string>
+    <string name="browser_mirror_other_links">Andre fungerende lenker (%1$d)</string>
+    <string name="browser_mirror_open_page">Åpne siden</string>
+    <string name="browser_mirror_page_hint">%1$s trenger et klikk eller en sjekk fra deg</string>
+    <string name="browser_mirror_fell_back">Den lenken sluttet å fungere. Den neste ble brukt.</string>
+    <string name="browser_mirror_all_died">Lenkene sluttet å fungere.</string>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">متعدد آڈیو</string>
+    <string name="streams_language_unlisted">متعدد آڈیو / زبان درج نہیں (%1$d)</string>
+    <string name="streams_language_unlisted_hide">چھپائیں: متعدد آڈیو / زبان درج نہیں (%1$d)</string>
+</resources>

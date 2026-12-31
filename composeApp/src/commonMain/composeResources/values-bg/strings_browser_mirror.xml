@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">Връзки: %1$d</string>
+    <string name="browser_mirror_title">Файлове на тази страница</string>
+    <string name="browser_mirror_checking">Проверка на връзките…</string>
+    <string name="browser_mirror_none">Не е намерена работеща връзка</string>
+    <string name="browser_mirror_play">Пусни</string>
+    <string name="browser_mirror_download">Изтегли</string>
+    <string name="browser_mirror_archive_no_range">Архив: само изтегляне</string>
+    <string name="browser_mirror_started">Изтеглянето започна</string>
+    <string name="browser_mirror_queued">Изтеглянето е на опашка</string>
+    <string name="browser_mirror_failed">Тази връзка не може да се изтегли</string>
+    <string name="browser_mirror_cannot_play">Този файл не може да се пусне от връзката. Изтеглете го.</string>
+    <string name="browser_mirror_other_links">Други работещи връзки (%1$d)</string>
+    <string name="browser_mirror_open_page">Отвори страницата</string>
+    <string name="browser_mirror_page_hint">%1$s изисква щракване или проверка от вас</string>
+    <string name="browser_mirror_fell_back">Тази връзка спря да работи. Използвана е следващата.</string>
+    <string name="browser_mirror_all_died">Връзките спряха да работят.</string>
+</resources>

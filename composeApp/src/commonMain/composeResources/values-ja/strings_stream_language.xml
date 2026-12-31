@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="streams_language_multi">マルチ音声</string>
+    <string name="streams_language_unlisted">マルチ音声 / 言語の記載なし (%1$d)</string>
+    <string name="streams_language_unlisted_hide">マルチ音声 / 言語の記載なしを隠す (%1$d)</string>
+</resources>

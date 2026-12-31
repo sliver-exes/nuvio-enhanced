@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">Odkazov: %1$d</string>
+    <string name="browser_mirror_title">Súbory na tejto stránke</string>
+    <string name="browser_mirror_checking">Kontrola odkazov…</string>
+    <string name="browser_mirror_none">Nenašiel sa žiadny funkčný odkaz</string>
+    <string name="browser_mirror_play">Prehrať</string>
+    <string name="browser_mirror_download">Stiahnuť</string>
+    <string name="browser_mirror_archive_no_range">Archív: iba stiahnutie</string>
+    <string name="browser_mirror_started">Sťahovanie sa začalo</string>
+    <string name="browser_mirror_queued">Sťahovanie vo fronte</string>
+    <string name="browser_mirror_failed">Tento odkaz sa nedá stiahnuť</string>
+    <string name="browser_mirror_cannot_play">Tento súbor sa nedá prehrať z odkazu. Stiahnite ho.</string>
+    <string name="browser_mirror_other_links">Ďalšie funkčné odkazy (%1$d)</string>
+    <string name="browser_mirror_open_page">Otvoriť stránku</string>
+    <string name="browser_mirror_page_hint">%1$s vyžaduje vaše kliknutie alebo overenie</string>
+    <string name="browser_mirror_fell_back">Tento odkaz prestal fungovať. Použitý ďalší.</string>
+    <string name="browser_mirror_all_died">Odkazy prestali fungovať.</string>
+</resources>

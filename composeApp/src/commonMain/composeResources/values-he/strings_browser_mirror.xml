@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d קישורים</string>
+    <string name="browser_mirror_title">קבצים בדף זה</string>
+    <string name="browser_mirror_checking">בודק קישורים…</string>
+    <string name="browser_mirror_none">לא נמצא קישור תקין</string>
+    <string name="browser_mirror_play">נגן</string>
+    <string name="browser_mirror_download">הורד</string>
+    <string name="browser_mirror_archive_no_range">ארכיון: הורדה בלבד</string>
+    <string name="browser_mirror_started">ההורדה התחילה</string>
+    <string name="browser_mirror_queued">ההורדה בתור</string>
+    <string name="browser_mirror_failed">לא ניתן להוריד קישור זה</string>
+    <string name="browser_mirror_cannot_play">לא ניתן לנגן קובץ זה מהקישור. הורד אותו במקום.</string>
+    <string name="browser_mirror_other_links">קישורים תקינים נוספים (%1$d)</string>
+    <string name="browser_mirror_open_page">פתח דף</string>
+    <string name="browser_mirror_page_hint">%1$s דורש הקשה או אימות ממך</string>
+    <string name="browser_mirror_fell_back">הקישור הפסיק לעבוד. נעשה שימוש בבא.</string>
+    <string name="browser_mirror_all_died">הקישורים הפסיקו לעבוד.</string>
+</resources>

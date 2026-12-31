@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">Odkazů: %1$d</string>
+    <string name="browser_mirror_title">Soubory na této stránce</string>
+    <string name="browser_mirror_checking">Kontrola odkazů…</string>
+    <string name="browser_mirror_none">Nenalezen žádný funkční odkaz</string>
+    <string name="browser_mirror_play">Přehrát</string>
+    <string name="browser_mirror_download">Stáhnout</string>
+    <string name="browser_mirror_archive_no_range">Archiv: pouze stažení</string>
+    <string name="browser_mirror_started">Stahování zahájeno</string>
+    <string name="browser_mirror_queued">Stahování ve frontě</string>
+    <string name="browser_mirror_failed">Tento odkaz nelze stáhnout</string>
+    <string name="browser_mirror_cannot_play">Tento soubor nelze přehrát z odkazu. Stáhněte jej.</string>
+    <string name="browser_mirror_other_links">Další funkční odkazy (%1$d)</string>
+    <string name="browser_mirror_open_page">Otevřít stránku</string>
+    <string name="browser_mirror_page_hint">%1$s vyžaduje vaše kliknutí nebo ověření</string>
+    <string name="browser_mirror_fell_back">Tento odkaz přestal fungovat. Použit další.</string>
+    <string name="browser_mirror_all_died">Odkazy přestaly fungovat.</string>
+</resources>

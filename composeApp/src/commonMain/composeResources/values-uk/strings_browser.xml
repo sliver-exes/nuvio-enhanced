@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">Браузер</string>
+    <string name="browser_address_hint">Пошук або адреса</string>
+    <string name="browser_go">Перейти</string>
+    <string name="browser_forward">Вперед</string>
+</resources>

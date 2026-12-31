@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_mirror_pill">%1$d linkuri</string>
+    <string name="browser_mirror_title">Fișiere pe această pagină</string>
+    <string name="browser_mirror_checking">Se verifică linkurile…</string>
+    <string name="browser_mirror_none">Nu s-a găsit niciun link funcțional</string>
+    <string name="browser_mirror_play">Redă</string>
+    <string name="browser_mirror_download">Descarcă</string>
+    <string name="browser_mirror_archive_no_range">Arhivă: doar descărcare</string>
+    <string name="browser_mirror_started">Descărcare pornită</string>
+    <string name="browser_mirror_queued">Descărcare în coadă</string>
+    <string name="browser_mirror_failed">Acest link nu poate fi descărcat</string>
+    <string name="browser_mirror_cannot_play">Acest fișier nu poate fi redat din link. Descarcă-l în schimb.</string>
+    <string name="browser_mirror_other_links">Alte linkuri funcționale (%1$d)</string>
+    <string name="browser_mirror_open_page">Deschide pagina</string>
+    <string name="browser_mirror_page_hint">%1$s are nevoie de un clic sau o verificare din partea ta</string>
+    <string name="browser_mirror_fell_back">Linkul a încetat să funcționeze. S-a folosit următorul.</string>
+    <string name="browser_mirror_all_died">Linkurile au încetat să funcționeze.</string>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">உலாவி</string>
+    <string name="browser_address_hint">தேடுக அல்லது முகவரி உள்ளிடுக</string>
+    <string name="browser_go">செல்</string>
+    <string name="browser_forward">முன்னே</string>
+</resources>

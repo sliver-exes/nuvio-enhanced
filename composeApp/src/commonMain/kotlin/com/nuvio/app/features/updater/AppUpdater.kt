@@ -29,6 +29,8 @@ data class AppUpdate(
     val assetName: String,
     val assetUrl: String,
     val assetSizeBytes: Long?,
+    /** Build of a re-release of the same version, read from the release notes; null on a first release. */
+    val build: Int? = null,
 )
 
 data class AppUpdaterUiState(
@@ -142,7 +144,7 @@ class AppUpdaterController internal constructor(
             if (channel != preferences.channel.value) return@launch
 
             result.onSuccess { update ->
-                val remoteNewer = VersionUtils.isRemoteNewer(update.tag, InstalledVersion.name) &&
+                val remoteNewer = VersionUtils.isRemoteNewer(update.tag, InstalledVersion.name, update.build, InstalledVersion.code) &&
                     shouldOfferUpdate(update.tag, ignoredTag, force)
                 val shouldShowDialog = remoteNewer && (force || !promptSession.automaticPromptShown)
                 if (shouldShowDialog) promptSession.markShown()

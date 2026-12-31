@@ -53,7 +53,8 @@ internal object TraktHistoryService {
         val targets = if (items.size > 1) resolved.withoutWatchedEpisodes() else resolved
         if (targets.isEmpty()) return
         val body = json.encodeToString(TraktHistoryRequestDto.from(targets, withWatchedAt = true))
-        val response = post("/sync/history", body) ?: return
+        val response = post("/sync/history", body)
+            ?: run { ForkSyncHooks.traktHistoryPushFailed(null); return } // fork:sync:push-retry
         val result = response.decode<TraktHistoryResultDto>()
         val added = result?.added
         val confirmed = response.status in 200..299 && result?.notFound.isEmpty() &&
@@ -61,6 +62,7 @@ internal object TraktHistoryService {
         if (!confirmed) {
             log.w { "Trakt did not confirm the watched items (${response.status})" }
             TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
+            ForkSyncHooks.traktHistoryPushFailed(response.status) // fork:sync:push-retry
             return
         }
         commitAndRefresh(
@@ -77,7 +79,8 @@ internal object TraktHistoryService {
         if (targets.size < items.size) TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
         if (targets.isEmpty()) return
         val body = json.encodeToString(TraktHistoryRequestDto.from(targets, withWatchedAt = false))
-        val response = post("/sync/history/remove", body) ?: return
+        val response = post("/sync/history/remove", body)
+            ?: run { ForkSyncHooks.traktHistoryPushFailed(null); return } // fork:sync:push-retry
         val result = response.decode<TraktHistoryResultDto>()
         val deleted = result?.deleted
         val confirmed = response.status in 200..299 && result?.notFound.isEmpty() &&
@@ -85,6 +88,7 @@ internal object TraktHistoryService {
         if (!confirmed) {
             log.w { "Trakt did not confirm removing the watched items (${response.status})" }
             TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
+            ForkSyncHooks.traktHistoryPushFailed(response.status) // fork:sync:push-retry
             return
         }
         commitAndRefresh(

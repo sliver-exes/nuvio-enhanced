@@ -66,6 +66,17 @@ object ForkSyncHooks {
         scope.launch { runCatching { TraktPendingSync.clear() } }
     }
 
+    // fork:sync:history-items - cloud marks and anime ids as the titles Trakt knows
+    internal suspend fun traktHistoryItems(items: Collection<com.nuvio.app.features.watched.WatchedItem>) =
+        com.nuvio.app.features.trakt.traktHistoryItems(items)
+
+    // fork:sync:push-retry - a history write that did not land stays queued in the watched sync
+    internal fun traktHistoryPushFailed(status: Int?) {
+        if (com.nuvio.app.features.trakt.traktHistoryPushFailed(status)) {
+            throw com.nuvio.app.features.trakt.TraktPushRetryException("Trakt history write failed (${status ?: "no response"})")
+        }
+    }
+
     // fork:sync:replay-pending - after every Trakt refresh
     internal suspend fun traktReplayPending(profileId: Int) = TraktPendingQueue.replay(profileId)
 

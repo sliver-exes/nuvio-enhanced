@@ -173,9 +173,17 @@ class BrowserInteg430SimTest {
                 }
             }
         }
-        waitFor("the repository to record the finished download") {
-            item(id)?.status == DownloadStatus.Completed
+        val timeoutState = {
+            val record = scheduler.store.get(name)
+            "item=${item(id)?.status} err=${item(id)?.errorMessage}; scheduler record=${record?.item?.status} err=${record?.item?.errorMessage}; " +
+                "requests=${page.requests.map { "${it.method} ${it.path}" }}"
         }
+        val deadline = System.currentTimeMillis() + 60_000
+        while (System.currentTimeMillis() < deadline && item(id)?.status != DownloadStatus.Completed) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(25)
+        }
+        assertEquals(DownloadStatus.Completed, item(id)?.status, "the repository did not record the finished download: ${timeoutState()}")
         return checkNotNull(item(id))
     }
 

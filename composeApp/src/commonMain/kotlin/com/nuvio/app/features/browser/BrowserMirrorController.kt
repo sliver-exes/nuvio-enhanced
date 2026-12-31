@@ -96,6 +96,7 @@ internal class BrowserMirrorController(
     private var pageCandidates: List<String> = emptyList()
     private val captures = LinkedHashMap<String, WebResolverCapture>()
     private var probeJob: Job? = null
+    private var probeGeneration = 0
 
     fun attach(browser: WebResolverBrowserState) {
         attached = browser
@@ -152,6 +153,7 @@ internal class BrowserMirrorController(
         val pageUrl = _state.value.pageUrl ?: browser?.currentUrl?.invoke() ?: captures.values.firstOrNull()?.url ?: return
         val candidates = (captures.keys + pageCandidates).toList()
         _state.update { it.copy(probing = true, mirrors = emptyList()) }
+        val generation = ++probeGeneration
         probeJob = scope.launch {
             try {
                 probeAllCandidates(
@@ -168,7 +170,8 @@ internal class BrowserMirrorController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } finally {
-                _state.update { it.copy(probing = false) }
+                // A probe cancelled by a newer one must not switch "probing" off under it.
+                if (generation == probeGeneration) _state.update { it.copy(probing = false) }
             }
         }
     }

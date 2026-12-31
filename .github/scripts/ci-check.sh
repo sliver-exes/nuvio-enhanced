@@ -37,6 +37,8 @@ gradle_status=0
   -Pkotlin.compiler.execution.strategy=in-process \
   --stacktrace || gradle_status=$?
 
+python3 .github/scripts/test-summary.py composeApp/build/test-results
+
 lint_status=0
 wait "${lint_pid}" || lint_status=$?
 echo "::group::actionlint and shellcheck"

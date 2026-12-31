@@ -52,7 +52,7 @@ class CloudLibrarySessionTest {
     @AfterTest
     fun tearDown() {
         unmockkObject(api)
-        LocalAccountDataCleaner.wipe()
+        kotlinx.coroutines.runBlocking { LocalAccountDataCleaner.wipe() }
     }
 
     private suspend fun lookup() = CloudLibraryRepository.findPlaybackTargetForProgress(item.stableKey, item.playbackVideoId(file))
@@ -70,7 +70,7 @@ class CloudLibrarySessionTest {
     @Test
     fun signOutClearsCloudItemsWhenTheNextAccountUsesTheSameProfileNumber() = runBlocking {
         assertEquals(item, lookup()?.item)
-        LocalAccountDataCleaner.wipe()
+        kotlinx.coroutines.runBlocking { LocalAccountDataCleaner.wipe() }
         ProfileRepository.selectProfile(1)
         assertEquals("", DebridSettingsRepository.snapshot().torboxApiKey)
         assertTrue(CloudLibraryRepository.uiState.value.items.isEmpty())
@@ -94,7 +94,7 @@ class CloudLibrarySessionTest {
             Result.success(listOf(item))
         }
         val target = async(start = CoroutineStart.UNDISPATCHED) { lookup() }
-        LocalAccountDataCleaner.wipe()
+        kotlinx.coroutines.runBlocking { LocalAccountDataCleaner.wipe() }
         ProfileRepository.selectProfile(1)
         resume.complete(Unit)
         assertNull(target.await())

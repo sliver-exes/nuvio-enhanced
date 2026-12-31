@@ -1157,7 +1157,7 @@ fun MetaDetailsScreen(
                             episodeListGroupedEpisodes[currentEpisodeListSeason]
                                 ?.indexOf(focusedEpisode)
                                 ?.takeIf { it >= 0 }
-                                ?.let { sectionIndex + 1 + it }
+                                ?.let { sectionIndex + 1 + 1 + it } // fork:streams:episode-navigator (the navigator's sticky bar is one more item before the episodes)
                         } else {
                             sectionIndex
                         }

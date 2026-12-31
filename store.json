@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "4.3.0",
+          "buildVersion": "222",
+          "date": "2026-12-31T15:51:13Z",
+          "localizedDescription": "### Browser\n- A new built-in browser opens from the globe icon next to Downloads in Library. On Android you can also share any link to Nuvio.\n- Ads, trackers and popups are blocked.\n- Solve any captcha yourself, then let Nuvio find the file. Every link on the page is checked, and only links that really give a video or archive are shown, with Play or Download.\n- Links that answer 401, 403, 404 or any other error are hidden. A link that leads to another page is followed. If that page needs you, it opens so you can continue.\n- The chosen link is checked again before it plays or downloads. If it stopped working, the next working link is used.\n- Zip, rar and 7z files can play straight from the link or be downloaded and extracted.\n- Going back from the player returns you to the same page.\n\n### Streams\n- Streams can be filtered by language. The language chips come from the streams themselves and show a count, and you can pick more than one.\n- The filter works within the selected addon tab, and your choice is remembered.\n- Streams that name no language, or say only Multi audio, stay in a row at the bottom, so no link is lost. Your downloaded and cloud copies always stay visible.\n\n### Fixes\n- The in-app updater now also offers a rebuilt release of the same version.\n- The iPhone build check for password-protected archives is fixed.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v4.3.0/nuvio-4.3.0-enhanced-release.ipa",
+          "size": 99674834,
+          "sha256": "27aad33ab60ae7e8de66d1da40607577d6a39b106903e42f8a9c9f70749f6dcd",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "4.2.1",
           "buildVersion": "221",
           "date": "2026-12-28T04:40:27Z",

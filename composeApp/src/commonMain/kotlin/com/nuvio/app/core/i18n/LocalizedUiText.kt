@@ -42,11 +42,14 @@ import nuvio.composeapp.generated.resources.date_month_short_oct
 import nuvio.composeapp.generated.resources.date_month_short_sep
 import nuvio.composeapp.generated.resources.media_anime
 import nuvio.composeapp.generated.resources.media_channels
+import nuvio.composeapp.generated.resources.media_folders
 import nuvio.composeapp.generated.resources.media_movie
 import nuvio.composeapp.generated.resources.media_movies
 import nuvio.composeapp.generated.resources.media_series
 import nuvio.composeapp.generated.resources.media_tv
 import nuvio.composeapp.generated.resources.p2p_error_unknown
+import nuvio.composeapp.generated.resources.p2p_storage_cache_reduced
+import nuvio.composeapp.generated.resources.p2p_storage_low
 import nuvio.composeapp.generated.resources.settings_stream_badge_enter_url
 import nuvio.composeapp.generated.resources.settings_stream_badge_import_failed
 import nuvio.composeapp.generated.resources.settings_stream_badge_import_limit
@@ -65,6 +68,7 @@ fun localizedMediaTypeLabel(type: String): String {
         "anime" -> resourceString("Anime") { getString(Res.string.media_anime) }
         "channel" -> resourceString("Channels") { getString(Res.string.media_channels) }
         "tv" -> resourceString("TV") { getString(Res.string.media_tv) }
+        "folder" -> resourceString("Folders") { getString(Res.string.media_folders) }
         else -> fallback
     }
 }
@@ -133,8 +137,24 @@ fun localizedWatchAgainLabel(seasonNumber: Int?, episodeNumber: Int?): String {
     }
 }
 
-fun localizedMonthName(month: Int): String =
-    when (month) {
+// Month names are resolved via a blocking resource lookup (see resourceString below), but every
+// caller sits on a hot path (one call per poster/episode/calendar-day rendered). Memoize by month
+// so the blocking lookup runs at most once per month per process instead of once per item per
+// composition. Safe to leave unsynchronized: worst case under a race is resolving the same
+// (deterministic, immutable) value twice, never a wrong one. An in-app language change does not
+// restart the process on Android, so it must call [clearMonthNameCaches].
+private val monthNameCache = arrayOfNulls<String>(13)
+private val shortMonthNameCache = arrayOfNulls<String>(13)
+
+internal fun clearMonthNameCaches() {
+    monthNameCache.fill(null)
+    shortMonthNameCache.fill(null)
+}
+
+fun localizedMonthName(month: Int): String {
+    if (month !in 1..12) return month.toString()
+    monthNameCache[month]?.let { return it }
+    val resolved = when (month) {
         1 -> resourceString("January") { getString(Res.string.date_month_january) }
         2 -> resourceString("February") { getString(Res.string.date_month_february) }
         3 -> resourceString("March") { getString(Res.string.date_month_march) }
@@ -146,12 +166,16 @@ fun localizedMonthName(month: Int): String =
         9 -> resourceString("September") { getString(Res.string.date_month_september) }
         10 -> resourceString("October") { getString(Res.string.date_month_october) }
         11 -> resourceString("November") { getString(Res.string.date_month_november) }
-        12 -> resourceString("December") { getString(Res.string.date_month_december) }
-        else -> month.toString()
+        else -> resourceString("December") { getString(Res.string.date_month_december) }
     }
+    monthNameCache[month] = resolved
+    return resolved
+}
 
-fun localizedShortMonthName(month: Int): String =
-    when (month) {
+fun localizedShortMonthName(month: Int): String {
+    if (month !in 1..12) return month.toString()
+    shortMonthNameCache[month]?.let { return it }
+    val resolved = when (month) {
         1 -> resourceString("Jan") { getString(Res.string.date_month_short_jan) }
         2 -> resourceString("Feb") { getString(Res.string.date_month_short_feb) }
         3 -> resourceString("Mar") { getString(Res.string.date_month_short_mar) }
@@ -163,9 +187,11 @@ fun localizedShortMonthName(month: Int): String =
         9 -> resourceString("Sep") { getString(Res.string.date_month_short_sep) }
         10 -> resourceString("Oct") { getString(Res.string.date_month_short_oct) }
         11 -> resourceString("Nov") { getString(Res.string.date_month_short_nov) }
-        12 -> resourceString("Dec") { getString(Res.string.date_month_short_dec) }
-        else -> month.toString()
+        else -> resourceString("Dec") { getString(Res.string.date_month_short_dec) }
     }
+    shortMonthNameCache[month] = resolved
+    return resolved
+}
 
 fun localizedNoSubtitleLinesFound(): String =
     resourceString("No subtitle lines found") { getString(Res.string.compose_player_no_subtitle_lines_found) }
@@ -187,6 +213,16 @@ fun localizedBadgeImportLimit(limit: Int): String =
 
 fun localizedP2pUnknownTorrentError(): String =
     resourceString("Unknown torrent error") { getString(Res.string.p2p_error_unknown) }
+
+fun localizedP2pStorageLow(): String =
+    resourceString("Not enough free storage to stream this torrent. Free up some space and try again.") {
+        getString(Res.string.p2p_storage_low)
+    }
+
+fun localizedP2pCacheReduced(gigabytes: Int): String =
+    resourceString("Low on storage: the torrent cache is limited to $gigabytes GB for now.") {
+        getString(Res.string.p2p_storage_cache_reduced, gigabytes)
+    }
 
 fun localizedByteUnit(unit: String): String =
     when (unit) {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_links_open_in_title">Buka tautan web di</string>
+    <string name="web_links_open_in_nuvio">Browser Nuvio</string>
+    <string name="web_links_open_in_external">Browser eksternal</string>
+</resources>

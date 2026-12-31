@@ -29,6 +29,11 @@ import com.nuvio.app.features.downloads.DownloadsSettingsRepository
 import com.nuvio.app.features.downloads.SeekCacheSetting
 import com.nuvio.app.isIos
 import com.nuvio.app.features.archive.ArchiveSettings
+import com.nuvio.app.features.browser.WebLinkSettings
+import com.nuvio.app.features.browser.WebLinkTarget
+import nuvio.composeapp.generated.resources.web_links_open_in_external
+import nuvio.composeapp.generated.resources.web_links_open_in_nuvio
+import nuvio.composeapp.generated.resources.web_links_open_in_title
 import nuvio.composeapp.generated.resources.archive_settings_auto_extract_description
 import nuvio.composeapp.generated.resources.archive_settings_auto_extract_title
 import nuvio.composeapp.generated.resources.archive_settings_delete_description
@@ -83,6 +88,8 @@ internal fun LazyListScope.downloadsSettingsContent(
         val seekCache by DownloadsSettingsRepository.seekCache.collectAsStateWithLifecycle()
         remember { ArchiveSettings.ensureLoaded() }
         val archiveSettings by ArchiveSettings.state.collectAsStateWithLifecycle()
+        remember { WebLinkSettings.ensureLoaded() }
+        val webLinkTarget by WebLinkSettings.state.collectAsStateWithLifecycle()
         var showSeekCacheDialog by remember { mutableStateOf(false) }
         val smartDownloads by DownloadsSettingsRepository.smartDownloadsPreferences.collectAsStateWithLifecycle()
         var showPicker by remember { mutableStateOf(false) }
@@ -209,6 +216,15 @@ internal fun LazyListScope.downloadsSettingsContent(
                         onCheckedChange = DownloadsSettingsRepository::setBackgroundDownloads,
                     )
                 }
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.web_links_open_in_title),
+                    description = stringResource(
+                        if (webLinkTarget == WebLinkTarget.External) Res.string.web_links_open_in_external else Res.string.web_links_open_in_nuvio,
+                    ),
+                    isTablet = isTablet,
+                    onClick = WebLinkSettings::cycle,
+                )
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsSwitchRow(
                     title = stringResource(Res.string.archive_settings_auto_extract_title),

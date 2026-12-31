@@ -14,6 +14,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,9 +45,9 @@ import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaExternalRating
 import com.nuvio.app.features.details.formatRuntimeForDisplay
 import com.nuvio.app.features.details.formatMetaReleaseLineForDetails
-import com.nuvio.app.features.details.releaseLabel
-import com.nuvio.app.core.format.detailText
-import com.nuvio.app.features.watchprogress.CurrentDateProvider
+import com.nuvio.app.features.details.releaseLabel // fork:streams:release-label
+import com.nuvio.app.core.format.detailText // fork:streams:release-label
+import com.nuvio.app.features.watchprogress.CurrentDateProvider // fork:streams:release-label
 import com.nuvio.app.features.mdblist.MdbListMetadataService.PROVIDER_AUDIENCE
 import com.nuvio.app.features.mdblist.MdbListMetadataService.PROVIDER_IMDB
 import com.nuvio.app.features.mdblist.MdbListMetadataService.PROVIDER_LETTERBOXD
@@ -87,8 +90,8 @@ fun DetailMetaInfo(
             .animateContentSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val todayIsoDate = remember { CurrentDateProvider.todayIsoDate() }
-        val releaseLine = meta.releaseLabel(todayIsoDate).detailText()
+        val todayIsoDate = remember { CurrentDateProvider.todayIsoDate() } // fork:streams:release-label
+        val releaseLine = meta.releaseLabel(todayIsoDate).detailText() // fork:streams:release-label
             ?: formatMetaReleaseLineForDetails(meta)
         val runtimeText = formatRuntimeForDisplay(meta.runtime)
         val ageBadge = meta.ageRating?.trim()?.takeIf { it.isNotBlank() }
@@ -97,16 +100,20 @@ fun DetailMetaInfo(
             ?.toDoubleOrNull()
             ?.takeIf { it > 0.0 }
             ?.let(::formatOneDecimal)
-        val genresText = meta.genres.take(3).joinToString(" \u2022 ").takeIf { it.isNotBlank() }
+        val ratingMedia = remember(meta) { meta.ratingReference() }
+        val ratingState by rememberRatingState(ratingMedia)
+        val genresText = meta.genres.take(3).joinToString(" \u2022 ").takeIf { it.isNotBlank() } // fork:streams:genres-row
         val hasMetaRow = releaseLine != null ||
-            runtimeText != null ||
             genresText != null ||
+            runtimeText != null ||
             ageBadge != null ||
-            validImdbRating != null
+            validImdbRating != null ||
+            ratingState.isAvailable
         if (hasMetaRow) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 releaseLine?.let { line ->
                     Text(
@@ -144,10 +151,16 @@ fun DetailMetaInfo(
                         )
                     }
                 }
-                genresText?.let { genres ->
+                if (ratingState.isAvailable) {
+                    DetailRating(
+                        media = ratingMedia,
+                        title = meta.name,
+                        state = ratingState,
+                    )
+                }
+                genresText?.let { genres -> // fork:streams:genres-row
                     Text(
                         text = genres,
-                        modifier = Modifier.weight(1f, fill = false),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -314,11 +327,8 @@ internal fun DetailHeroMetaBadge(
     val borderColor = contentColor.copy(alpha = 0.55f)
     Row(
         modifier = Modifier
-            .border(
-                border = BorderStroke(1.dp, borderColor),
-                shape = RoundedCornerShape(6.dp),
-            )
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .border(BorderStroke(1.dp, borderColor), MetaBadgeShape)
+            .padding(MetaBadgePadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -334,6 +344,9 @@ internal fun DetailHeroMetaBadge(
         }
     }
 }
+
+internal val MetaBadgeShape = RoundedCornerShape(6.dp)
+internal val MetaBadgePadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
 
 @Composable
 private fun MetaBadgeText(

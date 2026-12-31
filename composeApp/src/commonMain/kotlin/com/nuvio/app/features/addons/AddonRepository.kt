@@ -1,5 +1,6 @@
 package com.nuvio.app.features.addons
 
+import com.nuvio.app.core.memory.IdleCatchUp
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.usenet.BuiltInUsenetOrder
@@ -338,6 +339,19 @@ object AddonRepository {
     }
 
     private fun canEdit(): Boolean = isCurrent(sync) && !isUsingPrimaryAddonsFromSecondaryProfile()
+
+    private val staleCatchUp = IdleCatchUp(scope) // fork:app:addon-stale
+
+    /** Re-runs the refresh for enabled addons that never produced a manifest or whose last attempt failed. */
+    fun refreshStale() = staleCatchUp.run(::refreshStaleNow)
+
+    private fun refreshStaleNow() {
+        val stale = _uiState.value.addons
+            .filter { it.enabled && !it.isRefreshing && (it.manifest == null || it.errorMessage != null) }
+            .distinctBy { it.manifestUrl }
+        if (stale.isEmpty()) return
+        stale.forEach { refreshAddon(manifestUrl = it.manifestUrl, forceRefresh = true) }
+    }
 
     fun refreshAll() {
         _uiState.value.addons.filter { it.enabled }.distinctBy { it.manifestUrl }.forEach { addon ->

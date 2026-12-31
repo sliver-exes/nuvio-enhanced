@@ -178,6 +178,12 @@ actual object P2pStreamingEngine {
         }
     }
 
+    /** The engine's own cache figures for the playback memory log line; null while no engine runs. */ // fork:app:p2p-memory
+    fun memorySummary(): String? {
+        val stats = engine?.stats?.value ?: return null
+        return "engineMem=${stats.memoryCacheUsedBytes / (1024 * 1024)}MB engineDisk=${stats.diskCacheUsedBytes / (1024 * 1024)}MB"
+    }
+
     actual suspend fun startStream(request: P2pStreamRequest): String = withContext(Dispatchers.IO) {
         startMutex.withLock { startStreamLocked(request) }
     }

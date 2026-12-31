@@ -50,11 +50,17 @@ object CollectionRepository {
 
     private var hasLoaded = false
 
+    /** True while the stored payload could not be decoded: nothing local may be pushed over the server copy. */ // fork:app:collection-unreadable
+    @kotlin.concurrent.Volatile
+    internal var isLocalUnreadable = false
+        private set
+
     fun initialize() {
         if (hasLoaded) return
         hasLoaded = true
         val payload = CollectionStorage.loadPayload()
         if (payload.isNullOrBlank()) return
+        isLocalUnreadable = false
 
         runCatching {
             val parsed = json.parseToJsonElement(payload)
@@ -67,17 +73,20 @@ object CollectionRepository {
             }
         }.onFailure { e ->
             log.e(e) { "Failed to load collections from storage" }
+            isLocalUnreadable = true
         }
     }
 
     fun onProfileChanged() {
         hasLoaded = false
+        isLocalUnreadable = false
         _collections.value = emptyList()
         rawCollectionsJson = JsonArray(emptyList())
     }
 
     fun clearLocalState() {
         hasLoaded = false
+        isLocalUnreadable = false
         _collections.value = emptyList()
         rawCollectionsJson = JsonArray(emptyList())
     }
@@ -211,6 +220,7 @@ object CollectionRepository {
     }
 
     internal fun applyFromRemote(collections: List<Collection>, rawJson: JsonElement) {
+        isLocalUnreadable = false
         rawCollectionsJson = rawJson
         val normalized = normalizeCollections(collections, source = "remote sync")
         _collections.value = CollectionMobileSettingsRepository.applyToCollections(normalized)

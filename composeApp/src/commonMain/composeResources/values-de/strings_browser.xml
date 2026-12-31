@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">Browser</string>
+    <string name="browser_address_hint">Suchen oder Adresse eingeben</string>
+    <string name="browser_go">Los</string>
+    <string name="browser_forward">Vor</string>
+</resources>

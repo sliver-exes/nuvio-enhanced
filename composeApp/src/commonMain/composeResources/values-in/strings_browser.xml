@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">Peramban</string>
+    <string name="browser_address_hint">Cari atau masukkan alamat</string>
+    <string name="browser_go">Buka</string>
+    <string name="browser_forward">Maju</string>
+</resources>

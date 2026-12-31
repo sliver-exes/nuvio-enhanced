@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">浏览器</string>
+    <string name="browser_address_hint">搜索或输入网址</string>
+    <string name="browser_go">前往</string>
+    <string name="browser_forward">前进</string>
+</resources>

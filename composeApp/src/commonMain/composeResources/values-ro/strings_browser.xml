@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">Browser</string>
+    <string name="browser_address_hint">Caută sau introdu adresa</string>
+    <string name="browser_go">Mergi</string>
+    <string name="browser_forward">Înainte</string>
+</resources>

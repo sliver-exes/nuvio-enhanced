@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">المتصفح</string>
+    <string name="browser_address_hint">ابحث أو أدخل عنوانًا</string>
+    <string name="browser_go">اذهب</string>
+    <string name="browser_forward">إلى الأمام</string>
+</resources>

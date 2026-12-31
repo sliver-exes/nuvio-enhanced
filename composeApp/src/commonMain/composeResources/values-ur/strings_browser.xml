@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">براؤزر</string>
+    <string name="browser_address_hint">تلاش کریں یا پتہ درج کریں</string>
+    <string name="browser_go">جائیں</string>
+    <string name="browser_forward">آگے</string>
+</resources>

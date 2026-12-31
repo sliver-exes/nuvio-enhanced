@@ -58,6 +58,7 @@ import nuvio.composeapp.generated.resources.player_skip_recap
 import nuvio.composeapp.generated.resources.player_skip_movie_credits
 import nuvio.composeapp.generated.resources.player_skip_to_post_credits
 import org.jetbrains.compose.resources.stringResource
+import com.nuvio.app.core.ui.glass.ambientLiquidGlass
 import kotlinx.coroutines.withContext
 
 private object FixedMotionDurationScale : MotionDurationScale {
@@ -171,7 +172,14 @@ fun SkipIntroButton(
                     compositingStrategy = CompositingStrategy.ModulateAlpha
                 }
                 .clip(shape)
-                .background(containerColor)
+                .ambientLiquidGlass(
+                    shape = shape,
+                    tint = Color(0xFF1E1E1E).copy(alpha = 0.6f),
+                    fallback = Color(0xFF1E1E1E).copy(alpha = 0.85f),
+                    blurRadius = 18.dp,
+                    refractionHeight = 10.dp,
+                    refractionAmount = 14.dp,
+                )
                 .pointerInput(swipeEnabled, dismissThreshold) {
                     if (!swipeEnabled) return@pointerInput
                     detectHorizontalDragGestures(
@@ -243,14 +251,14 @@ fun SkipIntroButton(
 
 @Composable
 private fun skipLabel(type: String?, skipsToPostCredits: Boolean): String =
-    when (type?.lowercase()) {
-        "intro", "op", "mixed-op" -> stringResource(Res.string.player_skip_intro)
-        "outro", "ed", "mixed-ed", "credits" -> stringResource(
+    when (skipLabelKind(type)) {
+        SkipLabelKind.INTRO -> stringResource(Res.string.player_skip_intro)
+        SkipLabelKind.CREDITS -> stringResource(
             if (skipsToPostCredits) Res.string.player_skip_to_post_credits else Res.string.player_skip_outro,
         )
-        "recap" -> stringResource(Res.string.player_skip_recap)
-        "movie-credits" -> stringResource(
+        SkipLabelKind.RECAP -> stringResource(Res.string.player_skip_recap)
+        SkipLabelKind.MOVIE_CREDITS -> stringResource(
             if (skipsToPostCredits) Res.string.player_skip_to_post_credits else Res.string.player_skip_movie_credits,
         )
-        else -> stringResource(Res.string.player_skip)
+        SkipLabelKind.GENERIC -> stringResource(Res.string.player_skip)
     }

@@ -317,7 +317,7 @@ class ExtBrowserSimTest {
         val body = source.substringAfter("fun openExternalStreamUrl(url: String): Boolean").substringBefore("suspend fun launchCloudLibraryFile")
         assertTrue("openStreamWebLink(" in body, "openExternalStreamUrl routes through openStreamWebLink")
         assertTrue("WebResolverHost.findDirectLink(" in body, "web links go to the automatic finder, then the in-app browser")
-        assertFalse(Regex("""=\s*runCatching\s*\{\s*uriHandler\.openUri""").containsMatchIn(body), "no unconditional openUri in the stream path")
+        assertFalse("openUri" in body.substringBefore("openExternal ="), "openUri is only reached through the openExternal callback")
     }
 
     // x3

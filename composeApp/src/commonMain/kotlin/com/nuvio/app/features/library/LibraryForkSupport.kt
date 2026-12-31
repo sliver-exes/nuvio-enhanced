@@ -57,3 +57,6 @@ internal fun String.toLibraryDisplayTitle(): String {
 
 private fun localizedLibraryOtherTitle(): String =
     runCatching { runBlocking { getString(Res.string.library_other) } }.getOrDefault("Other")
+
+/** Turns the fork's width-aware filter chips on; flip to false to see upstream's layout. */
+internal const val FORK_FILTER_ROW_LAYOUT = true

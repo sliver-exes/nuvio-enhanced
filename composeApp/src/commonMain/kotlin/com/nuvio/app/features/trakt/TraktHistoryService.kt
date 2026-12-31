@@ -65,6 +65,7 @@ internal object TraktHistoryService {
             ForkSyncHooks.traktHistoryPushFailed(response.status) // fork:sync:push-retry
             return
         }
+        ForkSyncHooks.traktHistoryPushAccepted() // fork:sync:push-retry
         commitAndRefresh(
             TraktMutationReceipt.HistoryAdded(
                 movies = targets.filter { it.episode == null }.map { it.media },
@@ -91,6 +92,7 @@ internal object TraktHistoryService {
             ForkSyncHooks.traktHistoryPushFailed(response.status) // fork:sync:push-retry
             return
         }
+        ForkSyncHooks.traktHistoryPushAccepted() // fork:sync:push-retry
         commitAndRefresh(
             TraktMutationReceipt.HistoryRemoved(
                 movies = targets.filter { it.episode == null }.map { it.media.ids },

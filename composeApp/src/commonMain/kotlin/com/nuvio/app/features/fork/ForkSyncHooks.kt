@@ -71,11 +71,15 @@ object ForkSyncHooks {
         com.nuvio.app.features.trakt.traktHistoryItems(items)
 
     // fork:sync:push-retry - a history write that did not land stays queued in the watched sync
-    internal fun traktHistoryPushFailed(status: Int?) {
+    internal suspend fun traktHistoryPushFailed(status: Int?) {
+        if (status == 401) com.nuvio.app.features.trakt.TraktAuthRepository.onPushUnauthorized()
         if (com.nuvio.app.features.trakt.traktHistoryPushFailed(status)) {
             throw com.nuvio.app.features.trakt.TraktPushRetryException("Trakt history write failed (${status ?: "no response"})")
         }
     }
+
+    // fork:sync:push-retry - a confirmed write clears the "one 401 seen" state
+    internal fun traktHistoryPushAccepted() = com.nuvio.app.features.trakt.TraktAuthRepository.onPushAccepted()
 
     // fork:sync:replay-pending - after every Trakt refresh
     internal suspend fun traktReplayPending(profileId: Int) = TraktPendingQueue.replay(profileId)

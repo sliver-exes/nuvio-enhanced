@@ -2,6 +2,7 @@ package com.nuvio.app.features.mdblist
 
 import com.nuvio.app.features.simkl.simklCompletionThresholdPercent
 import com.nuvio.app.features.simkl.simklPlaybackHadSession
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.tracking.TrackingHistoryItem
 import com.nuvio.app.features.tracking.TrackingHistoryWriter
 import com.nuvio.app.features.tracking.TrackingMediaReference
@@ -71,8 +72,11 @@ class MdbListTrackingWrites(
         }
     }
 
-    private suspend fun TrackingMediaReference.inMdbListNumbering() =
-        episodeMappings.toMdbListNumbering(this, sync.currentProjection())
+    private suspend fun TrackingMediaReference.inMdbListNumbering(): TrackingMediaReference {
+        val imdb = ForkSyncHooks.animeImdbReference(this) // fork:sync:anime-ids
+        if (imdb != this) return imdb
+        return episodeMappings.toMdbListNumbering(this, sync.currentProjection())
+    }
 
     private fun scope(profileId: Int): MdbListAuthScope = sync.currentScope().also {
         if (it.profileId != profileId) throw CancellationException("MDBList profile changed")

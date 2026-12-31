@@ -1,10 +1,12 @@
 package com.nuvio.app.features.streams
 
 import com.nuvio.app.core.build.AppFeaturePolicy
+import com.nuvio.app.features.p2p.mergeP2pTrackers // fork:streams:models
 import com.nuvio.app.features.servers.ServerPlaybackTarget
 import com.nuvio.app.features.usenet.BUILT_IN_USENET_GROUP_ID
 import com.nuvio.app.features.usenet.UsenetRepository
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient // fork:streams:models
 
 @Serializable
 data class StreamSubtitle(
@@ -53,6 +55,8 @@ data class StreamItem(
      */
     val usenetSeason: Int? = null,
     val usenetEpisode: Int? = null,
+    /** Set when its own text names another season than the one asked for; kept out of the list until asked for. */
+    @Transient val otherSeason: Boolean = false, // fork:streams:models
 ) {
     val streamLabel: String
         get() = name?.takeIf { it.isNotBlank() } ?: "Stream"
@@ -145,13 +149,11 @@ data class StreamItem(
         get() = fileIdx ?: torrentSchemeUri.extractTorrentSchemeFileIdx()
 
     val p2pTrackers: List<String>
-        get() = sources
-            .asSequence()
-            .filter { it.startsWith("tracker:") }
-            .map { it.removePrefix("tracker:").trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .toList()
+        get() = mergeP2pTrackers( // fork:streams:models
+            sources.filter { it.startsWith("tracker:") },
+            clientResolve?.sources.orEmpty(),
+            listOfNotNull(torrentMagnetUri, clientResolve?.magnetUri),
+        )
 
     val isAddonDebridCandidate: Boolean
         get() = isInstalledAddonStream && (needsLocalDebridResolve || isDirectDebridStream)
@@ -241,6 +243,8 @@ data class StreamBehaviorHints(
     val proxyHeaders: StreamProxyHeaders? = null,
     // ClearKey DRM pairs as `kid:key,kid:key` (hex), see [toStreamClearKeys].
     val clearKeys: String? = null,
+    // Offset the add-on asks the player to start this stream with; a delay the user set wins.
+    val audioDelayMs: Int? = null, // fork:streams:models
 )
 
 data class StreamProxyHeaders(
@@ -375,10 +379,14 @@ data class StreamsUiState(
     val isDirectAutoPlayFlow: Boolean = false,
     val showDirectAutoPlayOverlay: Boolean = false,
     val overlayMessage: String? = null,
+    val smartAutoPlaySearch: SmartAutoPlaySearch? = null, // fork:streams:models
+    val showOtherSeasons: Boolean = false, // fork:streams:models
 ) {
     val filteredGroups: List<AddonStreamGroup>
-        get() = if (selectedFilter == null) groups
-                else groups.chipGroups().filter { it.addonId == selectedFilter }
+        get() = seasonScopedGroups(groups, showOtherSeasons).let { scoped -> // fork:streams:models
+            if (selectedFilter == null) scoped
+            else scoped.chipGroups().filter { it.addonId == selectedFilter }
+        }
 
     val allStreams: List<StreamItem>
         get() = filteredGroups.flatMap { it.streams }

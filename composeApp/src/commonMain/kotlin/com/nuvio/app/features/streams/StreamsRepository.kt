@@ -1,6 +1,7 @@
 package com.nuvio.app.features.streams
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.enabledAddons
@@ -8,15 +9,25 @@ import com.nuvio.app.features.debrid.DirectDebridStreamPreparer
 import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.debrid.DebridStreamPresentation
 import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.toLocalStream
+import com.nuvio.app.features.downloads.DownloadSubtitles
+import com.nuvio.app.features.downloads.displayTitle
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.rclone.RcloneItemRef
+import com.nuvio.app.features.rclone.RclonePlaylist
+import com.nuvio.app.features.rclone.RclonePlaylistRefs
+import com.nuvio.app.features.rclone.RcloneStreamQuery
+import com.nuvio.app.features.rclone.RcloneStreamSource
 import com.nuvio.app.features.plugins.PluginsUiState
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.usenet.BuiltInUsenetOrder
 import com.nuvio.app.features.usenet.UsenetPlayback
 import com.nuvio.app.features.usenet.UsenetRepository
 import com.nuvio.app.features.usenet.UsenetStreamSource
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +39,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.getString
 
 object StreamsRepository {
     private val log = Logger.withTag("StreamsRepo")
@@ -38,6 +53,8 @@ object StreamsRepository {
     private var activeJob: Job? = null
     private var activeRequestKey: String? = null
     private var deferredBadges: DeferredStreamBadges? = null
+    // Set when cancelLoading cut a search short; the next load of the same request must not auto-play again.
+    private var interruptedRequestKey: String? = null
 
     init {
         // A release that just failed for good, or played, is relabelled and moved in the list on screen.
@@ -113,6 +130,8 @@ object StreamsRepository {
             return
         }
 
+        val resumedAfterCancel = interruptedRequestKey == requestKey
+        interruptedRequestKey = null
         activeRequestKey = requestKey
         activeJob?.cancel()
         deferredBadges?.cancel()
@@ -123,10 +142,20 @@ object StreamsRepository {
         val playerSettings = PlayerSettingsRepository.uiState.value
         val debridSettings = DebridSettingsRepository.snapshot()
         val streamBadgeRules = StreamBadgeSettingsRepository.snapshot()
+        InAppLogger.info(
+            "Streams/StreamsRepository",
+            "Loading streams type=$type id=$videoId season=${season ?: -1} episode=${episode ?: -1} " +
+                "manual=$manualSelection force=$forceRefresh",
+        )
         val autoPlayMode = playerSettings.streamAutoPlayMode
-        val isAutoPlayEnabled = !manualSelection && autoPlayMode != StreamAutoPlayMode.MANUAL &&
-            !(autoPlayMode == StreamAutoPlayMode.REGEX_MATCH &&
-                !StreamAutoPlayPolicy.isRegexSelectionConfigured(playerSettings.streamAutoPlayRegex))
+        val smartSettings = SmartStreamSettingsRepository.state.value
+        val smartAutoPlay = !manualSelection && !resumedAfterCancel && smartSettings.autoPlay
+        val smartDevice = if (smartAutoPlay) currentSmartDeviceProfile() else null
+        val isAutoPlayEnabled = smartAutoPlay || (
+            !manualSelection && !resumedAfterCancel && autoPlayMode != StreamAutoPlayMode.MANUAL &&
+                !(autoPlayMode == StreamAutoPlayMode.REGEX_MATCH &&
+                    !StreamAutoPlayPolicy.isRegexSelectionConfigured(playerSettings.streamAutoPlayRegex))
+            )
 
         // Look up persisted binge group when both settings are enabled
         val persistedBingeGroup = if (
@@ -144,7 +173,7 @@ object StreamsRepository {
 
         // Enable direct auto-play flow if normal auto-play is enabled,
         // OR if we have a persisted binge group in MANUAL mode
-        val bingeGroupDirectFlow = !manualSelection &&
+        val bingeGroupDirectFlow = !manualSelection && !resumedAfterCancel &&
             persistedBingeGroup != null &&
             autoPlayMode == StreamAutoPlayMode.MANUAL
         val isDirectAutoPlayFlow = isAutoPlayEnabled || bingeGroupDirectFlow
@@ -158,9 +187,39 @@ object StreamsRepository {
             )
         }
 
+        val downloadedGroup = findDownloadedStreamGroup(type, videoId, parentMetaId, season, episode)
+        val rcloneResult = launchRcloneGroup(type, videoId, parentMetaId, season, episode, requestToken)
+
+        if (RcloneItemRef.isRcloneId(parentMetaId ?: videoId)) {
+            // A cloud file has no addon to ask: the one group comes from the index (launchRcloneGroup above).
+            _uiState.update { it.copy(isAnyLoading = it.groups.isEmpty(), autoPlayDecided = true) }
+            activeJob = scope.launch {
+                val group = withTimeoutOrNull(RCLONE_FILE_WAIT_MS) { rcloneResult.await() }
+                _uiState.update { current ->
+                    when {
+                        current.requestToken != requestToken -> current
+                        group == null -> current.copy(
+                            isAnyLoading = false,
+                            isDirectAutoPlayFlow = false,
+                            showDirectAutoPlayOverlay = false,
+                            emptyStateReason = StreamsEmptyStateReason.NoStreamsFound,
+                        )
+                        else -> current.copy(
+                            isAnyLoading = false,
+                            autoPlayStream = if (isDirectAutoPlayFlow) group.streams.firstOrNull() else current.autoPlayStream,
+                            autoPlayCandidates = if (isDirectAutoPlayFlow) group.streams else current.autoPlayCandidates,
+                            emptyStateReason = null,
+                        )
+                    }
+                }
+            }
+            return
+        }
+
         val embeddedStreams = MetaDetailsRepository.findEmbeddedStreams(videoId)
         if (embeddedStreams.isNotEmpty()) {
             log.d { "Using ${embeddedStreams.size} embedded streams for type=$type id=$videoId" }
+            InAppLogger.info("Streams/StreamsRepository", "Using embedded streams count=${embeddedStreams.size} type=$type id=$videoId")
             val group = AddonStreamGroup(
                 addonName = embeddedStreams.first().addonName,
                 addonId = "embedded",
@@ -171,11 +230,12 @@ object StreamsRepository {
                 groups = listOf(group),
                 rules = streamBadgeRules,
             ).firstOrNull() ?: group
+            val finalGroups = listOfNotNull(downloadedGroup, presentedGroup)
             _uiState.value = StreamsUiState(
                 requestToken = requestToken,
-                groups = listOf(presentedGroup),
+                groups = finalGroups,
                 autoPlayDecided = true,
-                activeAddonIds = setOf("embedded"),
+                activeAddonIds = finalGroups.map { it.addonId }.toSet(),
                 isAnyLoading = false,
             )
             return
@@ -197,12 +257,30 @@ object StreamsRepository {
         // Built-in sources are searched on play, so a title can play even with no addon installed.
         val usenetSource = if (isNativeServerRequest) null else UsenetStreamSource.create(type, videoId, season, episode, parentMetaId)
 
+        fun showOnlyDownloadedOrEmpty(reason: StreamsEmptyStateReason, logMessage: String) {
+            _uiState.value = if (downloadedGroup != null) {
+                StreamsUiState(
+                    requestToken = requestToken,
+                    groups = listOf(downloadedGroup),
+                    activeAddonIds = setOf(DOWNLOADED_ADDON_ID),
+                    isAnyLoading = false,
+                    autoPlayDecided = true,
+                )
+            } else {
+                InAppLogger.warn("Streams/StreamsRepository", logMessage)
+                StreamsUiState(
+                    requestToken = requestToken,
+                    isAnyLoading = false,
+                    emptyStateReason = reason,
+                    autoPlayDecided = true,
+                )
+            }
+        }
+
         if (installedAddons.isEmpty() && pluginProviderGroups.isEmpty() && serverSources.isEmpty() && usenetSource == null) {
-            _uiState.value = StreamsUiState(
-                requestToken = requestToken,
-                isAnyLoading = false,
-                emptyStateReason = StreamsEmptyStateReason.NoAddonsInstalled,
-                autoPlayDecided = true,
+            showOnlyDownloadedOrEmpty(
+                StreamsEmptyStateReason.NoAddonsInstalled,
+                "No stream addons or plugin scrapers installed for type=$type id=$videoId",
             )
             return
         }
@@ -220,14 +298,23 @@ object StreamsRepository {
                 )
             }
 
+        val animeMatcher = AnimePreferredAddonRepository.matcherFor(type, videoId, parentMetaId)
+        if (animeMatcher != null) {
+            val stored = AnimePreferredAddonRepository.stored.value
+            streamAddons.filter { animeAddonMatches(stored, it.addonId, it.addonName) }
+                .forEach { preferredGroupIds += it.addonId }
+        }
         log.d { "Found ${streamAddons.size} addons for stream type=$type id=$videoId" }
+        InAppLogger.info(
+            "Streams/StreamsRepository",
+            "Found addons=${streamAddons.size} pluginGroups=${pluginProviderGroups.size} pluginScrapers=${pluginScrapers.size} " +
+                "for type=$type id=$videoId",
+        )
 
         if (streamAddons.isEmpty() && pluginProviderGroups.isEmpty() && serverSources.isEmpty() && usenetSource == null) {
-            _uiState.value = StreamsUiState(
-                requestToken = requestToken,
-                isAnyLoading = false,
-                emptyStateReason = StreamsEmptyStateReason.NoCompatibleAddons,
-                autoPlayDecided = true,
+            showOnlyDownloadedOrEmpty(
+                StreamsEmptyStateReason.NoCompatibleAddons,
+                "No compatible stream addon/plugin for type=$type id=$videoId",
             )
             return
         }
@@ -243,14 +330,13 @@ object StreamsRepository {
             pluginProviderGroups = pluginProviderGroups,
             usenetSource = usenetSource,
         )
-        // Built-in Usenet is listed where it was placed among the addons, and counts as one for auto-play.
         val installedAddonOrder = BuiltInUsenetOrder.sourceOrder(
             addonNames = streamAddons.map { it.addonName },
             addonUrls = streamAddons.map { it.manifestUrl },
             usenetName = usenetSource?.addonName,
             addonsAbove = UsenetRepository.sources().addonsAbove,
         )
-        val initialGroups = StreamAutoPlaySelector.orderAddonStreams(streamAddons.map { addon ->
+        val placeholderGroups = StreamAutoPlaySelector.orderAddonStreams(streamAddons.map { addon ->
             AddonStreamGroup(
                 addonName = addon.addonName,
                 addonId = addon.addonId,
@@ -266,6 +352,7 @@ object StreamsRepository {
             )
         } + serverSources.map { it.loadingGroup() } + listOfNotNull(usenetSource?.loadingGroup()),
             installedAddonOrder, preferredGroupIds)
+        val initialGroups = listOfNotNull(downloadedGroup) + placeholderGroups
         val isInitiallyLoading = initialGroups.any { it.isLoading }
         _uiState.value = StreamsUiState(
             requestToken = requestToken,
@@ -299,9 +386,27 @@ object StreamsRepository {
             val autoPlayAddonIds = installedAddonIds + listOfNotNull(usenetSource?.addonId)
             var autoSelectTriggered = false
             var timeoutElapsed = false
+            fun smartRanking(): SmartAutoPlayRanking? = smartDevice?.let { device ->
+                SmartStreamRanking.rankForAutoPlay(
+                    streams = _uiState.value.inSeasonStreams,
+                    settings = smartSettings,
+                    device = device,
+                    debridEnabled = debridSettings.canResolvePlayableLinks,
+                    isEpisode = season != null && episode != null,
+                    preferredBingeGroup = persistedBingeGroup,
+                )
+            }
+
+            fun smartEvaluation(ranking: SmartAutoPlayRanking): StreamAutoPlayEvaluation {
+                val ready = ranking.ranked.map { it.stream }
+                return StreamAutoPlayEvaluation(stream = ready.firstOrNull(), readyStreams = ready)
+            }
+
             fun evaluateAutoPlay(bingeGroupOnly: Boolean = false): StreamAutoPlayEvaluation =
-                StreamAutoPlaySelector.evaluateAutoPlayStream(
-                    streams = _uiState.value.groups.flatMap { it.streams },
+                if (smartAutoPlay && !bingeGroupOnly) {
+                    smartRanking()?.let(::smartEvaluation) ?: StreamAutoPlayEvaluation()
+                } else StreamAutoPlaySelector.evaluateAutoPlayStream(
+                    streams = _uiState.value.inSeasonStreams.preferringAddon(animeMatcher),
                     mode = autoPlayMode,
                     regexPattern = playerSettings.streamAutoPlayRegex,
                     source = playerSettings.streamAutoPlaySource,
@@ -319,6 +424,7 @@ object StreamsRepository {
                 if (autoSelectTriggered) return
                 autoSelectTriggered = true
                 _uiState.update { current ->
+                    if (current.requestToken != requestToken) return@update current
                     if (evaluation.stream == null) {
                         current.copy(
                             autoPlayStream = null,
@@ -337,10 +443,11 @@ object StreamsRepository {
 
             fun updateAutoPlayAfterStreamsChanged() {
                 if (!isDirectAutoPlayFlow || autoSelectTriggered) return
+                if (_uiState.value.requestToken != requestToken) return
 
                 // Try binge group + filename first (most precise), then infoHash
                 if (persistedBingeGroup != null && !timeoutElapsed) {
-                    val allStreams = _uiState.value.groups.flatMap { it.streams }
+                    val allStreams = _uiState.value.inSeasonStreams
                     // Filename match
                     if (persistedFilename != null) {
                         val nextFilename = run {
@@ -373,6 +480,26 @@ object StreamsRepository {
                     }
                 }
 
+                if (smartAutoPlay) {
+                    val ranking = smartRanking() ?: return
+                    val groups = _uiState.value.groups.filterNot { it.isLocalDownload }
+                    _uiState.update { current ->
+                        current.copy(
+                            smartAutoPlaySearch = SmartAutoPlaySearch(
+                                loadedSources = groups.count { !it.isLoading },
+                                totalSources = groups.size,
+                                candidateSummary = ranking.ranked.firstOrNull()?.info?.summary(instantLabel = null),
+                            ),
+                        )
+                    }
+                    val allLoaded = groups.none { it.isLoading }
+                    when {
+                        allLoaded -> settleAutoPlay(smartEvaluation(ranking))
+                        timeoutElapsed && ranking.ranked.isNotEmpty() -> settleAutoPlay(smartEvaluation(ranking))
+                    }
+                    return
+                }
+
                 val earlyEvaluation = when {
                     timeoutElapsed -> evaluateAutoPlay()
                     persistedBingeGroup != null -> evaluateAutoPlay(bingeGroupOnly = true)
@@ -399,14 +526,16 @@ object StreamsRepository {
                 val badgeGroup = badges.present(arrangedGroup) { stream ->
                     DebridStreamPresentation.rendersBadges(stream, debridSettings)
                 }
-                return DebridStreamPresentation.apply(
+                val presented = DebridStreamPresentation.apply(
                     groups = listOf(badgeGroup),
                     settings = debridSettings,
                 ).firstOrNull() ?: badgeGroup
+                return StreamSeason.mark(presented, season)
             }
 
             fun publishAddonGroup(group: AddonStreamGroup) {
                 _uiState.update { current ->
+                    if (current.requestToken != requestToken) return@update current
                     val updated = StreamAutoPlaySelector.orderAddonStreams(
                         groups = current.groups.map { currentGroup ->
                             if (currentGroup.addonId == group.addonId) group else currentGroup
@@ -424,9 +553,39 @@ object StreamsRepository {
                 updateAutoPlayAfterStreamsChanged()
             }
 
+            // A file of the user's own beats the addons: auto-play gives the local index a short head start and, when it
+            // has a match, plays it without waiting for any addon. A slow or empty index only costs the wait.
+            // No selected cloud remote: nothing to wait for, and the index is never opened.
+            if (isDirectAutoPlayFlow && com.nuvio.app.features.rclone.RcloneLibrary.activeRemotes.value.isNotEmpty()) {
+                val rcloneGroup = withTimeoutOrNull(RCLONE_AUTOPLAY_WAIT_MS) { rcloneResult.await() }
+                val localStream = rcloneGroup?.streams?.firstOrNull()
+                if (localStream != null && _uiState.value.requestToken == requestToken) {
+                    settleAutoPlay(StreamAutoPlayEvaluation(stream = localStream, readyStreams = rcloneGroup.streams))
+                }
+            }
+
+            retryContext = StreamRetryContext(
+                token = requestToken,
+                targets = searchTargets,
+                present = ::presentStreamGroup,
+                publish = ::publishAddonGroup,
+            )
+
             updateAutoPlayAfterStreamsChanged()
 
-            val timeoutJob = if (isDirectAutoPlayFlow) {
+            val timeoutJob = if (smartAutoPlay) {
+                val timeoutSeconds = playerSettings.streamAutoPlayTimeoutSeconds
+                val maxWaitMs = when {
+                    timeoutSeconds <= 0 -> 0L
+                    timeoutSeconds == Int.MAX_VALUE -> SMART_AUTOPLAY_UNLIMITED_WAIT_MS
+                    else -> timeoutSeconds * 1_000L
+                }
+                launch {
+                    delay(maxWaitMs)
+                    timeoutElapsed = true
+                    updateAutoPlayAfterStreamsChanged()
+                }
+            } else if (isDirectAutoPlayFlow) {
                 val timeoutSeconds = playerSettings.streamAutoPlayTimeoutSeconds
                 val isUnlimitedTimeout = timeoutSeconds == Int.MAX_VALUE
                 // Timeout semantics:
@@ -453,7 +612,7 @@ object StreamsRepository {
                         delay(timeoutSeconds * 1_000L)
                         timeoutElapsed = true
                         if (!autoSelectTriggered) {
-                            val allStreams = _uiState.value.groups.flatMap { it.streams }
+                            val allStreams = _uiState.value.inSeasonStreams
                             if (allStreams.isNotEmpty()) {
                                 val evaluation = evaluateAutoPlay()
                                 if (evaluation.stream != null || !evaluation.hasPendingDebridCandidate) {
@@ -486,6 +645,7 @@ object StreamsRepository {
                         }
 
                         _uiState.update { current ->
+                            if (current.requestToken != requestToken) return@update current
                             val updated = StreamAutoPlaySelector.orderAddonStreams(
                                 groups = current.groups.map { group ->
                                     if (group.addonId != completion.addonId) {
@@ -494,7 +654,8 @@ object StreamsRepository {
                                         val mergedStreams = if (completion.streams.isEmpty()) {
                                             group.streams
                                         } else {
-                                            (group.streams + completion.streams).sortedForGroupedDisplay()
+                                            (group.streams + StreamBadgePresentation.applyToStreams(completion.streams, streamBadgeRules).map { StreamSeason.mark(it, season) })
+                                                .sortedForGroupedDisplay()
                                         }
                                         val stillLoading = remaining > 0
                                         val finalError = if (mergedStreams.isEmpty() && !stillLoading) {
@@ -526,7 +687,7 @@ object StreamsRepository {
             }
 
             // A search dropped before it finished leaves its remaining sources without a result.
-            _uiState.update { it.withoutPendingGroups() }
+            _uiState.update { if (it.requestToken != requestToken) it else it.withoutPendingGroups() }
 
             launch {
                 DirectDebridStreamPreparer.prepare(
@@ -539,6 +700,7 @@ object StreamsRepository {
                     installedAddonNames = installedAddonNames,
                 ) { original, prepared ->
                     _uiState.update { current ->
+                        if (current.requestToken != requestToken) return@update current
                         current.copy(
                             groups = DirectDebridStreamPreparer.replacePreparedStream(
                                 groups = current.groups,
@@ -555,8 +717,46 @@ object StreamsRepository {
             if (isDirectAutoPlayFlow && !autoSelectTriggered) {
                 settleAutoPlay(evaluateAutoPlay())
             }
+            InAppLogger.info(
+                "Streams/StreamsRepository",
+                "Finished loading streams type=$type id=$videoId groups=${_uiState.value.groups.size} streams=${_uiState.value.groups.sumOf { it.streams.size }}",
+            )
             timeoutJob?.cancel()
         }
+    }
+
+    private class StreamRetryContext(
+        val token: String,
+        val targets: StreamSearchTargets,
+        val present: (AddonStreamGroup) -> AddonStreamGroup,
+        val publish: (AddonStreamGroup) -> Unit,
+    )
+
+    private var retryContext: StreamRetryContext? = null
+
+    /** True when [group] came from an installed stream addon that can be asked again on its own. */
+    fun canRetryAddon(group: AddonStreamGroup): Boolean {
+        val context = retryContext ?: return false
+        return group.needsRetry && context.token == _uiState.value.requestToken &&
+            context.targets.streamAddons.any { it.addonId == group.addonId }
+    }
+
+    /** Re-queries only [addonId]; every other addon's streams stay as they are. */
+    fun retryAddon(addonId: String) {
+        val context = retryContext ?: return
+        val addon = context.targets.streamAddons.firstOrNull { it.addonId == addonId } ?: return
+        if (context.token != _uiState.value.requestToken) return
+        val current = _uiState.value.groups.firstOrNull { it.addonId == addonId } ?: return
+        if (current.isLoading) return
+        context.publish(current.copy(isLoading = true, error = null))
+        scope.launch {
+            val group = fetchStreamAddonGroup(context.targets, addon, forceRefresh = true)
+            if (context.token == _uiState.value.requestToken) context.publish(context.present(group))
+        }
+    }
+
+    fun toggleOtherSeasons() {
+        _uiState.update { it.copy(showOtherSeasons = !it.showOtherSeasons) }
     }
 
     fun selectFilter(addonId: String?) {
@@ -606,6 +806,9 @@ object StreamsRepository {
             if (!current.isAnyLoading && current.groups.none { it.isLoading }) {
                 current
             } else {
+                // Let the next load() of this request re-join the session for the late groups.
+                interruptedRequestKey = activeRequestKey
+                activeRequestKey = null
                 val updatedGroups = current.groups.map { group ->
                     if (group.isLoading) group.copy(isLoading = false) else group
                 }
@@ -629,10 +832,109 @@ object StreamsRepository {
         deferredBadges?.cancel()
         deferredBadges = null
         activeRequestKey = null
+        interruptedRequestKey = null
         _uiState.value = StreamsUiState()
     }
 
     fun setOverlayVisible(visible: Boolean, message: String? = null) {
         _uiState.update { it.copy(showDirectAutoPlayOverlay = visible, overlayMessage = message) }
     }
+
+    private var rcloneJob: Job? = null
+
+    /**
+     * Adds the user's indexed rclone files to the list once the local index answers, on top like the downloaded copy.
+     * Index reads only; it never delays the addons, and a late answer for an older request is dropped.
+     */
+    private fun launchRcloneGroup(
+        type: String,
+        videoId: String,
+        parentMetaId: String?,
+        season: Int?,
+        episode: Int?,
+        requestToken: String,
+    ): CompletableDeferred<AddonStreamGroup?> {
+        rcloneJob?.cancel()
+        val result = CompletableDeferred<AddonStreamGroup?>()
+        rcloneJob = scope.launch {
+            try {
+                val metaId = parentMetaId ?: if (season != null && episode != null) videoId.removeSuffix(":$season:$episode") else videoId
+                val file = RcloneItemRef.parse(metaId)
+                val group = if (file != null) {
+                    if (RclonePlaylistRefs.isPlaylist(file) && season != null && episode != null) {
+                        // A series group or folder queue from Discover: the entry for this episode number.
+                        RclonePlaylist.streamGroup(file, season, episode, type)
+                    } else {
+                        // A file opened from Discover: it is the one stream, no matching needed.
+                        RcloneStreamSource.groupForFile(file, type)
+                    }
+                } else {
+                    val meta = MetaDetailsRepository.peek(type, metaId) ?: return@launch
+                    val year = meta.releaseInfo?.let { Regex("(19|20)\\d{2}").find(it)?.value?.toIntOrNull() }
+                    val isEpisode = type != "movie" && episode != null
+                    val query = RcloneStreamQuery(
+                        title = meta.name,
+                        year = if (isEpisode) null else year,
+                        season = if (isEpisode) season else null,
+                        episode = if (isEpisode) episode else null,
+                        metaId = metaId,
+                    )
+                    RcloneStreamSource.group(query, type)
+                } ?: return@launch
+                _uiState.update { current ->
+                    if (current.requestToken != requestToken) return@update current
+                    current.copy(
+                        groups = StreamAutoPlaySelector.orderAddonStreams(
+                            groups = current.groups.filterNot { it.isRcloneSource } + group,
+                            installedOrder = emptyList(),
+                        ),
+                        activeAddonIds = current.activeAddonIds + RCLONE_ADDON_ID,
+                        emptyStateReason = null,
+                    )
+                }
+                result.complete(group)
+            } finally {
+                // Null when there was no group, and when the job was cancelled; a no-op after the group was handed over.
+                result.complete(null)
+            }
+        }
+        return result
+    }
+
+    private fun findDownloadedStreamGroup(
+        type: String,
+        videoId: String,
+        parentMetaId: String?,
+        season: Int?,
+        episode: Int?,
+    ): AddonStreamGroup? {
+        DownloadsRepository.ensureLoaded()
+        val downloadedItem = DownloadsRepository.findPlayableDownload(
+            parentMetaId = parentMetaId ?: videoId,
+            seasonNumber = season,
+            episodeNumber = episode,
+            videoId = videoId,
+        ) ?: return null
+        val localUri = DownloadsRepository.playableLocalFileUri(downloadedItem) ?: return null
+
+        val streamItem = downloadedItem.toLocalStream(
+            localUri = localUri,
+            type = type,
+            providerLabel = runBlocking { getString(Res.string.provider_downloaded) },
+        )
+        return AddonStreamGroup(
+            addonName = DOWNLOADED_ADDON_ID,
+            addonId = DOWNLOADED_ADDON_ID,
+            streams = listOf(streamItem),
+            isLoading = false,
+        )
+    }
 }
+
+private const val SMART_AUTOPLAY_UNLIMITED_WAIT_MS = 60_000L
+
+/** How long auto-play waits for the local rclone index before it goes on with the addons. */
+private const val RCLONE_AUTOPLAY_WAIT_MS = 500L
+
+/** How long a cloud file's page waits for its one stream (the index read plus the local server start). */
+private const val RCLONE_FILE_WAIT_MS = 20_000L

@@ -38,10 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nuvio.app.core.poster.withCustomPosterUrl
 import com.nuvio.app.core.ui.NuvioCardDepthSurface
-import com.nuvio.app.core.ui.NuvioPosterShape
 import com.nuvio.app.core.ui.NuvioTokens
-import com.nuvio.app.core.ui.aspectRatio
-import com.nuvio.app.core.ui.cardWidth
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioCardDepth
 import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
@@ -233,7 +230,7 @@ internal fun ActiveDownloadPosterCard(
 ) {
     val posterCardStyle = rememberPosterCardStyleUiState()
     val cardShape = RoundedCornerShape(posterCardStyle.cornerRadiusDp.dp)
-    val cardWidth = NuvioPosterShape.Poster.cardWidth(basePosterWidthDp = posterCardStyle.widthDp)
+    val cardWidth = posterCardStyle.widthDp.dp // a Poster card is as wide as the base poster width
     val posterUrl = if (posterPattern.isNotBlank() && item.poster != null) {
         MetaPreview(id = item.contentId, type = if (item.isShow) "series" else "movie", name = item.title, poster = item.poster)
             .withCustomPosterUrl(posterPattern).poster
@@ -250,7 +247,7 @@ internal fun ActiveDownloadPosterCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(NuvioPosterShape.Poster.aspectRatio)
+                .aspectRatio(POSTER_CARD_ASPECT_RATIO)
                 .clip(cardShape)
                 .background(MaterialTheme.nuvio.colors.surface)
                 .nuvioCardDepth(shape = cardShape, surface = NuvioCardDepthSurface.Posters)
@@ -469,3 +466,6 @@ private fun ActiveDownloadCard.captionText(): String {
         DownloadStatus.Completed -> ""
     }
 }
+
+/** Width over height of a Poster-shaped card (the shelf cards' value; the shelf helper is private upstream). */
+private const val POSTER_CARD_ASPECT_RATIO = 0.675f

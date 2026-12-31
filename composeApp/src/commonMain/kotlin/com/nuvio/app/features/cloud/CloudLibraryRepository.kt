@@ -157,7 +157,10 @@ object CloudLibraryRepository {
     }
 
     private suspend fun refreshForCurrentProfile(generation: Long): CloudLibraryUiState {
-        val refreshed = store.refresh()
+        val cacheSignature = connectedCloudConnectionKeys().map { "${it.providerId}:${it.apiKeyHash}" } // fork:library:cloud-cache
+        restoreCloudLibraryCache(_uiState, cacheSignature) // fork:library:cloud-cache (the last session's list, at once)
+        val previous = _uiState.value // fork:library:cloud-cache
+        val refreshed = finishCloudLibraryRefresh(store.refresh(), previous, cacheSignature) // fork:library:cloud-cache (failed providers keep their items)
         return synchronized(profileLock) {
             if (generation != profileGeneration) return@synchronized CloudLibraryUiState()
             loadedConnectionKeys = connectedCloudConnectionKeys()

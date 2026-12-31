@@ -3,14 +3,15 @@ package com.nuvio.app.features.player.skip
 import com.nuvio.app.features.addons.httpGetText
 import com.nuvio.app.features.addons.httpPostJsonWithHeaders
 import com.nuvio.app.features.addons.httpRequestRaw
-import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
 
 internal object SkipIntroApi {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private const val ANISKIP_BASE = "https://api.aniskip.com/v2/"
+    private const val ARM_BASE = "https://arm.haglund.dev/api/v2/"
     private const val ANIMESKIP_BASE = "https://api.anime-skip.com/"
 
     // --- IntroDb ---
@@ -39,6 +40,8 @@ internal object SkipIntroApi {
         return try {
             val text = httpGetText(url)
             json.decodeFromString<IntroDbSegmentsResponse>(text)
+        } catch (error: CancellationException) {
+            throw error
         } catch (_: Exception) {
             null
         }
@@ -64,14 +67,16 @@ internal object SkipIntroApi {
                 body = body
             )
             response.status == 200 || response.status == 201
+        } catch (error: CancellationException) {
+            throw error
         } catch (_: Exception) {
             false
         }
     }
 
-    suspend fun verifyIntroDbApiKey(apiKey: String): Boolean {
+    suspend fun verifyIntroDbApiKey(apiKey: String): IntroDbKeyCheck {
         val baseUrl = IntroDbConfig.URL.trimEnd('/')
-        if (baseUrl.isBlank() || apiKey.isBlank()) return false
+        if (baseUrl.isBlank() || apiKey.isBlank()) return IntroDbKeyCheck.Invalid
         val url = "$baseUrl/submit"
         val headers = mapOf(
             "Authorization" to "Bearer $apiKey",
@@ -84,19 +89,18 @@ internal object SkipIntroApi {
                 headers = headers,
                 body = "{}"
             )
-            
-            // 400 means Auth passed but payload was empty/invalid -> Key is Valid
-            if (response.status == 400) return true
-            
-            // 200/201 would also mean valid (though unexpected with empty body)
-            if (response.status == 200 || response.status == 201) return true
-            
-            // Explicitly handle auth failures
-            if (response.status == 401 || response.status == 403) return false
-            
-            false
+            when (response.status) {
+                // 400 means auth passed but the empty payload was rejected, so the key is good.
+                // 200/201 would also mean valid, though unexpected with an empty body.
+                200, 201, 400 -> IntroDbKeyCheck.Valid
+                401, 403 -> IntroDbKeyCheck.Invalid
+                // Anything else (5xx, 429, proxy pages) says nothing about the key.
+                else -> IntroDbKeyCheck.Unreachable
+            }
+        } catch (error: CancellationException) {
+            throw error
         } catch (_: Exception) {
-            false
+            IntroDbKeyCheck.Unreachable
         }
     }
 
@@ -106,9 +110,10 @@ internal object SkipIntroApi {
     suspend fun getAniSkipTimes(
         malId: String,
         episode: Int,
+        episodeLengthSec: Int = 0,
     ): AniSkipResponse? {
         val types = "types=op&types=ed&types=recap&types=mixed-op&types=mixed-ed"
-        val url = "${ANISKIP_BASE}skip-times/$malId/$episode?$types&episodeLength=0"
+        val url = "${ANISKIP_BASE}skip-times/$malId/$episode?$types&episodeLength=$episodeLengthSec"
         return try {
             val response = httpRequestRaw(
                 method = "GET",
@@ -121,6 +126,82 @@ internal object SkipIntroApi {
                 in 200..299 -> json.decodeFromString<AniSkipResponse>(response.body)
                 else -> null
             }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // --- ARM API (ID resolution) ---
+
+    suspend fun resolveImdbToAll(imdbId: String): List<ArmEntry> {
+        val url = "${ARM_BASE}imdb?id=$imdbId&include=myanimelist,anilist,kitsu,thetvdb-season"
+        return try {
+            val text = httpGetText(url)
+            json.decodeFromString<List<ArmEntry>>(text)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun resolveMalToImdb(malId: String): ArmEntry? {
+        val url = "${ARM_BASE}ids?source=myanimelist&id=$malId&include=imdb"
+        return try {
+            val text = httpGetText(url)
+            json.decodeFromString<ArmEntry>(text)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun resolveMalToAnilist(malId: String): ArmEntry? {
+        val url = "${ARM_BASE}ids?source=myanimelist&id=$malId&include=anilist"
+        return try {
+            val text = httpGetText(url)
+            json.decodeFromString<ArmEntry>(text)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun resolveKitsuToMal(kitsuId: String): ArmEntry? {
+        val url = "${ARM_BASE}ids?source=kitsu&id=$kitsuId&include=myanimelist"
+        return try {
+            val text = httpGetText(url)
+            json.decodeFromString<ArmEntry>(text)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun resolveKitsuToAnilist(kitsuId: String): ArmEntry? {
+        val url = "${ARM_BASE}ids?source=kitsu&id=$kitsuId&include=anilist"
+        return try {
+            val text = httpGetText(url)
+            json.decodeFromString<ArmEntry>(text)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun resolveKitsuToImdb(kitsuId: String): ArmEntry? {
+        val url = "${ARM_BASE}ids?source=kitsu&id=$kitsuId&include=imdb"
+        return try {
+            val text = httpGetText(url)
+            json.decodeFromString<ArmEntry>(text)
+        } catch (error: CancellationException) {
+            throw error
         } catch (_: Exception) {
             null
         }
@@ -142,6 +223,8 @@ internal object SkipIntroApi {
         return try {
             val text = httpPostJsonWithHeaders(ANIMESKIP_BASE + "graphql", body, headers)
             json.decodeFromString<AnimeSkipGraphqlResponse>(text)
+        } catch (error: CancellationException) {
+            throw error
         } catch (_: Exception) {
             null
         }
@@ -150,3 +233,5 @@ internal object SkipIntroApi {
 
 internal fun introDbMovieSegmentsUrl(baseUrl: String, imdbId: String): String =
     "${baseUrl.trimEnd('/')}/segments?imdb_id=$imdbId&is_movie=true"
+
+enum class IntroDbKeyCheck { Valid, Invalid, Unreachable }

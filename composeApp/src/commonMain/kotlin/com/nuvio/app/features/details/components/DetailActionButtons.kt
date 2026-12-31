@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Shuffle
@@ -56,7 +57,9 @@ import nuvio.composeapp.generated.resources.hero_mark_watched
 import nuvio.composeapp.generated.resources.hero_remove_from_library
 import nuvio.composeapp.generated.resources.playback_unavailable
 import nuvio.composeapp.generated.resources.random_episode_title
+import nuvio.composeapp.generated.resources.sidebar_library
 import nuvio.composeapp.generated.resources.shuffle_stop
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 data class DetailSecondaryAction(
@@ -70,7 +73,7 @@ data class DetailSecondaryAction(
 
 @Composable
 internal fun libraryActionPainter(isSaved: Boolean): Painter =
-    if (isSaved) rememberVectorPainter(Icons.Default.Bookmark) else appIconPainter(AppIconResource.LibraryAddPlus)
+    if (isSaved) painterResource(Res.drawable.sidebar_library) else rememberVectorPainter(Icons.Default.Add) // fork:streams:library-icon
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

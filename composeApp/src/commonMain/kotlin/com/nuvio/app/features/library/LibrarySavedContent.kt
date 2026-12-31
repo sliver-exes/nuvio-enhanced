@@ -63,6 +63,14 @@ internal fun LibrarySavedControls(
     onSortSelected: (LibrarySortOption) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // fork:library:filter-row (chips laid out by width; the body below is upstream's layout, kept for the next merge)
+    if (FORK_FILTER_ROW_LAYOUT) {
+        LibraryForkSavedControls(
+            layoutMode, sourceMode, sortOption, verticalProjection, watchedFilter, onSectionSelected, onTypeSelected,
+            onGenreSelected, onYearSelected, onWatchedFilterSelected, onSortSelected, modifier,
+        )
+        return
+    }
     val sortOptions = availableLibrarySortOptions(sourceMode)
     val allTypesLabel = stringResource(Res.string.library_filter_all_types)
     val allLabel = stringResource(Res.string.library_type_all)

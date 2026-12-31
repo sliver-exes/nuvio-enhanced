@@ -32,9 +32,9 @@ internal object SimklIdResolver {
         val tvdbEpisode: Int
     )
 
-    private val idsCache = HashMap<String, ResolvedIds?>()
-    private val episodeCache = HashMap<Long, List<EpisodeMapping>>()
-    private val animeSeasonCache = HashMap<String, List<AnimeSeasonEntry>>()
+    private val idsCache = SynchronizedCache<String, ResolvedIds?>()
+    private val episodeCache = SynchronizedCache<Long, List<EpisodeMapping>>()
+    private val animeSeasonCache = SynchronizedCache<String, List<AnimeSeasonEntry>>()
 
     private fun commonParams(): String {
         val clientId = SimklConfig.CLIENT_ID
@@ -47,6 +47,7 @@ internal object SimklIdResolver {
         source: String,
         id: String,
         contentTypeHint: String? = null,
+        throwOnError: Boolean = false,
         onFailure: () -> Unit = {},
     ): ResolvedIds? {
         val cacheKey = if (contentTypeHint != null) "$source:$id:$contentTypeHint" else "$source:$id"
@@ -95,8 +96,10 @@ internal object SimklIdResolver {
                 imdb = ids?.get("imdb")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
                 tvdbSeason = details["season"]?.jsonPrimitive?.int?.takeIf { it > 0 }
             ).also { idsCache[cacheKey] = it }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            // Callers that must tell "no match" from "request failed" opt in to the exception.
             onFailure()
+            if (throwOnError) throw error
             null
         }
     }

@@ -380,15 +380,15 @@ object CalendarRepository {
     }
 
     private suspend fun save(profileId: Int, snapshot: CalendarSnapshot) {
-        val changed = loadMutex.withLock {
+        // fork:streams:calendar-save: the payload is written under the same lock as the state, so two
+        // saves can't land on disk in the opposite order to the state they published.
+        loadMutex.withLock {
             val previous = loaded.value
             if (previous == null || previous.profileId != profileId || previous.snapshot == snapshot) {
-                false
-            } else {
-                loaded.value = Loaded(profileId, snapshot)
-                true
+                return@withLock
             }
+            loaded.value = Loaded(profileId, snapshot)
+            CalendarStorage.savePayload(profileId, json.encodeToString(CalendarSnapshot.serializer(), snapshot))
         }
-        if (changed) CalendarStorage.savePayload(profileId, json.encodeToString(CalendarSnapshot.serializer(), snapshot))
     }
 }

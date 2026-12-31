@@ -45,6 +45,7 @@ internal fun PlayerScreenRuntime.applySubtitleSyncAction(action: SubtitleSyncAct
 }
 
 internal fun PlayerScreenRuntime.selectBuiltInSubtitleByUser(index: Int) {
+    clearAutoSubtitleState() // fork:player:auto-subtitle
     if (serverSubtitleTracks.isNotEmpty() && index >= 0) {
         selectServerSubtitleTrack(index)
         return
@@ -65,12 +66,14 @@ internal fun PlayerScreenRuntime.selectBuiltInSubtitleByUser(index: Int) {
 }
 
 internal fun PlayerScreenRuntime.selectAddonSubtitleByUser(addon: AddonSubtitle) {
+    clearAutoSubtitleState() // fork:player:auto-subtitle
     isUserExplicitSubtitleSelection = true
     selectedAddonSubtitleId = addon.selectionKey
     selectedSubtitleIndex = -1
     useCustomSubtitles = true
     preferredSubtitleSelectionApplied = true
     persistAddonSubtitlePreference(addon)
+    com.nuvio.app.features.rclone.RcloneSubtitleChoice.rememberPick(activeProviderAddonId, activeStreamTitle, addon.language, addon.display) // fork:player:rclone-subtitle
     attachSelectedAddonSubtitleWithAutoSync(addon.url) // AutoSync hook
     if (hasBurnedInServerSubtitle) clearServerSubtitleTrack()
 }

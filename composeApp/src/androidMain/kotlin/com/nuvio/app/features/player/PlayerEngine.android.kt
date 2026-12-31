@@ -1077,6 +1077,8 @@ private fun ExoPlayerSurface(
     LaunchedEffect(sidecarController) {
         val subtitle = attachedSidecarSubtitle ?: return@LaunchedEffect
         if (sidecarController.isSidecarActive()) return@LaunchedEffect
+        // fork:player:sidecar-restore - a rebuild that kept the loaded cues puts them back itself; loading again would undo their sync.
+        if (addonSubtitleToReattach != null) return@LaunchedEffect
         val restored = sidecarController.startSidecarAddonSubtitle(
             url = subtitle.url,
             headers = subtitle.headers,

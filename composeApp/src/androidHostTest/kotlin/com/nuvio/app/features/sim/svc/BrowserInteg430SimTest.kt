@@ -2,6 +2,8 @@ package com.nuvio.app.features.sim.svc
 
 import android.content.Context
 import android.os.Looper
+import com.nuvio.app.features.archive.ArchiveJobs
+import com.nuvio.app.features.archive.ArchiveSettings
 import com.nuvio.app.features.browser.BrowserMirrorController
 import com.nuvio.app.features.browser.BrowserMirrorState
 import com.nuvio.app.features.browser.BrowserPlayRequests
@@ -230,6 +232,8 @@ class BrowserInteg430SimTest {
         // No Range support: the scheduler cannot unpack in flight, so the file finishes as a zip.
         serve("/dl/get.php", simFile(zip, "application/octet-stream", ranges = false, disposition = "attachment; filename=\"Pack.Name.zip\""))
         DownloadsPlatformDownloader.initialize(context)
+        // The setting is process-wide state another test may have left off; the app's default is on.
+        ArchiveSettings.setAutoExtract(true)
         val before = DownloadsRepository.uiState.value.items.map { it.id }.toSet()
         DownloadsRepository.enqueueFromUrl("${page.base}/dl/get.php?f=1", emptyMap(), "Pack.Name.zip")
         val queued = DownloadsRepository.uiState.value.items.single { it.id !in before }
@@ -240,6 +244,7 @@ class BrowserInteg430SimTest {
         val where = {
             val now = item(queued.id)
             "item status=${now?.status} uri=${now?.localFileUri} file=${now?.fileName} err=${now?.errorMessage}; " +
+                "archive job=${ArchiveJobs.states.value[queued.id]}; settings=${ArchiveSettings.current()}; " +
                 "zip was $zipName; directory=${DownloadsPlatformDownloader.scheduler(context).directory.list()?.toList()}"
         }
         val deadline = System.currentTimeMillis() + 90_000

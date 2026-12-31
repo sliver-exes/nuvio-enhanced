@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">Trình duyệt</string>
+    <string name="browser_address_hint">Tìm kiếm hoặc nhập địa chỉ</string>
+    <string name="browser_go">Đi</string>
+    <string name="browser_forward">Tiến</string>
+</resources>

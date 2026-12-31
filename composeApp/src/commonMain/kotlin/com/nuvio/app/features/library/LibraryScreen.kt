@@ -212,6 +212,7 @@ fun LibraryScreen(
     onPreviewClick: ((MetaPreview) -> Unit)? = null,
     onPreviewLongClick: ((MetaPreview) -> Unit)? = null,
     onDownloadsClick: (() -> Unit)? = null,
+    onBrowserClick: (() -> Unit)? = null,
     onOpenDownload: ((DownloadItem) -> Unit)? = null,
     onCalendarClick: (() -> Unit)? = null,
 ) {
@@ -591,6 +592,9 @@ fun LibraryScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                    if (onBrowserClick != null) {
+                        LibraryBrowserButton(onClick = onBrowserClick)
                     }
                     if (onDownloadsClick != null) {
                         LibraryDownloadsButton(onClick = onDownloadsClick)

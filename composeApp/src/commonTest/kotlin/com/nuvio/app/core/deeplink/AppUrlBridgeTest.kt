@@ -74,4 +74,18 @@ class AppUrlBridgeTest {
     fun `does not treat non-host stremio link as addon install`() {
         assertNull(parseAppDeepLink("stremio://detail/series/tt0944947"))
     }
+
+    @Test
+    fun parsesBrowseLinks() {
+        assertEquals(
+            AppDeepLink.Browse("https://a.example/p?x=1"),
+            parseAppDeepLink("nuvio://browse?url=https%3A%2F%2Fa.example%2Fp%3Fx%3D1"),
+        )
+        assertEquals(AppDeepLink.Browse(null), parseAppDeepLink("nuvio://browse"))
+        assertNull(parseAppDeepLink("nuvio://browse?url=javascript%3Aalert(1)"))
+        assertEquals(
+            AppDeepLink.Browse("https://a.example/p?x=1&y=2"),
+            parseAppDeepLink(buildBrowseDeepLinkUrl("https://a.example/p?x=1&y=2")),
+        )
+    }
 }

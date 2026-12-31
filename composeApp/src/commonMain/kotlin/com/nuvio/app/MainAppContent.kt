@@ -824,6 +824,12 @@ internal fun MainAppContent(
                         AppDeepLinkRepository.markConsumed(deepLink)
                     }
 
+                    is AppDeepLink.Browse -> {
+                        InAppLogger.info("App/DeepLink", "browse")
+                        WebResolverHost.openBrowser(deepLink.url)
+                        AppDeepLinkRepository.markConsumed(deepLink)
+                    }
+
                     is AppDeepLink.Party -> {
                         navController.navigate(PartyRoute(code = deepLink.code, title = watchPartyTitle)) {
                             launchSingleTop = true
@@ -1780,6 +1786,7 @@ internal fun MainAppContent(
                                     activateTab(AppScreenTab.Settings)
                                 },
                                 onDownloadsClick = { navController.navigate(DownloadsRoute(downloadsTitle)) },
+                                onBrowserClick = { WebResolverHost.openBrowser() },
                                 onOpenDownload = ::openDownloadedItem,
                                 onCalendarClick = { navController.navigate(CalendarRoute(calendarTitle)) },
                                 onContinueWatchingClick = onContinueWatchingClick,

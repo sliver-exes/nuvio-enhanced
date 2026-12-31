@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">ブラウザ</string>
+    <string name="browser_address_hint">検索またはアドレスを入力</string>
+    <string name="browser_go">移動</string>
+    <string name="browser_forward">進む</string>
+</resources>

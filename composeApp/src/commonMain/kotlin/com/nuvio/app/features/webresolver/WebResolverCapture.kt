@@ -1,11 +1,17 @@
 package com.nuvio.app.features.webresolver
 
+import com.nuvio.app.features.browser.AdBlockList
+
 /** A page to open so the person can reach the real file, with the headers the source was asked with. */
 internal data class WebResolverRequest(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
     /** True for the downloader: .zip/.rar/.7z files count as the file too (the player cannot play them). */
     val acceptArchives: Boolean = false,
+    /** Set for the general browser: its own request blocking, popup rules and no auto-close apply. */
+    val browser: Boolean = false,
+    /** The ad host list a [browser] page blocks requests with; null leaves ad blocking off. */
+    val adBlock: AdBlockList? = null,
 )
 
 /** A failed source that turned out to be a web page: [message] is the error to show if the person declines. */
@@ -19,6 +25,10 @@ internal data class WebResolverOffer(
 internal data class WebResolverCapture(
     val url: String,
     val headers: Map<String, String>,
+    /** Size the response announced (Content-Length), null when unknown. */
+    val sizeBytes: Long? = null,
+    /** File name from Content-Disposition, null when the response named none. */
+    val fileName: String? = null,
 )
 
 /** What a web view knows about a navigation response when it has to decide whether it is the file. */

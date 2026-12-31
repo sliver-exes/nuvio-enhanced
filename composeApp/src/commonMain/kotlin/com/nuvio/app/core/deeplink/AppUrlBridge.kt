@@ -5,6 +5,7 @@ import com.nuvio.app.features.party.PARTY_CODE_LENGTH
 import com.nuvio.app.features.party.normalizePartyCode
 import com.nuvio.app.features.player.infusePlaybackCallbacks
 import com.nuvio.app.features.tracking.TrackingProviderRegistry
+import com.nuvio.app.features.webresolver.isHttpUrl
 import io.ktor.http.Url
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,11 @@ internal sealed interface AppDeepLink {
     ) : AppDeepLink
 
     data object Downloads : AppDeepLink
+
+    /** Opens the in-app browser; [url] is the page to open, null for a blank browser. */
+    data class Browse(
+        val url: String?,
+    ) : AppDeepLink
 
     data class Party(
         val code: String,
@@ -67,6 +73,8 @@ fun buildMetaDeepLinkUrl(
 
 fun buildDownloadsDeepLinkUrl(): String = "nuvio://downloads"
 
+fun buildBrowseDeepLinkUrl(url: String): String = "nuvio://browse?url=" + url.trim().encodeURLParameter()
+
 internal fun parseAppDeepLink(url: String): AppDeepLink? {
     val parsedUrl = runCatching { Url(url) }.getOrNull() ?: return null
     val scheme = parsedUrl.protocol.name.lowercase()
@@ -101,6 +109,12 @@ internal fun parseAppDeepLink(url: String): AppDeepLink? {
         "imdb", "tmdb" -> parseProviderMetaDeepLink(host, pathSegments, parsedUrl)
 
         "downloads" -> AppDeepLink.Downloads
+
+        "browse" -> {
+            val target = firstParameter(parsedUrl, "url")
+            // A link without an address opens a blank browser; one with something that is not a web page is dropped.
+            if (target == null) AppDeepLink.Browse(null) else if (isHttpUrl(target)) AppDeepLink.Browse(target) else null
+        }
 
         "party" -> partyDeepLink(pathSegments.firstOrNull() ?: firstParameter(parsedUrl, "code"))
 

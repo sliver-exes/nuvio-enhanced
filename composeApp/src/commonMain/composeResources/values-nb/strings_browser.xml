@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">Nettleser</string>
+    <string name="browser_address_hint">Søk eller skriv adresse</string>
+    <string name="browser_go">Gå</string>
+    <string name="browser_forward">Fram</string>
+</resources>

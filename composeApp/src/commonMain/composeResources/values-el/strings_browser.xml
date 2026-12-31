@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_title">Πρόγραμμα περιήγησης</string>
+    <string name="browser_address_hint">Αναζήτηση ή διεύθυνση</string>
+    <string name="browser_go">Μετάβαση</string>
+    <string name="browser_forward">Εμπρός</string>
+</resources>

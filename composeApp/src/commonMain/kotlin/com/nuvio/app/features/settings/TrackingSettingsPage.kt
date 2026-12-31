@@ -8,6 +8,7 @@ import nuvio.composeapp.generated.resources.settings_tracking_copy_library_now_d
 import nuvio.composeapp.generated.resources.settings_tracking_copy_library_result
 import nuvio.composeapp.generated.resources.settings_playback_private_viewing_description
 import nuvio.composeapp.generated.resources.settings_playback_private_viewing
+import com.nuvio.app.fork.ForkLibraryHooks
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -412,7 +413,7 @@ private fun TrackingDataSources(
                     copying = true
                     scope.launch {
                         val result = try {
-                            LibraryRepository.copyLibraryToTrackers()
+                            ForkLibraryHooks.copyLibraryToTrackers() // fork:sync:library-mirror
                         } finally {
                             copying = false
                         }

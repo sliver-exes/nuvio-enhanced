@@ -4,6 +4,8 @@ import com.nuvio.app.features.cloud.CloudLibraryContentType
 import com.nuvio.app.features.rclone.RcloneTracking
 import com.nuvio.app.features.tracking.TrackingAnimeIdMapper
 import com.nuvio.app.features.tracking.TrackingMediaReference
+import com.nuvio.app.features.tracking.TrackingSettingsRepository
+import com.nuvio.app.features.trakt.TraktSettingsRepository
 import com.nuvio.app.features.trakt.TraktPendingQueue
 import com.nuvio.app.features.trakt.TraktPendingSync
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +21,17 @@ import com.nuvio.app.features.trakt.traktStopOutcome
  * one-liners, each marked `// fork:sync:<name>`; the map is docs/FORK-PATCHES-sync.md.
  */
 object ForkSyncHooks {
+    /** Connects the fork's library mirror (O3, ForkLibraryHooks) to the tracking settings. */
+    fun install() {
+        ForkLibraryHooks.trackerMirrorEnabled = { traktSettings().mirrorLibraryToTrackers }
+        ForkLibraryHooks.trackerInitialCopyPending = { !traktSettings().libraryMirrorInitialCopyDone }
+        ForkLibraryHooks.onTrackerInitialCopyDone = { TrackingSettingsRepository.markLibraryMirrorCopied() }
+    }
+
+    private fun traktSettings() = TraktSettingsRepository.let {
+        it.ensureLoaded()
+        it.uiState.value
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     // fork:sync:stop-queue - scrobble stop that no attempt could deliver (offline, 429, 5xx)

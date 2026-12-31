@@ -10,6 +10,9 @@ import com.nuvio.app.features.trakt.TRAKT_WATCHED_MAX_RESPONSE_BODY_BYTES
 import com.nuvio.app.features.trakt.TraktWatchedHttpEngine
 import com.nuvio.app.features.trakt.TraktWatchedHttpException
 import com.nuvio.app.features.trakt.TraktWatchedPageClient
+import com.nuvio.app.features.trakt.cloudWatchedAsCatalogItem
+import com.nuvio.app.features.trakt.isRetryableTraktPushStatus
+import com.nuvio.app.features.trakt.traktHistoryPushFailed
 import com.nuvio.app.features.watched.WatchedItem
 import com.nuvio.app.features.watched.watchedItemKey
 import com.nuvio.app.features.watched.watchedItemKeys
@@ -187,17 +190,15 @@ class TraktWatchedSyncAdapterTest {
 
     @Test
     fun `only auth, rate limit, server and network failures keep the marks queued`() {
-        assertTrue(traktHistoryPushFailed(status = 401, remapStatus = null))
-        assertTrue(traktHistoryPushFailed(status = 403, remapStatus = null))
-        assertTrue(traktHistoryPushFailed(status = 429, remapStatus = null))
-        assertTrue(traktHistoryPushFailed(status = 503, remapStatus = null))
-        assertTrue(traktHistoryPushFailed(status = null, remapStatus = null))
-        assertTrue(traktHistoryPushFailed(status = 201, remapStatus = 503))
+        assertTrue(traktHistoryPushFailed(status = 401))
+        assertTrue(traktHistoryPushFailed(status = 403))
+        assertTrue(traktHistoryPushFailed(status = 429))
+        assertTrue(traktHistoryPushFailed(status = 503))
+        assertTrue(traktHistoryPushFailed(status = null))
         for (permanent in listOf(400, 404, 409, 422)) {
-            assertFalse(traktHistoryPushFailed(status = permanent, remapStatus = null))
-            assertFalse(traktHistoryPushFailed(status = permanent, remapStatus = 404))
+            assertFalse(traktHistoryPushFailed(status = permanent))
         }
-        assertFalse(traktHistoryPushFailed(status = 201, remapStatus = null))
+        assertFalse(traktHistoryPushFailed(status = 201))
     }
 
     private fun cloudFile(imdb: String?, tmdb: Long?, kind: TrackingMediaKind, season: Int? = null, episode: Int? = null) =

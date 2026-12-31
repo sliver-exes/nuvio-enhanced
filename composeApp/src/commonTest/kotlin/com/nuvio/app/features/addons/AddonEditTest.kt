@@ -45,4 +45,18 @@ class AddonEditTest {
         assertEquals(listOf(third.copy(name = "New", enabled = false), first), merged)
         assertEquals(merged, merged.applyEdits(edits))
     }
+
+    // Replaces the fork's mergeAddonUrls duplicate test (OVL-5 DROP): a replaced URL is a Remove + Install + Move batch.
+    @Test
+    fun replacedUrlKeepsItsSlotAndTheOldUrlDoesNotComeBack() {
+        val replacement = "https://one-new.test/manifest.json"
+        val edits = listOf(
+            AddonEdit.Remove(first.manifestUrl),
+            AddonEdit.Install(replacement, "Custom"),
+            AddonEdit.Move(replacement, second.manifestUrl, after = false),
+        )
+        val merged = remote.applyEdits(edits)
+        assertEquals(listOf(replacement, second.manifestUrl, third.manifestUrl), merged.map { it.manifestUrl })
+        assertEquals(merged, merged.applyEdits(edits))
+    }
 }

@@ -75,6 +75,13 @@ class BrowserInteg430SimTest {
     @After
     fun tearDown() {
         BrowserPlayRequests.handler = null
+        // DownloadsPlatformDownloader keeps one scheduler for the process; the next test's Context must get its own
+        // (a stale one reads the free space of a directory that is gone: "0.0 GB is free").
+        for (name in listOf("downloadScheduler", "appContext")) {
+            runCatching {
+                DownloadsPlatformDownloader::class.java.getDeclaredField(name).apply { isAccessible = true }.set(DownloadsPlatformDownloader, null)
+            }.onFailure { throw AssertionError("could not reset $name", it) }
+        }
         if (::page.isInitialized) page.close()
         PlaybackNetworkState.release()
     }

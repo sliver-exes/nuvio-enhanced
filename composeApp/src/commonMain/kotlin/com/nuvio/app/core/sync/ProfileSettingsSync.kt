@@ -64,6 +64,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 
 private const val PUSH_DEBOUNCE_MS = 1500L
+private const val DIRTY_MARK_DEBOUNCE_MS = 200L
 
 object ProfileSettingsSync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -259,8 +260,9 @@ object ProfileSettingsSync {
             lastSyncedSignature = currentObservedStateSignature()
             combine(signatureFlows) { }
                 .drop(1)
+                .debounce(DIRTY_MARK_DEBOUNCE_MS) // fork:perf:sync-dirty-debounce - one signature export per burst
                 .onEach { markUnsyncedIfEdit() } // fork:sync:dirty-marker
-                .debounce(PUSH_DEBOUNCE_MS)
+                .debounce(PUSH_DEBOUNCE_MS - DIRTY_MARK_DEBOUNCE_MS)
                 .collect {
                     val signature = currentObservedStateSignature()
                     if (signature == lastSyncedSignature) {

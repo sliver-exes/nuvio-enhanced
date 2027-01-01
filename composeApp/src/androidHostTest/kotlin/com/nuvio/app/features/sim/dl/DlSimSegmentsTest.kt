@@ -211,6 +211,7 @@ class DlSimSegmentsTest {
         // Room for the video and the safety margin but not for the archive on top: the video is unpacked while it downloads.
         val tight = runZip("tight.zip", "stored.zip", margin + video.length() + (archive.length() / 2))
         assertEquals(DownloadStatus.Completed, tight.store.get("tight.zip")?.item?.status, tight.store.get("tight.zip")?.item?.errorMessage)
+        assertTrue(File(tight.directory, "tight.mkv").exists(), "tight.mkv missing; the folder holds ${tight.directory.list()?.toList()}; record ${tight.store.get("tight.zip")?.archive?.entryName}")
         assertFilesEqual("only the video is saved", video, File(tight.directory, "tight.mkv"))
         assertFalse(File(tight.directory, "tight.zip").exists(), "the archive never occupied the disk")
         say("zip gate, not enough space for both: ${video.length()} B video unpacked while downloading, the zip never stored")

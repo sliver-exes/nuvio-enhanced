@@ -215,8 +215,7 @@ internal suspend fun transferAndroidDownload(
                     // fork:dl:segments: a link with no Content-Length, or that does not say it takes ranges, is asked once
                     // for the first bytes; a 206 with a total tells the size and that the server honours Range.
                     if (catchUp == null && !segmentsTried && !resumed && offset == 0L && item.torrent == null &&
-                        (planTotal == null || !rangesKnown) && (planTotal == null || planTotal >= segmentedMinTotalBytes) &&
-                        !isLoopbackDownloadUrl(item.sourceUrl)) {
+                        (planTotal == null || !rangesKnown) && (planTotal == null || planTotal >= segmentedMinTotalBytes)) {
                         val probed = ForkDownloadHooks.probeRangeTotal(item.sourceUrl, item.sourceHeaders)
                         if (probed != null && (planTotal == null || planTotal == probed)) {
                             planTotal = probed

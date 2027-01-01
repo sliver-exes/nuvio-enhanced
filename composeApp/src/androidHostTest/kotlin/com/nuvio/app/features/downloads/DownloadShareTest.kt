@@ -52,4 +52,19 @@ class DownloadShareTest {
     fun nothingShareableGivesEmptyList() {
         assertEquals(emptyList(), shareableFileUris(items, listOf("e2", "m2", "m3")) { it.localFileUri })
     }
+
+    @Test
+    fun queuedRunningPausedAndFailedItemsCanBeTickedOnTheirOwn() {
+        // e2 is a running episode of a show whose other episodes are done; m2 failed.
+        assertEquals(listOf("e2", "m2"), selectedDownloadItemIds(items, setOf("e2", "m2"), inShowPage = false))
+        // Ticking the show also takes its running episode, once.
+        assertEquals(listOf("e1", "e2", "e3"), selectedDownloadItemIds(items, setOf(showKey("tt9"), "e2"), inShowPage = false))
+    }
+
+    @Test
+    fun copyUrlIsOfferedForPlainLinksOnly() {
+        assertEquals("https://cdn.example/m1", item("m1").copyableSourceUrl())
+        assertEquals(null, item("x").copy(sourceUrl = "http://127.0.0.1:5572/serve/x.mkv").copyableSourceUrl())
+        assertEquals(null, item("x").copy(sourceUrl = "magnet:?xt=urn:btih:abc").copyableSourceUrl())
+    }
 }

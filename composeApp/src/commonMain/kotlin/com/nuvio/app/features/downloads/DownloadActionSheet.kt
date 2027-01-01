@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
@@ -47,6 +48,7 @@ import nuvio.composeapp.generated.resources.action_resume
 import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.compose_action_pause
 import nuvio.composeapp.generated.resources.cw_action_go_to_details
+import nuvio.composeapp.generated.resources.downloads_copy_url
 import nuvio.composeapp.generated.resources.downloads_share
 import nuvio.composeapp.generated.resources.web_resolver_open
 import org.jetbrains.compose.resources.stringResource
@@ -64,6 +66,8 @@ internal fun DownloadActionSheet(
     onOpenWebPage: () -> Unit,
     onDelete: () -> Unit,
     onBrowseArchive: (() -> Unit)? = null,
+    /** Copies the source link; null hides the row (a link that is not worth copying). */
+    onCopyUrl: (() -> Unit)? = null, // fork:dl:copy-url
 ) {
     if (item == null) return
     val tokens = MaterialTheme.nuvio
@@ -142,6 +146,13 @@ internal fun DownloadActionSheet(
                     onClick = { dismissAfter(onShare) },
                 )
             }
+            if (onCopyUrl != null) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.ContentCopy,
+                    title = stringResource(Res.string.downloads_copy_url),
+                    onClick = { dismissAfter(onCopyUrl) },
+                )
+            } // fork:dl:copy-url
             if (onBrowseArchive != null && ArchiveBrowse.looksLikeArchive(item)) {
                 NuvioBottomSheetActionRow(
                     icon = Icons.Rounded.Folder,

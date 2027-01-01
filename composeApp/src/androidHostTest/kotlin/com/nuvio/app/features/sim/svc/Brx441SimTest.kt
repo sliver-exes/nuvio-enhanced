@@ -215,22 +215,25 @@ class Brx441SimTest {
 
     @Test
     fun x8_the_stream_probe_tags_a_403_reads_two_kilobytes_and_leaves_resolve_endpoints_alone() = runBlocking {
-        fakePage()
-        page.on("GET", "/files/page.html") { SimReply.html("<html><body>mirror page</body></html>") }
-        page.on("GET", "/resolve/rd/KEY/hash/0/file.mkv") { SimReply(200, "should never be asked") }
+        // 127.0.0.1 is a loopback address (the on-device servers) and is never probed; 127.0.0.2 stands for a remote host.
+        val remote = adnet
+        remote.on("GET", "/files/a.mp4", simFile(mp4))
+        remote.on("GET", "/files/locked.mp4") { SimReply(403, "denied") }
+        remote.on("GET", "/files/page.html") { SimReply.html("<html><body>mirror page</body></html>") }
+        remote.on("GET", "/resolve/rd/KEY/hash/0/file.mkv") { SimReply(200, "should never be asked") }
         val scheduler = StreamProbeScheduler(now = { System.currentTimeMillis() })
-        val ok = scheduler.probe(stream("${page.base}/files/a.mp4"))
-        val locked = scheduler.probe(stream("${page.base}/files/locked.mp4"))
-        val html = scheduler.probe(stream("${page.base}/files/page.html"))
-        val resolve = scheduler.probe(stream("${page.base}/resolve/rd/KEY/hash/0/file.mkv"))
+        val ok = scheduler.probe(stream("${remote.base}/files/a.mp4"))
+        val locked = scheduler.probe(stream("${remote.base}/files/locked.mp4"))
+        val html = scheduler.probe(stream("${remote.base}/files/page.html"))
+        val resolve = scheduler.probe(stream("${remote.base}/resolve/rd/KEY/hash/0/file.mkv"))
         assertEquals(StreamLinkKind.File, ok?.kind)
         assertEquals(403, locked?.httpStatus)
         assertEquals(StreamLinkKind.Dead, locked?.kind)
         assertEquals(StreamLinkKind.Page, html?.kind)
         assertEquals(null, resolve)
-        assertEquals(0, page.requests.count { it.path.startsWith("/resolve") }, "an addon resolve endpoint is never asked")
-        assertEquals("bytes=0-2047", page.requestsTo("GET", "/files/a.mp4").single().header("range"), "a tiny Range GET")
-        scheduler.probe(stream("${page.base}/files/a.mp4"))
-        assertEquals(1, page.requestsTo("GET", "/files/a.mp4").size, "the second look is cached")
+        assertEquals(0, remote.requests.count { it.path.startsWith("/resolve") }, "an addon resolve endpoint is never asked")
+        assertEquals("bytes=0-2047", remote.requestsTo("GET", "/files/a.mp4").single().header("range"), "a tiny Range GET")
+        scheduler.probe(stream("${remote.base}/files/a.mp4"))
+        assertEquals(1, remote.requestsTo("GET", "/files/a.mp4").size, "the second look is cached")
     }
 }

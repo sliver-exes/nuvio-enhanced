@@ -240,7 +240,8 @@ internal object ForkHomeHeroHooks {
 
     @Composable
     fun rememberTrailer(config: ForkHomeHeroConfig, item: MetaPreview, scrolledAway: Boolean): ForkHomeHeroTrailerState {
-        val enabled = trailerSupported(config)
+        val screenActive = com.nuvio.app.core.ui.LocalScreenActive.current // fork:perf:hero-trailer-release
+        val enabled = trailerSupported(config) && screenActive
         val itemKey = "${item.type}:${item.id}"
         val state = remember(item.type, item.id) { ForkHomeHeroTrailerState(itemKey) }
         state.enabled = enabled
@@ -260,20 +261,34 @@ internal object ForkHomeHeroHooks {
         DisposableEffect(Unit) {
             val callback: () -> Unit = { forceStop.value.invoke() }
             HomeHeroTrailerPlaybackController.register(callback)
-            onDispose { HomeHeroTrailerPlaybackController.unregister(callback) }
+            val previousStop = ForkAppHooks.stopHeroTrailer // fork:perf:hero-trailer-stop
+            ForkAppHooks.stopHeroTrailer = callback
+            onDispose {
+                HomeHeroTrailerPlaybackController.unregister(callback)
+                if (ForkAppHooks.stopHeroTrailer === callback) ForkAppHooks.stopHeroTrailer = previousStop
+            }
         }
         LaunchedEffect(enabled, item.type, item.id, config.trailerStartDelaySeconds) {
             state.source = null
             state.ready = false
             state.finished = false
             if (!enabled) return@LaunchedEffect
-            val resolved = async {
-                val meta = runCatching { MetaDetailsRepository.fetch(item.type, item.id) }.getOrNull()
-                val trailer = meta?.trailers?.let(::selectHeroTrailer) ?: return@async null
-                runCatching { TrailerPlaybackResolver.resolveFromYouTubeUrl(trailer.youtubePlaybackUrl()) }.getOrNull()
+            // fork:perf:hero-trailer-resolve: let the page settle, reuse a recent resolution, then fetch
+            val cached = HeroTrailerSourceCache.get(itemKey)
+            val startDelayMs = config.trailerStartDelaySeconds.toLong() * 1000L
+            val source = if (cached != null) {
+                if (startDelayMs > 0) delay(startDelayMs)
+                cached
+            } else {
+                delay(HERO_TRAILER_SETTLE_MS)
+                val resolved = async {
+                    val meta = runCatching { MetaDetailsRepository.fetch(item.type, item.id) }.getOrNull()
+                    val trailer = meta?.trailers?.let(::selectHeroTrailer) ?: return@async null
+                    runCatching { TrailerPlaybackResolver.resolveFromYouTubeUrl(trailer.youtubePlaybackUrl()) }.getOrNull()
+                }
+                if (startDelayMs > HERO_TRAILER_SETTLE_MS) delay(startDelayMs - HERO_TRAILER_SETTLE_MS)
+                resolved.await()?.also { HeroTrailerSourceCache.put(itemKey, it) }
             }
-            if (config.trailerStartDelaySeconds > 0) delay(config.trailerStartDelaySeconds.toLong() * 1000L)
-            val source = resolved.await()
             if (source == null) state.finished = true else state.source = source
         }
         return state
@@ -343,5 +358,27 @@ internal object ForkHomeHeroHooks {
                 modifier = Modifier.size(20.dp),
             )
         }
+    }
+}
+
+private const val HERO_TRAILER_SETTLE_MS = 400L // fork:perf:hero-trailer-resolve
+private const val HERO_TRAILER_CACHE_TTL_MS = 10 * 60 * 1000L
+private const val HERO_TRAILER_CACHE_MAX = 8
+
+/** Short-lived resolved trailer sources so swiping back (or re-entering Home) does not re-run the extractor. */
+private object HeroTrailerSourceCache { // fork:perf:hero-trailer-resolve
+    private class Entry(val at: Long, val source: TrailerPlaybackSource)
+    private val entries = LinkedHashMap<String, Entry>()
+
+    fun get(key: String): TrailerPlaybackSource? {
+        val entry = entries[key] ?: return null
+        if (kotlin.time.Clock.System.now().toEpochMilliseconds() - entry.at > HERO_TRAILER_CACHE_TTL_MS) { entries.remove(key); return null }
+        return entry.source
+    }
+
+    fun put(key: String, source: TrailerPlaybackSource) {
+        entries.remove(key)
+        entries[key] = Entry(kotlin.time.Clock.System.now().toEpochMilliseconds(), source)
+        while (entries.size > HERO_TRAILER_CACHE_MAX) entries.remove(entries.keys.first())
     }
 }

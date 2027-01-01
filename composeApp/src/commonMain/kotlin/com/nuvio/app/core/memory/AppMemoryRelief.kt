@@ -3,6 +3,10 @@ package com.nuvio.app.core.memory
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.fork.ForkAppHooks
 import com.nuvio.app.features.streams.StreamSearchSessions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -31,8 +35,12 @@ object AppMemoryRelief {
     fun beforeSourceScraping() {
         ForkAppHooks.stopHeroTrailer() // fork:app:hero-trailer
         MetaDetailsRepository.trimCachedMetadata()
-        platformRelease?.invoke()
+        // fork:perf:relief-off-main - the cache clear and the full GC no longer stall the frame that opens Streams.
+        val release = platformRelease ?: return
+        reliefScope.launch { release() }
     }
 }
+
+private val reliefScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
 private val WARNING_RELIEF_INTERVAL = 10.seconds

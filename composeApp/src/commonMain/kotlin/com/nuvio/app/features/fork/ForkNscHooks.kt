@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -91,11 +92,12 @@ internal object ForkNscHooks {
     /** The badge on the stream a download came from: "Downloading" or "Downloaded". */
     @Composable
     fun rememberDownloadBadge(videoId: String): (StreamItem) -> String? {
-        val items by DownloadsRepository.uiState.collectAsState()
+        // fork:perf:download-badge-map - read the list inside derivedStateOf: progress ticks leave the map equal, so the lambda stays put.
+        val items = DownloadsRepository.uiState.collectAsState()
         val downloading = stringResource(Res.string.streams_badge_downloading)
         val downloaded = stringResource(Res.string.provider_downloaded)
-        return remember(items.items, videoId, downloading, downloaded) {
-            val badges = downloadBadges(items.items, videoId)
+        val badges by remember(videoId) { derivedStateOf { downloadBadges(items.value.items, videoId) } }
+        return remember(badges, downloading, downloaded) {
             val label: (StreamItem) -> String? = { stream ->
                 badges[ForkStreamKeys.of(stream)]?.let { finished -> if (finished) downloaded else downloading }
             }

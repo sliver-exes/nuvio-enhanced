@@ -99,7 +99,8 @@ internal fun rememberSmartStreams(
         initialValue = null,
         listState, allState, settings, device, debridEnabled, isEpisode,
     ) {
-        if (allState.isAnyLoading) delay(SmartStreamsLoadingDebounceMs)
+        // fork:perf:streams-debounce - also after loading: later badge batches would each restart the ranking.
+        if (allState.isAnyLoading || value?.first == listState.selectedFilter) delay(SmartStreamsLoadingDebounceMs)
         value = withContext(SmartStreamRanking.dispatcher) {
             listState.selectedFilter to SmartStreamRanking.compute(
                 listState = listState,

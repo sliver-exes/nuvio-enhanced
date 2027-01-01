@@ -239,6 +239,7 @@ fun StreamsScreen(
 
     LaunchedEffect(type, videoId, seasonNumber, episodeNumber, manualSelection) {
         AppMemoryRelief.beforeSourceScraping() // fork:streams:memory-relief
+        DownloadsRepository.ensureLoadedOffMain() // fork:perf:streams-load-off-main - load() would otherwise read the downloads from disk on Main
         StreamsRepository.load(
             type = type,
             videoId = videoId,
@@ -600,9 +601,10 @@ private fun MobileStreamsLayout(
                     val languageFilter = rememberStreamLanguageFilter(uiState, listOfNotNull(title, episodeTitle).filter { it.isNotBlank() })
                     StreamLanguageRow(languageFilter)
                     val smartSettings by SmartStreamSettingsRepository.state.collectAsStateWithLifecycle()
+                    val listUiState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles) // fork:perf:search-once
                     val smartStreams = if (smartSettings.smartSorting) {
                         rememberSmartStreams(
-                            listState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles).uiState,
+                            listState = listUiState.uiState,
                             allState = uiState,
                             debridEnabled = debridEnabled,
                             isEpisode = isEpisode,
@@ -625,7 +627,6 @@ private fun MobileStreamsLayout(
                         )
                     }
 
-                    val listUiState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles)
                     if (listUiState.isEmptyBecauseOfSearch) {
                         StreamSearchEmptyBlock(modifier = Modifier.weight(1f))
                         return@Column

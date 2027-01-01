@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">ডাউনলোড শুরু হয়েছে: %1$s</string>
-    <string name="downloads_banner_start_failed">ডাউনলোড শুরু করা যায়নি: %1$s</string>
-    <string name="downloads_banner_many">ডাউনলোড শুরু হয়েছে: %1$d</string>
-    <string name="downloads_banner_status_starting">শুরু হচ্ছে…</string>
-    <string name="downloads_banner_status_progress">ডাউনলোড হচ্ছে %1$s</string>
-    <string name="downloads_banner_status_downloading">ডাউনলোড হচ্ছে</string>
-    <string name="downloads_banner_status_failed">ব্যর্থ: %1$s</string>
-    <string name="downloads_banner_status_done">সম্পন্ন</string>
-    <string name="downloads_banner_dismiss">বন্ধ করুন</string>
-    <string name="downloads_banner_open">ডাউনলোড খুলুন</string>
-    <string name="downloads_banner_sum_downloading">%1$dটি ডাউনলোড হচ্ছে</string>
-    <string name="downloads_banner_sum_failed">%1$dটি ব্যর্থ</string>
-    <string name="downloads_banner_sum_done">%1$dটি সম্পন্ন</string>
     <string name="streams_badge_downloading">ডাউনলোড হচ্ছে</string>
 </resources>

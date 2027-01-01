@@ -57,6 +57,7 @@ private const val ApacheLicenseUrl = "https://www.apache.org/licenses/LICENSE-2.
 private const val BackdropLicenseUrl = "https://github.com/Kyant0/AndroidLiquidGlass/blob/kmp/LICENSE"
 private const val SherpaOnnxUrl = "https://github.com/k2-fsa/sherpa-onnx"
 private const val AdAwayUrl = "https://github.com/AdAway/adaway.github.io"
+private const val EasyListUrl = "https://github.com/easylist/easylist" // fork:browser:adblock-credit
 private const val RcloneUrl = "https://github.com/rclone/rclone"
 private const val AndroidxSqliteUrl = "https://developer.android.com/jetpack/androidx/releases/sqlite"
 private const val UsenetEngineUrl = "https://github.com/NuvioMedia/nuvio-usenet-engine"
@@ -475,6 +476,12 @@ private fun platformLicenseItems(): List<LicenseItem> =
             bodyRes = Res.string.browser_adblock_body,
             licenseRes = Res.string.browser_adblock_license,
             link = AdAwayUrl,
+        ),
+        LicenseItem( // fork:browser:adblock-credit
+            titleRes = Res.string.browser_adblock_servers_title,
+            bodyRes = Res.string.browser_adblock_servers_body,
+            licenseRes = Res.string.browser_adblock_servers_license,
+            link = EasyListUrl,
         ),
     ) + playerLicenseItems()
 

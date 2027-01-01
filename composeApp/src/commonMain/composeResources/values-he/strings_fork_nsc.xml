@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">ההורדה התחילה: %1$s</string>
-    <string name="downloads_banner_start_failed">לא ניתן להתחיל את ההורדה: %1$s</string>
-    <string name="downloads_banner_many">הורדות שהתחילו: %1$d</string>
-    <string name="downloads_banner_status_starting">מתחיל…</string>
-    <string name="downloads_banner_status_progress">מוריד %1$s</string>
-    <string name="downloads_banner_status_downloading">מוריד</string>
-    <string name="downloads_banner_status_failed">נכשל: %1$s</string>
-    <string name="downloads_banner_status_done">הושלם</string>
-    <string name="downloads_banner_dismiss">סגירה</string>
-    <string name="downloads_banner_open">פתיחת הורדות</string>
-    <string name="downloads_banner_sum_downloading">%1$d בהורדה</string>
-    <string name="downloads_banner_sum_failed">%1$d נכשלו</string>
-    <string name="downloads_banner_sum_done">%1$d הושלמו</string>
     <string name="streams_badge_downloading">מוריד</string>
 </resources>

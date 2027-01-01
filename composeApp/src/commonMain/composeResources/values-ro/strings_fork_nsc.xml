@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">Descărcare începută: %1$s</string>
-    <string name="downloads_banner_start_failed">Descărcarea nu a putut începe: %1$s</string>
-    <string name="downloads_banner_many">Descărcări începute: %1$d</string>
-    <string name="downloads_banner_status_starting">Se pornește…</string>
-    <string name="downloads_banner_status_progress">Se descarcă %1$s</string>
-    <string name="downloads_banner_status_downloading">Se descarcă</string>
-    <string name="downloads_banner_status_failed">Eșuat: %1$s</string>
-    <string name="downloads_banner_status_done">Gata</string>
-    <string name="downloads_banner_dismiss">Închide</string>
-    <string name="downloads_banner_open">Deschide Descărcări</string>
-    <string name="downloads_banner_sum_downloading">%1$d se descarcă</string>
-    <string name="downloads_banner_sum_failed">%1$d eșuate</string>
-    <string name="downloads_banner_sum_done">%1$d finalizate</string>
     <string name="streams_badge_downloading">Se descarcă</string>
 </resources>

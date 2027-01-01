@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">已開始下載：%1$s</string>
-    <string name="downloads_banner_start_failed">無法開始下載：%1$s</string>
-    <string name="downloads_banner_many">已開始下載：%1$d</string>
-    <string name="downloads_banner_status_starting">正在開始…</string>
-    <string name="downloads_banner_status_progress">下載中 %1$s</string>
-    <string name="downloads_banner_status_downloading">下載中</string>
-    <string name="downloads_banner_status_failed">失敗：%1$s</string>
-    <string name="downloads_banner_status_done">完成</string>
-    <string name="downloads_banner_dismiss">關閉</string>
-    <string name="downloads_banner_open">開啟下載</string>
-    <string name="downloads_banner_sum_downloading">%1$d 個下載中</string>
-    <string name="downloads_banner_sum_failed">%1$d 個失敗</string>
-    <string name="downloads_banner_sum_done">%1$d 個完成</string>
     <string name="streams_badge_downloading">下載中</string>
 </resources>

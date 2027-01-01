@@ -96,6 +96,8 @@ import com.nuvio.app.features.archive.pick.ArchivePeekFlow
 import com.nuvio.app.features.downloads.DownloadEnqueueResult
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.fork.ForkKeyIndex
+import com.nuvio.app.features.fork.ForkDownloadHooks
+import com.nuvio.app.features.fork.ForkStreamAudioFilter
 import com.nuvio.app.features.fork.ForkNscHooks
 import com.nuvio.app.features.downloads.isTorrentDownloadCandidate
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
@@ -283,7 +285,7 @@ fun StreamsScreen(
         )
     }
 
-    val startStreamDownload: (StreamItem) -> Unit = if (pick != null) pickStream else { stream -> // fork:streams:download-actions
+    val startStreamDownload: (StreamItem) -> Unit = if (pick != null) pickStream else ForkDownloadHooks.singleFlight(videoId) { stream -> // fork:streams:download-actions, fork:downloads:single-flight
         fun enqueueDownload(downloadStream: StreamItem) {
             // Behind the link an archive is sniffed by its bytes; a season pack asks which episodes to take.
             // App scope: leaving the screen while the link is probed must not drop the download.
@@ -598,8 +600,8 @@ private fun MobileStreamsLayout(
                         keepEmptyTabs = true,
                     )
                     val languageFilter = rememberStreamLanguageFilter(uiState, listOfNotNull(title, episodeTitle).filter { it.isNotBlank() })
-                    StreamLanguageRow(languageFilter)
                     val smartSettings by SmartStreamSettingsRepository.state.collectAsStateWithLifecycle()
+                    ForkStreamAudioFilter.Row(languageFilter, inSheet = smartSettings.smartSorting) // fork:streams:language-sheet
                     val smartStreams = if (smartSettings.smartSorting) {
                         rememberSmartStreams(
                             listState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles).uiState,
@@ -611,6 +613,7 @@ private fun MobileStreamsLayout(
                                 state = state,
                                 onPlay = { stream -> onStreamSelected(stream, resumePositionMs, resumeProgressFraction) },
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                languageFilter = languageFilter, // fork:streams:language-sheet
                             )
                         }
                     } else {

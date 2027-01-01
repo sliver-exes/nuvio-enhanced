@@ -1,6 +1,7 @@
 package com.nuvio.app.features.streams
 
 import androidx.compose.animation.core.animateFloatAsState
+import com.nuvio.app.features.fork.ForkStreamAudioFilter
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -241,7 +242,7 @@ internal fun TabletStreamsLayout(
                                         onRefresh = onRefresh,
                                         keepEmptyTabs = true,
                                     )
-                                    StreamLanguageRow(languageFilter)
+                                    ForkStreamAudioFilter.Row(languageFilter, inSheet = smartSettings.smartSorting) // fork:streams:language-sheet
 
                                     ActiveScrapersStatusBlock(
                                         groups = uiState.groups,
@@ -253,6 +254,7 @@ internal fun TabletStreamsLayout(
                                             state = state,
                                             onPlay = { stream -> onStreamSelected(stream, resumePositionMs, resumeProgressFraction) },
                                             modifier = Modifier.padding(bottom = 8.dp),
+                                            languageFilter = languageFilter, // fork:streams:language-sheet
                                         )
                                     }
 

@@ -131,6 +131,7 @@ Nuvio Enhanced stands on other people's work.
 - **[Nuvio Mobile](https://github.com/NuvioMedia/NuvioMobile)** by [NuvioMedia](https://github.com/NuvioMedia) and its contributors. All credit for the app itself belongs to them. Licensed under GPL-3.0. Website: [nuvio.tv](https://nuvio.tv), support the project at [nuvio.tv/support](https://nuvio.tv/support). The app still talks to the official Nuvio services (api.nuvio.tv).
 - **[NuvioMobile-Enhanced](https://github.com/luqmanfadlli/NuvioMobile-Enhanced)** by [luqmanfadlli](https://github.com/luqmanfadlli), GPL-3.0. This fork started from it: we use its Enhanced feature set (home, player and live TV additions, iOS polish), its MPVKit fork for the iOS player, and its store-source layout.
 - **[AdAway](https://github.com/AdAway/adaway.github.io)** default blocklist (CC BY 3.0, contributors Kicelo, Dominik Schuermann and the AdAway community): the host list behind the in-app browser's ad blocking.
+- **[EasyList](https://github.com/easylist/easylist)** (GPL-3.0-or-later / CC BY-SA 3.0, the EasyList authors) and the **[AdGuard Mobile filter](https://github.com/AdguardTeam/AdguardFilters)** (GPL-3.0, AdGuard Software Ltd): their plain ad-server rules are the second host list of the in-app browser's ad blocking.
 - Our changes on top of both are listed above and in the [commit history](https://github.com/sliver-exes/nuvio-enhanced/commits/main).
 
 Third-party libraries and data sources are listed in the app under Settings → About → Licenses & Attribution.

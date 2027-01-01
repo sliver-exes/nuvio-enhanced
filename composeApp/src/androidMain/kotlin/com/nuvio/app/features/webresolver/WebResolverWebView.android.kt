@@ -16,6 +16,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.nuvio.app.features.browser.BROWSER_BLANK_PAGE
+import com.nuvio.app.features.fork.ForkBrowserScripts
+import com.nuvio.app.features.fork.PopupAction
+import com.nuvio.app.features.fork.popupAction
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
 
@@ -73,6 +76,29 @@ internal actual fun WebResolverWebView(
                     )
                 }
 
+                // A link a popup asked for: it joins the file finder's candidates, the page view is left alone. // fork:browser:popup
+                fun candidate(url: String, silent: Boolean) {
+                    cookies.flush()
+                    latestOnCapture.value(
+                        WebResolverCapture(
+                            url = url,
+                            headers = captureHeaders(
+                                pageHeaders = request.headers,
+                                userAgent = settings.userAgentString,
+                                referer = this.url,
+                                cookie = cookies.getCookie(url),
+                                sourceUrl = request.url,
+                                targetUrl = url,
+                            ),
+                            silent = silent,
+                        ),
+                    )
+                }
+
+                fun injectCosmetics(view: WebView) { // fork:browser:cosmetic
+                    if (adBlock != null) view.evaluateJavascript(ForkBrowserScripts.COSMETIC_SCRIPT, null)
+                }
+
                 fun syncState(view: WebView) {
                     state.canGoBack = view.canGoBack()
                     state.canGoForward = view.canGoForward()
@@ -106,11 +132,13 @@ internal actual fun WebResolverWebView(
                     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                         state.loading = true
                         syncState(view)
+                        injectCosmetics(view)
                     }
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         state.loading = false
                         syncState(view)
+                        injectCosmetics(view)
                         state.onPageFinished?.invoke()
                     }
 
@@ -121,6 +149,10 @@ internal actual fun WebResolverWebView(
                 webChromeClient = object : WebChromeClient() {
                     override fun onReceivedTitle(view: WebView, title: String?) {
                         state.title = title
+                    }
+
+                    override fun onProgressChanged(view: WebView, newProgress: Int) {
+                        if (newProgress in 20..90) injectCosmetics(view)
                     }
 
                     override fun onCreateWindow(
@@ -136,17 +168,22 @@ internal actual fun WebResolverWebView(
                         popup.settings.javaScriptEnabled = false
                         var handled = false
                         fun forward(target: String?) {
-                            if (handled) return
+                            if (handled || target == null || target.startsWith("about:")) return
                             handled = true
                             Handler(Looper.getMainLooper()).post {
                                 popup.stopLoading()
                                 popup.destroy()
-                                if (target != null && isAllowedWebUrl(target) &&
-                                    adBlock?.shouldBlock(target, state.typedUrl) != true
-                                ) {
-                                    // The opened link keeps the page it came from as Referer, as a real new window would.
-                                    val from = view.url
-                                    if (from.isNullOrBlank()) view.loadUrl(target) else view.loadUrl(target, mapOf("Referer" to from))
+                                // A tap anywhere (an ad overlay too) is a user gesture, so the address decides: a link of
+                                // this site opens here; a file or another site's link only becomes a candidate, never a page.
+                                when (popupAction(target, view.url, state.typedUrl, adBlock, request.acceptArchives)) {
+                                    PopupAction.Drop -> Unit
+                                    PopupAction.LoadHere -> {
+                                        // The opened link keeps the page it came from as Referer, as a real new window would.
+                                        val from = view.url
+                                        if (from.isNullOrBlank()) view.loadUrl(checkNotNull(target)) else view.loadUrl(checkNotNull(target), mapOf("Referer" to from))
+                                    }
+                                    PopupAction.FileCandidate -> candidate(checkNotNull(target), silent = false)
+                                    PopupAction.Candidate -> candidate(checkNotNull(target), silent = true)
                                 }
                             }
                         }
@@ -161,6 +198,14 @@ internal actual fun WebResolverWebView(
                             }
                         }
                         transport.webView = popup
+                        // A window that never names an address (about:blank) is dropped after a moment.
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            if (!handled) {
+                                handled = true
+                                popup.stopLoading()
+                                popup.destroy()
+                            }
+                        }, 3_000L)
                         resultMsg.sendToTarget()
                         return true
                     }

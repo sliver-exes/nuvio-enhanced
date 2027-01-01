@@ -69,6 +69,7 @@ import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.glass.ambientLiquidGlass
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.downloads.DownloadNetworkGuard
+import com.nuvio.app.features.fork.ForkStreamAudioFilter
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -127,8 +128,10 @@ internal fun SmartStreamControls(
     state: SmartStreamsState,
     onPlay: (StreamItem) -> Unit,
     modifier: Modifier = Modifier,
+    languageFilter: StreamLanguageFilterState? = null, // fork:streams:language-sheet
 ) {
     val colors = MaterialTheme.nuvio.colors
+    val languageCount = languageFilter?.active?.size ?: 0 // fork:streams:language-sheet
     var showSort by remember { mutableStateOf(false) }
     var showFilters by remember { mutableStateOf(false) }
     var showBest by remember { mutableStateOf(false) }
@@ -206,8 +209,8 @@ internal fun SmartStreamControls(
             SmartBarButton(
                 icon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 label = stringResource(Res.string.smart_streams_filters),
-                highlighted = filters.activeCount > 0,
-                trailing = if (filters.activeCount > 0) {
+                highlighted = filters.activeCount + languageCount > 0,
+                trailing = if (filters.activeCount + languageCount > 0) {
                     {
                         Box(
                             modifier = Modifier
@@ -218,7 +221,7 @@ internal fun SmartStreamControls(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = filters.activeCount.toString(),
+                                text = (filters.activeCount + languageCount).toString(),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = colors.onAccent,
                             )
@@ -308,7 +311,7 @@ internal fun SmartStreamControls(
     }
 
     if (showSort) SmartSortSheet(state = state, onDismiss = { showSort = false })
-    if (showFilters) SmartFiltersSheet(state = state, onDismiss = { showFilters = false })
+    if (showFilters) SmartFiltersSheet(state = state, onDismiss = { showFilters = false }, languageFilter = languageFilter)
     if (showBest && best != null) {
         SmartBestSheet(
             state = state,
@@ -549,7 +552,7 @@ private fun <T> Segmented(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun <T> ChipSection(
+internal fun <T> ChipSection(
     title: String,
     options: List<T>,
     selected: Set<T>,
@@ -691,12 +694,12 @@ private fun SmartSortSheet(state: SmartStreamsState, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun SmartFiltersSheet(state: SmartStreamsState, onDismiss: () -> Unit) {
+private fun SmartFiltersSheet(state: SmartStreamsState, onDismiss: () -> Unit, languageFilter: StreamLanguageFilterState?) {
     val labels = rememberSmartLabels()
     val filters = state.settings.filters
     SmartSheet(onDismiss = onDismiss) { close ->
         SheetTitle(stringResource(Res.string.smart_streams_filters))
-        SmartFilterSections(filters = filters, labels = labels)
+        SmartFilterSections(filters = filters, labels = labels, languageFilter = languageFilter)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton(
                 text = stringResource(Res.string.smart_streams_reset),
@@ -713,7 +716,7 @@ private fun SmartFiltersSheet(state: SmartStreamsState, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun SmartFilterSections(filters: SmartStreamFilters, labels: SmartLabels) {
+private fun SmartFilterSections(filters: SmartStreamFilters, labels: SmartLabels, languageFilter: StreamLanguageFilterState?) {
     ChipSection(
         title = stringResource(Res.string.smart_streams_section_resolution),
         options = SmartResolution.entries.reversed(),
@@ -742,6 +745,7 @@ private fun SmartFilterSections(filters: SmartStreamFilters, labels: SmartLabels
         label = { labels.audio(it) },
         onToggle = { value -> updateFilters { it.copy(audio = it.audio.toggle(value)) } },
     )
+    ForkStreamAudioFilter.Section(languageFilter) // fork:streams:language-sheet
     ChipSection(
         title = stringResource(Res.string.smart_streams_section_source),
         options = listOf(SmartSource.REMUX, SmartSource.BLURAY, SmartSource.WEBDL, SmartSource.WEBRIP),
@@ -842,7 +846,7 @@ internal fun SmartStreamPreferencesSheet(onDismiss: () -> Unit) {
                 onCheckedChange = { checked -> SmartStreamSettingsRepository.update { it.copy(rememberChoices = checked) } },
             )
         }
-        SmartFilterSections(filters = settings.filters, labels = labels)
+        SmartFilterSections(filters = settings.filters, labels = labels, languageFilter = null)
         SecondaryButton(
             text = stringResource(Res.string.smart_streams_reset),
             onClick = { updateFilters { SmartStreamFilters() } },

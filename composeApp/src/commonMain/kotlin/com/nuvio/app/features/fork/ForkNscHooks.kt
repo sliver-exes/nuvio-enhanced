@@ -22,7 +22,6 @@ import com.nuvio.app.navigation.NuvioNavigator
 import com.nuvio.app.navigation.StreamRoute
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.provider_downloaded
-import nuvio.composeapp.generated.resources.streams_badge_downloading
 import org.jetbrains.compose.resources.stringResource
 
 internal object ForkNscHooks {
@@ -88,16 +87,23 @@ internal object ForkNscHooks {
     /** A request that no screen took up must not leak into the next time these streams open. */
     fun clearFocus() = ForkStreamFocus.clear()
 
-    /** The badge on the stream a download came from: "Downloading" or "Downloaded". */
+    /**
+     * The badge on the stream a download came from, live: "Downloading 42% · 3.2 MB/s", "Downloaded", "Failed".
+     * The figures repaint once a second (see [rememberDownloadLive]).
+     */
     @Composable
     fun rememberDownloadBadge(videoId: String): (StreamItem) -> String? {
-        val items by DownloadsRepository.uiState.collectAsState()
-        val downloading = stringResource(Res.string.streams_badge_downloading)
+        // Driven by the once-a-second live map only: the repository itself emits far more often while a file comes in.
+        val live by rememberDownloadLive()
+        val texts = rememberLiveTexts()
         val downloaded = stringResource(Res.string.provider_downloaded)
-        return remember(items.items, videoId, downloading, downloaded) {
-            val badges = downloadBadges(items.items, videoId)
+        return remember(live, videoId, texts, downloaded) {
+            val picked = downloadBadgeItems(DownloadsRepository.uiState.value.items, videoId)
             val label: (StreamItem) -> String? = { stream ->
-                badges[ForkStreamKeys.of(stream)]?.let { finished -> if (finished) downloaded else downloading }
+                picked[ForkStreamKeys.of(stream)]?.let { item ->
+                    val figures = live[item.id] ?: liveOf(item, null)
+                    if (figures.phase == LivePhase.Done) downloaded else formatLive(figures, texts)
+                }
             }
             label
         }
@@ -152,6 +158,30 @@ internal fun downloadBadges(items: List<DownloadItem>, videoId: String): Map<Str
         if (item.videoId != videoId || item.status == DownloadStatus.Failed) return@forEach
         val done = item.status == DownloadStatus.Completed
         result[key] = (result[key] == true) || done
+    }
+    return result
+}
+
+/**
+ * Stream key to the download its badge shows, for [videoId]: a running one first, else a finished one, else the
+ * newest failed one. Pure, so a test can run it.
+ */
+internal fun downloadBadgeItems(items: List<DownloadItem>, videoId: String): Map<String, DownloadItem> {
+    fun rank(item: DownloadItem): Int = when {
+        item.status.isOngoing() -> 3
+        item.status == DownloadStatus.Completed -> 2
+        else -> 1
+    }
+    val result = HashMap<String, DownloadItem>()
+    items.forEach { item ->
+        val key = item.sourceStreamKey ?: return@forEach
+        if (item.videoId != videoId) return@forEach
+        val current = result[key]
+        if (current == null || rank(item) > rank(current) ||
+            (rank(item) == rank(current) && item.updatedAtEpochMs > current.updatedAtEpochMs)
+        ) {
+            result[key] = item
+        }
     }
     return result
 }

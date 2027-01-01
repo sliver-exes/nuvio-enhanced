@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "4.4.0",
+          "buildVersion": "224",
+          "date": "2027-01-01T00:40:28Z",
+          "localizedDescription": "### New from official Nuvio (1.1.0)\n- Subtitles: a sync panel and an on/off toggle on the subtitles button; faster and more reliable automatic subtitle sync; better right-to-left subtitles.\n- Player: optional \"remember brightness\"; the next episode's sources load early.\n- Library: statuses (lists, picker, filter, sync) and a library badge on poster cards.\n- Calendar: landscape and tablet layout, and a premieres toggle.\n- Trackers: Simkl rewatch tracking; faster Trakt sync with a Sync now button; MDBList scrobbling updated.\n- Usenet: new filters, sort priority and per-indexer search modes; Usenet now also on iOS.\n- Downloads: torrent streams can be downloaded; media-server downloads use the original file.\n- Animated splash screen, Slovenian language and many translation updates.\n- Many fixes from official Nuvio across the player, sync and downloads.\n\n### New\n- A download banner inside the app shows when a download starts, its progress, and whether it finished or failed, with buttons to dismiss it or open Downloads. It stays for 30 seconds, so a failed download shows up without opening Downloads. This also helps on iPhone when notifications don't appear.\n- Downloads: \"Open details\" now opens the stream list you downloaded from, with that stream marked.\n\n### Fixed\n- Going back from the player returns you to the same addon tab and the same stream, instead of jumping to the top of the list.\n- iPhone: permission for download notifications is now asked when you queue your first download.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v4.4.0/nuvio-4.4.0-enhanced-release.ipa",
+          "size": 107121799,
+          "sha256": "41bc7dbbbd53e1a378f367ca052d569dddaee55adf7e5aa42db0b866e278afae",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "4.3.1",
           "buildVersion": "223",
           "date": "2026-12-31T17:13:00Z",

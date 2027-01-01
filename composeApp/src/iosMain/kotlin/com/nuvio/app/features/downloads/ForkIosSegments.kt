@@ -65,6 +65,11 @@ internal object IosSegmentRegistry {
     fun coverage(fileName: String): ByteCoverage? = synchronized(lock) { providers[fileName] }?.invoke()
 }
 
+/**
+ * The in-app segmented transfer of 4.4.1. Limits: it runs only while the app is in front (a hand-off to the background
+ * session cuts the file back to its prefix and one connection continues), and NSURLSession may carry the segments over
+ * one HTTP/2 connection when the server offers it, which gives less than the Android speed-up (notes: DL-441.md).
+ */
 internal object ForkIosSegments {
     private fun markerOf(tempPath: String) = "$tempPath.segmented"
 

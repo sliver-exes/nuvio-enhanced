@@ -391,7 +391,7 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
             else -> null
         }
         receipt?.let { TraktSyncRepository.commit(it) }
-        TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
+        TraktSyncRepository.refreshWhenIdleAsync(TrackingRefreshIntent.INVALIDATED) // fork:perf:stop-after-idle
     }
 
     private fun TraktScrobbleItem.watchedReceipt(nowMs: Long): TraktMutationReceipt? = when (this) {

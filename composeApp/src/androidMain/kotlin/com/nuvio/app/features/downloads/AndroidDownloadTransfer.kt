@@ -2,6 +2,7 @@ package com.nuvio.app.features.downloads
 
 import android.os.Process
 import com.nuvio.app.features.p2p.TorrentDownloadEngine
+import com.nuvio.app.fork.ForkDownloadHooks
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -69,6 +70,8 @@ internal suspend fun transferAndroidDownload(
     onSegmentState: (SegmentState?) -> Unit = {},
     segmentedMinTotalBytes: Long = SEGMENTED_MIN_TOTAL_BYTES,
     minSegmentBytes: Long = MIN_SEGMENT_BYTES,
+    /** Connections per file on a host that honours Range. */
+    segmentCount: Int = SEGMENT_COUNT,
     /** Called once a partial file adopted from another source has been checked against this one. */
     onResumeVerified: () -> Unit = {},
     onHeaders: (totalBytes: Long?, validator: String?) -> Unit,
@@ -135,6 +138,7 @@ internal suspend fun transferAndroidDownload(
                 var segmentTotal = 0L
                 var segmentValidator: String? = validator
                 var restartFromZero = false
+                var segmentLease: DownloadHostBudget.Lease? = null
                 var validatorDrifted = false
                 var alreadyComplete = false
                 call.execute().use { response ->
@@ -197,6 +201,7 @@ internal suspend fun transferAndroidDownload(
                     if (kept != null) {
                         if (resumed && totalBytes == kept.total && (responseValidator ?: validator) == kept.validator) {
                             segmentPlan = kept.segments
+                            segmentLease = ForkDownloadHooks.hostBudget.hold(item.sourceUrl, kept.segments.size) // fork:dl:segments
                             segmentDone = kept.done
                             segmentTotal = kept.total
                             segmentValidator = responseValidator ?: validator
@@ -205,25 +210,43 @@ internal suspend fun transferAndroidDownload(
                         }
                         return@use
                     }
-                    if (catchUp == null && !segmentsTried && totalBytes != null && totalBytes >= segmentedMinTotalBytes &&
-                        (resumed || response.header("Accept-Ranges").equals("bytes", ignoreCase = true))) {
+                    var rangesKnown = resumed || response.header("Accept-Ranges").equals("bytes", ignoreCase = true)
+                    var planTotal = totalBytes
+                    // fork:dl:segments: a link with no Content-Length, or that does not say it takes ranges, is asked once
+                    // for the first bytes; a 206 with a total tells the size and that the server honours Range.
+                    if (catchUp == null && !segmentsTried && !resumed && offset == 0L && item.torrent == null &&
+                        (planTotal == null || !rangesKnown) && (planTotal == null || planTotal >= segmentedMinTotalBytes) &&
+                        !isLoopbackDownloadUrl(item.sourceUrl)) {
+                        val probed = ForkDownloadHooks.probeRangeTotal(item.sourceUrl, item.sourceHeaders)
+                        if (probed != null && (planTotal == null || planTotal == probed)) {
+                            planTotal = probed
+                            rangesKnown = true
+                            if (totalBytes == null) onHeaders(probed, responseValidator)
+                        }
+                    }
+                    if (catchUp == null && !segmentsTried && planTotal != null && planTotal >= segmentedMinTotalBytes && rangesKnown) {
                         segmentsTried = true
+                        val wanted = if (item.torrent != null) {
+                            torrentSegmentCount(TorrentDownloadEngine.activeTorrents)
+                        } else {
+                            segmentCount.coerceIn(2, SEGMENT_COUNT_MAX)
+                        }
+                        // fork:dl:segments: a server is never asked for more connections than its share across all downloads.
+                        val lease = if (item.torrent != null) null else ForkDownloadHooks.hostBudget.lease(item.sourceUrl, wanted)
                         val plan = planDownloadSegments(
                             startingBytes,
-                            totalBytes,
+                            planTotal,
                             minSegmentBytes = minSegmentBytes,
-                            maxParts = if (item.torrent != null) {
-                                torrentSegmentCount(TorrentDownloadEngine.activeTorrents)
-                            } else {
-                                SEGMENT_COUNT
-                            },
+                            maxParts = lease?.count ?: wanted,
                         )
                         if (plan.isNotEmpty()) {
                             segmentPlan = plan
-                            segmentTotal = totalBytes
+                            segmentLease = lease
+                            segmentTotal = planTotal
                             segmentValidator = responseValidator ?: validator
                             return@use
                         }
+                        lease?.release()
                     }
                     onSafeOffset(null)
                     var downloaded = startingBytes
@@ -320,12 +343,16 @@ internal suspend fun transferAndroidDownload(
                 segmentsTried = true
                 val start = plan.first().start
                 if (start == 0L && segmentDone == null) sink.truncate(0L)
-                val outcome = downloadSegments(
-                    item = item, sink = sink, client = client, validator = segmentValidator,
-                    segments = plan, from = start, total = segmentTotal,
-                    onProgress = onProgress, onSafeOffset = onSafeOffset,
-                    onSegmentState = onSegmentState, initialDone = segmentDone,
-                )
+                val outcome = try {
+                    downloadSegments(
+                        item = item, sink = sink, client = client, validator = segmentValidator,
+                        segments = plan, from = start, total = segmentTotal,
+                        onProgress = onProgress, onSafeOffset = onSafeOffset,
+                        onSegmentState = onSegmentState, initialDone = segmentDone,
+                    )
+                } finally {
+                    segmentLease?.release() // fork:dl:segments
+                }
                 if (outcome.error == null) return@async
                 // One connection takes over from the contiguous part that is on disk.
                 offset = outcome.prefix

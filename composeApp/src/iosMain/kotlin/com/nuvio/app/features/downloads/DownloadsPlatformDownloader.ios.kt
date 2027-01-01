@@ -482,8 +482,15 @@ internal actual object DownloadsPlatformDownloader {
         val size = base.withAccess { fileSizeOrNull(partPath) } ?: 0L
         val finalUri = NSURL.fileURLWithPath(finalPath).absoluteString ?: "file://$finalPath"
         // This downloader writes one stream from byte 0, so the .part length is the contiguous prefix.
-        val safeBytes = { base.withAccess { fileSizeOrNull(partPath) ?: fileSizeOrNull(finalPath) ?: 0L } }
-        return PartialFileLocation(partPath, finalPath, finalUri, size, safeBytes) {
+        // fork:dl:partial-remote: while the in-app segmented transfer writes holes, the prefix is its first unfinished segment.
+        val safeBytes = {
+            IosSegmentRegistry.coverage(name)?.runFrom(0L)
+                ?: base.withAccess { fileSizeOrNull(partPath) ?: fileSizeOrNull(finalPath) ?: 0L }
+        }
+        return PartialFileLocation(
+            partPath, finalPath, finalUri, size, safeBytes,
+            coverage = { IosSegmentRegistry.coverage(name) }, remoteFill = true, // fork:dl:partial-remote
+        ) {
             base.withAccess { FileGrowingReader(partPath, finalPath) }
         }
     }
@@ -1824,6 +1831,7 @@ private fun startLegacyDownload(
 
         try {
             IosBackgroundDownloadCoordinator.discardResumeData(request.destinationFileName)
+            ForkIosSegments.discardInterruptedRun(tempPath) // fork:dl:segments
             var resumeFromBytes = fileSizeOrNull(tempPath)?.coerceAtLeast(0L) ?: 0L
             if (resumeFromBytes > 0L && request.item.resumeFromFileName != null) {
                 // The partial file came from another source: continue it only if this one serves the same bytes.
@@ -1839,12 +1847,24 @@ private fun startLegacyDownload(
                     resumeFromBytes = 0L
                 }
             }
-            var attemptedRangeRequest = resumeFromBytes > 0L
+            // fork:dl:segments: many connections at once when the server honours Range; null falls through to one connection
+            val segmented = ForkIosSegments.tryRun(
+                request = request, tempPath = tempPath, resumeFromBytes = resumeFromBytes,
+                validator = readResumeValidator(tempPath), cellular = mobileDataAllowed(),
+                roomFor = { total, start -> storageShortfallMessage(false, total, start) == null },
+                timeoutSeconds = requestTimeoutSeconds, onProgress = onProgress, sizeOf = { fileSizeOrNull(tempPath) },
+            )
+            resumeFromBytes = if (segmented != null) 0L else fileSizeOrNull(tempPath)?.coerceAtLeast(0L) ?: 0L // fork:dl:segments
+            var attemptedRangeRequest = segmented == null && resumeFromBytes > 0L
             var retries = 0
             var drops = 0
             val dropBudget = DropRetryBudget()
             var result: IosDownloadResult
             while (true) {
+                if (segmented != null) {
+                    result = segmented // fork:dl:segments
+                    break
+                }
                 try {
                     result = performLegacyDownloadRequest(
                         request = request,

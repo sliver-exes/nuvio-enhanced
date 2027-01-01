@@ -210,3 +210,8 @@ See FIX3-440.md in the integration notes; markers: fork:player:rating, fork:serv
 - tracking:rating-prefs (TrackingRatings.kt, TrackingSettingsPage.kt, tracking/ForkRatingPrefs.kt, ForkRatingPrefsStorage android/ios): in-app rating switch and per-tracker switches; same `nuvio_user_ratings` / `user_ratings_*` keys as 4.3.1. Off hides the rating UI and stops writes; a tracker switched off is skipped.
 - sync:profile-clear / sync:profile-delete (ForkSyncHooks.kt): profile switch clears MetaDetailsRepository, SmartDownloadsManager and BatchDownloadCoordinator; deleting a profile removes its subtitle style.
 - ui:glass (DetailActionButtons.kt, LibraryScreen.kt, ForkStreamsHooks.glass*): glass look on the details action buttons and the Library header background.
+
+## 4.4.1 downloader (part/dl441)
+- dl:segments (DownloadSegmentPlan.kt moved from androidMain/DownloadSegments.kt: 8 connections per file by default, 16 at most, no part under 20 MB; AndroidDownloadTransfer.kt: probe for a link with no Content-Length, per-host lease; iOS: DownloadsPlatformDownloader.ios.kt startLegacyDownload -> ForkIosSegments.tryRun / discardInterruptedRun).
+- dl:zip-gate (AndroidDownloadScheduler.kt zipFitsOnDisk; IosArchiveDownload.kt): a zip of one video downloads whole and is unpacked afterwards when the archive and the video fit; otherwise it is unpacked while it downloads (ForkDownloadHooks.zipNeedsStreaming).
+- dl:partial-remote (PartialPlayback.kt GrowingLocalFile.coverage/openRemote, PartialFileLocation.coverage/remoteFill; GrowingFileServer.kt; GrowingFileDataSource.android.kt; both partialFileLocation): play while downloading serves finished ranges from disk and fetches the missing ones from the source.

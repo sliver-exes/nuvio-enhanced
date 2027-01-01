@@ -27,7 +27,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.DialogProperties
+import com.nuvio.app.core.ui.DialogButton
+import com.nuvio.app.core.ui.DialogButtonStyle
+import com.nuvio.app.core.ui.DialogButtons
 import com.nuvio.app.core.ui.DialogSurface
+import com.nuvio.app.features.fork.ForkTag
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.fork.DownloadLive
 import com.nuvio.app.features.fork.LivePhase
@@ -135,7 +139,7 @@ internal fun BrowserMirrorSheet(controller: BrowserMirrorController) {
                 color = tokens.colors.textPrimary,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = controller::dismiss, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = controller::dismiss, modifier = Modifier.size(NuvioTokens.Space.s36)) {
                 Icon(Icons.Rounded.Close, contentDescription = stringResource(Res.string.browser_dialog_close), tint = tokens.colors.textSecondary)
             }
         }
@@ -202,10 +206,10 @@ internal fun BrowserMirrorSheet(controller: BrowserMirrorController) {
         }
         val items = DownloadsRepository.uiState.value.items
         val idle = state.busy == null
-        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = NuvioTokens.Space.s48 * 8)) {
             files.firstOrNull()?.let { best ->
                 item(key = "best ${best.url}") {
-                    MirrorRow(best, state.primary, idle, liveForUrl(items, live, best.url)?.let { formatLive(it, texts) to it }, { controller.play(best) }, { controller.download(best) })
+                    MirrorRow(best, state.primary, idle, state.busy?.takeIf { it.url == best.url }?.action, liveForUrl(items, live, best.url)?.let { formatLive(it, texts) to it }, { controller.play(best) }, { controller.download(best) })
                 }
             }
             if (files.size > 1) {
@@ -228,7 +232,7 @@ internal fun BrowserMirrorSheet(controller: BrowserMirrorController) {
                 }
                 if (expanded) {
                     itemsIndexed(files.drop(1), key = { index, mirror -> "other $index ${mirror.url}" }) { _, mirror ->
-                        MirrorRow(mirror, state.primary, idle, liveForUrl(items, live, mirror.url)?.let { formatLive(it, texts) to it }, { controller.play(mirror) }, { controller.download(mirror) })
+                        MirrorRow(mirror, state.primary, idle, state.busy?.takeIf { it.url == mirror.url }?.action, liveForUrl(items, live, mirror.url)?.let { formatLive(it, texts) to it }, { controller.play(mirror) }, { controller.download(mirror) })
                     }
                 }
             }
@@ -259,6 +263,7 @@ private fun MirrorRow(
     mirror: ProbedMirror,
     primary: MirrorAction,
     enabled: Boolean,
+    busy: MirrorAct?,
     live: Pair<String, DownloadLive>?,
     onPlay: () -> Unit,
     onDownload: () -> Unit,
@@ -272,7 +277,7 @@ private fun MirrorRow(
     val running = live?.second?.phase.let { it == LivePhase.Queued || it == LivePhase.Downloading || it == LivePhase.Paused }
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = NuvioTokens.Space.s8)) {
         Row(horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s8), verticalAlignment = Alignment.CenterVertically) {
-            Icon(kindIcon(mirror.kind), contentDescription = null, tint = tokens.colors.textSecondary, modifier = Modifier.size(24.dp))
+            Icon(kindIcon(mirror.kind), contentDescription = null, tint = tokens.colors.textSecondary, modifier = Modifier.size(NuvioTokens.Space.s24))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = mirror.fileName.ifBlank { mirror.host },
@@ -281,14 +286,15 @@ private fun MirrorRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                // The picked link shows its own progress here, in place: "Downloading 42% · 3.2 MB/s", then Done or Failed.
                 Text(
-                    text = live?.first ?: detail,
+                    text = detail,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (live?.second?.phase == LivePhase.Failed) MaterialTheme.colorScheme.error else tokens.colors.textSecondary,
+                    color = tokens.colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // The picked link shows its own progress here, in place, as a tag of the same look as the stream tags.
+                live?.let { ForkTag(it.first, modifier = Modifier.padding(top = NuvioTokens.Space.s4)) }
                 if (mirror.alive && mirror.kind == MirrorKind.Archive && !mirror.supportsRange && live == null) {
                     Text(
                         text = stringResource(Res.string.browser_mirror_archive_no_range),
@@ -307,17 +313,23 @@ private fun MirrorRow(
             }
         }
         if (mirror.alive) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            DialogButtons {
                 if (mirror.canPlay()) {
-                    TextButton(onClick = onPlay, enabled = enabled) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text(stringResource(Res.string.browser_mirror_play), modifier = Modifier.padding(start = 4.dp), fontWeight = if (primary == MirrorAction.Play) FontWeight.Bold else FontWeight.Normal)
-                    }
+                    DialogButton(
+                        text = stringResource(Res.string.browser_mirror_play),
+                        onClick = onPlay,
+                        style = if (primary == MirrorAction.Play) DialogButtonStyle.Primary else DialogButtonStyle.Secondary,
+                        enabled = enabled,
+                        loading = busy == MirrorAct.Play,
+                    )
                 }
-                TextButton(onClick = onDownload, enabled = enabled && !running) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text(stringResource(Res.string.browser_mirror_download), modifier = Modifier.padding(start = 4.dp), fontWeight = if (primary == MirrorAction.Download) FontWeight.Bold else FontWeight.Normal)
-                }
+                DialogButton(
+                    text = stringResource(Res.string.browser_mirror_download),
+                    onClick = onDownload,
+                    style = if (primary == MirrorAction.Download) DialogButtonStyle.Primary else DialogButtonStyle.Secondary,
+                    enabled = enabled && !running,
+                    loading = busy == MirrorAct.Download,
+                )
             }
         }
     }

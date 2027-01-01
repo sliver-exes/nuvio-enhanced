@@ -1,21 +1,16 @@
 package com.nuvio.app.features.fork
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.nuvio.app.core.ui.NuvioTokens
+import com.nuvio.app.features.streams.StreamBadge
+import com.nuvio.app.features.streams.StreamLabelBadge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.nuvio.app.features.browser.MirrorProbeHttp
 import com.nuvio.app.features.browser.MirrorReply
 import com.nuvio.app.features.browser.isPageReply
@@ -160,25 +155,26 @@ internal object ForkStreamProbeHooks {
         }
         val tags = streamTags(stream.isPageByShape(), probe)
         if (tags.isEmpty()) return
-        Row(modifier = modifier.padding(top = 6.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = modifier.padding(top = NuvioTokens.Space.s8, end = NuvioTokens.Space.s8),
+            horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
+        ) {
             tags.forEach { tag ->
-                val text = when (tag) {
-                    is StreamTag.Page -> stringResource(Res.string.streams_tag_page)
-                    is StreamTag.Status -> tag.code.toString()
-                }
-                Text(
-                    text = text,
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (tag is StreamTag.Status) Color(0xCCB3261E) else Color(0x99000000))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ForkTag(
+                    when (tag) {
+                        is StreamTag.Page -> stringResource(Res.string.streams_tag_page)
+                        is StreamTag.Status -> tag.code.toString()
+                    },
                 )
             }
         }
     }
+}
+
+/** The one tag look of the fork's additions: the stream list's own label badge (same pill as the source and size tags). */
+@Composable
+internal fun ForkTag(text: String, modifier: Modifier = Modifier) {
+    Box(modifier = modifier) { StreamLabelBadge(StreamBadge(name = text)) }
 }
 
 internal sealed interface StreamTag {

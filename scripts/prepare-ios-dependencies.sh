@@ -4,7 +4,10 @@ set -euo pipefail
 
 repository_root="$(cd "$(dirname "$0")/.." && pwd -P)"
 engine_version=0.1.9
-engine_checksum=6162664b17c04c427324c6a7e8bc988b1394f2bc6d0e65218f2f04d69877bb26
+# Upstream NuvioMedia/nuvio-engine v0.1.9 (GPL-3.0) with ci/engine/0001-peer-discovery.patch,
+# built by .github/workflows/engine.yml and published on our engine prerelease.
+engine_release=engine/${engine_version}-n2
+engine_checksum=93d145865545ee33251273a1fd71fbffd1832dc3b645593a449237ad3c67b836
 engine_root="${NUVIO_ENGINE_ROOT:-${repository_root}/../nuvio-engine}"
 engine_framework="${engine_root}/platform/apple/NuvioEngine.xcframework"
 
@@ -87,7 +90,7 @@ trap 'rm -rf "${temporary_directory}"' EXIT
 archive="${temporary_directory}/nuvio-engine-apple-${engine_version}.zip"
 curl --fail --location --retry 5 --retry-all-errors --silent --show-error \
     --output "${archive}" \
-    "https://github.com/NuvioMedia/nuvio-engine/releases/download/v${engine_version}/nuvio-engine-apple-${engine_version}.zip"
+    "https://github.com/sliver-exes/nuvio-enhanced/releases/download/${engine_release}/nuvio-engine-apple-${engine_version}.zip"
 
 actual_checksum="$(shasum -a 256 "${archive}" | awk '{print $1}')"
 if [[ "${actual_checksum}" != "${engine_checksum}" ]]; then

@@ -10,6 +10,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import coil3.request.decoderFactory
 
 @Composable
 internal actual fun NuvioAsyncImage(
@@ -24,11 +25,14 @@ internal actual fun NuvioAsyncImage(
     val fallback = fallbackImageUrl?.takeIf { it.isNotBlank() && it != imageUrl }
     var useFallback by remember(imageUrl, fallback) { mutableStateOf(false) }
     val activeUrl = if (useFallback && fallback != null) fallback else imageUrl
-    val request: ImageRequest = remember(context, activeUrl) {
+    // fork:perf:android-static-image - honour animateIfPossible (and pause while the screen is covered), as iOS does
+    val animate = animateIfPossible && LocalScreenActive.current
+    val request: ImageRequest = remember(context, activeUrl, animate) {
         ImageRequest.Builder(context)
             .data(activeUrl)
-            .memoryCacheKey("home-collection:$activeUrl")
+            .memoryCacheKey(if (animate) "home-collection:$activeUrl" else "home-collection-static:$activeUrl")
             .diskCacheKey(activeUrl)
+            .apply { if (!animate) decoderFactory(FirstFrameDecoderFactory) }
             .build()
     }
 

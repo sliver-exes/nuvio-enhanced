@@ -134,11 +134,17 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
             nuvio.composeapp.generated.resources.Res.string.player_torrent_starting_engine,
         )
     }
+    // fork:perf:player-ui-scope - only P2P playbacks observe position/buffer ticks here
+    val p2pBufferedAheadMs by remember(this, isP2pPlaybackActive) {
+        derivedStateOf {
+            if (!isP2pPlaybackActive) 0L
+            else (playbackSnapshot.bufferedPositionMs - playbackSnapshot.positionMs).coerceAtLeast(0L)
+        }
+    }
     val p2pInitialLoadingProgress = when {
         !isP2pPlaybackActive || initialLoadCompleted || p2pStats == null -> null
         else -> {
-            val bufferedAheadMs = (playbackSnapshot.bufferedPositionMs - playbackSnapshot.positionMs)
-                .coerceAtLeast(0L)
+            val bufferedAheadMs = p2pBufferedAheadMs
             p2pInitialLoadingProgress(
                 bufferedAheadMs = bufferedAheadMs,
                 downloadedBytes = p2pStats.downloadedBytes,
@@ -154,19 +160,19 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     val p2pRebufferMessage = when {
         !showP2pRebufferStats -> null
         else -> {
-            val bufferedSeconds = ((playbackSnapshot.bufferedPositionMs - playbackSnapshot.positionMs) / 1000L)
-                .coerceAtLeast(0L)
+            val bufferedSeconds = p2pBufferedAheadMs / 1000L
             "${bufferedSeconds}s buffered · ${p2pPeerInfo.orEmpty()} · ${p2pDownloadSpeed.orEmpty()}"
         }
     }
     val p2pRebufferProgress = when {
         !showP2pRebufferStats -> null
         else -> {
-            val bufferedSeconds = ((playbackSnapshot.bufferedPositionMs - playbackSnapshot.positionMs) / 1000f)
-                .coerceAtLeast(0f)
+            val bufferedSeconds = p2pBufferedAheadMs / 1000f
             (bufferedSeconds / 10f).coerceIn(0f, 1f)
         }
     }
+    // fork:perf:player-ui-scope
+    val snapshotIsEnded by remember(this) { derivedStateOf { playbackSnapshot.isEnded } }
     val gestureCallbacks = rememberSurfaceGestureCallbacks()
     val onPinchZoom = rememberUpdatedState<(Float) -> Unit> { factor -> pinchVideoZoom(factor) }
     LaunchedEffect(playerController) {
@@ -178,7 +184,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     val shrinkVideo = shouldShrinkVideoForNextEpisode(
         cardVisible = showNextEpisodeCard,
         hasNextEpisode = isSeries && nextEpisodeInfo != null,
-        isEnded = playbackSnapshot.isEnded,
+        isEnded = snapshotIsEnded,
         stillWatchingPrompt = stillWatchingCountdown != null,
         controlsLocked = playerControlsLocked,
         folded = fold != null,
@@ -566,12 +572,20 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     LaunchedEffect(seekPreview, seekPreviewHasDuration) {
         if (seekPreviewHasDuration) seekPreview?.warmUpFeed(playbackSnapshot.positionMs, playbackSnapshot.durationMs)
     }
-    LaunchedEffect(seekPreview, playbackSnapshot.isLoading) {
-        seekPreview?.playbackBuffering = playbackSnapshot.isLoading
+    // fork:perf:player-ui-scope - observe isLoading through derivedStateOf so the scope stops restarting per 250 ms snapshot
+    val snapshotIsLoading by remember(this) { derivedStateOf { playbackSnapshot.isLoading } }
+    LaunchedEffect(seekPreview, snapshotIsLoading) {
+        seekPreview?.playbackBuffering = snapshotIsLoading
     }
     // fork:player:rating - in-player Rate button on upstream's tracking rating state
-    val ratingMedia = if (isLiveTvPlayback) null else currentTrackingMedia()
-    val ratingState by rememberRatingState(ratingMedia ?: currentTrackingMedia())
+    // fork:perf:player-rating-remember - build the tracking media only when its inputs change, not per recomposition
+    val currentMedia = remember(
+        contentType, parentMetaType, parentMetaId, activeVideoId, title,
+        activeSeasonNumber, activeEpisodeNumber, activeEpisodeTitle,
+        metaUiState.meta, playerMeta,
+    ) { currentTrackingMedia() }
+    val ratingMedia = if (isLiveTvPlayback) null else currentMedia
+    val ratingState by rememberRatingState(currentMedia)
     val canRate = ratingMedia != null && ratingState.isAvailable
     val userRating: Int? = if (canRate) ratingState.rating?.roundToInt() else null
     val liveTvEpgNowMillis = rememberLiveTvEpgNowMillis()
@@ -1079,11 +1093,15 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         Snapshot.withoutReadObservation { scrubbingPositionMs ?: playbackSnapshot.positionMs }
     }
     val snapshotMediaInfoJson by remember(this) { derivedStateOf { playbackSnapshot.mediaInfoJson } }
+    // fork:perf:player-ui-scope
+    val snapshotDurationMs by remember(this) { derivedStateOf { playbackSnapshot.durationMs } }
+    val snapshotDiscTitles by remember(this) { derivedStateOf { playbackSnapshot.discTitles } }
+    val snapshotActiveDiscTitleIndex by remember(this) { derivedStateOf { playbackSnapshot.activeDiscTitleIndex } }
     PlayerChaptersPanel(
         visible = showChaptersPanel && chapters.isNotEmpty(),
         chapters = chapters,
         positionMs = displayedPositionMs,
-        durationMs = playbackSnapshot.durationMs,
+        durationMs = snapshotDurationMs,
         onChapterSelected = { selectChapter(it) },
         onDismiss = {
             showChaptersPanel = false
@@ -1091,9 +1109,9 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         },
     )
     PlayerDiscTitlesPanel(
-        visible = showDiscTitlesPanel && playbackSnapshot.discTitles.size > 1,
-        titles = playbackSnapshot.discTitles,
-        activeIndex = playbackSnapshot.activeDiscTitleIndex,
+        visible = showDiscTitlesPanel && snapshotDiscTitles.size > 1,
+        titles = snapshotDiscTitles,
+        activeIndex = snapshotActiveDiscTitleIndex,
         onTitleSelected = { selectDiscTitle(it) },
         onDismiss = {
             showDiscTitlesPanel = false

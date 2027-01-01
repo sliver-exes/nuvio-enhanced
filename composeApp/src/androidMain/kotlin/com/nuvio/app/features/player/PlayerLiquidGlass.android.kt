@@ -29,6 +29,8 @@ import kotlin.math.roundToInt
 // 480px wide keeps the glass crisp enough for a "light blur" look; ~30fps keeps it in step with the video.
 private const val VideoFrameCaptureWidth = 480
 private const val VideoFrameCaptureIntervalMs = 125L
+private const val VideoFrameStableLumaDelta = 0.002f
+private const val VideoFrameStableFramesForBackoff = 4
 private const val VideoFrameMaxLumaDrop = 0.45f
 private const val VideoFrameMaxRejectedInRow = 6
 private const val VideoFrameBufferCount = 3
@@ -51,6 +53,7 @@ internal actual fun rememberVideoFrameBackdrop(enabled: Boolean): VideoFrameBack
         var blackFrames = 0
         var lastLuma = -1f
         var rejectedInRow = 0
+        var stableFrames = 0
         snapshotFlow { backdrop.consumers > 0 }
             .distinctUntilChanged()
             .collectLatest { active ->
@@ -84,6 +87,9 @@ internal actual fun rememberVideoFrameBackdrop(enabled: Boolean): VideoFrameBack
                                 continue
                             }
                             rejectedInRow = 0
+                            // fork:perf:glass-capture-backoff - a static frame (paused video) needs fewer captures
+                            val stable = lastLuma >= 0f && kotlin.math.abs(luma - lastLuma) < VideoFrameStableLumaDelta
+                            stableFrames = if (stable) stableFrames + 1 else 0
                             lastLuma = luma
                             val location = IntArray(2)
                             surfaceView.getLocationOnScreen(location)
@@ -99,7 +105,7 @@ internal actual fun rememberVideoFrameBackdrop(enabled: Boolean): VideoFrameBack
                             nextBuffer = (nextBuffer + 1) % buffers.size
                         }
                     }
-                    delay(VideoFrameCaptureIntervalMs)
+                    delay(if (stableFrames >= VideoFrameStableFramesForBackoff) VideoFrameCaptureIntervalMs * 3 else VideoFrameCaptureIntervalMs)
                 }
             }
     }

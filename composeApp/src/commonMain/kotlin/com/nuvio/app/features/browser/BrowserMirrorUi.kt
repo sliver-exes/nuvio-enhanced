@@ -348,7 +348,7 @@ private fun PageRow(page: ProbedMirror, onOpen: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Language, contentDescription = null, tint = tokens.colors.textSecondary, modifier = Modifier.size(24.dp))
+        Icon(Icons.Rounded.Language, contentDescription = null, tint = tokens.colors.textSecondary, modifier = Modifier.size(NuvioTokens.Space.s24))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = stringResource(Res.string.browser_mirror_open_page),

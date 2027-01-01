@@ -156,12 +156,12 @@ internal class SimRoute(val content: SimContent) {
  * A small HTTP/1.1 server on a raw socket, so it can do what real hosts do wrong: ignore Range, throttle, cut the body,
  * announce a wrong length, answer 403/404/429/503, redirect, and want a cookie or header. One connection per request.
  */
-internal class SimServer : AutoCloseable {
-    private val socket = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
+internal class SimServer(private val host: String = "127.0.0.1") : AutoCloseable {
+    private val socket = ServerSocket(0, 64, InetAddress.getByName(host))
     private val routes = ConcurrentHashMap<String, SimRoute>()
     val port: Int get() = socket.localPort
 
-    fun url(path: String): String = "http://127.0.0.1:$port$path"
+    fun url(path: String): String = "http://$host:$port$path"
 
     fun route(path: String, content: SimContent, configure: SimRoute.() -> Unit = {}): SimRoute =
         SimRoute(content).also { it.configure(); routes[path] = it }

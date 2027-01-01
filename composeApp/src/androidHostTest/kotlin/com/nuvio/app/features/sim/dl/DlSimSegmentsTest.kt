@@ -179,6 +179,9 @@ class DlSimSegmentsTest {
     // ---- S04 the zip gate both ways -----------------------------------------------------------------------------------
 
     private fun runZip(fileName: String, fixture: String, freeBytes: Long): AndroidDownloadScheduler {
+        // The downloader skips looking inside a zip on 127.0.0.1 (its own engine links); 127.0.0.2 is the same machine, not "loopback".
+        server.close()
+        server = SimServer("127.0.0.2")
         server.route("/$fileName", FileContent(DlEnv.fx(fixture)))
         ShadowStatFs.registerStats(context.filesDir, (freeBytes / 4096).toInt(), (freeBytes / 4096).toInt(), (freeBytes / 4096).toInt())
         val s = AndroidDownloadScheduler(context)

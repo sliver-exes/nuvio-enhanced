@@ -132,6 +132,34 @@ internal class EpisodeNavigatorState {
         return groupedCache
     }
 
+    // fork:perf:shown-cache - reuse the filtered/sorted season list until its inputs change
+    private var shownSource: List<MetaVideo>? = null
+    private var shownQuery: String = ""
+    private var shownSort: EpisodeSortOrder? = null
+    private var shownWatchedKeys: Set<String>? = null
+    private var shownProgress: Map<String, WatchProgressEntry>? = null
+    private var shownCache: List<MetaVideo> = emptyList()
+
+    fun shown(
+        seasonEpisodes: List<MetaVideo>,
+        watchedKeys: Set<String>,
+        progressByVideoId: Map<String, WatchProgressEntry>,
+        compute: () -> List<MetaVideo>,
+    ): List<MetaVideo> {
+        val watchDependent = sort == EpisodeSortOrder.UnwatchedFirst
+        val fresh = shownSource === seasonEpisodes && shownQuery == query && shownSort == sort &&
+            (!watchDependent || (shownWatchedKeys === watchedKeys && shownProgress === progressByVideoId))
+        if (!fresh) {
+            shownSource = seasonEpisodes
+            shownQuery = query
+            shownSort = sort
+            shownWatchedKeys = watchedKeys
+            shownProgress = progressByVideoId
+            shownCache = compute()
+        }
+        return shownCache
+    }
+
     fun selectSeason(season: Int) {
         if (selectedSeason == season) return
         selectedSeason = season
@@ -594,7 +622,9 @@ internal fun LazyListScope.detailEpisodeListItems(
         meta.isEpisodeWatchedForNavigator(episode, progressByVideoId, watchedKeys)
     }
     val query = navigator.query
-    val shown = seasonEpisodes.filteredAndSortedForNavigator(query, navigator.sort, isWatched)
+    val shown = navigator.shown(seasonEpisodes, watchedKeys, progressByVideoId) {
+        seasonEpisodes.filteredAndSortedForNavigator(query, navigator.sort, isWatched)
+    }
     var emitted = 0
 
     item(key = "detail-episodes-header") {

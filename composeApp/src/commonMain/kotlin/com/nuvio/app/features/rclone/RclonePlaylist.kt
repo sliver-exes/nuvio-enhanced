@@ -45,7 +45,8 @@ internal object RclonePlaylist {
 
     private suspend fun loadFolder(list: RclonePlaylistRef.Folder): ResolvedPlaylist? {
         val excluded = RcloneBrowsePrefs.excluded(list.remote)
-        val hits = RclonePlaylists.collect(list.folder, FOLDER_LIMIT) { RcloneFolderSource.children(list.remote, it) }
+        val hits = (if (list.flat) RcloneSiblings.direct(list.folder, FOLDER_LIMIT) { RcloneFolderSource.children(list.remote, it) } // fork:cloud:siblings
+            else RclonePlaylists.collect(list.folder, FOLDER_LIMIT) { RcloneFolderSource.children(list.remote, it) })
             .filterNot { RcloneExclude.isExcluded(it.path, excluded) }
         if (hits.isEmpty()) return null
         val name = RclonePaths.name(list.folder).ifEmpty { list.remote }

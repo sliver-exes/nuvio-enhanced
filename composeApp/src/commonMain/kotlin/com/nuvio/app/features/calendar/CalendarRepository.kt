@@ -256,6 +256,12 @@ object CalendarRepository {
         viewModeUpdates.tryEmit(mode)
     }
 
+    fun toggleViewMode(): CalendarViewMode {
+        val mode = if (viewMode() == CalendarViewMode.MONTH) CalendarViewMode.AGENDA else CalendarViewMode.MONTH
+        setViewMode(mode)
+        return mode
+    }
+
     fun refresh() {
         pendingRefresh.update { it.copy(all = true) }
         requests.trySend(Unit)
@@ -374,6 +380,8 @@ object CalendarRepository {
     }
 
     private suspend fun save(profileId: Int, snapshot: CalendarSnapshot) {
+        // fork:streams:calendar-save: the payload is written under the same lock as the state, so two
+        // saves can't land on disk in the opposite order to the state they published.
         loadMutex.withLock {
             val previous = loaded.value
             if (previous == null || previous.profileId != profileId || previous.snapshot == snapshot) {

@@ -2,113 +2,109 @@ package com.nuvio.app.features.player
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class ReachedPlaybackPositionTest {
-    private val hour = 3_600_000L
-    private val duration = 2 * hour
-
-    private fun ReachedPlaybackPosition.play(positionMs: Long) =
-        onSnapshot(positionMs = positionMs, isPlaying = true, isLoading = false, isEnded = false)
+    private val reached = ReachedPlaybackPosition().apply { onLoad(0L) }
 
     @Test
-    fun followsPlaybackWithoutASeek() {
-        val reached = ReachedPlaybackPosition()
-        reached.onLoad(0L)
-        reached.play(5_000L)
-        reached.play(65_000L)
+    fun aPlaybackThatReachesTheEndIsAnEnd() {
+        reached.resolve(playing(599_800L))
 
-        assertEquals(65_000L, reached.reachedMs)
-        assertEquals(65_000L, reached.positionForEnd(reportedMs = 65_000L, durationMs = duration, farFromEndMs = 60_000L))
+        assertEquals(ended(DURATION_MS), reached.resolve(ended(DURATION_MS)))
     }
 
     @Test
-    fun seekThatNeverPlayedKeepsThePositionBeforeIt() {
-        val reached = ReachedPlaybackPosition()
-        reached.onLoad(0L)
-        reached.play(120_000L)
-        reached.onSeek(hour)
-        // The engine reports the target, then the stream ends at once.
-        reached.onSnapshot(positionMs = hour, isPlaying = false, isLoading = true, isEnded = false)
+    fun aForwardSeekThatFindsNoDataEndsWhereItLastPlayed() {
+        reached.resolve(playing(120_000L))
+        reached.onSeek(300_000L)
 
-        assertEquals(120_000L, reached.reachedMs)
-        assertEquals(
-            120_000L,
-            reached.positionForEnd(reportedMs = hour, durationMs = duration, farFromEndMs = 60_000L),
-        )
+        assertEndsEarlyAt(120_000L)
     }
 
     @Test
-    fun seekCountsAsReachedOnceItPlaysPastTheTarget() {
-        val reached = ReachedPlaybackPosition()
-        reached.onLoad(0L)
-        reached.play(120_000L)
-        reached.onSeek(hour)
-        reached.play(hour + 2_000L)
+    fun aBackwardSeekThatFindsNoDataEndsAtItsTarget() {
+        reached.resolve(playing(540_000L))
+        reached.onSeek(120_000L)
+        // Read just before the seek ran.
+        reached.resolve(playing(540_100L))
 
-        assertEquals(hour + 2_000L, reached.reachedMs)
-        assertEquals(
-            hour + 5_000L,
-            reached.positionForEnd(reportedMs = hour + 5_000L, durationMs = duration, farFromEndMs = 60_000L),
-        )
+        assertEndsEarlyAt(120_000L)
     }
 
     @Test
-    fun seekNearTheEndIsATrueEnd() {
-        val reached = ReachedPlaybackPosition()
-        reached.onLoad(0L)
-        reached.play(120_000L)
-        reached.onSeek(duration - 20_000L)
+    fun aSeekThatPlayedIsOver() {
+        reached.resolve(playing(120_000L))
+        reached.onSeek(580_000L)
+        // The keyframe before the target.
+        reached.resolve(playing(576_000L))
+        reached.resolve(playing(599_800L))
 
-        assertEquals(
-            duration,
-            reached.positionForEnd(reportedMs = duration, durationMs = duration, farFromEndMs = 60_000L),
-        )
+        assertTrue(reached.resolve(ended(DURATION_MS)).isEnded)
     }
 
     @Test
-    fun playingTheOldPositionWhileASeekIsInFlightStillCounts() {
-        val reached = ReachedPlaybackPosition()
-        reached.onLoad(0L)
-        reached.play(120_000L)
-        reached.onSeek(hour)
-        reached.play(122_000L)
+    fun aLoadThatNeverPlayedStaysAtItsStart() {
+        reached.onLoad(510_000L)
 
-        assertEquals(122_000L, reached.reachedMs)
+        assertEndsEarlyAt(510_000L, reported = 510_000L)
     }
 
     @Test
-    fun loadResetsTheTracker() {
-        val reached = ReachedPlaybackPosition()
-        reached.play(500_000L)
-        reached.onSeek(hour)
-        reached.onLoad(0L)
+    fun aSeekTargetIsNotKeptBeforeItShows() {
+        reached.resolve(playing(120_000L))
+        reached.onSeek(570_000L)
+        val seeking = PlayerPlaybackSnapshot(isLoading = true, positionMs = 570_000L, durationMs = DURATION_MS)
+        assertEquals(120_000L, reached.reached(reached.resolve(seeking)).positionMs)
 
-        assertEquals(0L, reached.reachedMs)
-        assertEquals(30_000L, reached.positionForEnd(reportedMs = 30_000L, durationMs = duration, farFromEndMs = 60_000L))
+        // Shown while paused.
+        val shown = PlayerPlaybackSnapshot(isLoading = false, positionMs = 570_100L, durationMs = DURATION_MS)
+        assertEquals(570_100L, reached.reached(reached.resolve(shown)).positionMs)
+
+        reached.onSeek(60_000L)
+        assertEquals(60_000L, reached.reached(reached.resolve(seeking.copy(positionMs = 60_000L))).positionMs)
     }
 
     @Test
-    fun resumeSeekCountsAsReachedEvenIfTheFileStartsPlayingFirst() {
-        val reached = ReachedPlaybackPosition()
-        reached.onLoad(0L)
-        reached.onResumeSeek(hour)
-        reached.play(3_000L)
+    fun thePositionWhileSeekingIsKeptAwayFromTheEnd() {
+        reached.resolve(playing(120_000L))
+        reached.onSeek(540_000L)
+        val seeking = PlayerPlaybackSnapshot(isLoading = true, positionMs = 540_000L, durationMs = DURATION_MS)
 
-        assertEquals(hour, reached.reachedMs)
-        assertEquals(
-            hour,
-            reached.positionForEnd(reportedMs = duration, durationMs = duration, farFromEndMs = 60_000L),
-        )
+        assertEquals(seeking, reached.resolve(seeking))
+        // The jump to the end of the file, before the engine reports the end.
+        assertEquals(120_000L, reached.resolve(seeking.copy(positionMs = DURATION_MS)).positionMs)
     }
 
     @Test
-    fun resumeSeekThatLandsTracksPlaybackNormally() {
-        val reached = ReachedPlaybackPosition()
-        reached.onLoad(0L)
-        reached.onResumeSeek(hour)
-        reached.play(hour + 2_000L)
-        reached.play(hour + 10_000L)
+    fun aStreamThatDiesNinetySecondsBeforeTheEndIsEarlyEvenPastEightyPercent() {
+        reached.resolve(playing(510_000L))
 
-        assertEquals(hour + 10_000L, reached.reachedMs)
+        assertEndsEarlyAt(510_000L)
+    }
+
+    @Test
+    fun anEndWithinSixtySecondsOfTheDurationIsAnEnd() {
+        reached.resolve(playing(545_000L))
+
+        assertTrue(reached.resolve(ended(DURATION_MS)).isEnded)
+    }
+
+    private fun assertEndsEarlyAt(positionMs: Long, reported: Long = DURATION_MS) {
+        val snapshot = reached.resolve(ended(reported))
+        assertFalse(snapshot.isEnded)
+        assertTrue(snapshot.endedEarly)
+        assertEquals(positionMs, snapshot.positionMs)
+    }
+
+    private fun playing(positionMs: Long) =
+        PlayerPlaybackSnapshot(isLoading = false, isPlaying = true, positionMs = positionMs, durationMs = DURATION_MS)
+
+    private fun ended(positionMs: Long) =
+        PlayerPlaybackSnapshot(isLoading = false, isEnded = true, positionMs = positionMs, durationMs = DURATION_MS)
+
+    private companion object {
+        const val DURATION_MS = 600_000L
     }
 }

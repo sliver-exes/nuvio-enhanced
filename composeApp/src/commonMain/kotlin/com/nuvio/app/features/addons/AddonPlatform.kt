@@ -8,6 +8,8 @@ internal expect object AddonStorage {
     /** Last addon list known to match the server, the base of the pull merge. */
     fun loadSyncedAddonUrls(profileId: Int): List<String>
     fun saveSyncedAddonUrls(profileId: Int, urls: List<String>)
+    fun loadPendingEdits(profileId: Int): String?
+    fun savePendingEdits(profileId: Int, payload: String?)
 }
 
 data class RawHttpResponse(

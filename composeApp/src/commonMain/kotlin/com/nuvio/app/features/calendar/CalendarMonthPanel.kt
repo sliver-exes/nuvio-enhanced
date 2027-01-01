@@ -66,6 +66,7 @@ internal fun MonthPanel(
     onDaySelected: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // fork:calendar:swipe - swipe left/right to change month
     val canGoBack = month > state.firstMonth
     val canGoForward = month < state.lastMonth
     val swipe = Modifier.pointerInput(month, canGoBack, canGoForward) {

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_banner_started">ڈاؤن لوڈ شروع ہوا: %1$s</string>
+    <string name="downloads_banner_start_failed">ڈاؤن لوڈ شروع نہیں ہو سکا: %1$s</string>
+    <string name="downloads_banner_many">شروع ہونے والے ڈاؤن لوڈ: %1$d</string>
+    <string name="downloads_banner_status_starting">شروع ہو رہا ہے…</string>
+    <string name="downloads_banner_status_progress">ڈاؤن لوڈ ہو رہا ہے %1$s</string>
+    <string name="downloads_banner_status_downloading">ڈاؤن لوڈ ہو رہا ہے</string>
+    <string name="downloads_banner_status_failed">ناکام: %1$s</string>
+    <string name="downloads_banner_status_done">مکمل</string>
+    <string name="downloads_banner_dismiss">بند کریں</string>
+    <string name="downloads_banner_open">ڈاؤن لوڈز کھولیں</string>
+    <string name="downloads_banner_sum_downloading">%1$d ڈاؤن لوڈ ہو رہے ہیں</string>
+    <string name="downloads_banner_sum_failed">%1$d ناکام</string>
+    <string name="downloads_banner_sum_done">%1$d مکمل</string>
+    <string name="streams_badge_downloading">ڈاؤن لوڈ ہو رہا ہے</string>
+</resources>

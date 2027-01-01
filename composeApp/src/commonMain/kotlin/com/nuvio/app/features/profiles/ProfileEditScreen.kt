@@ -2,32 +2,22 @@ package com.nuvio.app.features.profiles
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -50,22 +40,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioSurfaceCard
-import com.nuvio.app.core.ui.NuvioAsyncImage
+import com.nuvio.app.core.ui.themePalette
 import com.nuvio.app.features.membership.CosmeticEntitlement
 import com.nuvio.app.features.membership.MemberAccessRepository
 import com.nuvio.app.features.membership.ProfileBackgroundRepository
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -90,44 +79,14 @@ fun ProfileEditScreen(
     var avatarUrl by rememberSaveable { mutableStateOf(currentProfile?.avatarUrl.orEmpty()) }
     var selectedBackgroundId by rememberSaveable { mutableStateOf(currentProfile?.profileBackgroundId) }
     var selectedBackgroundUrl by rememberSaveable { mutableStateOf(currentProfile?.profileBackgroundUrl) }
-    var customBackgroundUrlInput by rememberSaveable { mutableStateOf(currentProfile?.profileBackgroundUrl.orEmpty()) }
     var usesPrimaryAddons by rememberSaveable { mutableStateOf(currentProfile?.usesPrimaryAddons ?: false) }
     var isSaving by remember { mutableStateOf(false) }
+    var createError by remember { mutableStateOf<StringResource?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var saveFailed by remember { mutableStateOf(false) }
-    var deleteFailed by remember { mutableStateOf(false) }
     var showPinSetup by remember { mutableStateOf(false) }
     var showPinClear by remember { mutableStateOf(false) }
-    // An existing PIN guards editing, deleting, changing and removing: the profile stays hidden
-    // behind a PIN (or biometric) prompt until it is verified for this visit.
-    var editUnlocked by rememberSaveable { mutableStateOf(false) }
-    var unlockedPin by remember { mutableStateOf<String?>(null) }
-    var showBiometricEnablePin by remember { mutableStateOf(false) }
-    var showBiometricDisablePin by remember { mutableStateOf(false) }
-    var biometricConfigured by remember(
-        currentProfile?.profileIndex,
-        currentProfile?.userId,
-    ) {
-        mutableStateOf(false)
-    }
-
-    LaunchedEffect(currentProfile?.profileIndex, currentProfile?.userId) {
-        val profile = currentProfile
-        biometricConfigured = when {
-            profile == null || profile.profileIndex != 1 || profile.userId.isBlank() -> false
-            else -> try {
-                ProfileBiometricAuth.isConfigured(1, profile.userId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Do not display biometric unlock as disabled when its state could not be read.
-                true
-            }
-        }
-    }
-    var biometricSetupFailed by remember { mutableStateOf(false) }
-    var biometricDisableFailed by remember { mutableStateOf(false) }
-    var biometricDisableFailedMessage by remember { mutableStateOf<String?>(null) }
+    var customBackgroundUrlInput by rememberSaveable { mutableStateOf(currentProfile?.profileBackgroundUrl.orEmpty()) } // fork:profiles:background-url
+    var pinClearNotice by remember { mutableStateOf<String?>(null) } // fork:profiles:pin-notice
     val memberAccess by remember {
         MemberAccessRepository.ensureStarted()
         MemberAccessRepository.access
@@ -150,11 +109,8 @@ fun ProfileEditScreen(
 
     val customAvatarUrl = remember(avatarUrl) { normalizedAvatarUrl(avatarUrl) }
     val avatarUrlIsInvalid = avatarUrl.isNotBlank() && customAvatarUrl == null
-    val customBackgroundUrl = remember(canChooseBackground, customBackgroundUrlInput) {
-        if (canChooseBackground) normalizedAvatarUrl(customBackgroundUrlInput) else null
-    }
-    val customBackgroundUrlIsInvalid =
-        canChooseBackground && customBackgroundUrlInput.isNotBlank() && customBackgroundUrl == null
+    val customBackgroundUrl = if (canChooseBackground) normalizedAvatarUrl(customBackgroundUrlInput) else null // fork:profiles:background-url
+    val customBackgroundUrlIsInvalid = canChooseBackground && customBackgroundUrlInput.isNotBlank() && customBackgroundUrl == null // fork:profiles:background-url
     val selectedAvatarItem = remember(selectedAvatarId, avatars) {
         selectedAvatarId?.let { id -> avatars.find { it.id == id } }
     }
@@ -162,54 +118,10 @@ fun ProfileEditScreen(
     val previewAccent = remember(visibleAvatarItem, fallbackColorHex) {
         parseHexColor(visibleAvatarItem?.bgColor ?: fallbackColorHex)
     }
-    val saveEnabled = name.isNotBlank() && !avatarUrlIsInvalid && !customBackgroundUrlIsInvalid && !isSaving
-    val handleSave: () -> Unit = {
-        isSaving = true
-        scope.launch {
-            try {
-                val avatarColorHex = visibleAvatarItem?.bgColor ?: fallbackColorHex
-                val saved = if (isNew) {
-                    ProfileRepository.createProfile(
-                        name = name,
-                        avatarColorHex = avatarColorHex,
-                        avatarId = if (customAvatarUrl == null) selectedAvatarId else null,
-                        avatarUrl = customAvatarUrl,
-                        usesPrimaryAddons = usesPrimaryAddons,
-                    )
-                } else {
-                    ProfileRepository.updateProfile(
-                        profileIndex = currentProfile!!.profileIndex,
-                        name = name,
-                        avatarColorHex = avatarColorHex,
-                        avatarId = if (customAvatarUrl == null) selectedAvatarId else null,
-                        avatarUrl = customAvatarUrl,
-                        profileBackgroundId = selectedBackgroundId,
-                        profileBackgroundUrl = selectedBackgroundUrl,
-                        usesPrimaryAddons = usesPrimaryAddons,
-                    )
-                }
-                if (saved) onSaved() else saveFailed = true
-            } finally {
-                isSaving = false
-            }
-        }
-    }
 
-    if (!isNew && !editUnlocked && profileEditRequiresUnlock(currentProfile)) {
-        ProfileEditUnlockGate(
-            profile = currentProfile!!,
-            onUnlocked = { pin ->
-                unlockedPin = pin
-                editUnlocked = true
-            },
-            onCancel = onBack,
-            modifier = modifier.fillMaxSize(),
-        )
-        return
-    }
+    if (ForkSyncHooks.profileEditLocked(currentProfile, isNew, onBack, modifier.fillMaxSize())) return // fork:sync:edit-gate
 
-    Box(modifier = modifier.fillMaxSize()) {
-    NuvioScreen {
+    NuvioScreen(modifier = modifier) {
         stickyHeader {
             NuvioScreenHeader(
                 title = if (isNew) {
@@ -293,7 +205,7 @@ fun ProfileEditScreen(
                             onSelectionChange = { id, url ->
                                 selectedBackgroundId = id
                                 selectedBackgroundUrl = url
-                                customBackgroundUrlInput = ""
+                                customBackgroundUrlInput = "" // fork:profiles:background-url
                             },
                         )
                     }
@@ -301,44 +213,23 @@ fun ProfileEditScreen(
             }
         }
 
-        if (canChooseBackground) {
+        if (canChooseBackground) { // fork:profiles:background-url
             item {
-                NuvioSurfaceCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = stringResource(Res.string.profile_custom_background_url),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(Res.string.profile_custom_background_url_description),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        NuvioInputField(
-                            value = customBackgroundUrlInput,
-                            onValueChange = { value ->
-                                customBackgroundUrlInput = value
-                                val normalized = normalizedAvatarUrl(value)
-                                if (normalized != null) {
-                                    selectedBackgroundId = null
-                                    selectedBackgroundUrl = normalized
-                                } else if (value.isBlank()) {
-                                    selectedBackgroundId = null
-                                    selectedBackgroundUrl = null
-                                }
-                            },
-                            placeholder = stringResource(Res.string.profile_custom_background_url_placeholder),
-                        )
-                        if (customBackgroundUrlIsInvalid) {
-                            Text(
-                                text = stringResource(Res.string.profile_background_url_invalid),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
+                ForkProfileBackgroundUrlCard(
+                    input = customBackgroundUrlInput,
+                    invalid = customBackgroundUrlIsInvalid,
+                    onInputChange = { value ->
+                        customBackgroundUrlInput = value
+                        val normalized = normalizedAvatarUrl(value)
+                        if (normalized != null) {
+                            selectedBackgroundId = null
+                            selectedBackgroundUrl = normalized
+                        } else if (value.isBlank()) {
+                            selectedBackgroundId = null
+                            selectedBackgroundUrl = null
                         }
-                    }
-                }
+                    },
+                )
             }
         }
 
@@ -375,20 +266,6 @@ fun ProfileEditScreen(
 
         if (!isNew) {
             item {
-                val pinEnabled = currentProfile?.pinEnabled == true
-                val biometricAvailable = remember(
-                    currentProfile?.profileIndex,
-                    currentProfile?.userId,
-                    biometricConfigured,
-                ) {
-                    val platformAvailable = try {
-                        ProfileBiometricAuth.isAvailable()
-                    } catch (_: Exception) {
-                        false
-                    }
-                    currentProfile?.profileIndex == 1 && (platformAvailable || biometricConfigured)
-                }
-
                 NuvioSurfaceCard {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(
@@ -405,55 +282,85 @@ fun ProfileEditScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (pinEnabled) {
-                            NuvioPrimaryButton(
+                        if (currentProfile?.pinEnabled == true) {
+                            NuvioPrimaryButton( // fork:sync:change-pin
                                 text = stringResource(Res.string.profile_change_pin_lock),
-                                icon = Icons.Rounded.Edit,
                                 onClick = { showPinSetup = true },
                             )
                             NuvioPrimaryButton(
                                 text = stringResource(Res.string.profile_remove_pin_lock),
-                                icon = Icons.Rounded.Delete,
                                 onClick = { showPinClear = true },
                             )
                         } else {
                             NuvioPrimaryButton(
                                 text = stringResource(Res.string.profile_set_pin_lock),
-                                icon = Icons.Rounded.Lock,
                                 onClick = { showPinSetup = true },
                             )
                         }
-
-                        if (currentProfile?.profileIndex == 1) {
-                            ProfileOptionRow(
-                                title = stringResource(Res.string.profile_biometric_unlock),
-                                description = when {
-                                    !pinEnabled -> stringResource(Res.string.profile_biometric_requires_pin)
-                                    !biometricAvailable -> stringResource(Res.string.profile_biometric_unavailable)
-                                    biometricConfigured -> stringResource(Res.string.profile_biometric_enabled_description)
-                                    else -> stringResource(Res.string.profile_biometric_disabled_description)
-                                },
-                                checked = biometricConfigured,
-                                enabled = pinEnabled && biometricAvailable,
-                                onCheckedChange = { enabled ->
-                                    if (enabled) showBiometricEnablePin = true
-                                    else showBiometricDisablePin = true
-                                },
-                            )
-                            if (biometricConfigured) {
-                                Text(
-                                    text = stringResource(Res.string.profile_biometric_privacy_note),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        ForkProfileBiometricSection(currentProfile) // fork:profiles:biometric
                     }
                 }
             }
         }
+
         item {
             Spacer(modifier = Modifier.height(8.dp))
+            createError?.let { error ->
+                Text(
+                    text = stringResource(error),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            NuvioPrimaryButton(
+                text = if (isSaving) {
+                    stringResource(Res.string.profile_saving)
+                } else if (isNew) {
+                    stringResource(Res.string.profile_create_profile)
+                } else {
+                    stringResource(Res.string.collections_editor_save_changes)
+                },
+                enabled = name.isNotBlank() && !avatarUrlIsInvalid && !customBackgroundUrlIsInvalid && !isSaving, // fork:profiles:background-url
+                onClick = {
+                    isSaving = true
+                    createError = null
+                    scope.launch {
+                        val result = try {
+                            val avatarColorHex = visibleAvatarItem?.bgColor ?: fallbackColorHex
+                            if (isNew) {
+                                ProfileRepository.createProfile(
+                                    name = name,
+                                    avatarColorHex = avatarColorHex,
+                                    avatarId = if (customAvatarUrl == null) selectedAvatarId else null,
+                                    avatarUrl = customAvatarUrl,
+                                    usesPrimaryAddons = usesPrimaryAddons,
+                                )
+                            } else {
+                                val saved = ProfileRepository.updateProfile( // fork:profiles:save-result
+                                    profileIndex = currentProfile!!.profileIndex,
+                                    name = name,
+                                    avatarColorHex = avatarColorHex,
+                                    avatarId = if (customAvatarUrl == null) selectedAvatarId else null,
+                                    avatarUrl = customAvatarUrl,
+                                    profileBackgroundId = selectedBackgroundId,
+                                    profileBackgroundUrl = selectedBackgroundUrl,
+                                    usesPrimaryAddons = usesPrimaryAddons,
+                                )
+                                if (saved) ProfileCreationResult.Created else ProfileCreationResult.Failed // fork:profiles:save-result
+                            }
+                        } finally {
+                            isSaving = false
+                        }
+                        when (result) {
+                            ProfileCreationResult.Created -> onSaved()
+                            ProfileCreationResult.Failed -> createError = if (isNew) Res.string.profile_create_failed else Res.string.profile_save_failed // fork:profiles:save-result
+                            ProfileCreationResult.LimitReached -> createError = Res.string.profile_create_limit_reached
+                            ProfileCreationResult.SignInRequired -> createError = Res.string.profile_create_sign_in_required
+                        }
+                    }
+                },
+            )
         }
 
         if (!isNew && (currentProfile?.profileIndex ?: 0) > 1) {
@@ -480,40 +387,6 @@ fun ProfileEditScreen(
         }
     }
 
-        val saveContentDescription = if (isSaving) {
-            stringResource(Res.string.profile_saving)
-        } else if (isNew) {
-            stringResource(Res.string.profile_create_profile)
-        } else {
-            stringResource(Res.string.collections_editor_save_changes)
-        }
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 4.dp, end = 18.dp)
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = if (saveEnabled) 1f else 0.35f))
-                .then(if (saveEnabled) Modifier.clickable(onClick = handleSave) else Modifier),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (isSaving) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    color = Color.Black,
-                    strokeWidth = 2.dp,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Save,
-                    contentDescription = saveContentDescription,
-                    tint = Color.Black,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-    }
-
     NuvioStatusModal(
         title = stringResource(Res.string.profile_delete_title),
         message = stringResource(
@@ -527,123 +400,19 @@ fun ProfileEditScreen(
         onConfirm = {
             showDeleteConfirm = false
             scope.launch {
-                val deleted = currentProfile?.let { ProfileRepository.deleteProfile(it.profileIndex) } ?: true
-                if (deleted) onBack() else deleteFailed = true
+                val deleted = currentProfile?.let { ProfileRepository.deleteProfile(it.profileIndex) } ?: true // fork:profiles:save-result
+                if (deleted) onBack() else createError = Res.string.profile_delete_failed // fork:profiles:save-result
             }
         },
         onDismiss = { showDeleteConfirm = false },
     )
 
-    if (showBiometricEnablePin && currentProfile?.profileIndex == 1) {
-        PinEntryDialog(
-            profileName = stringResource(Res.string.profile_enable_biometric_for, currentProfile.name),
-            onVerify = { pin -> ProfileRepository.verifyPin(currentProfile.profileIndex, pin) },
-            onVerified = {
-                showBiometricEnablePin = false
-                scope.launch {
-                    val result = try {
-                        ProfileBiometricAuth.enable(1, currentProfile.userId)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        ProfileBiometricResult.Failed
-                    }
-                    when (result) {
-                        ProfileBiometricResult.Success -> biometricConfigured = true
-                        ProfileBiometricResult.Cancelled,
-                        ProfileBiometricResult.FallbackRequested,
-                        -> Unit
-                        else -> biometricSetupFailed = true
-                    }
-                }
-            },
-            onDismiss = { showBiometricEnablePin = false },
-        )
-    }
-
-    if (showBiometricDisablePin && currentProfile?.profileIndex == 1) {
-        PinEntryDialog(
-            profileName = stringResource(Res.string.profile_disable_biometric_for, currentProfile.name),
-            onVerify = { pin -> ProfileRepository.verifyPin(currentProfile.profileIndex, pin) },
-            onVerified = {
-                showBiometricDisablePin = false
-                scope.launch {
-                    val removed = try {
-                        withContext(Dispatchers.IO) {
-                            ProfileBiometricAuth.disable(1, currentProfile.userId)
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        false
-                    }
-                    biometricConfigured = !removed
-                    biometricDisableFailed = !removed
-                }
-            },
-            onDismiss = { showBiometricDisablePin = false },
-        )
-    }
-
-    if (saveFailed) {
-        NuvioStatusModal(
-            title = stringResource(if (isNew) Res.string.profile_edit_add_title else Res.string.profile_edit_edit_title),
-            message = stringResource(Res.string.profile_save_failed),
-            isVisible = true,
-            confirmText = stringResource(Res.string.action_ok),
-            onConfirm = { saveFailed = false },
-            onDismiss = { saveFailed = false },
-        )
-    }
-
-    if (deleteFailed) {
-        NuvioStatusModal(
-            title = stringResource(Res.string.profile_delete_title),
-            message = stringResource(Res.string.profile_delete_failed),
-            isVisible = true,
-            confirmText = stringResource(Res.string.action_ok),
-            onConfirm = { deleteFailed = false },
-            onDismiss = { deleteFailed = false },
-        )
-    }
-
-    if (biometricSetupFailed) {
-        NuvioStatusModal(
-            title = stringResource(Res.string.profile_biometric_setup_title),
-            message = stringResource(Res.string.profile_biometric_setup_failed),
-            isVisible = true,
-            confirmText = stringResource(Res.string.action_ok),
-            onConfirm = { biometricSetupFailed = false },
-            onDismiss = { biometricSetupFailed = false },
-        )
-    }
-
-    if (biometricDisableFailed) {
-        NuvioStatusModal(
-            title = stringResource(Res.string.profile_security),
-            message = biometricDisableFailedMessage
-                ?: stringResource(Res.string.profile_biometric_disable_failed),
-            isVisible = true,
-            confirmText = stringResource(Res.string.action_ok),
-            onConfirm = {
-                biometricDisableFailed = false
-                biometricDisableFailedMessage = null
-            },
-            onDismiss = {
-                biometricDisableFailed = false
-                biometricDisableFailedMessage = null
-            },
-        )
-    }
-
     if (showPinSetup && currentProfile != null) {
         PinSetupDialog(
             profileIndex = currentProfile.profileIndex,
             hasExistingPin = currentProfile.pinEnabled,
-            knownCurrentPin = unlockedPin,
             onDone = {
                 showPinSetup = false
-                unlockedPin = null
             },
             onDismiss = { showPinSetup = false },
         )
@@ -653,36 +422,20 @@ fun ProfileEditScreen(
         PinEntryDialog(
             profileName = stringResource(Res.string.profile_remove_pin_for, currentProfile.name),
             onVerify = { pin ->
-                val result = ProfileRepository.clearPin(currentProfile.profileIndex, pin)
-                if (result.unlocked && result.message != null) {
-                    biometricDisableFailedMessage = result.message
-                    biometricDisableFailed = true
+                ProfileRepository.clearPin(currentProfile.profileIndex, pin).also { result ->
+                    if (result.unlocked && result.message != null) pinClearNotice = result.message // fork:profiles:pin-notice
                 }
-                result
             },
             onVerified = {
                 showPinClear = false
-                if (currentProfile.profileIndex == 1) {
-                    scope.launch {
-                        biometricConfigured = try {
-                            if (currentProfile.userId.isBlank()) {
-                                true
-                            } else {
-                                ProfileBiometricAuth.isConfigured(1, currentProfile.userId)
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            true
-                        }
-                    }
-                }
             },
             onDismiss = {
                 showPinClear = false
             },
         )
     }
+
+    ForkProfileSecurityNotice(pinClearNotice) { pinClearNotice = null } // fork:profiles:pin-notice
 }
 
 @Composable
@@ -728,24 +481,19 @@ private fun ProfileIdentityCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (customAvatarUrl != null) {
-                        NuvioAsyncImage(
-                            imageUrl = customAvatarUrl,
+                        AsyncImage(
+                            model = customAvatarUrl,
                             contentDescription = name,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.size(88.dp).clip(CircleShape),
                             contentScale = ContentScale.Crop,
-                            animateIfPossible = true,
                         )
                     } else if (selectedAvatar != null) {
-                        val selectedAvatarImageUrl = avatarImageUrl(selectedAvatar)
-                        if (selectedAvatarImageUrl != null) {
-                            NuvioAsyncImage(
-                                imageUrl = selectedAvatarImageUrl,
-                                contentDescription = selectedAvatar.displayName,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop,
-                                animateIfPossible = true,
-                            )
-                        }
+                        AsyncImage(
+                            model = avatarImageUrl(selectedAvatar),
+                            contentDescription = selectedAvatar.displayName,
+                            modifier = Modifier.size(88.dp).clip(CircleShape),
+                            contentScale = ContentScale.Crop,
+                        )
                     } else if (name.isNotBlank()) {
                         Text(
                             text = name.take(1).uppercase(),
@@ -869,70 +617,16 @@ private fun ProfileOptionRow(
 }
 
 @Composable
-private fun ProfileOptionRow(
-    title: String,
-    description: String,
-    checked: Boolean,
-    enabled: Boolean = true,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                },
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                },
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                uncheckedTrackColor = MaterialTheme.colorScheme.outlineVariant,
-            ),
-        )
-    }
-}
-
-@Composable
 fun PinSetupDialog(
     profileIndex: Int,
     hasExistingPin: Boolean,
     onDone: () -> Unit,
     onDismiss: () -> Unit,
-    knownCurrentPin: String? = null,
 ) {
-    var step by remember {
-        mutableStateOf(if (hasExistingPin && knownCurrentPin == null) "current" else "new")
-    }
-    var currentPin by remember { mutableStateOf(knownCurrentPin.orEmpty()) }
-    var newPin by remember { mutableStateOf("") }
+    var step by remember { mutableStateOf(if (hasExistingPin) "current" else "new") }
+    var currentPin by remember { mutableStateOf("") }
+    var firstNewPin by remember { mutableStateOf("") } // fork:profiles:confirm-pin
+    val scope = rememberCoroutineScope()
 
     when (step) {
         "current" -> PinEntryDialog(
@@ -945,11 +639,11 @@ fun PinSetupDialog(
             onDismiss = onDismiss,
         )
 
-        "new" -> PinEntryDialog(
+        "new" -> PinEntryDialog( // fork:profiles:confirm-pin - enter twice before the PIN is saved
             profileName = stringResource(Res.string.profile_enter_new_pin),
             onVerify = { PinVerifyResult(unlocked = true) },
             onVerified = { pin ->
-                newPin = pin
+                firstNewPin = pin
                 step = "confirm"
             },
             onDismiss = onDismiss,
@@ -960,7 +654,7 @@ fun PinSetupDialog(
             PinEntryDialog(
                 profileName = stringResource(Res.string.profile_confirm_new_pin),
                 onVerify = { pin ->
-                    if (pin == newPin) {
+                    if (pin == firstNewPin) {
                         ProfileRepository.setPin(
                             profileIndex = profileIndex,
                             pin = pin,
@@ -970,46 +664,11 @@ fun PinSetupDialog(
                         PinVerifyResult(unlocked = false, message = mismatch)
                     }
                 },
-                onVerified = { onDone() },
+                onVerified = {
+                    onDone()
+                },
                 onDismiss = onDismiss,
             )
         }
-    }
-}
-
-@Composable
-private fun ProfileEditUnlockGate(
-    profile: NuvioProfile,
-    onUnlocked: (String?) -> Unit,
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val biometricEligible = profile.profileIndex == 1 && profile.userId.isNotBlank()
-    var biometricPending by remember { mutableStateOf(biometricEligible) }
-
-    LaunchedEffect(profile.profileIndex, profile.userId) {
-        if (!biometricEligible) return@LaunchedEffect
-        val result = try {
-            ProfileBiometricAuth.authenticate(profile.profileIndex, profile.userId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // A platform failure is never an unlock; fall back to the PIN prompt.
-            ProfileBiometricResult.Failed
-        }
-        when (result) {
-            ProfileBiometricResult.Success -> onUnlocked(null)
-            else -> biometricPending = false
-        }
-    }
-
-    Box(modifier = modifier.background(MaterialTheme.colorScheme.background))
-    if (!biometricPending) {
-        PinEntryDialog(
-            profileName = profile.name,
-            onVerify = { pin -> ProfileRepository.verifyPin(profile.profileIndex, pin) },
-            onVerified = { pin -> onUnlocked(pin) },
-            onDismiss = onCancel,
-        )
     }
 }

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.text.SpannableString
 import android.net.Uri
 import android.util.Log
 import android.util.TypedValue
@@ -89,6 +88,7 @@ import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -451,12 +451,16 @@ private fun ExoPlayerSurface(
     val ffmpegAudioRenderer = remember { AtomicReference<FfmpegAudioRenderer?>(null) }
     val cueNormalizingOutputRef = remember(playerSourceKey) { AtomicReference<CueNormalizingTextOutput?>(null) }
     val latestExternalSubtitleMimeType = rememberUpdatedState(selectedExternalSubtitleMimeType)
+    val latestLibassRenderMode = rememberUpdatedState(libassRenderMode)
+    val latestTunnelingEnabled = rememberUpdatedState(playerSettings.tunnelingEnabled)
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var videoAspectRatio by remember(playerSourceKey) { mutableStateOf(0f) }
     val latestVideoAspectRatio = rememberUpdatedState(videoAspectRatio)
     val latestControlsVisible = rememberUpdatedState(controlsVisible)
     var currentSubtitleStyle by remember { mutableStateOf(SubtitleStyleState.DEFAULT) }
     val subtitlePresenter = remember(playerSourceKey) { SubtitleCuePresenter { currentSubtitleStyle } }
+    val builtInRtlSession = remember(playerSourceKey) { PlayerSubtitleRtlFix.newSession() }
+    var lastSelectedTextTrackKey by remember(playerSourceKey) { mutableStateOf<String?>(null) }
     var sidecarControllerRef by remember { mutableStateOf<SidecarSubtitleController?>(null) }
     val subtitleStyleGuard = remember { SubtitleStyleGuard() }
     var decoderPriorityOverride by remember(playerSourceKey) { mutableStateOf<Int?>(null) }
@@ -704,6 +708,7 @@ private fun ExoPlayerSurface(
             shouldStripSdhProvider = { currentSubtitleStyle.stripSdh },
             volumeBoostAudioProcessor = volumeBoostAudioProcessor,
             audioPassthroughEnabled = playerSettings.androidAudioPassthroughEnabled,
+            rtlSession = builtInRtlSession,
             presentCues = { cues ->
                 val format = playerViewRef?.player?.currentTracks?.groups
                     ?.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
@@ -1047,7 +1052,10 @@ private fun ExoPlayerSurface(
 
     val pendingSubtitleTrackIndex = remember { mutableListOf<Int>() }
     val pendingAudioTrackSelection = remember { mutableListOf<TrackSelectionSnapshot>() }
+    // Ids of the audio tracks that were last known, which are still listed while the media loads.
+    val listedAudioTrackIds = remember { mutableListOf<String?>() }
     var subtitleSelectionJob by remember { mutableStateOf<Job?>(null) }
+    var addonSubtitleToReattach by remember { mutableStateOf<Pair<String, List<CuesWithTiming>>?>(null) }
     val isInPip = rememberIsInPictureInPicture()
     // Player size outside PiP, so PiP subtitles keep the full-screen size relative to the video.
     var playerSizeOutsidePip by remember { mutableStateOf(IntSize.Zero) }
@@ -1069,6 +1077,8 @@ private fun ExoPlayerSurface(
     LaunchedEffect(sidecarController) {
         val subtitle = attachedSidecarSubtitle ?: return@LaunchedEffect
         if (sidecarController.isSidecarActive()) return@LaunchedEffect
+        // fork:player:sidecar-restore - a rebuild that kept the loaded cues puts them back itself; loading again would undo their sync.
+        if (addonSubtitleToReattach != null) return@LaunchedEffect
         val restored = sidecarController.startSidecarAddonSubtitle(
             url = subtitle.url,
             headers = subtitle.headers,
@@ -1101,8 +1111,9 @@ private fun ExoPlayerSurface(
     }
 
     fun preserveAudioSelectionForReload(reason: String) {
-        pendingAudioTrackSelection.clear()
+        // Without tracks yet, a selection still waiting from the previous reload is the one to keep.
         val selection = exoPlayer.captureSelectedTrack(C.TRACK_TYPE_AUDIO) ?: return
+        pendingAudioTrackSelection.clear()
         pendingAudioTrackSelection.add(selection)
         Log.d(TAG, "$reason: preserving audio track index=${selection.index} id=${selection.id}")
     }
@@ -1169,6 +1180,20 @@ private fun ExoPlayerSurface(
 
     val firstFrameRendered = remember(exoPlayer) { AtomicBoolean(false) }
 
+    fun preserveSubtitleSelectionForNewPlayer() {
+        addonSubtitleToReattach =
+            (sidecarController.activeSidecarSubtitleKey ?: sidecarController.activeLibassExternalSubtitleKey)
+                ?.let { it to sidecarController.sidecarTimedCues }
+        if (exoPlayer.currentTracks.groups.none { it.type == C.TRACK_TYPE_TEXT }) return
+        val selectedIndex = if (C.TRACK_TYPE_TEXT in exoPlayer.trackSelectionParameters.disabledTrackTypes) {
+            -1
+        } else {
+            exoPlayer.captureSelectedTrack(C.TRACK_TYPE_TEXT)?.index ?: -1
+        }
+        pendingSubtitleTrackIndex.clear()
+        pendingSubtitleTrackIndex.add(selectedIndex)
+    }
+
     DisposableEffect(exoPlayer) {
         // Source and disc probes finish on another thread; once this player is gone their result is stale.
         var playerDisposed = false
@@ -1195,6 +1220,7 @@ private fun ExoPlayerSurface(
                 preserveAudioSelectionForReload("decoder fallback")
                 fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 decoderPriorityOverride = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                preserveSubtitleSelectionForNewPlayer()
                 latestOnError.value(null)
                 return
             }
@@ -1395,6 +1421,8 @@ private fun ExoPlayerSurface(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                // The start position is for the next player.
+                if (isBeingReplaced) return
                 val stateName = when (playbackState) {
                     Player.STATE_IDLE -> "IDLE"
                     Player.STATE_BUFFERING -> "BUFFERING"
@@ -1502,6 +1530,7 @@ private fun ExoPlayerSurface(
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 InAppLogger.info("ExoPlayer/Android", "videoSize=${videoSize.toLogSummary()}")
+                dispatchExoPlayerSnapshot() // fork:player:snapshot-args
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     // Include anamorphic pixel width so fitted subtitle geometry follows
                     // the display aspect ratio reported by Media3.
@@ -1521,18 +1550,39 @@ private fun ExoPlayerSurface(
                 }
             }
 
+            private var isBeingReplaced = false
+
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                // The pending selections are for the next player.
+                if (isBeingReplaced) return
                 Log.d(TAG, "onTracksChanged: ${tracks.groups.size} groups total")
+                val selectedTextTrackKey = selectedTextTrackKey(tracks)
+                if (selectedTextTrackKey != lastSelectedTextTrackKey) {
+                    lastSelectedTextTrackKey = selectedTextTrackKey
+                    builtInRtlSession.reset()
+                }
                 InAppLogger.info("ExoPlayer/Android", "tracksChanged groups=${tracks.groups.size}")
                 if (!tracks.isEmpty) UsenetPlayback.markStartup(sourceUrl, "tracks_known")
                 exoPlayer.logCurrentTracks("onTracksChanged")
                 exoPlayer.logSelectedPlaybackDetails("onTracksChanged")
+                val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                if (audioGroups.isNotEmpty()) {
+                    listedAudioTrackIds.clear()
+                    audioGroups.mapTo(listedAudioTrackIds) { it.mediaTrackGroup.getFormat(0).id }
+                }
                 pendingAudioTrackSelection.firstOrNull()?.let { selection ->
                     if (tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
                         pendingAudioTrackSelection.clear()
                         val restored = exoPlayer.restoreTrackSelection(selection)
                         Log.d(TAG, "onTracksChanged: restored pending audio selection=$restored")
                     }
+                }
+                if (
+                    sidecarController.isSidecarActive() ||
+                    sidecarController.activeLibassExternalSubtitleKey != null
+                ) {
+                    // An add-on subtitle attached in the meantime replaces it.
+                    pendingSubtitleTrackIndex.clear()
                 }
                 if (pendingSubtitleTrackIndex.isNotEmpty() && tracks.groups.isNotEmpty()) {
                     val idx = pendingSubtitleTrackIndex.removeAt(0)
@@ -1581,6 +1631,7 @@ private fun ExoPlayerSurface(
                         }
                         preserveAudioSelectionForReload("assVideoEffects")
                         fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        isBeingReplaced = true
                         videoEffectsNeeded = true
                     }
                 }
@@ -2065,10 +2116,20 @@ private fun ExoPlayerSurface(
 
                 override fun selectAudioTrack(index: Int) {
                     InAppLogger.info("ExoPlayer/Android", "select audio track index=$index")
+                    if (exoPlayer.currentTracks.groups.none { it.type == C.TRACK_TYPE_AUDIO }) {
+                        // The media is still loading: select it once its tracks are known.
+                        pendingAudioTrackSelection.clear()
+                        val uniqueId = listedAudioTrackIds.getOrNull(index)
+                            ?.takeIf { id -> listedAudioTrackIds.count { it == id } == 1 }
+                        pendingAudioTrackSelection.add(TrackSelectionSnapshot(C.TRACK_TYPE_AUDIO, index, uniqueId))
+                        return
+                    }
                     exoPlayer.selectTrackByIndex(C.TRACK_TYPE_AUDIO, index)
                 }
 
                 override fun applyAudioLanguagePreferences(languages: List<String>) {
+                    // Only called without a chosen track, so an automatic one must not outlive its languages.
+                    pendingAudioTrackSelection.clear()
                     exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                         .buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
@@ -2080,6 +2141,12 @@ private fun ExoPlayerSurface(
                     InAppLogger.info("ExoPlayer/Android", "select subtitle track index=$index")
                     Log.d(TAG, "selectSubtitleTrack: index=$index")
                     attachedSidecarSubtitle = null
+                    if (exoPlayer.currentTracks.isEmpty || pendingSubtitleTrackIndex.isNotEmpty()) {
+                        // The media is still loading: select it once its tracks are known.
+                        pendingSubtitleTrackIndex.clear()
+                        pendingSubtitleTrackIndex.add(index)
+                    }
+                    builtInRtlSession.reset()
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
                     aiostreamsAss?.clearExternal()
                     if (index < 0) {
@@ -2102,6 +2169,8 @@ private fun ExoPlayerSurface(
                 override fun setSubtitleUri(url: String) {
                     Log.d(TAG, "setSubtitleUri: url=${url.redactedForLogs()}")
                     InAppLogger.info("ExoPlayer/Android", "set external subtitle url=${InAppLogger.redactUrl(url)}")
+                    pendingSubtitleTrackIndex.clear()
+                    builtInRtlSession.reset()
                     subtitleSelectionJob?.cancel()
                     attachedSidecarSubtitle = null
                     if (aiostreamsAss != null && PlayerSubtitleUtils.mimeTypeFromUrl(url) == MimeTypes.TEXT_SSA) {
@@ -2118,6 +2187,24 @@ private fun ExoPlayerSurface(
                             }
                         }
                         return
+                    }
+                    val canRenderExternalTrack = canRenderLibassExternalTrack(
+                        libassRenderMode = latestLibassRenderMode.value,
+                        tunnelingEnabled = latestTunnelingEnabled.value,
+                        hasActiveAssVideoEffect = videoEffectsNeeded,
+                    )
+                    if (sidecarController.canAttachAddonSubtitleViaLibass(url, useLibass, canRenderExternalTrack)) {
+                        Log.d(TAG, "setSubtitleUri: using libass external track for url=${url.redactedForLogs()}")
+                        sidecarController.stopSidecarAddonSubtitle(clearView = true)
+                        val headers = externalSubtitles.firstOrNull { it.url == url }?.headers.orEmpty()
+                        if (sidecarController.startLibassAddonSubtitle(url = url, headers = headers)) {
+                            attachedAddonSubtitleConfig = null
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                .buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                .build()
+                            return
+                        }
                     }
                     if (sidecarController.canAttachAddonSubtitleViaSidecar(url, useLibass)) {
                         Log.d(TAG, "setSubtitleUri: using buffer-preserving sidecar for url=${url.redactedForLogs()}")
@@ -2174,6 +2261,8 @@ private fun ExoPlayerSurface(
                             .buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                            // The role only counts without a preferred language, which this track can't match.
+                            .setPreferredTextLanguage(null)
                             .setPreferredTextRoleFlags(C.ROLE_FLAG_SUBTITLE)
                             .build()
                         Log.d(TAG, "setSubtitleUri: track params set before prepare, textDisabled=${exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)}")
@@ -2187,6 +2276,7 @@ private fun ExoPlayerSurface(
                 override fun clearExternalSubtitle() {
                     Log.d(TAG, "clearExternalSubtitle called")
                     InAppLogger.info("ExoPlayer/Android", "clear external subtitle")
+                    builtInRtlSession.reset()
                     subtitleSelectionJob?.cancel()
                     attachedSidecarSubtitle = null
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
@@ -2216,6 +2306,7 @@ private fun ExoPlayerSurface(
                 override fun clearExternalSubtitleAndSelect(trackIndex: Int) {
                     Log.d(TAG, "clearExternalSubtitleAndSelect: trackIndex=$trackIndex")
                     InAppLogger.info("ExoPlayer/Android", "clear external subtitle and select builtInIndex=$trackIndex")
+                    builtInRtlSession.reset()
                     subtitleSelectionJob?.cancel()
                     attachedSidecarSubtitle = null
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
@@ -2346,6 +2437,19 @@ private fun ExoPlayerSurface(
                 override fun hdrDiagnostics(): String? = exoPlayer.videoFormat?.hdrDiagnosticsLine(
                     hdrOutput = if (hdrOutputEnabled.get()) "native" else "sdr-requested",
                 )
+            }.also { controller ->
+                addonSubtitleToReattach?.let { (url, cues) ->
+                    // Loaded cues may have been synced, so they are kept instead of loaded again.
+                    if (sidecarController.startPreparedSidecarSubtitle(url, cues)) {
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                            .build()
+                    } else {
+                        controller.setSubtitleUri(url)
+                    }
+                }
+                addonSubtitleToReattach = null
             }),
         )
     }
@@ -3720,9 +3824,10 @@ private class NuvioLibmpvView(
         val paused = mpv.getPropertyBoolean("pause") ?: true
         val pausedForCache = mpv.getPropertyBoolean("paused-for-cache") ?: false
         val idle = mpv.getPropertyBoolean("core-idle") ?: false
-        val ended = mpv.getPropertyBoolean("eof-reached") ?: false
+        // Read in this order: a seek that finds no data goes from seeking straight to EOF.
         val seeking = mpv.getPropertyBoolean("seeking") ?: false
         val seekable = mpv.getPropertyBoolean("seekable") ?: true
+        val ended = mpv.getPropertyBoolean("eof-reached") ?: false
         val cacheBufferingState = mpv.getPropertyInt("cache-buffering-state")
         cacheSpeedBytesPerSecond = mpv.getPropertyInt("cache-speed")
             ?.takeIf { it >= 0 }
@@ -3741,7 +3846,7 @@ private class NuvioLibmpvView(
         val cachePositionMs = mpv.getPropertyDouble("demuxer-cache-time").toMillis()
         val isCacheBuffering = cacheBufferingState != null && cacheBufferingState in 0 until 100
         val isLoading = pausedForCache ||
-            (!paused && !ended && (seeking || isCacheBuffering || (idle && durationMs <= 0L)))
+            (!ended && (seeking || (!paused && (isCacheBuffering || (idle && durationMs <= 0L)))))
         val videoWidth = mpv.getPropertyInt("video-out-params/dw")
             ?: mpv.getPropertyInt("video-params/dw")
             ?: 0
@@ -5141,19 +5246,23 @@ private data class TrackSelectionSnapshot(
     val trackType: Int,
     val index: Int,
     val id: String?,
-    val language: String?,
-    val label: String?,
-    val sampleMimeType: String?,
-    val codecs: String?,
-    val channelCount: Int,
-    val roleFlags: Int,
+    val language: String? = null,
+    val label: String? = null,
+    val sampleMimeType: String? = null,
+    val codecs: String? = null,
+    val channelCount: Int = Format.NO_VALUE,
+    val roleFlags: Int = 0,
 )
 
 private fun ExoPlayer.captureSelectedTrack(trackType: Int): TrackSelectionSnapshot? {
+    // A track that was just requested isn't selected in currentTracks yet.
+    val requested = currentTracks.groups.firstOrNull {
+        it.type == trackType && it.mediaTrackGroup in trackSelectionParameters.overrides
+    }
     var idx = 0
     for (group in currentTracks.groups) {
         if (group.type != trackType) continue
-        if (group.isSelected) {
+        if (group == requested || requested == null && group.isSelected) {
             val format = group.mediaTrackGroup.getFormat(0)
             return TrackSelectionSnapshot(
                 trackType = trackType,
@@ -5173,17 +5282,21 @@ private fun ExoPlayer.captureSelectedTrack(trackType: Int): TrackSelectionSnapsh
 }
 
 private fun ExoPlayer.restoreTrackSelection(selection: TrackSelectionSnapshot): Boolean {
+    // Several tracks can match, so the one at the same position goes first.
+    fun selectMatch(description: String, matches: (Format) -> Boolean): Boolean =
+        selectTrackByPredicate(selection.trackType, "index=${selection.index} $description") { idx, format ->
+            idx == selection.index && matches(format)
+        } || selectTrackByPredicate(selection.trackType, description) { _, format -> matches(format) }
+
     selection.id?.takeIf { it.isNotBlank() }?.let { id ->
-        val restored = selectTrackByPredicate(selection.trackType, "id=$id") { _, format ->
-            format.id == id
-        }
+        val restored = selectMatch("id=$id") { format -> format.id == id }
         if (restored) {
             return true
         }
     }
 
     selection.label?.takeIf { it.isNotBlank() }?.let { label ->
-        val restored = selectTrackByPredicate(selection.trackType, "label=$label") { _, format ->
+        val restored = selectMatch("label=$label") { format ->
             format.label.equals(label, ignoreCase = true) &&
                 (selection.language.isNullOrBlank() ||
                     format.language.equals(selection.language, ignoreCase = true))
@@ -6028,6 +6141,7 @@ private class SubtitleOffsetRenderersFactory(
     private val shouldStripSdhProvider: () -> Boolean,
     private val volumeBoostAudioProcessor: PlayerOutputAudioProcessor,
     private val audioPassthroughEnabled: Boolean,
+    private val rtlSession: PlayerSubtitleRtlFix.Session,
     private val presentCues: (List<Cue>) -> List<Cue>,
     private val videoBoundsFractionProvider: () -> RectF?,
     private val onTextOutputCreated: (CueNormalizingTextOutput) -> Unit = {},
@@ -6160,6 +6274,7 @@ private class SubtitleOffsetRenderersFactory(
             delegate = output,
             shouldNormalizeCuePositionProvider = shouldNormalizeCuePositionProvider,
             shouldStripSdhProvider = shouldStripSdhProvider,
+            rtlSession = rtlSession,
             presentCues = presentCues,
             videoBoundsFractionProvider = videoBoundsFractionProvider,
         ).also(onTextOutputCreated)
@@ -6201,10 +6316,26 @@ private class DolbyFreeMediaCodecSelector(
     }
 }
 
+private fun selectedTextTrackKey(tracks: androidx.media3.common.Tracks): String? {
+    var textIdx = 0
+    for (group in tracks.groups) {
+        if (group.type != C.TRACK_TYPE_TEXT) continue
+        for (i in 0 until group.length) {
+            if (group.isTrackSelected(i)) {
+                val format = group.getTrackFormat(i)
+                return "$textIdx:${format.id.orEmpty()}:${format.language.orEmpty()}:${format.label.orEmpty()}:${format.sampleMimeType.orEmpty()}"
+            }
+            textIdx++
+        }
+    }
+    return null
+}
+
 private class CueNormalizingTextOutput(
     private val delegate: TextOutput,
     private val shouldNormalizeCuePositionProvider: () -> Boolean,
     private val shouldStripSdhProvider: () -> Boolean,
+    private val rtlSession: PlayerSubtitleRtlFix.Session,
     private val presentCues: (List<Cue>) -> List<Cue>,
     private val videoBoundsFractionProvider: () -> RectF?,
 ) : TextOutput {
@@ -6230,7 +6361,7 @@ private class CueNormalizingTextOutput(
     }
 
     private fun processCue(cue: Cue): Cue? {
-        var processed = fixRtlCueText(cue)
+        var processed = cue
         if (shouldStripSdhProvider()) {
             val text = processed.text?.toString() ?: return processed
             val filtered = SubtitleSdhFilter.filter(text) ?: return null
@@ -6238,6 +6369,7 @@ private class CueNormalizingTextOutput(
                 processed = processed.buildUpon().setText(filtered).build()
             }
         }
+        processed = rtlSession.fixCue(processed)
         if (shouldNormalizeCuePositionProvider()) {
             processed = normalizeCuePosition(processed)
         }
@@ -6275,42 +6407,6 @@ private class CueNormalizingTextOutput(
             .setLine(Cue.DIMEN_UNSET, Cue.TYPE_UNSET)
             .setLineAnchor(Cue.TYPE_UNSET)
             .build()
-    }
-
-    private fun fixRtlCueText(cue: Cue): Cue {
-        val text = cue.text ?: return cue
-        if (!containsRtlChars(text)) return cue
-        val original = text.toString()
-        val fixed = original.split('\n').joinToString("\n") { line ->
-            moveLeadingRtlPunctuationToEnd(line)
-        }
-        if (fixed == original) return cue
-        return cue.buildUpon().setText(SpannableString(fixed)).build()
-    }
-
-    private fun moveLeadingRtlPunctuationToEnd(line: String): String {
-        if (line.isEmpty()) return line
-        var end = 0
-        while (end < line.length && line[end] in RTL_PUNCTUATION) end++
-        if (end == 0) return line
-        return line.substring(end) + line.substring(0, end)
-    }
-
-    private fun containsRtlChars(text: CharSequence): Boolean {
-        for (char in text) {
-            val directionality = Character.getDirectionality(char)
-            if (
-                directionality == Character.DIRECTIONALITY_RIGHT_TO_LEFT ||
-                directionality == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
-            ) {
-                return true
-            }
-        }
-        return false
-    }
-
-    companion object {
-        private val RTL_PUNCTUATION = setOf('.', ',', '?', '!', '-', ':', ';', '…', ')', '(')
     }
 }
 

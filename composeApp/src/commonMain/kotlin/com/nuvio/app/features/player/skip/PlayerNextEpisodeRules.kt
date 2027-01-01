@@ -45,7 +45,7 @@ object PlayerNextEpisodeRules {
             if (durationMs <= 0L) return false
 
             // Use the same post-credits detection as the skip button so the
-            // next-episode card never appears over a post-credits scene.
+            // next-episode card never appears over a known post-credits scene.
             val latestOutro = outroSegments.maxByOrNull { it.endTime }
             val postCreditsScene = latestOutro?.findFollowingPostCreditsScene(skipIntervals, durationMs)
 
@@ -56,8 +56,8 @@ object PlayerNextEpisodeRules {
                     durationMs, thresholdMode, thresholdPercent, thresholdMinutesBeforeEnd
                 )
                 val isHeuristic = postCreditsScene.provider == "heuristic"
-                // A heuristic tail (a short preview after the ending) must not hold the card back
-                // until the file ends: show it at the user's trigger point.
+                // fork:player:heuristic-tail - a heuristic tail (a short preview after the ending) must not hold
+                // the card back: show it at the user's trigger point.
                 return if (isHeuristic) {
                     positionMs >= userTriggerMs
                 } else {
@@ -113,12 +113,33 @@ object PlayerNextEpisodeRules {
         }
     }
 
+    fun postCreditsSkipStartMs(
+        skipIntervals: List<SkipInterval>,
+        durationMs: Long,
+    ): Long? =
+        skipIntervals
+            .filter {
+                it.startTime.isFinite() &&
+                    it.internalSkipAction(skipIntervals, durationMs)?.skipsToPostCredits == true
+            }
+            .minOfOrNull { (it.startTime * 1_000.0).toLong() }
+
+    /**
+     * Whether an episode's release has passed. Zoned timestamps use their exact instant and plain
+     * dates mean UTC midnight, like the calendar and the availability badges. Blank or unparseable
+     * values count as aired. // fork:player:release-time
+     */
+    fun hasEpisodeAired(
+        raw: String?,
+        nowEpochMs: Long = EpisodeReleaseDatePlatform.nowEpochMs(),
+    ): Boolean = isEpisodeReleaseAired(raw, nowEpochMs) ?: true
+
     /**
      * How far a movie is into its ending, for the More Like This card:
      * 0 = not yet, 1 = last 4 minutes, 2 = last 30 seconds, 3 = playback ended.
      * The card shows while the stage is above the one the user last dismissed it at, so a
      * dismissal in the 4-minute window brings it back at 30 seconds, and it always returns
-     * when playback really ends.
+     * when playback really ends. // fork:player:movie-recommendation
      */
     fun movieRecommendationStage(positionMs: Long, durationMs: Long, isEnded: Boolean): Int {
         if (isEnded) return MOVIE_RECOMMENDATION_STAGE_ENDED
@@ -137,27 +158,6 @@ object PlayerNextEpisodeRules {
     const val MOVIE_RECOMMENDATION_STAGE_ENDED = 3
     private const val MOVIE_RECOMMENDATION_FIRST_MS = 4L * 60_000L
     private const val MOVIE_RECOMMENDATION_FINAL_MS = 30_000L
-
-    fun postCreditsSkipStartMs(
-        skipIntervals: List<SkipInterval>,
-        durationMs: Long,
-    ): Long? =
-        skipIntervals
-            .filter {
-                it.startTime.isFinite() &&
-                    it.internalSkipAction(skipIntervals, durationMs)?.skipsToPostCredits == true
-            }
-            .minOfOrNull { (it.startTime * 1_000.0).toLong() }
-
-    /**
-     * Whether an episode's release has passed. Zoned timestamps use their exact instant and plain
-     * dates mean UTC midnight, like the calendar and the availability badges. Blank or unparseable
-     * values count as aired.
-     */
-    fun hasEpisodeAired(
-        raw: String?,
-        nowEpochMs: Long = EpisodeReleaseDatePlatform.nowEpochMs(),
-    ): Boolean = isEpisodeReleaseAired(raw, nowEpochMs) ?: true
 
     val OUTRO_SEGMENT_TYPES = setOf("outro", "ed", "mixed-ed")
 

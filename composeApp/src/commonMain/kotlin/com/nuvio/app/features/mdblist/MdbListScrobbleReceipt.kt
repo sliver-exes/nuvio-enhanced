@@ -10,14 +10,14 @@ internal data class MdbListScrobbleReceipt(
     val progress: Float,
     val timestamp: String,
     val playbackId: Long?,
+    val completionPercent: Float = MdbListProgressProjection.COMPLETION_PERCENT,
     val serverAction: String? = null
 ) {
-    // The server decides what a v2 call recorded: only "scrobble" is a watch, a pause never is.
     val isWatched: Boolean
         get() = when (serverAction) {
             "scrobble" -> true
             "pause", "start", "skip" -> false
-            else -> action != TrackingScrobbleAction.START && progress >= MdbListProgressProjection.COMPLETION_PERCENT
+            else -> action != TrackingScrobbleAction.START && progress >= completionPercent
         }
 }
 
@@ -25,7 +25,8 @@ internal fun decodeMdbListScrobbleReceipt(
     response: MdbListHttpResponse,
     target: MdbListMutationTarget,
     action: TrackingScrobbleAction,
-    nowEpochMs: Long
+    nowEpochMs: Long,
+    completionPercent: Float = MdbListProgressProjection.COMPLETION_PERCENT
 ): MdbListScrobbleReceipt {
     val body = mdbListResponseElement(response.body).objectValue()
     val acceptedActions = if (action == TrackingScrobbleAction.START) setOf("start") else setOf("pause", "stop", "scrobble", "skip")
@@ -54,7 +55,7 @@ internal fun decodeMdbListScrobbleReceipt(
         ?: response.header("Date")?.let {
         runCatching { Instant.fromEpochMilliseconds(it.fromHttpToGmtDate().timestamp).toString() }.getOrNull()
     } ?: Instant.fromEpochMilliseconds(nowEpochMs).toString()
-    return MdbListScrobbleReceipt(resolved, action, progress, timestamp, body.number("id")?.takeIf { it > 0 }, serverAction)
+    return MdbListScrobbleReceipt(resolved, action, progress, timestamp, body.number("id")?.takeIf { it > 0 }, completionPercent, serverAction)
 }
 
 internal fun MdbListSyncSnapshot.applyScrobble(receipt: MdbListScrobbleReceipt): MdbListSyncSnapshot {

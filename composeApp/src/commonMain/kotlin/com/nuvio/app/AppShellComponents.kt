@@ -163,6 +163,7 @@ internal data class AppTabActions(
     val onSwitchProfile: (() -> Unit)? = null,
     val onEditProfile: (() -> Unit)? = null,
     val onHomescreenSettingsClick: () -> Unit = {},
+    val onCatalogsSettingsClick: () -> Unit = {},
     val onMetaScreenSettingsClick: () -> Unit = {},
     val onContinueWatchingSettingsClick: () -> Unit = {},
     val onAddonsSettingsClick: () -> Unit = {},
@@ -209,7 +210,7 @@ internal fun AppTabHost(
                         onContinueWatchingLongPress = actions.onContinueWatchingLongPress,
                         continueWatchingDisintegrationRequest = state.continueWatchingDisintegrationRequest,
                         onFolderClick = actions.onFolderClick,
-                        onFirstCatalogRendered = actions.onInitialHomeContentRendered,
+                        onInitialContentRendered = actions.onInitialHomeContentRendered,
                     )
                 }
             }
@@ -267,6 +268,7 @@ internal fun AppTabHost(
                     onEditProfile = actions.onEditProfile,
                     onPosterClick = actions.onPosterClick,
                     onHomescreenClick = actions.onHomescreenSettingsClick,
+                    onCatalogsClick = actions.onCatalogsSettingsClick,
                     onMetaScreenClick = actions.onMetaScreenSettingsClick,
                     onContinueWatchingClick = actions.onContinueWatchingSettingsClick,
                     onAddonsClick = actions.onAddonsSettingsClick,

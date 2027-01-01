@@ -1,16 +1,12 @@
 package com.nuvio.app.features.streams
 
 import com.nuvio.app.core.build.AppFeaturePolicy
-import com.nuvio.app.features.p2p.mergeP2pTrackers
+import com.nuvio.app.features.p2p.mergeP2pTrackers // fork:streams:models
 import com.nuvio.app.features.servers.ServerPlaybackTarget
+import com.nuvio.app.features.usenet.BUILT_IN_USENET_GROUP_ID
 import com.nuvio.app.features.usenet.UsenetRepository
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
-
-const val DOWNLOADED_ADDON_ID = "downloaded"
-
-/** The built-in source that lists indexed rclone files of the title. */
-const val RCLONE_ADDON_ID = "rclone"
+import kotlinx.serialization.Transient // fork:streams:models
 
 @Serializable
 data class StreamSubtitle(
@@ -41,6 +37,8 @@ data class StreamItem(
     val externalSubtitles: List<StreamSubtitle> = emptyList(),
     val badges: List<StreamBadge> = emptyList(),
     val serverTarget: ServerPlaybackTarget? = null,
+    /** A built-in Usenet result's label: the name its settings give, or its indexer's. Results are filtered by it. */
+    val usenetLabel: String? = null,
     /** True when [url] was produced by Nuvio's own debrid resolver, not returned by the add-on. */
     val debridResolved: Boolean = false,
     /** An NZB to play through the Usenet engine, from an addon or the built-in indexer search. */
@@ -58,7 +56,7 @@ data class StreamItem(
     val usenetSeason: Int? = null,
     val usenetEpisode: Int? = null,
     /** Set when its own text names another season than the one asked for; kept out of the list until asked for. */
-    @Transient val otherSeason: Boolean = false,
+    @Transient val otherSeason: Boolean = false, // fork:streams:models
 ) {
     val streamLabel: String
         get() = name?.takeIf { it.isNotBlank() } ?: "Stream"
@@ -151,7 +149,7 @@ data class StreamItem(
         get() = fileIdx ?: torrentSchemeUri.extractTorrentSchemeFileIdx()
 
     val p2pTrackers: List<String>
-        get() = mergeP2pTrackers(
+        get() = mergeP2pTrackers( // fork:streams:models
             sources.filter { it.startsWith("tracker:") },
             clientResolve?.sources.orEmpty(),
             listOfNotNull(torrentMagnetUri, clientResolve?.magnetUri),
@@ -227,10 +225,6 @@ private fun String?.extractBtihInfoHash(): String? {
         .takeIf { it.isNotEmpty() }
 }
 
-/** Something to fetch: a URL, torrent, NZB or resolver. Notice rows ("Donation needed.", "Join the Discord") have none. */
-fun StreamItem.hasDownloadSource(): Boolean =
-    !url.isNullOrBlank() || !infoHash.isNullOrBlank() || isUsenet || clientResolve != null || serverTarget != null
-
 fun StreamItem.isSelectableForPlayback(debridEnabled: Boolean): Boolean =
     playableDirectUrl != null ||
         (isUsenet && UsenetRepository.isSupported) ||
@@ -250,7 +244,7 @@ data class StreamBehaviorHints(
     // ClearKey DRM pairs as `kid:key,kid:key` (hex), see [toStreamClearKeys].
     val clearKeys: String? = null,
     // Offset the add-on asks the player to start this stream with; a delay the user set wins.
-    val audioDelayMs: Int? = null,
+    val audioDelayMs: Int? = null, // fork:streams:models
 )
 
 data class StreamProxyHeaders(
@@ -344,28 +338,25 @@ data class AddonStreamGroup(
     val streams: List<StreamItem>,
     val isLoading: Boolean = false,
     val error: String? = null,
+    /** The name shown for the group when it differs from [addonName], as built-in Usenet's own name. */
+    val displayName: String? = null,
 )
 
-/** Failed, timed out or answered with nothing: worth asking the addon again. */
-val AddonStreamGroup.needsRetry: Boolean
-    get() = !isLoading && (error != null || streams.isEmpty())
-
-val StreamItem.isLocalDownload: Boolean
-    get() = addonId == DOWNLOADED_ADDON_ID
-
-val AddonStreamGroup.isLocalDownload: Boolean
-    get() = addonId == DOWNLOADED_ADDON_ID
-
-val StreamItem.isRcloneSource: Boolean
-    get() = addonId == RCLONE_ADDON_ID
-
-val AddonStreamGroup.isRcloneSource: Boolean
-    get() = addonId == RCLONE_ADDON_ID
-
-/** Sources that sit above every addon: the downloaded copy first, then the user's own rclone files. */
-internal fun List<AddonStreamGroup>.splitOwnSources(): Pair<List<AddonStreamGroup>, List<AddonStreamGroup>> {
-    val (own, others) = partition { it.isLocalDownload || it.isRcloneSource }
-    return own.sortedBy { if (it.isLocalDownload) 0 else 1 } to others
+/**
+ * The groups the source chips offer: built-in Usenet's results split by their labels, one chip per
+ * indexer unless the settings give Usenet one name. The list of all results keeps its group whole,
+ * in the search's order.
+ */
+fun List<AddonStreamGroup>.chipGroups(): List<AddonStreamGroup> = flatMap { group ->
+    if (group.addonId != BUILT_IN_USENET_GROUP_ID) return@flatMap listOf(group)
+    val labelled = group.streams.groupBy { it.usenetLabel }
+    if (group.streams.isEmpty() || null in labelled.keys) {
+        return@flatMap listOf(group.copy(addonName = group.displayName ?: group.addonName))
+    }
+    labelled.map { (label, streams) ->
+        AddonStreamGroup(addonName = label.orEmpty(), addonId = "$BUILT_IN_USENET_GROUP_ID:$label", streams = streams,
+            isLoading = group.isLoading)
+    }
 }
 
 enum class StreamsEmptyStateReason {
@@ -388,28 +379,14 @@ data class StreamsUiState(
     val isDirectAutoPlayFlow: Boolean = false,
     val showDirectAutoPlayOverlay: Boolean = false,
     val overlayMessage: String? = null,
-    val smartAutoPlaySearch: SmartAutoPlaySearch? = null,
-    val showOtherSeasons: Boolean = false,
+    val smartAutoPlaySearch: SmartAutoPlaySearch? = null, // fork:streams:models
+    val showOtherSeasons: Boolean = false, // fork:streams:models
 ) {
-    private val seasonScopedGroups: List<AddonStreamGroup>
-        get() = if (showOtherSeasons) groups else groups.map { group ->
-            if (group.streams.any { it.otherSeason }) group.copy(streams = group.streams.filterNot { it.otherSeason }) else group
-        }
-
     val filteredGroups: List<AddonStreamGroup>
-        get() = seasonScopedGroups.let { scoped ->
-            if (selectedFilter == null) scoped else scoped.filter { it.addonId == selectedFilter }
+        get() = seasonScopedGroups(groups, showOtherSeasons).let { scoped -> // fork:streams:models
+            if (selectedFilter == null) scoped
+            else scoped.chipGroups().filter { it.addonId == selectedFilter }
         }
-
-    /** Streams of the shown addon filter that name another season, whether or not they are shown. */
-    val otherSeasonCount: Int
-        get() = groups
-            .filter { selectedFilter == null || it.addonId == selectedFilter }
-            .sumOf { group -> group.streams.count { it.otherSeason } }
-
-    /** Every stream that is not of another season: what auto-play and fallbacks may pick from. */
-    val inSeasonStreams: List<StreamItem>
-        get() = groups.flatMap { it.streams }.filterNot { it.otherSeason }
 
     val allStreams: List<StreamItem>
         get() = filteredGroups.flatMap { it.streams }
@@ -417,9 +394,3 @@ data class StreamsUiState(
     val hasAnyStreams: Boolean
         get() = groups.any { it.streams.isNotEmpty() }
 }
-
-data class SmartAutoPlaySearch(
-    val loadedSources: Int,
-    val totalSources: Int,
-    val candidateSummary: String?,
-)

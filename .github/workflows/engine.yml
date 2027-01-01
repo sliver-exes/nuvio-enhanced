@@ -164,6 +164,7 @@ jobs:
       - name: Install build tools
         run: |
           for t in ninja cmake; do command -v "$t" >/dev/null || brew install "$t"; done
+          command -v rg >/dev/null || brew install ripgrep
           cmake --version
 
       - name: Build XCFramework (macOS, iOS, iOS simulator)

@@ -314,11 +314,8 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
         pendingP2pSwitch = PendingPlayerP2pSwitch(stream = stream, episode = null, isAutoPlay = false)
         return
     }
-    val leavingPlaceholder = isShortPlaceholderDuration(playbackSnapshot.durationMs)
-    val currentPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
-    // While the resume seek is still pending the snapshot holds 0; keep the saved resume point then.
-    // Decided before the source fields change, because the playback key is derived from them.
-    val resumeSeekReached = initialSeekApplied && playbackSnapshotKey == activePlaybackKey
+    val leavingPlaceholder = isShortPlaceholderDuration(playbackSnapshot.durationMs) // fork:player:placeholder-resume
+    val reachedPositionMs = reachedPositionMs()
     flushWatchProgress()
     stopActiveP2pStream()
     // A newer engine session has already replaced it; otherwise the source it played is left.
@@ -350,16 +347,13 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints)
     currentStreamFilename = stream.behaviorHints.filename
     currentStreamInfoHash = stream.infoHash
-    if (!leavingPlaceholder && resumeSeekReached) {
-        activeInitialPositionMs = currentPositionMs
-        activeInitialProgressFraction = null
-    }
+    if (!leavingPlaceholder) continueFrom(reachedPositionMs) // fork:player:placeholder-resume
     showSourcesPanel = false
     controlsVisible = true
     InAppLogger.info(
         "Player/P2P",
         "switch source hash=$infoHash fileIdx=${stream.p2pFileIdx ?: -1} filename=${stream.behaviorHints.filename.orEmpty()} " +
-            "trackers=${stream.p2pTrackers.size} resumeMs=$currentPositionMs addon=${stream.addonName} stream=${stream.streamLabel}",
+            "trackers=${stream.p2pTrackers.size} resumeMs=$reachedPositionMs addon=${stream.addonName} stream=${stream.streamLabel}",
     )
 }
 
@@ -537,11 +531,8 @@ internal fun PlayerScreenRuntime.switchToSource(
         )
         return
     }
-    val leavingPlaceholder = isShortPlaceholderDuration(playbackSnapshot.durationMs)
-    val currentPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
-    // While the resume seek is still pending the snapshot holds 0; keep the saved resume point then.
-    // Decided before the source fields change, because the playback key is derived from them.
-    val resumeSeekReached = initialSeekApplied && playbackSnapshotKey == activePlaybackKey
+    val leavingPlaceholder = isShortPlaceholderDuration(playbackSnapshot.durationMs) // fork:player:placeholder-resume
+    val reachedPositionMs = reachedPositionMs()
     flushWatchProgress()
     stopActiveP2pStream()
     // A newer engine session has already replaced it; otherwise the source it played is left.
@@ -568,10 +559,7 @@ internal fun PlayerScreenRuntime.switchToSource(
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints, url)
     currentStreamFilename = stream.behaviorHints.filename
     currentStreamInfoHash = stream.infoHash
-    if (!leavingPlaceholder && resumeSeekReached) {
-        activeInitialPositionMs = currentPositionMs
-        activeInitialProgressFraction = null
-    }
+    if (!leavingPlaceholder) continueFrom(reachedPositionMs) // fork:player:placeholder-resume
     showSourcesPanel = false
     controlsVisible = true
     InAppLogger.info(
@@ -789,6 +777,8 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
         contentType = contentType,
         settings = playerSettingsUiState,
         currentStreamBingeGroup = currentStreamBingeGroup,
+        currentAddonId = activeStream?.addonId,
+        currentAddonName = activeStream?.addonName,
         onDownloadedEpisodeSelected = { item, episode ->
             if (isCurrentRequest()) switchToDownloadedEpisode(item, episode, isAutoPlay = automatic)
         },

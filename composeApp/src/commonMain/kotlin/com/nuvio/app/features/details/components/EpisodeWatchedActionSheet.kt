@@ -1,27 +1,41 @@
 package com.nuvio.app.features.details.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistAddCheckCircle
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.NuvioBottomSheetActionRow
 import com.nuvio.app.core.ui.NuvioBottomSheetDivider
@@ -31,6 +45,8 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
 import com.nuvio.app.features.details.MetaVideo
+import com.nuvio.app.features.tracking.TrackingMediaReference
+import com.nuvio.app.features.tracking.TrackingRatingState
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
@@ -51,24 +67,29 @@ fun EpisodeWatchedActionSheet(
     onToggleSeasonWatched: () -> Unit,
     showPlayManually: Boolean = false,
     onPlayManually: (() -> Unit)? = null,
-    userRating: Int? = null,
-    onRate: (() -> Unit)? = null,
+    ratingMedia: TrackingMediaReference? = null,
+    isEpisodeRewatched: Boolean = false,
+    hasActiveRewatch: Boolean = false,
+    onMarkRewatched: () -> Unit = {},
+    onUnmarkRewatched: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
+    val ratingState = ratingMedia?.let { rememberRatingState(it).value } ?: TrackingRatingState()
+    var showRating by remember { mutableStateOf(false) }
+    val dismiss: () -> Unit = {
+        coroutineScope.launch {
+            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
+        }
+    }
 
     NuvioModalBottomSheet(
-        onDismissRequest = {
-            coroutineScope.launch {
-                dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-            }
-        },
+        onDismissRequest = dismiss,
         sheetState = sheetState,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(bottom = nuvioSafeBottomPadding(16.dp)),
         ) {
             EpisodeActionSheetHeader(
@@ -76,73 +97,114 @@ fun EpisodeWatchedActionSheet(
                 seasonLabel = seasonLabel,
             )
             NuvioBottomSheetDivider()
-            NuvioBottomSheetActionRow(
-                icon = Icons.Default.CheckCircle,
-                title = if (isEpisodeWatched) {
-                    stringResource(Res.string.episode_mark_unwatched)
+            AnimatedContent(
+                targetState = showRating && ratingMedia != null,
+                transitionSpec = {
+                    val forward = targetState
+                    val motion = spring<IntOffset>(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                    (slideInHorizontally(motion) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(motion) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(120))) using
+                        SizeTransform(clip = false)
+                },
+                label = "episode_sheet_page",
+            ) { rating ->
+                if (rating && ratingMedia != null) {
+                    RatingPanel(
+                        media = ratingMedia,
+                        state = ratingState,
+                        onFinished = dismiss,
+                        modifier = Modifier.padding(top = 20.dp),
+                    )
                 } else {
-                    stringResource(Res.string.episode_mark_watched)
-                },
-                onClick = {
-                    onToggleWatched()
-                    coroutineScope.launch {
-                        dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
+                    Column {
+                        if (isEpisodeWatched && hasActiveRewatch) {
+                            NuvioBottomSheetActionRow(
+                                icon = Icons.Default.Refresh,
+                                title = if (isEpisodeRewatched) {
+                                    stringResource(Res.string.episode_mark_not_rewatched)
+                                } else {
+                                    stringResource(Res.string.episode_mark_rewatched)
+                                },
+                                onClick = {
+                                    if (isEpisodeRewatched) onUnmarkRewatched() else onMarkRewatched()
+                                    dismiss()
+                                },
+                            )
+                        }
+                        // A recorded rewatch owns the episode until it is removed: only the rewatch
+                        // action shows, and the original watch can be cleared after the rewatch is gone.
+                        if (!isEpisodeRewatched) {
+                            NuvioBottomSheetActionRow(
+                                icon = Icons.Default.CheckCircle,
+                                title = if (isEpisodeWatched) {
+                                    stringResource(Res.string.episode_mark_unwatched)
+                                } else {
+                                    stringResource(Res.string.episode_mark_watched)
+                                },
+                                onClick = {
+                                    onToggleWatched()
+                                    dismiss()
+                                },
+                            )
+                        }
+                        if (canMarkPreviousEpisodes) {
+                            NuvioBottomSheetActionRow(
+                                icon = Icons.Default.DoneAll,
+                                title = if (arePreviousEpisodesWatched) {
+                                    stringResource(Res.string.episode_mark_previous_unwatched)
+                                } else {
+                                    stringResource(Res.string.episode_mark_previous_watched)
+                                },
+                                onClick = {
+                                    onTogglePreviousWatched()
+                                    dismiss()
+                                },
+                            )
+                        }
+                        NuvioBottomSheetActionRow(
+                            icon = Icons.Default.PlaylistAddCheckCircle,
+                            title = if (isSeasonWatched) {
+                                stringResource(Res.string.episode_mark_season_unwatched, seasonLabel)
+                            } else {
+                                stringResource(Res.string.episode_mark_season_watched, seasonLabel)
+                            },
+                            onClick = {
+                                onToggleSeasonWatched()
+                                dismiss()
+                            },
+                        )
+                        if (ratingState.isAvailable) {
+                            val rated = ratingState.rating
+                            NuvioBottomSheetActionRow(
+                                icon = if (rated != null) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                title = stringResource(Res.string.rating_rate_episode),
+                                onClick = { showRating = true },
+                                trailingContent = if (rated != null) {
+                                    {
+                                        Text(
+                                            text = formatRating(rated),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.nuvio.colors.accent,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        if (showPlayManually && onPlayManually != null) {
+                            NuvioBottomSheetActionRow(
+                                icon = Icons.Default.PlayArrow,
+                                title = stringResource(Res.string.play_manually),
+                                onClick = {
+                                    onPlayManually()
+                                    dismiss()
+                                },
+                            )
+                        }
                     }
-                },
-            )
-            if (canMarkPreviousEpisodes) {
-                NuvioBottomSheetActionRow(
-                    icon = Icons.Default.DoneAll,
-                    title = if (arePreviousEpisodesWatched) {
-                        stringResource(Res.string.episode_mark_previous_unwatched)
-                    } else {
-                        stringResource(Res.string.episode_mark_previous_watched)
-                    },
-                    onClick = {
-                        onTogglePreviousWatched()
-                        coroutineScope.launch {
-                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-                        }
-                    },
-                )
-            }
-            NuvioBottomSheetActionRow(
-                icon = Icons.Default.PlaylistAddCheckCircle,
-                title = if (isSeasonWatched) {
-                    stringResource(Res.string.episode_mark_season_unwatched, seasonLabel)
-                } else {
-                    stringResource(Res.string.episode_mark_season_watched, seasonLabel)
-                },
-                onClick = {
-                    onToggleSeasonWatched()
-                    coroutineScope.launch {
-                        dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-                    }
-                },
-            )
-            if (onRate != null) {
-                UserRatingActionRow(
-                    title = stringResource(Res.string.user_rating_rate_episode),
-                    userRating = userRating,
-                    onClick = {
-                        onRate()
-                        coroutineScope.launch {
-                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-                        }
-                    },
-                )
-            }
-            if (showPlayManually && onPlayManually != null) {
-                NuvioBottomSheetActionRow(
-                    icon = Icons.Default.PlayArrow,
-                    title = stringResource(Res.string.play_manually),
-                    onClick = {
-                        onPlayManually()
-                        coroutineScope.launch {
-                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-                        }
-                    },
-                )
+                }
             }
         }
     }
@@ -157,11 +219,12 @@ fun SeasonWatchedActionSheet(
     onDismiss: () -> Unit,
     onToggleSeasonWatched: () -> Unit,
     onMarkPreviousSeasonsWatched: () -> Unit,
-    userRating: Int? = null,
-    onRate: (() -> Unit)? = null,
+    ratingMedia: TrackingMediaReference? = null, // fork:tracking:season-rating
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
+    val seasonRatingState = ratingMedia?.let { rememberRatingState(it).value } ?: TrackingRatingState() // fork:tracking:season-rating
+    var showSeasonRating by remember { mutableStateOf(false) } // fork:tracking:season-rating
 
     NuvioModalBottomSheet(
         onDismissRequest = {
@@ -186,6 +249,19 @@ fun SeasonWatchedActionSheet(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             )
             NuvioBottomSheetDivider()
+            if (showSeasonRating && ratingMedia != null) { // fork:tracking:season-rating
+                RatingPanel(
+                    media = ratingMedia,
+                    state = seasonRatingState,
+                    onFinished = {
+                        coroutineScope.launch {
+                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
+                        }
+                    },
+                    modifier = Modifier.padding(top = 20.dp),
+                )
+                return@Column
+            }
             NuvioBottomSheetActionRow(
                 icon = Icons.Default.PlaylistAddCheckCircle,
                 title = if (isSeasonWatched) {
@@ -200,18 +276,6 @@ fun SeasonWatchedActionSheet(
                     }
                 },
             )
-            if (onRate != null) {
-                UserRatingActionRow(
-                    title = stringResource(Res.string.user_rating_rate_season, seasonLabel),
-                    userRating = userRating,
-                    onClick = {
-                        onRate()
-                        coroutineScope.launch {
-                            dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
-                        }
-                    },
-                )
-            }
             if (canMarkPreviousSeasons) {
                 NuvioBottomSheetActionRow(
                     icon = Icons.Default.DoneAll,
@@ -224,33 +288,28 @@ fun SeasonWatchedActionSheet(
                     },
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun UserRatingActionRow(
-    title: String,
-    userRating: Int?,
-    onClick: () -> Unit,
-) {
-    NuvioBottomSheetActionRow(
-        icon = if (userRating != null) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-        title = title,
-        onClick = onClick,
-        trailingContent = if (userRating != null) {
-            {
-                Text(
-                    text = stringResource(Res.string.user_rating_value, userRating),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.nuvio.colors.accent,
-                    fontWeight = FontWeight.SemiBold,
+            if (seasonRatingState.isAvailable) { // fork:tracking:season-rating
+                val rated = seasonRatingState.rating
+                NuvioBottomSheetActionRow(
+                    icon = if (rated != null) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    title = stringResource(Res.string.user_rating_rate_season, seasonLabel),
+                    onClick = { showSeasonRating = true },
+                    trailingContent = if (rated != null) {
+                        {
+                            Text(
+                                text = formatRating(rated),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.nuvio.colors.accent,
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
-        } else {
-            null
-        },
-    )
+        }
+    }
 }
 
 @Composable

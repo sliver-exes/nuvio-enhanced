@@ -15,6 +15,7 @@ import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.tmdb.TmdbEntityKind
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.navigation.CatalogRoute
+import com.nuvio.app.navigation.DetailEpisodeFocus
 import com.nuvio.app.navigation.DetailRoute
 import com.nuvio.app.navigation.EntityBrowseRoute
 import com.nuvio.app.navigation.NuvioNavigator
@@ -90,15 +91,17 @@ internal fun DetailsDestination(
     MetaDetailsScreen(
         type = route.type,
         id = route.id,
-        initialSeasonNumber = route.initialSeasonNumber,
-        initialEpisodeNumber = route.initialEpisodeNumber,
+        episodeFocus = route.episodeFocus
+            ?: route.initialEpisodeNumber?.let { // fork:app:detail-episode
+                DetailEpisodeFocus(videoId = "", seasonNumber = route.initialSeasonNumber, episodeNumber = it)
+            },
         onBack = onBack,
         onPlay = onPlay,
         onPlayManually = onPlayManually,
-        onPlayExternally = onPlayExternally,
-        onPlayFromStart = onPlayFromStart,
         onOpenMeta = onOpenMeta,
-        onOpenMoreLikeThis = { meta ->
+        onPlayExternally = onPlayExternally, // fork:app:details-extras
+        onPlayFromStart = onPlayFromStart, // fork:app:details-extras
+        onOpenMoreLikeThis = { meta -> // fork:app:details-extras
             val source = meta.moreLikeThisSource
             if (source != null) {
                 val launchId = CatalogLaunchStore.put(

@@ -227,9 +227,9 @@ internal fun PlayerScreenRuntime.seekBy(offsetMs: Long) {
     val targetMs = if (isPartyControlLocked) ownSeekTarget(requestedMs) ?: return else requestedMs
     lastManualSkipSeekPositions = fromMs to targetMs
     pendingSeekTarget = targetMs to TimeSource.Monotonic.markNow()
-    reachedPlayback.onSeek(targetMs)
+    reachedPosition.onSeek(targetMs)
     if (isPartySynced) playerController?.seekTo(targetMs) else playerController?.seekBy(offsetMs)
-    scheduleProgressSyncAfterSeek()
+    scheduleProgressSyncAfterSeek(targetMs)
     publishPartyPlayback(positionMs = targetMs)
     controlsVisible = true
     when {
@@ -293,9 +293,9 @@ internal fun PlayerScreenRuntime.handleDoubleTapSeek(direction: PlayerSeekDirect
     val targetPositionMs = if (isPartyControlLocked) ownSeekTarget(requestedPositionMs) ?: return else requestedPositionMs
     accumulatedSeekState = nextState
     lastManualSkipSeekPositions = currentPositionMs to targetPositionMs
-    reachedPlayback.onSeek(targetPositionMs)
+    reachedPosition.onSeek(targetPositionMs)
     playerController?.seekTo(targetPositionMs)
-    scheduleProgressSyncAfterSeek()
+    scheduleProgressSyncAfterSeek(targetPositionMs)
     publishPartyPlayback(positionMs = targetPositionMs)
     showSeekFeedback(direction, nextState.amountMs)
     if (direction == PlayerSeekDirection.Backward) {
@@ -455,9 +455,9 @@ internal fun PlayerScreenRuntime.rememberSurfaceGestureCallbacks(): PlayerSurfac
             }
             val fromPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
             lastManualSkipSeekPositions = playbackSnapshot.positionMs to targetPositionMs
-            reachedPlayback.onSeek(targetPositionMs)
+            reachedPosition.onSeek(targetPositionMs)
             playerController?.seekTo(targetPositionMs)
-            scheduleProgressSyncAfterSeek()
+            scheduleProgressSyncAfterSeek(targetPositionMs)
             publishPartyPlayback(positionMs = targetPositionMs)
             if (targetPositionMs < fromPositionMs) {
                 notifyRewindOccurred(fromPositionMs)

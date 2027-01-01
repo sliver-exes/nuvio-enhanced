@@ -53,11 +53,7 @@ class AvatarPickerTest {
                     Box(Modifier.width(size.width.dp)) {
                         AvatarPicker(
                             avatars = List(size.columns + 1) { index ->
-                                AvatarCatalogItem(
-                                    id = "$index",
-                                    displayName = "Avatar $index",
-                                    localImageUrl = "https://example.com/avatar-$index.png",
-                                )
+                                AvatarCatalogItem(id = "$index", displayName = "Avatar $index")
                             },
                             selectedAvatarId = null,
                             onAvatarSelected = { selectedId = it.id },

@@ -137,6 +137,7 @@ fun NuvioPosterCard(
     isWatched: Boolean = false,
     /** Drawn in the card instead of the in-card title text when there is no image. */
     placeholderGlyph: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    isInLibrary: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -253,6 +254,7 @@ fun NuvioPosterCard(
 
             NuvioPosterReleaseBadge(text = releaseBadge)
             NuvioPosterWatchedOverlay(isWatched = isWatched)
+            NuvioPosterWatchedOverlay(isWatched = isWatched, isInLibrary = isInLibrary)
         }
         if (shouldShowTitleBelow) {
             Text(

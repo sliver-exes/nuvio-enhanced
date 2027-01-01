@@ -2,7 +2,9 @@ package com.nuvio.app.features.sim.svc
 
 import android.app.Application
 import com.nuvio.app.features.rclone.IndexHit
+import com.nuvio.app.features.rclone.RcloneIndexing
 import com.nuvio.app.features.rclone.RcloneItemRef
+import com.nuvio.app.features.rclone.sim.SimIndexStore
 import com.nuvio.app.features.rclone.RcloneTracking
 import com.nuvio.app.features.tracking.TrackingExternalIds
 import com.nuvio.app.features.tracking.TrackingEpisode
@@ -17,9 +19,14 @@ import com.nuvio.app.features.trakt.TraktConfig
 import com.nuvio.app.features.trakt.TraktConnectionMode
 import com.nuvio.app.features.trakt.TraktLibraryRepository
 import com.nuvio.app.features.trakt.TraktLibraryStorage
-import com.nuvio.app.features.trakt.TraktProgressRepository
+import com.nuvio.app.features.trakt.TraktHistoryService
+import com.nuvio.app.features.trakt.TraktEpisodeResolution
+import com.nuvio.app.features.trakt.TraktSyncRepository
+import com.nuvio.app.features.trakt.TraktSyncStorage
+import com.nuvio.app.features.trakt.TraktTrackingProgressProvider
+import com.nuvio.app.features.tracking.TrackingRefreshIntent
+import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import com.nuvio.app.features.trakt.TraktScrobbleRepository
-import com.nuvio.app.features.trakt.TraktWatchedShowSnapshotRepository
 import com.nuvio.app.features.trakt.traktAuthJson
 import com.nuvio.app.features.watched.WatchedItem
 import com.nuvio.app.features.watching.sync.TraktWatchedSyncAdapter
@@ -55,11 +62,11 @@ import kotlin.test.assertTrue
 
 /*
  * Trakt against a mock api.trakt.tv (SimHttp redirects the constant BASE_URL "https://api.trakt.tv" of
- * TraktScrobbleRepository.kt:26, TraktAuthRepository.kt:44, TraktProgressRepository.kt:50, TraktLibraryRepository.kt:34
- * and TraktWatchedSyncAdapter.kt:34 to the local server). The real repositories run unchanged: auth state in the
+ * TraktScrobbleRepository.kt, TraktAuthRepository.kt, TraktSyncRemote.kt, TraktLibraryRepository.kt
+ * and TraktHistoryService.kt to the local server). The real repositories run unchanged: auth state in the
  * Robolectric SharedPreferences, the service gate (ServiceGates), the retry loops, the merge logic.
  *
- * Needs a Trakt client id in the build (TraktAuthRepository.kt:138 hasRequiredCredentials; TraktAuthRepository.kt:637
+ * Needs a Trakt client id in the build (TraktAuthRepository.hasRequiredCredentials; the token refresh
  * refuses to refresh a token without it). The sim workflow adds one to local.properties and sets NUVIO_SIM_SVC=1, where
  * a blank id is an error; a plain Check run without one skips these tests.
  */
@@ -67,36 +74,43 @@ import kotlin.test.assertTrue
 @Config(sdk = [34], application = Application::class)
 class TraktSimTest {
     private lateinit var server: SimServer
+    private val defaultTraktEpisode = TraktHistoryService.traktEpisode
 
     @Before
     fun setUp() {
         val present = TraktConfig.CLIENT_ID.isNotBlank()
         if (!present) check(System.getenv("NUVIO_SIM_SVC") != "1") { "NUVIO_SIM_SVC=1 but TRAKT_CLIENT_ID is blank in the build" }
         Assume.assumeTrue("TRAKT_CLIENT_ID is blank in this build; the Trakt simulation is skipped", present)
+        // The cloud-mark lookup reads the rclone index; a host JVM has no sqlite native library, so use the in-memory store.
+        RcloneIndexing.storeProvider = { SimIndexStore() }
         server = SimServer()
         TraktMock.defaults(server)
         SimHttp.install(mapOf("api.trakt.tv" to server.port), server.port)
         val context = RuntimeEnvironment.getApplication()
         TraktAuthStorage.initialize(context)
         TraktLibraryStorage.initialize(context)
+        TraktSyncStorage.initialize(context)
         TraktAuthRepository.clearLocalState()
         TraktAuthRepository.onPushAccepted()
-        TraktProgressRepository.clearLocalState()
+        TraktSyncRepository.clearLocalState()
         TraktLibraryRepository.clearLocalState()
-        TraktWatchedShowSnapshotRepository.clear()
+        // Series mapping would call addon manifests; the scenarios here are about Trakt, so numbers pass through.
+        TraktHistoryService.traktEpisode = { TraktEpisodeResolution.Unchanged }
         signIn()
     }
 
     @After
     fun tearDown() {
         SimHttp.restore()
+        RcloneIndexing.storeProvider = null
+        TraktHistoryService.traktEpisode = defaultTraktEpisode
         if (::server.isInitialized) server.close()
         // Leave no signed-in Trakt behind: other host tests in this JVM (ExternalPlaybackProgressTest) would push to it.
         // clearLocalState only resets memory: TraktAuthStorage keeps the Application's prefs object of this test, still holding
         // the sign-in, and a later test that never initialises it would read that and see Trakt connected.
         runCatching { TraktAuthStorage.removeProfile(1) }
         runCatching { TraktAuthRepository.clearLocalState() }
-        runCatching { TraktProgressRepository.clearLocalState() }
+        runCatching { TraktSyncRepository.clearLocalState() }
         runCatching { TraktLibraryRepository.clearLocalState() }
     }
 
@@ -126,6 +140,15 @@ class TraktSimTest {
 
     private fun obj(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
+    private fun refreshSync() = runBlocking {
+        withTimeout(120_000) { TraktSyncRepository.refresh(TrackingRefreshIntent.USER_INITIATED) }
+    }
+
+    /** commitStop refreshes asynchronously; give the background refresh a moment to reach the server. */
+    private fun waitForActivities(atLeast: Int) = runBlocking {
+        withTimeout(30_000) { while (server.count("GET", "/sync/last_activities") < atLeast) delay(25) }
+    }
+
     // 1. scrobble start / pause / stop --------------------------------------------------------------------------
 
     @Test
@@ -146,8 +169,8 @@ class TraktSimTest {
             assertEquals("2", post.header("trakt-api-version"))
             assertEquals(TraktConfig.CLIENT_ID, post.header("trakt-api-key"))
         }
-        // A delivered stop refreshes Continue Watching (TraktScrobbleRepository.kt: invalidateAndRefresh after stop).
-        assertTrue(server.count("GET", "/sync/playback/movies") >= 1, "no progress refresh after stop")
+        // A delivered stop refreshes the sync snapshot (TraktScrobbleRepository.commitStop: refreshAsync after stop).
+        waitForActivities(1)
     }
 
     @Test
@@ -175,13 +198,9 @@ class TraktSimTest {
         val failed = server.requestsTo("POST", "/scrobble/stop")
         val mark = server.requests.size
         server.on("POST", "/scrobble/stop", SimReply.json("""{"id":1}""", 201))
-        runBlocking {
-            withTimeout(120_000) {
-                // The next progress refresh is where a queued stop is replayed; twice, so a replay that repeats shows.
-                TraktProgressRepository.refreshNow()
-                TraktProgressRepository.refreshNow()
-            }
-        }
+        // The next sync refresh is where a queued stop is replayed; twice, so a replay that repeats shows.
+        refreshSync()
+        refreshSync()
         val replayed = server.requests.after(mark).filter { it.method == "POST" && it.path == "/scrobble/stop" }
         return failed to replayed
     }
@@ -213,11 +232,11 @@ class TraktSimTest {
     }
 
     @Test
-    fun stop_answered_409_counts_as_delivered_and_refreshes_progress() {
+    fun stop_answered_409_counts_as_delivered_and_refreshes_the_snapshot() {
         server.on("POST", "/scrobble/stop", SimReply.json("""{"error":"already"}""", 409))
         scrobble(TrackingScrobbleAction.STOP, movie("tt9000006", "Already"), 95.0)
         assertEquals(1, server.count("POST", "/scrobble/stop"))
-        assertTrue(server.count("GET", "/sync/playback/movies") >= 1, "409 is delivered: progress refreshes")
+        waitForActivities(1)
     }
 
     @Test
@@ -225,7 +244,7 @@ class TraktSimTest {
         server.on("POST", "/scrobble/start", SimReply.json("{}", 503))
         scrobble(TrackingScrobbleAction.START, movie("tt9000007", "Start Fails"), 1.0)
         assertEquals(1, server.count("POST", "/scrobble/start"))
-        runBlocking { withTimeout(120_000) { TraktProgressRepository.refreshNow() } }
+        refreshSync()
         assertEquals(1, server.count("POST", "/scrobble/start"), "a start must not be replayed later")
     }
 
@@ -247,8 +266,8 @@ class TraktSimTest {
 
     @Test
     fun history_push_with_mixed_ids_and_cloud_marks_sends_each_title_under_the_ids_it_has() {
-        // A cloud file the app matched to a title is pushed under that title's imdb id (TraktWatchedSyncAdapter.kt:204-216,
-        // cloudWatchedAsCatalogItem); one it never matched stays local and does not fail the batch.
+        // A cloud file the app matched to a title is pushed under that title's imdb id (cloudWatchedAsCatalogItem);
+        // one it never matched stays local and does not fail the batch.
         val matchedRef = RcloneItemRef("gd", "Movies/Heat (1995).mkv")
         RcloneTracking.remember(
             IndexHit(
@@ -263,7 +282,6 @@ class TraktSimTest {
         push(
             watched("tt0133093", "movie", "The Matrix"),
             watched("tmdb:603", "movie", "The Matrix tmdb"),
-            watched("tvdb:81189", "series", "Breaking Bad", season = 1, episode = 2),
             watched("trakt:1390", "series", "Game of Thrones", season = 3, episode = 4),
             watched("tt0944947", "series", "Game of Thrones imdb", season = 1, episode = 1),
             watched("tt0944947", "series", "Game of Thrones imdb", season = 1, episode = 2),
@@ -281,18 +299,17 @@ class TraktSimTest {
         assertTrue(movies.any { ids(it)["tmdb"]?.jsonPrimitive?.content == "603" }, "tmdb movie missing: $movies")
         assertTrue(movies.any { ids(it)["imdb"]?.jsonPrimitive?.content == "tt0113277" }, "matched cloud mark missing: $movies")
         assertEquals(3, movies.size, "the unmatched cloud mark must not be sent: $movies")
-        assertTrue(shows.any { ids(it)["tvdb"]?.jsonPrimitive?.content == "81189" }, "tvdb show missing: $shows")
         assertTrue(shows.any { ids(it)["trakt"]?.jsonPrimitive?.content == "1390" }, "trakt-id show missing: $shows")
         val got = shows.first { ids(it)["imdb"]?.jsonPrimitive?.content == "tt0944947" }.jsonObject
         val episodes = got["seasons"]!!.jsonArray.single().jsonObject["episodes"]!!.jsonArray
         assertEquals(listOf("1", "2"), episodes.map { it.jsonObject["number"]!!.jsonPrimitive.content }, "episodes of one show are merged")
-        assertEquals(3, shows.size)
+        assertEquals(2, shows.size)
     }
 
     @Test
     fun history_push_keeps_transient_failures_queued_and_drops_permanent_ones() {
-        // TraktWatchedSyncAdapter.kt:48-61 traktHistoryPushFailed: 429 and 5xx and no answer keep the batch for the next sync
-        // (push throws); any other 4xx drops it (push returns).
+        // traktHistoryPushFailed: 429, 5xx, 401/403 and no answer keep the batch for the next sync (push throws);
+        // any other 4xx drops it (push returns).
         val permanent = listOf(400, 404, 409, 422)
         for (status in permanent) {
             server.on("POST", "/sync/history", SimReply.json("{}", status))
@@ -343,171 +360,160 @@ class TraktSimTest {
         assertFalse(TraktAuthRepository.isAuthenticated.value)
     }
 
-    // 5. Remove -> tombstone vs a stale refresh --------------------------------------------------------------------
+    // 5. Continue Watching removal: queue and tombstone ---------------------------------------------------------------
 
     private fun episodePlayback(id: Int, imdb: String, season: Int, number: Int) =
         """[{"id":$id,"progress":40.0,"paused_at":"${Instant.now()}","type":"episode","episode":{"season":$season,"number":$number,"title":"Ep","ids":{"trakt":$id}},"show":{"title":"Remove Me","year":2020,"ids":{"trakt":$id,"imdb":"$imdb","tmdb":$id}}}]"""
 
-    @Test
-    fun removed_continue_watching_card_stays_gone_when_a_refresh_that_started_before_the_delete_lands() {
-        val imdb = "tt7000001"
-        val playback = AtomicReference(episodePlayback(77, imdb, 1, 2))
-        val slowNext = AtomicBoolean(false)
-        server.on("GET", "/sync/playback/episodes") {
-            val body = playback.get()
-            if (slowNext.compareAndSet(true, false)) SimReply.json(body, delayMs = 2_500L) else SimReply.json(body)
-        }
-        server.on("DELETE", "/sync/playback/77") {
-            playback.set("[]")
-            SimReply(204)
-        }
-        runBlocking {
-            withTimeout(120_000) {
-                TraktProgressRepository.refreshNow()
-                assertTrue(TraktProgressRepository.uiState.value.entries.any { it.parentMetaId == imdb }, "the card is there before the remove")
+    private fun cards(imdb: String) =
+        TraktTrackingProgressProvider.snapshot().entries.filter { it.parentMetaId == imdb }
 
-                slowNext.set(true)
-                val stale = async(Dispatchers.Default) { TraktProgressRepository.refreshNow() }
-                // wait until the slow GET has reached the server (it read the list before the delete), then remove
-                while (server.count("GET", "/sync/playback/episodes") < 2) delay(20)
-                TraktProgressRepository.removeProgress(imdb, 1, 2)
-                // removeProgress invalidates the in-flight refresh (TraktProgressRepository.invalidateInFlightRefreshes), so the
-                // stale refresh ends cancelled: that is the fix, not a failure. Our own job stays active.
-                try {
-                    stale.await()
-                } catch (_: kotlinx.coroutines.CancellationException) {
-                    check(isActive) { "the test's own job was cancelled" }
-                }
+    private fun removeCard(imdb: String, season: Int, episode: Int) = runBlocking {
+        withTimeout(120_000) {
+            // A background refresh the previous scenario started can still be running when this one refreshes
+            // (the gate then skips it); ask again until the card is in.
+            var asks = 0
+            while (cards(imdb).none { it.seasonNumber == season && it.episodeNumber == episode } && asks++ < 5) {
+                delay(300)
+                TraktSyncRepository.refresh(TrackingRefreshIntent.USER_INITIATED)
             }
+            val entry = cards(imdb).firstOrNull { it.seasonNumber == season && it.episodeNumber == episode }
+                ?: throw AssertionError(
+                    "no card $imdb $season/$episode after $asks asks; sync state=${TraktSyncRepository.state.value.let { "error=${it.errorMessage} loading=${it.isLoading} checked=${it.snapshot.lastCheckedAtEpochMs}" }}" +
+                        " playbackGets=${server.count("GET", "/sync/playback/episodes")} activityGets=${server.count("GET", "/sync/last_activities")} cards=${TraktTrackingProgressProvider.snapshot().entries.map { it.parentMetaId }}",
+                )
+            TraktTrackingProgressProvider.applyOptimisticRemoval(listOf(entry))
+            TraktTrackingProgressProvider.removeProgress(listOf(entry))
         }
-        assertEquals(1, server.count("DELETE", "/sync/playback/77"), "the remote delete was sent")
-        val back = TraktProgressRepository.uiState.value.entries.any { it.parentMetaId == imdb }
-        assertFalse(back, "the removed card came back after the stale refresh")
     }
 
-    // 6. library: a failing list does not take the others down ---------------------------------------------------
+    @Test
+    fun removed_continue_watching_card_stays_gone_while_a_stale_refresh_lands() {
+        val imdb = "tt7000001"
+        server.on("GET", "/sync/playback/episodes", SimReply.json(episodePlayback(77, imdb, 1, 2)))
+        server.on("DELETE", "/sync/playback/77", SimReply(204))
+        refreshSync()
+        assertTrue(cards(imdb).isNotEmpty(), "the card is there before the remove")
+
+        removeCard(imdb, 1, 2)
+        assertEquals(1, server.count("DELETE", "/sync/playback/77"), "the remote delete was sent")
+        // A refresh that read the list before the delete still carries the card; the removal tombstone hides it.
+        refreshSync()
+        assertTrue(cards(imdb).none { it.seasonNumber == 1 && it.episodeNumber == 2 }, "the removed card came back")
+    }
+
+    @Test
+    fun playback_removal_that_failed_offline_is_queued_and_sent_on_the_next_refresh() {
+        val imdb = "tt7000002"
+        server.on("GET", "/sync/playback/episodes", SimReply.json(episodePlayback(88, imdb, 1, 1)))
+        server.on("DELETE", "/sync/playback/88", SimReply.drop())
+        refreshSync()
+        removeCard(imdb, 1, 1)
+        val failed = server.count("DELETE", "/sync/playback/88")
+        assertTrue(failed >= 1, "the delete never reached the server")
+
+        server.on("DELETE", "/sync/playback/88", SimReply(204))
+        refreshSync()
+        assertTrue(server.count("DELETE", "/sync/playback/88") > failed, "the queued removal was not retried")
+        val after = server.count("DELETE", "/sync/playback/88")
+        refreshSync()
+        assertEquals(after, server.count("DELETE", "/sync/playback/88"), "a delivered removal must not repeat")
+    }
+
+    @Test
+    fun playback_removal_rate_limited_with_429_is_queued_and_sent_on_the_next_refresh() {
+        val imdb = "tt7000003"
+        server.on("GET", "/sync/playback/episodes", SimReply.json(episodePlayback(99, imdb, 2, 2)))
+        server.on("DELETE", "/sync/playback/99", SimReply.json("{}", 429, mapOf("Retry-After" to "1")))
+        refreshSync()
+        removeCard(imdb, 2, 2)
+        val failed = server.count("DELETE", "/sync/playback/99")
+        server.on("DELETE", "/sync/playback/99", SimReply(204))
+        refreshSync()
+        assertTrue(server.count("DELETE", "/sync/playback/99") > failed, "the queued removal was not retried")
+    }
+
+    // 6. library: a failing list keeps what loaded -----------------------------------------------------------------
 
     private fun listItem(rank: Int, trakt: Int, imdb: String, title: String) =
         """{"rank":$rank,"id":$trakt,"listed_at":"2026-12-01T00:00:00.000Z","type":"movie","movie":{"title":"$title","year":1995,"ids":{"trakt":$trakt,"imdb":"$imdb","tmdb":$trakt}}}"""
 
     @Test
-    fun a_failing_list_keeps_the_other_lists_and_only_the_failed_one_is_fetched_again() {
+    fun a_failing_list_keeps_the_lists_that_loaded_and_reports_the_error() {
         server.on(
             "GET", "/users/me/lists",
             SimReply.json(
-                """[{"name":"Alpha","type":"personal","privacy":"private","item_count":1,"updated_at":"2026-12-01T00:00:00.000Z","ids":{"trakt":11,"slug":"alpha"}},""" +
-                    """{"name":"Beta","type":"personal","privacy":"private","item_count":1,"updated_at":"2026-12-01T00:00:00.000Z","ids":{"trakt":22,"slug":"beta"}}]""",
+                """[{"name":"Alpha","type":"personal","privacy":"private","item_count":1,"updated_at":"2026-12-01T00:00:00.000Z","ids":{"trakt":11,"slug":"alpha"}}]""",
             ),
         )
         server.on("GET", "/users/me/watchlist/movies/rank", SimReply.json("[" + listItem(1, 1, "tt0000101", "Watch One") + "]"))
         server.on("GET", "/users/me/lists/11/items/movie", SimReply.json("[" + listItem(1, 2, "tt0000102", "Alpha One") + "]"))
-        server.on("GET", "/users/me/lists/22/items/movie", SimReply.status(404))
-
         runBlocking { withTimeout(120_000) { TraktLibraryRepository.refreshNow() } }
         val first = TraktLibraryRepository.uiState.value
-        assertEquals(
-            3,
-            first.listTabs.size,
-            "watchlist + two personal lists; state: hasLoaded=${first.hasLoaded} isLoading=${first.isLoading} error=${first.errorMessage} " +
-                "authed=${runBlocking { TraktAuthRepository.authorizedHeaders() != null }} " +
-                "GET /users/me/lists x${server.count("GET", "/users/me/lists")} watchlist x${server.count("GET", "/users/me/watchlist/movies/rank")} " +
-                SimHttp.diagnostics(server),
-        )
-        assertEquals(1, first.entriesByList["trakt:watchlist"].orEmpty().size)
-        assertEquals(1, first.entriesByList["trakt:list:11"].orEmpty().size)
-        assertEquals(0, first.entriesByList["trakt:list:22"].orEmpty().size)
-        assertNotNull(first.errorMessage, "the failed list is reported")
-        assertTrue(first.hasLoaded && !first.isLoading)
-        assertTrue(first.allItems.any { it.id == "tt0000102" }, "lists that loaded are shown")
+        assertTrue(first.allItems.any { it.id == "tt0000102" }, "the list loaded: ${first.errorMessage}")
 
-        server.on("GET", "/users/me/lists/22/items/movie", SimReply.json("[" + listItem(1, 3, "tt0000103", "Beta One") + "]"))
-        val list11Before = server.count("GET", "/users/me/lists/11/items/movie")
-        val watchlistBefore = server.count("GET", "/users/me/watchlist/movies/rank")
-        runBlocking { withTimeout(120_000) { TraktLibraryRepository.refreshNow() } }
+        server.on("GET", "/users/me/lists/11/items/movie", SimReply.status(404))
+        // Upstream skips a forced refresh that follows another within 10 s (FORCE_REFRESH_DEDUP_MS), so
+        // move the clock past it; the real wait would only slow the sim down.
+        val realNow = TraktLibraryRepository.now
+        TraktLibraryRepository.now = { realNow() + 60_000L }
+        try {
+            runBlocking { withTimeout(120_000) { TraktLibraryRepository.refreshNow() } }
+        } finally {
+            TraktLibraryRepository.now = realNow
+        }
         val second = TraktLibraryRepository.uiState.value
-        assertEquals(1, second.entriesByList["trakt:list:22"].orEmpty().size, "the healed list loads")
-        assertNull(second.errorMessage, "the error clears when every list loaded")
-        assertEquals(list11Before, server.count("GET", "/users/me/lists/11/items/movie"), "a list that loaded is not fetched again")
-        assertEquals(watchlistBefore, server.count("GET", "/users/me/watchlist/movies/rank"), "the watchlist is not fetched again")
-        assertEquals(1, server.count("GET", "/users/me/lists"), "tabs are cached")
+        assertTrue(second.allItems.any { it.id == "tt0000101" }, "the watchlist that loaded stays")
+        assertNotNull(second.errorMessage, "the failed list is reported")
+        assertTrue(second.hasLoaded && !second.isLoading)
     }
 
-    // 7. Next Up / Continue Watching: partial failures ---------------------------------------------------------
+    // 7. the snapshot engine: a failing part keeps the previous snapshot ---------------------------------------------
 
     private fun now() = Instant.now().toString()
 
-    private fun installProgressFixtures() {
+    private fun activities(stamp: String) =
+        """{"all":"$stamp","movies":{"watched_at":"$stamp","paused_at":"$stamp"},"episodes":{"watched_at":"$stamp","paused_at":"$stamp"},"watchlist":{"updated_at":"$stamp"}}"""
+
+    private fun progressIds() = TraktSyncRepository.projection.value.progress.map(WatchProgressEntry::parentMetaId)
+
+    @Test
+    fun sync_snapshot_merges_playback_and_watched_shows() {
         server.on(
             "GET", "/sync/playback/movies",
             SimReply.json("""[{"id":501,"progress":35.0,"paused_at":"${now()}","type":"movie","movie":{"title":"Half Seen","year":1995,"ids":{"trakt":1,"imdb":"tt0000501","tmdb":501}}}]"""),
-        )
-        server.on(
-            "GET", "/sync/history/episodes",
-            SimReply.json("""[{"id":9,"watched_at":"${now()}","action":"watch","type":"episode","episode":{"season":1,"number":3,"title":"Three","ids":{"trakt":3}},"show":{"title":"History Show","year":2020,"ids":{"trakt":5,"imdb":"tt0000505","tmdb":55}}}]"""),
         )
         server.on(
             "GET", "/sync/watched/shows",
             SimReply.json(
                 """[{"plays":2,"last_watched_at":"${now()}","show":{"title":"Seed Show","year":2021,"ids":{"trakt":6,"slug":"seed-show","imdb":"tt0000506","tmdb":66}},""" +
                     """"seasons":[{"number":1,"episodes":[{"number":1,"plays":1,"last_watched_at":"${now()}"},{"number":2,"plays":1,"last_watched_at":"${now()}"}]}]}]""",
-                // one page: without this header the app asks for the next page until its page cap (TraktWatchedShowSnapshotRepository.kt fetchPages)
                 headers = mapOf("X-Pagination-Page-Count" to "1"),
             ),
         )
-    }
-
-    private fun refreshProgress() = runBlocking { withTimeout(120_000) { TraktProgressRepository.refreshNow() } }
-
-    private fun shown(imdb: String) = TraktProgressRepository.uiState.value.entries.any { it.parentMetaId == imdb }
-
-    @Test
-    fun progress_refresh_merges_playback_history_and_watched_show_seeds() {
-        installProgressFixtures()
-        refreshProgress()
-        val ui = TraktProgressRepository.uiState.value
-        assertTrue(shown("tt0000501"), "in-progress movie missing: ${ui.entries.map { it.parentMetaId }}")
-        assertTrue(shown("tt0000505"), "history episode missing: ${ui.entries.map { it.parentMetaId }}")
-        assertTrue(shown("tt0000506"), "watched-show seed (Next Up) missing: ${ui.entries.map { it.parentMetaId }}")
-        assertTrue(ui.hasLoadedRemoteProgress)
-        assertNull(ui.errorMessage)
+        refreshSync()
+        val state = TraktSyncRepository.state.value
+        assertTrue(progressIds().contains("tt0000501"), "in-progress movie missing: ${progressIds()}")
+        assertTrue(state.snapshot.isInitialized)
+        assertNull(state.errorMessage)
     }
 
     @Test
-    fun next_up_seeds_failing_keeps_playback_and_history_and_reports_the_error() {
-        installProgressFixtures()
+    fun a_part_failing_keeps_the_previous_snapshot_and_reports_the_error() {
+        server.on(
+            "GET", "/sync/playback/movies",
+            SimReply.json("""[{"id":501,"progress":35.0,"paused_at":"${now()}","type":"movie","movie":{"title":"Half Seen","year":1995,"ids":{"trakt":1,"imdb":"tt0000501","tmdb":501}}}]"""),
+        )
+        refreshSync()
+        assertTrue(progressIds().contains("tt0000501"))
+
+        // New stamps make the engine read the lists again; one of them fails.
+        server.on("GET", "/sync/last_activities", SimReply.json(activities("2026-12-02T00:00:00.000Z")))
         server.on("GET", "/sync/watched/shows", SimReply.status(404))
-        refreshProgress()
-        val ui = TraktProgressRepository.uiState.value
-        assertTrue(shown("tt0000501"))
-        assertTrue(shown("tt0000505"), "history still shows when the seeds fail")
-        assertFalse(shown("tt0000506"))
-        assertTrue(ui.hasLoadedRemoteProgress, "what loaded is used (TraktProgressRepository.kt mergeTraktHistoryParts)")
-        assertNotNull(ui.errorMessage, "the failed part is reported")
-    }
-
-    @Test
-    fun history_failing_keeps_playback_and_next_up_seeds() {
-        installProgressFixtures()
-        server.on("GET", "/sync/history/episodes", SimReply.status(404))
-        refreshProgress()
-        val ui = TraktProgressRepository.uiState.value
-        assertTrue(shown("tt0000501"))
-        assertTrue(shown("tt0000506"), "Next Up seeds still show when history fails")
-        assertFalse(shown("tt0000505"))
-        assertTrue(ui.hasLoadedRemoteProgress)
-        assertNotNull(ui.errorMessage)
-    }
-
-    @Test
-    fun history_and_seeds_both_failing_keeps_playback_and_marks_the_load_incomplete() {
-        installProgressFixtures()
-        server.on("GET", "/sync/history/episodes", SimReply.status(404))
-        server.on("GET", "/sync/watched/shows", SimReply.status(404))
-        refreshProgress()
-        val ui = TraktProgressRepository.uiState.value
-        assertTrue(shown("tt0000501"), "the playback list loaded and stays visible")
-        assertFalse(ui.hasLoadedRemoteProgress)
-        assertNotNull(ui.errorMessage)
-        assertFalse(ui.isLoading)
+        refreshSync()
+        val state = TraktSyncRepository.state.value
+        assertTrue(progressIds().contains("tt0000501"), "what loaded stays visible")
+        assertNotNull(state.errorMessage, "the failed part is reported")
+        assertFalse(state.isLoading)
     }
 }

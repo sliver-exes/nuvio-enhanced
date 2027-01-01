@@ -2,6 +2,7 @@ package com.nuvio.app.features.publicmetadb
 
 import com.nuvio.app.features.library.LibraryItem
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.tracking.ForkRatingAdapter
 import com.nuvio.app.features.tracking.LibraryListPrivacy
 import com.nuvio.app.features.tracking.TrackingAuthProvider
 import com.nuvio.app.features.tracking.TrackingCapability
@@ -88,7 +89,7 @@ object PublicMetaDbTracker : TrackingAuthProvider {
         TrackingProviderRegistry.registerProgressProvider(progressProvider)
         TrackingProviderRegistry.registerWatchedProvider(watchedProvider)
         TrackingProviderRegistry.registerLibraryProvider(libraryProvider)
-        TrackingProviderRegistry.registerRatingProvider(ratingProvider)
+        TrackingProviderRegistry.registerRatingProvider(ForkRatingAdapter(ratingProvider)) // fork:sync:rating-adapter
     }
 
     suspend fun connect(apiKey: String): Boolean {

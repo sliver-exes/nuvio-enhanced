@@ -26,6 +26,17 @@ internal data class StoredWatchProgressPayload(
     val pendingDeletes: List<WatchProgressEntry> = emptyList(),
 )
 
+/** fork:watchprogress:outro-migrate - a row saved with an outro start keeps its credits guard as a completion fraction. */
+internal fun WatchProgressEntry.withMigratedOutro(): WatchProgressEntry {
+    val outro = outroStartMs ?: return this
+    val fraction = if (completionFraction == null && outro > 0L && durationMs > 0L) {
+        (outro.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat()
+    } else {
+        completionFraction
+    }
+    return copy(completionFraction = fraction, outroStartMs = null)
+}
+
 internal object WatchProgressCodec {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -39,7 +50,7 @@ internal object WatchProgressCodec {
         runCatching {
             json.decodeFromString<StoredWatchProgressPayload>(payload).let { storedPayload ->
                 val migratedEntries = storedPayload.entries
-                    .map { entry -> entry.normalizedCompletion().withResolvedProgressKey() }
+                    .map { entry -> entry.withMigratedOutro().normalizedCompletion().withResolvedProgressKey() }
                     .newestByProgressKey()
                     .values
                     .sortedWith(watchProgressEntryFreshnessComparator.reversed())
@@ -95,12 +106,12 @@ internal fun isWatchProgressComplete(
     positionMs: Long,
     durationMs: Long,
     isEnded: Boolean,
-    outroStartMs: Long? = null,
+    completionFraction: Double? = null,
 ): Boolean = isProgressComplete(
     positionMs = positionMs,
     durationMs = durationMs,
     isEnded = isEnded,
-    outroStartMs = outroStartMs,
+    completionFraction = completionFraction,
 )
 
 internal fun List<WatchProgressEntry>.resumeEntryForSeries(metaId: String): WatchProgressEntry? {

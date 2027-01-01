@@ -72,16 +72,55 @@ class PlayerNextEpisodeRulesTest {
         assertTrue(shouldShowWithOutro(positionMs = 2_506_000L, durationMs = 2_533_000L))
     }
 
+    private val shortTailOutro = outro(startSec = 2_524.0, endSec = 2_563.0)
+
+    private fun cardAt(
+        positionMs: Long,
+        mode: NextEpisodeThresholdMode,
+        skipIntervals: List<SkipInterval> = listOf(shortTailOutro),
+    ) = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
+        positionMs = positionMs,
+        durationMs = 2_574_000L,
+        skipIntervals = skipIntervals,
+        thresholdMode = mode,
+        thresholdPercent = 99f,
+        thresholdMinutesBeforeEnd = 1f,
+    )
+
+    // 1.1.0 (b6bd7bf02) held the card back until the outro ended; the fork shows it at the user's trigger point instead
+    // (fork:player:heuristic-tail), so a short preview after the ending does not delay it.
     @Test
-    fun aShortHeuristicTailAfterAnOutroStillShowsTheCardAtTheTrigger() {
-        // Upstream holds the card back for a short heuristic tail; we show it at the user's trigger
-        // point (0fcf4c4bf, see NextEpisodeCountdownTest), so the tail never delays the next episode.
-        assertFalse(shouldShowWithOutro(positionMs = 2_489_000L, durationMs = 2_550_000L))
-        assertTrue(shouldShowWithOutro(positionMs = 2_490_000L, durationMs = 2_550_000L))
-        assertTrue(shouldShowWithOutro(positionMs = 2_540_000L, durationMs = 2_550_000L))
+    fun aShortHeuristicTailShowsTheCardAtTheUsersTrigger() {
+        val triggerMs = mapOf(
+            NextEpisodeThresholdMode.PERCENTAGE to 2_548_260L, // 99 % of 2_574_000
+            NextEpisodeThresholdMode.MINUTES_BEFORE_END to 2_514_000L, // 1 minute before the end
+        )
+        for (mode in NextEpisodeThresholdMode.entries) {
+            val trigger = triggerMs.getValue(mode)
+            assertFalse(cardAt(trigger - 1_000L, mode))
+            assertTrue(cardAt(trigger + 1_000L, mode))
+            assertTrue(cardAt(2_574_000L, mode))
+        }
     }
 
-    // 2026-06-01T12:00:00Z
+    @Test
+    fun aLongHeuristicTailShowsTheCardAtTheThreshold() {
+        val intervals = listOf(outro(startSec = 2_400.0, endSec = 2_420.0))
+        val mode = NextEpisodeThresholdMode.MINUTES_BEFORE_END
+        assertFalse(cardAt(2_513_999L, mode, intervals))
+        assertTrue(cardAt(2_514_000L, mode, intervals))
+    }
+
+    @Test
+    fun anExplicitPostCreditsSceneStillHoldsTheCardUntilTheSceneEnds() {
+        val scene = SkipInterval(startTime = 2_563.0, endTime = 2_571.0, type = "post-credits", provider = "introdb")
+        for (mode in NextEpisodeThresholdMode.entries) {
+            assertFalse(cardAt(2_570_999L, mode, listOf(shortTailOutro, scene)))
+            assertTrue(cardAt(2_571_000L, mode, listOf(shortTailOutro, scene)))
+        }
+    }
+
+    // fork:player:release-time. 2026-06-01T12:00:00Z
     private val now = 1_780_315_200_000L
 
     @Test
@@ -106,5 +145,15 @@ class PlayerNextEpisodeRulesTest {
         assertTrue(PlayerNextEpisodeRules.hasEpisodeAired(null, now))
         assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("  ", now))
         assertTrue(PlayerNextEpisodeRules.hasEpisodeAired("soon", now))
+    }
+
+    @Test
+    fun movieRecommendationStagesFollowTheEnding() {
+        assertEquals(0, PlayerNextEpisodeRules.movieRecommendationStage(0, 7_200_000L, false))
+        assertEquals(1, PlayerNextEpisodeRules.movieRecommendationStage(7_000_000L, 7_200_000L, false))
+        assertEquals(2, PlayerNextEpisodeRules.movieRecommendationStage(7_180_000L, 7_200_000L, false))
+        assertEquals(3, PlayerNextEpisodeRules.movieRecommendationStage(0, 0, true))
+        assertTrue(PlayerNextEpisodeRules.movieRecommendationShown(2, 1))
+        assertFalse(PlayerNextEpisodeRules.movieRecommendationShown(1, 1))
     }
 }

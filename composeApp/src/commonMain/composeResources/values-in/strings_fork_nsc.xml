@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_banner_started">Unduhan dimulai: %1$s</string>
+    <string name="downloads_banner_start_failed">Tidak dapat memulai unduhan: %1$s</string>
+    <string name="downloads_banner_many">Unduhan dimulai: %1$d</string>
+    <string name="downloads_banner_status_starting">Memulai…</string>
+    <string name="downloads_banner_status_progress">Mengunduh %1$s</string>
+    <string name="downloads_banner_status_downloading">Mengunduh</string>
+    <string name="downloads_banner_status_failed">Gagal: %1$s</string>
+    <string name="downloads_banner_status_done">Selesai</string>
+    <string name="downloads_banner_dismiss">Tutup</string>
+    <string name="downloads_banner_open">Buka Unduhan</string>
+    <string name="downloads_banner_sum_downloading">%1$d sedang diunduh</string>
+    <string name="downloads_banner_sum_failed">%1$d gagal</string>
+    <string name="downloads_banner_sum_done">%1$d selesai</string>
+    <string name="streams_badge_downloading">Mengunduh</string>
+</resources>

@@ -13,13 +13,13 @@ import com.nuvio.app.core.sync.ProfileSettingsSync
 import com.nuvio.app.core.tracking.ensureTrackingProvidersRegistered
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.catalog.CatalogRepository
+import com.nuvio.app.features.cloud.CloudLibraryRepository
 import com.nuvio.app.features.collection.CollectionMobileSettingsRepository
 import com.nuvio.app.features.collection.CollectionRepository
+import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.details.OmdbSettingsRepository
-import com.nuvio.app.features.cloud.CloudLibraryRepository
-import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.BatchDownloadCoordinator
 import com.nuvio.app.features.downloads.SmartDownloadsManager
@@ -71,7 +71,7 @@ internal object LocalAccountDataCleaner {
             val removed = try {
                 // The throttle state lives at its own offset, so removing only the PIN cache leaves it behind.
                 val attemptsRemoved = ProfilePinCacheStorage.removePayload(PIN_ATTEMPT_STORAGE_OFFSET + profileIndex)
-                ProfilePinCacheStorage.removePayload(profileIndex) && attemptsRemoved
+                ProfilePinCacheStorage.removePayload(profileIndex) && attemptsRemoved // fork:storage:wipe-result
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -140,7 +140,7 @@ internal object LocalAccountDataCleaner {
         P2pSettingsRepository.clearLocalState()
         UsenetRepository.clearLocalState()
         DebridSettingsRepository.clearLocalState()
-        CloudLibraryRepository.onProfileChanged()
+        CloudLibraryRepository.clearLocalState() // fork:app:cleaner: no zero-arg onProfileChanged after upstream 1.1.0
         LiveTvRepository.onProfileChanged()
         CatalogRepository.clear()
         StreamsRepository.clear()
@@ -162,6 +162,8 @@ internal object LocalAccountDataCleaner {
         try {
             wipeStorage()
         } finally {
+            DebridSettingsRepository.clearLocalState()
+            CloudLibraryRepository.clearLocalState()
             ContinueWatchingEnrichmentCache.clearLocalState()
         }
     }

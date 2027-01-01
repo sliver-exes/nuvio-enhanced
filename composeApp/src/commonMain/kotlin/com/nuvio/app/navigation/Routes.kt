@@ -23,9 +23,18 @@ data class DetailRoute(
     val type: String,
     val id: String,
     override val title: String? = null,
+    val episodeFocus: DetailEpisodeFocus? = null,
+    // fork:app:detail-episode: season/episode pairs set by Calendar and Downloads; DetailsDestination maps them to episodeFocus.
     val initialSeasonNumber: Int? = null,
     val initialEpisodeNumber: Int? = null,
 ) : AppRoute
+
+@Serializable
+data class DetailEpisodeFocus(
+    val videoId: String,
+    val seasonNumber: Int?,
+    val episodeNumber: Int?,
+)
 
 @Serializable
 data class PersonDetailRoute(
@@ -52,6 +61,9 @@ data class EntityBrowseRoute(
 
 @Serializable
 data class HomescreenSettingsRoute(override val title: String = "") : SettingsDestinationRoute
+
+@Serializable
+data class CatalogsSettingsRoute(override val title: String = "") : SettingsDestinationRoute
 
 @Serializable
 data class MetaScreenSettingsRoute(override val title: String = "") : SettingsDestinationRoute

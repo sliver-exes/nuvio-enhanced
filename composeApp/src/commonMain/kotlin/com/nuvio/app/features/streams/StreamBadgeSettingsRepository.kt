@@ -20,7 +20,7 @@ data class StreamBadgeSettingsUiState(
     val rules: StreamBadgeRules = StreamBadgeRules(),
     val showFileSizeBadges: Boolean = true,
     val showAddonLogo: Boolean = false,
-    val showStreamSearch: Boolean = false,
+    val showStreamSearch: Boolean = false, // fork:streams:search
     val showInPlayer: Boolean = false,
     val playerBadgeSource: String = "",
     val badgePlacement: StreamBadgePlacement = StreamBadgePlacement.BOTTOM,
@@ -51,7 +51,7 @@ object StreamBadgeSettingsRepository {
     private var streamBadgeRules = StreamBadgeRules()
     private var showFileSizeBadges = true
     private var showAddonLogo = false
-    private var showStreamSearch = false
+    private var showStreamSearch = false // fork:streams:search
     private var showInPlayer = false
     private var playerBadgeSource = ""
     private var badgePlacement = StreamBadgePlacement.BOTTOM
@@ -71,7 +71,7 @@ object StreamBadgeSettingsRepository {
         streamBadgeRules = StreamBadgeRules()
         showFileSizeBadges = true
         showAddonLogo = false
-        showStreamSearch = false
+        showStreamSearch = false // fork:streams:search
         showInPlayer = false
         playerBadgeSource = ""
         badgePlacement = StreamBadgePlacement.BOTTOM
@@ -165,7 +165,7 @@ object StreamBadgeSettingsRepository {
         publish()
     }
 
-    fun setShowStreamSearch(enabled: Boolean) {
+    fun setShowStreamSearch(enabled: Boolean) { // fork:streams:search
         ensureLoaded()
         if (showStreamSearch == enabled) return
         showStreamSearch = enabled
@@ -216,7 +216,7 @@ object StreamBadgeSettingsRepository {
         streamBadgeRules = storedRules ?: legacyRules ?: StreamBadgeRules()
         showFileSizeBadges = StreamBadgeSettingsStorage.loadShowFileSizeBadges() ?: true
         showAddonLogo = StreamBadgeSettingsStorage.loadShowAddonLogo() ?: false
-        showStreamSearch = StreamBadgeSettingsStorage.loadShowStreamSearch() ?: false
+        showStreamSearch = StreamBadgeSettingsStorage.loadShowStreamSearch() ?: false // fork:streams:search
         showInPlayer = StreamBadgeSettingsStorage.loadShowInPlayer() ?: false
         playerBadgeSource = StreamBadgeSettingsStorage.loadPlayerBadgeSource().orEmpty()
         backgroundMode = StreamBadgeSettingsStorage.loadStreamBackgroundMode()
@@ -241,7 +241,7 @@ object StreamBadgeSettingsRepository {
             rules = streamBadgeRules,
             showFileSizeBadges = showFileSizeBadges,
             showAddonLogo = showAddonLogo,
-            showStreamSearch = showStreamSearch,
+            showStreamSearch = showStreamSearch, // fork:streams:search
             showInPlayer = showInPlayer,
             playerBadgeSource = playerBadgeSource,
             badgePlacement = badgePlacement,

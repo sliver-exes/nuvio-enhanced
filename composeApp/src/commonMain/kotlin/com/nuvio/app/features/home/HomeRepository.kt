@@ -6,6 +6,8 @@ import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.canBeRequestedWith
 import com.nuvio.app.features.addons.requiredGenreDefault
 import com.nuvio.app.features.catalog.CatalogTarget
+import com.nuvio.app.features.addons.canBeRequestedWith
+import com.nuvio.app.features.addons.requiredGenreDefault
 import com.nuvio.app.features.catalog.fetchCatalogPage
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.core.poster.reapplyCustomPosterUrls

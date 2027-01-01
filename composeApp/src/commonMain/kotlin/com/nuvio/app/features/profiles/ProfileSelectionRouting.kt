@@ -11,7 +11,6 @@ internal sealed interface RememberedStartup {
     data class Unlock(val profile: NuvioProfile) : RememberedStartup
 }
 
-/** What startup does with the remembered profile: open it, ask for its PIN, or show the profile list. */
 internal fun rememberedStartup(
     profiles: List<NuvioProfile>,
     rememberLastProfileEnabled: Boolean,
@@ -44,6 +43,7 @@ internal suspend fun showAlreadyActiveProfileToast(profile: NuvioProfile) {
     NuvioToastController.show(getString(Res.string.profile_already_active, profile.name))
 }
 
+// fork:app:profile-gate: restored-gate guards used by AppGate (PIN unlock survives recreation, edited profile survives recreation).
 /**
  * Set once any profile has been selected in this process. A restored Activity can bring back a
  * saved gate screen of Main after the process was killed; nothing was verified in the new

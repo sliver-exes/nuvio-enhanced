@@ -1,6 +1,7 @@
 package com.nuvio.app.features.player
 
 import com.nuvio.app.features.player.skip.withoutRecapOnFirstEpisode
+import com.nuvio.app.features.player.skip.SkipInterval
 
 /**
  * Reads the chapters once per source, when it has loaded: libmpv lists them itself, ExoPlayer
@@ -42,9 +43,9 @@ internal fun PlayerScreenRuntime.selectChapter(index: Int) {
     if (!seekAllowed(chapter.startMs)) return
     lastManualSkipSeekPositions = playbackSnapshot.positionMs to chapter.startMs
     finishTimelineScrub(chapter.startMs)
-    reachedPlayback.onSeek(chapter.startMs)
+    reachedPosition.onSeek(chapter.startMs)
     playerController?.seekTo(chapter.startMs)
-    scheduleProgressSyncAfterSeek()
+    scheduleProgressSyncAfterSeek(chapter.startMs)
     controlsVisible = true
 }
 
@@ -101,4 +102,9 @@ internal fun PlayerScreenRuntime.recomputeMergedSkipIntervals() {
     val isMovie = (contentType ?: parentMetaType).equals("movie", ignoreCase = true)
     val merged = mergeSkipIntervals(apiSkipIntervals, chapterSkipIntervals, isMovie = isMovie)
     skipIntervals = if (isMovie) merged else merged.withoutRecapOnFirstEpisode(activeSeasonNumber, activeEpisodeNumber)
+}
+
+internal fun PlayerScreenRuntime.contentEndMarkerIntervals(): List<SkipInterval> {
+    val isMovie = (contentType ?: parentMetaType).equals("movie", ignoreCase = true)
+    return mergeSkipIntervals(contentEndIntervals, chapterSkipIntervals, isMovie = isMovie)
 }

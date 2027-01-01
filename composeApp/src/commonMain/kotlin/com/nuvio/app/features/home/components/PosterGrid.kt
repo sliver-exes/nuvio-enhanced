@@ -48,6 +48,7 @@ import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.ui.NuvioCardDepthSurface
 import com.nuvio.app.core.ui.NuvioPosterReleaseBadge
 import com.nuvio.app.core.ui.NuvioPosterWatchedOverlay
+import com.nuvio.app.features.library.LocalLibraryMembershipLookup
 import com.nuvio.app.core.ui.SkeletonPoster
 import com.nuvio.app.core.ui.nuvioCardDepth
 import com.nuvio.app.core.ui.posterCardClickable
@@ -245,7 +246,10 @@ private fun PosterGridTile(
                 }
             }
             NuvioPosterReleaseBadge(text = item.releaseBadgeText())
-            NuvioPosterWatchedOverlay(isWatched = isWatched)
+            NuvioPosterWatchedOverlay(
+                isWatched = isWatched,
+                isInLibrary = LocalLibraryMembershipLookup.current.contains(item.id, item.type),
+            )
         }
         if (!hideLabels) {
             Text(

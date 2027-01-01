@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,21 +40,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import coil3.compose.AsyncImage
-import androidx.compose.ui.graphics.Brush
+import com.kyant.backdrop.Backdrop // fork:streams:header-glass
 import com.nuvio.app.core.ui.ArtworkBackdrop
+import com.nuvio.app.core.ui.glass.liquidGlassSurface // fork:streams:header-glass
 import com.nuvio.app.core.ui.NuvioBackButton
+import com.nuvio.app.core.ui.platformPhysicalTopInset
 import com.nuvio.app.features.details.MetaDetails
+import com.nuvio.app.isIos
+import com.nuvio.app.navigation.LocalLibraryToolbarItem
+import com.nuvio.app.navigation.LocalUseNativeNavigation
 import nuvio.composeapp.generated.resources.*
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
-import com.kyant.backdrop.Backdrop
-import com.nuvio.app.core.ui.glass.liquidGlassSurface
-
-@Composable
-internal fun detailFloatingHeaderHeight(): Dp {
-    val safeAreaTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    return (safeAreaTop - 6.dp).coerceAtLeast(safeAreaTop * 0.8f) + 56.dp
-}
 
 @Composable
 fun DetailFloatingHeader(
@@ -63,17 +59,38 @@ fun DetailFloatingHeader(
     progress: Float,
     backgroundColor: Color? = null,
     background: (@Composable () -> Unit)? = null,
+    glassBackdrop: Backdrop? = null, // fork:streams:header-glass
     onBack: () -> Unit,
     onToggleSaved: () -> Unit,
     modifier: Modifier = Modifier,
-    glassBackdrop: Backdrop? = null,
 ) {
-    val safeAreaTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val useNativeNavigation = LocalUseNativeNavigation.current
+    val safeAreaTop = if (useNativeNavigation) {
+        platformPhysicalTopInset()
+    } else {
+        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    }
     val headerTopPadding = (safeAreaTop - 6.dp).coerceAtLeast(safeAreaTop * 0.8f)
     val interactive = progress > 0.05f
-    val surfaceColor = backgroundColor ?: MaterialTheme.colorScheme.background
+    val surfaceColor = backgroundColor ?: if (isIos) {
+        MaterialTheme.colorScheme.surface.copy(alpha = 1.0f)
+    } else {
+        MaterialTheme.colorScheme.background
+    }
     var logoLoadError by remember(meta.id, meta.logo) {
         mutableStateOf(false)
+    }
+    val libraryToolbarItem = LocalLibraryToolbarItem.current
+    if (libraryToolbarItem != null) {
+        val libraryLabel = stringResource(
+            if (isSaved) Res.string.hero_remove_from_library else Res.string.hero_add_to_library,
+        )
+        SideEffect {
+            libraryToolbarItem.update(interactive, isSaved, libraryLabel, onToggleSaved)
+        }
+        DisposableEffect(libraryToolbarItem) {
+            onDispose { libraryToolbarItem.hide() }
+        }
     }
 
     BoxWithConstraints(
@@ -93,8 +110,9 @@ fun DetailFloatingHeader(
                 .fillMaxWidth()
                 .clipToBounds()
                 .then(
-                    if (background == null) {
-                        Modifier.liquidGlassSurface(
+                    when {
+                        background != null -> Modifier
+                        glassBackdrop != null -> Modifier.liquidGlassSurface( // fork:streams:header-glass
                             backdrop = glassBackdrop,
                             shape = RectangleShape,
                             tint = surfaceColor.copy(alpha = surfaceColor.alpha * 0.7f),
@@ -102,8 +120,7 @@ fun DetailFloatingHeader(
                             blurRadius = 24.dp,
                             withHighlight = false,
                         )
-                    } else {
-                        Modifier
+                        else -> Modifier.background(surfaceColor)
                     },
                 ),
         ) {
@@ -119,7 +136,7 @@ fun DetailFloatingHeader(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (interactive) {
+                if (interactive && !useNativeNavigation) {
                     NuvioBackButton(
                         onClick = onBack,
                         modifier = Modifier.size(40.dp),
@@ -129,6 +146,9 @@ fun DetailFloatingHeader(
                         iconSize = 24.dp,
                     )
                 } else {
+                    // Native iOS navigation owns the back button, but retaining
+                    // this slot keeps the Compose logo centered as the floating
+                    // header replaces the hero while scrolling.
                     Box(modifier = Modifier.size(40.dp))
                 }
 
@@ -161,10 +181,24 @@ fun DetailFloatingHeader(
                     }
                 }
 
-                DetailFloatingHeaderAction(
-                    isSaved = isSaved,
-                    enabled = interactive,
-                    onClick = onToggleSaved,
+                if (libraryToolbarItem != null) {
+                    Box(modifier = Modifier.size(40.dp))
+                } else {
+                    DetailFloatingHeaderAction(
+                        isSaved = isSaved,
+                        enabled = interactive,
+                        onClick = onToggleSaved,
+                    )
+                }
+            }
+
+            if (isIos) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(Color.White.copy(alpha = 0.15f)),
                 )
             }
         }
@@ -176,16 +210,14 @@ internal fun CinematicHeaderBackdrop(
     image: ImageBitmap?,
     screenHeight: Dp,
     alignment: Alignment = Alignment.Center,
-    scrim: Brush? = null,
 ) {
-    val modifier = Modifier
-        .wrapContentHeight(align = Alignment.Top, unbounded = true)
-        .height(screenHeight)
-    if (scrim != null) {
-        ArtworkBackdrop(image = image, alignment = alignment, scrim = scrim, modifier = modifier)
-    } else {
-        ArtworkBackdrop(image = image, alignment = alignment, modifier = modifier)
-    }
+    ArtworkBackdrop(
+        image = image,
+        alignment = alignment,
+        modifier = Modifier
+            .wrapContentHeight(align = Alignment.Top, unbounded = true)
+            .height(screenHeight),
+    )
 }
 
 @Composable
@@ -200,23 +232,15 @@ private fun DetailFloatingHeaderAction(
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        val contentDescription = if (isSaved) {
-            stringResource(Res.string.hero_remove_from_library)
-        } else {
-            stringResource(Res.string.hero_add_to_library)
-        }
-        if (isSaved) {
-            Icon(
-                painter = painterResource(Res.drawable.sidebar_library),
-                contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onBackground,
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onBackground,
-            )
-        }
+        Icon(
+            painter = libraryActionPainter(isSaved),
+            modifier = Modifier.size(24.dp),
+            contentDescription = if (isSaved) {
+                stringResource(Res.string.hero_remove_from_library)
+            } else {
+                stringResource(Res.string.hero_add_to_library)
+            },
+            tint = MaterialTheme.colorScheme.onBackground,
+        )
     }
 }

@@ -53,8 +53,6 @@ class MdbListHistoryService(
                     }
                     snapshot.watched.filterNot { record -> confirmedTargets.any { it.matches(record) } } + receipt.confirmed
                 }
-                // MDBList deletes the resume point of an item marked watched; drop it here too so it
-                // cannot come back after the item is marked unwatched.
                 val playback = if (remove) snapshot.playback else snapshot.playback.filterNot { session ->
                     changes.any { change -> change.target.covers(session) }
                 }

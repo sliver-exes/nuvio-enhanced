@@ -6,6 +6,11 @@ import com.nuvio.app.features.library.LibrarySourceMode
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.simkl.DEFAULT_SIMKL_ANIME_ID_PREFERENCE
 import com.nuvio.app.features.simkl.SimklAnimeIdPreference
+import com.nuvio.app.features.simkl.SIMKL_WATCHED_THRESHOLD_DEFAULT_PERCENT
+import com.nuvio.app.features.simkl.SimklRewatchMode
+import com.nuvio.app.features.simkl.coerceSimklWatchedThresholdPercent
+import com.nuvio.app.features.simkl.SimklRewatchConsentRepository
+import com.nuvio.app.features.tracking.TrackingProviderId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,10 +64,16 @@ data class TraktSettingsUiState(
     val librarySourceMode: LibrarySourceMode = DEFAULT_LIBRARY_SOURCE_MODE,
     val moreLikeThisSource: MoreLikeThisSourcePreference = DEFAULT_MORE_LIKE_THIS_SOURCE,
     val simklAnimeIdPreference: SimklAnimeIdPreference = DEFAULT_SIMKL_ANIME_ID_PREFERENCE,
+    val simklRewatchMode: SimklRewatchMode = SimklRewatchMode.Default,
+    /** How much of a rewatch has to be on the account before it is offered as next up. */
+    /** Where a Simkl playback counts as finished, in percent. */
+    val simklWatchedThresholdPercent: Int = SIMKL_WATCHED_THRESHOLD_DEFAULT_PERCENT,
+    val mdbListWatchedThresholdPercent: Int = SIMKL_WATCHED_THRESHOLD_DEFAULT_PERCENT,
+    val ratingSource: TrackingProviderId? = null,
     /** With a LOCAL library source, also push library adds and removes to connected trackers. */
-    val mirrorLibraryToTrackers: Boolean = true,
+    val mirrorLibraryToTrackers: Boolean = true, // fork:sync:library-mirror
     /** The one-time copy of the existing library to the trackers has run. */
-    val libraryMirrorInitialCopyDone: Boolean = false,
+    val libraryMirrorInitialCopyDone: Boolean = false, // fork:sync:library-mirror
 )
 
 @Serializable
@@ -72,8 +83,12 @@ private data class StoredTraktSettings(
     val librarySourceMode: String? = null,
     val moreLikeThisSource: String? = null,
     val simklAnimeIdPreference: String? = null,
-    val mirrorLibraryToTrackers: Boolean = true,
-    val libraryMirrorInitialCopyDone: Boolean = false,
+    val simklRewatchMode: String? = null,
+    val simklWatchedThresholdPercent: Int? = null,
+    val mdbListWatchedThresholdPercent: Int? = null,
+    val ratingSource: String? = null,
+    val mirrorLibraryToTrackers: Boolean = true, // fork:sync:library-mirror
+    val libraryMirrorInitialCopyDone: Boolean = false, // fork:sync:library-mirror
 )
 
 object TraktSettingsRepository {
@@ -135,6 +150,7 @@ object TraktSettingsRepository {
         persist()
     }
 
+    // fork:sync:library-mirror
     fun markLibraryMirrorCopied() {
         ensureLoaded()
         if (_uiState.value.libraryMirrorInitialCopyDone) return
@@ -142,6 +158,7 @@ object TraktSettingsRepository {
         persist()
     }
 
+    // fork:sync:library-mirror
     fun setMirrorLibraryToTrackers(enabled: Boolean) {
         ensureLoaded()
         if (_uiState.value.mirrorLibraryToTrackers == enabled) return
@@ -164,6 +181,39 @@ object TraktSettingsRepository {
         com.nuvio.app.features.simkl.SimklSyncRepository.invalidateProjections()
     }
 
+    fun setSimklWatchedThresholdPercent(percent: Int) {
+        ensureLoaded()
+        val normalized = coerceSimklWatchedThresholdPercent(percent)
+        if (_uiState.value.simklWatchedThresholdPercent == normalized) return
+        _uiState.value = _uiState.value.copy(simklWatchedThresholdPercent = normalized)
+        persist()
+    }
+
+    fun setMdbListWatchedThresholdPercent(percent: Int) {
+        ensureLoaded()
+        val normalized = coerceSimklWatchedThresholdPercent(percent)
+        if (_uiState.value.mdbListWatchedThresholdPercent == normalized) return
+        _uiState.value = _uiState.value.copy(mdbListWatchedThresholdPercent = normalized)
+        persist()
+    }
+
+    fun setSimklRewatchMode(mode: SimklRewatchMode) {
+        ensureLoaded()
+        if (_uiState.value.simklRewatchMode == mode) return
+        _uiState.value = _uiState.value.copy(simklRewatchMode = mode)
+        persist()
+        if (!mode.isEnabled) {
+            SimklRewatchConsentRepository.clear()
+        }
+    }
+
+    fun setRatingSource(source: TrackingProviderId?) {
+        ensureLoaded()
+        if (_uiState.value.ratingSource == source) return
+        _uiState.value = _uiState.value.copy(ratingSource = source)
+        persist()
+    }
+
     private fun loadFromDisk() {
         hasLoaded = true
 
@@ -184,8 +234,16 @@ object TraktSettingsRepository {
                 librarySourceMode = librarySourceModeFromStorage(stored.librarySourceMode),
                 moreLikeThisSource = MoreLikeThisSourcePreference.fromStorage(stored.moreLikeThisSource),
                 simklAnimeIdPreference = SimklAnimeIdPreference.fromStorage(stored.simklAnimeIdPreference),
-                mirrorLibraryToTrackers = stored.mirrorLibraryToTrackers,
-                libraryMirrorInitialCopyDone = stored.libraryMirrorInitialCopyDone,
+                simklRewatchMode = SimklRewatchMode.fromStorage(stored.simklRewatchMode),
+                simklWatchedThresholdPercent = coerceSimklWatchedThresholdPercent(
+                    stored.simklWatchedThresholdPercent ?: SIMKL_WATCHED_THRESHOLD_DEFAULT_PERCENT,
+                ),
+                mdbListWatchedThresholdPercent = coerceSimklWatchedThresholdPercent(
+                    stored.mdbListWatchedThresholdPercent ?: SIMKL_WATCHED_THRESHOLD_DEFAULT_PERCENT,
+                ),
+                ratingSource = TrackingProviderId.fromStorage(stored.ratingSource),
+                mirrorLibraryToTrackers = stored.mirrorLibraryToTrackers, // fork:sync:library-mirror
+                libraryMirrorInitialCopyDone = stored.libraryMirrorInitialCopyDone, // fork:sync:library-mirror
             )
         } else {
             TraktSettingsUiState()
@@ -201,8 +259,12 @@ object TraktSettingsRepository {
                     librarySourceMode = state.librarySourceMode.name,
                     moreLikeThisSource = state.moreLikeThisSource.name,
                     simklAnimeIdPreference = state.simklAnimeIdPreference.name,
-                    mirrorLibraryToTrackers = state.mirrorLibraryToTrackers,
-                    libraryMirrorInitialCopyDone = state.libraryMirrorInitialCopyDone,
+                    simklRewatchMode = state.simklRewatchMode.name,
+                    simklWatchedThresholdPercent = state.simklWatchedThresholdPercent,
+                    mdbListWatchedThresholdPercent = state.mdbListWatchedThresholdPercent,
+                    ratingSource = state.ratingSource?.storageId,
+                    mirrorLibraryToTrackers = state.mirrorLibraryToTrackers, // fork:sync:library-mirror
+                    libraryMirrorInitialCopyDone = state.libraryMirrorInitialCopyDone, // fork:sync:library-mirror
                 ),
             ),
         )

@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -161,6 +162,7 @@ internal fun PlayerControlsShell(
     hdrEnabled: Boolean = true,
     onHdrClick: (() -> Unit)? = null,
     onSubtitleClick: (() -> Unit)? = null,
+    onSubtitleLongClick: () -> Unit = {},
     onAudioClick: (() -> Unit)? = null,
     onVideoSettingsClick: (() -> Unit)? = null,
     onCastClick: (() -> Unit)? = null,
@@ -224,6 +226,7 @@ internal fun PlayerControlsShell(
             onScrubChange = onScrubChange,
             onScrubFinished = onScrubFinished,
             onSubtitleClick = onSubtitleClick ?: {},
+            onSubtitleLongClick = onSubtitleLongClick,
             onAudioClick = onAudioClick ?: {},
             onSourcesClick = onSourcesClick,
             onEpisodesClick = onEpisodesClick,
@@ -417,6 +420,7 @@ internal fun PlayerControlsShell(
                     hdrEnabled = hdrEnabled,
                     onHdrClick = onHdrClick,
                     onSubtitleClick = onSubtitleClick,
+                    onSubtitleLongClick = onSubtitleLongClick,
                     onAudioClick = onAudioClick,
                     onSourcesClick = onSourcesClick,
                     onEpisodesClick = onEpisodesClick,
@@ -504,6 +508,7 @@ internal fun PlayerControlsShell(
                         metrics = metrics,
                         resizeMode = resizeMode,
                         onSubtitleClick = { onSubtitleClick?.invoke() },
+                        onSubtitleLongClick = onSubtitleLongClick,
                         onAudioClick = { onAudioClick?.invoke() },
                         onSourcesClick = onSourcesClick,
                         onEpisodesClick = onEpisodesClick,
@@ -1017,6 +1022,7 @@ private fun ProgressControls(
     hdrEnabled: Boolean = true,
     onHdrClick: (() -> Unit)? = null,
     onSubtitleClick: (() -> Unit)? = null,
+    onSubtitleLongClick: () -> Unit = {},
     onAudioClick: (() -> Unit)? = null,
     onSourcesClick: (() -> Unit)? = null,
     onEpisodesClick: (() -> Unit)? = null,
@@ -1148,6 +1154,7 @@ private fun ProgressControls(
                                                 label = stringResource(Res.string.compose_player_subs),
                                                 painter = subtitlesPainter,
                                                 onClick = onSubtitleClick,
+                                                onLongClick = onSubtitleLongClick,
                                             )
                                         }
                                     }
@@ -1636,11 +1643,18 @@ private fun PlayerActionPillButton(
     onClick: () -> Unit,
     icon: ImageVector? = null,
     painter: Painter? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                } else {
+                    Modifier.clickable(onClick = onClick)
+                },
+            )
             .padding(horizontal = 12.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,

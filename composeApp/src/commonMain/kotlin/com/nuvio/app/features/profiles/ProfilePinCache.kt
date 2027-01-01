@@ -6,10 +6,11 @@ import kotlinx.serialization.Serializable
 internal data class CachedProfilePinPayload(
     val salt: String,
     val digest: String,
-    val profileUserId: String = "",
+    val profileUserId: String = "", // fork:profiles:pin-account
     val profileUpdatedAt: String = "",
 )
 
+// fork:profiles:secure-salt (CSPRNG: SecureRandom / SecRandomCopyBytes, 256 bit)
 internal fun generateProfilePinSalt(): String =
     ProfilePinCrypto.secureRandomBytes(32)
         .joinToString(separator = "") { byte ->

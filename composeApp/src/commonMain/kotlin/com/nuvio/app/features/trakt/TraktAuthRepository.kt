@@ -1,6 +1,7 @@
 package com.nuvio.app.features.trakt
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import com.nuvio.app.features.addons.httpPostJsonWithHeaders
 import com.nuvio.app.features.addons.httpRequestRaw
@@ -114,9 +115,9 @@ object TraktAuthRepository : TrackingAuthProvider {
     }
 
     override fun clearLocalState() {
-        devicePollingJob?.cancel()
-        devicePollingJob = null
-        TraktWatchedShowSnapshotRepository.clear()
+        devicePollingJob?.cancel() // fork:sync:trakt-device-code
+        devicePollingJob = null // fork:sync:trakt-device-code
+        ForkSyncHooks.traktClearPending() // fork:sync:pending-clear
         hasLoaded = false
         storageUnreadable = false
         currentProfileId = 1
@@ -133,6 +134,11 @@ object TraktAuthRepository : TrackingAuthProvider {
     fun snapshot(profileId: Int = ProfileRepository.activeProfileId): TraktAuthUiState {
         ensureLoaded(profileId)
         return _uiState.value
+    }
+
+    internal fun currentAccountKey(): String? {
+        val state = authState
+        return state.userSlug?.takeIf(String::isNotBlank) ?: state.username?.takeIf(String::isNotBlank)
     }
 
     fun hasRequiredCredentials(): Boolean = TraktConfig.CLIENT_ID.isNotBlank()
@@ -585,6 +591,8 @@ object TraktAuthRepository : TrackingAuthProvider {
             pendingCodeVerifier = null,
         )
         persist(profileId)
+        TraktSyncRepository.clearCurrentProfile()
+        TraktLibraryRepository.clearCurrentProfile()
         refreshUserSettings(profileId)
         publish(
             isLoading = false,
@@ -627,6 +635,8 @@ object TraktAuthRepository : TrackingAuthProvider {
         runCatching { TraktPendingSync.clear() }
                 authState = TraktAuthState()
         persist(profileId)
+        TraktSyncRepository.clearCurrentProfile()
+        TraktLibraryRepository.clearCurrentProfile()
         publish(
             isLoading = false,
             statusMessage = localizedString(Res.string.trakt_disconnected_status),

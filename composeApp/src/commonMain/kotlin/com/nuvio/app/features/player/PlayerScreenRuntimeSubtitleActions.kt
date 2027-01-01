@@ -87,7 +87,7 @@ internal fun PlayerScreenRuntime.loadSubtitleAutoSyncCues(force: Boolean = false
                 languageHint = subtitle.language,
             )
             check(response.status in 200..299) { "HTTP ${response.status}" }
-            PlayerSubtitleCueParser.parse(response.body, subtitle.url)
+            fixSubtitleSyncCuesForDisplay(PlayerSubtitleCueParser.parse(response.body, subtitle.url))
         }
         result.fold(
             onSuccess = { cues ->

@@ -7,7 +7,7 @@ patches in this folder change; the AAR still carries the upstream LICENSE and th
 notices under `META-INF/` (NUVIO_ENGINE_LICENSE.txt, NUVIO_ENGINE_THIRD_PARTY_NOTICES.md,
 LIBTORRENT/OPENSSL/BOOST/TRY_SIGNAL licenses).
 
-Changes against upstream v0.1.7 (`0001-peer-discovery.patch`):
+Changes against upstream v0.1.7 and v0.1.9 (`0001-peer-discovery.patch`; only the user-agent context line differs, `git apply --check` passes on v0.1.9):
 
 - `enable_outgoing_utp` false -> true, `enable_incoming_utp` set true explicitly
 - `dht_bootstrap_nodes` set to router.bittorrent.com, router.utorrent.com,

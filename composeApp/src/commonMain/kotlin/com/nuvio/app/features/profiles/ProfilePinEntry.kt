@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.nuvio
 import kotlinx.coroutines.launch
@@ -119,6 +120,7 @@ internal fun InlinePinEntry(
                 text = error.orEmpty(),
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.colors.danger,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = tokens.spacing.controlGap),
             )
         }

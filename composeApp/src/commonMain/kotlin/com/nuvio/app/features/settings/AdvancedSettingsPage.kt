@@ -25,7 +25,7 @@ import com.nuvio.app.core.ui.DialogSurface
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.details.MetaDetailsRepository
-import com.nuvio.app.features.library.clearLibraryReleaseScheduleCache
+import com.nuvio.app.fork.ForkServicesHooks
 import com.nuvio.app.features.calendar.CalendarRepository
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.watched.WatchedClock
@@ -247,7 +247,7 @@ private object MetadataCacheClearer {
         MetaDetailsRepository.clearCachedMetadata()
         scope.launch {
             clearProfileInsightTitleFacts()
-            clearLibraryReleaseScheduleCache()
+            ForkServicesHooks.clearCalendarCache() // fork:services:insights-upcoming
         }
     }
 }

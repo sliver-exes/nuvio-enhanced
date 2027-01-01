@@ -50,6 +50,7 @@ import com.nuvio.app.core.ui.gradientMask
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.core.ui.themePalette
+import com.nuvio.app.features.p2p.P2pDownloadStreamStats
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.action_resume
@@ -66,6 +67,8 @@ import nuvio.composeapp.generated.resources.downloads_episodes
 import nuvio.composeapp.generated.resources.downloads_speed
 import nuvio.composeapp.generated.resources.downloads_status_extracting
 import nuvio.composeapp.generated.resources.downloads_status_failed
+import nuvio.composeapp.generated.resources.downloads_status_paused
+import nuvio.composeapp.generated.resources.downloads_torrent_waiting
 import nuvio.composeapp.generated.resources.downloads_status_queued
 import nuvio.composeapp.generated.resources.downloads_status_waiting_network
 import nuvio.composeapp.generated.resources.downloads_status_fetching_metadata
@@ -73,6 +76,8 @@ import nuvio.composeapp.generated.resources.episodes_cd_watched
 import nuvio.composeapp.generated.resources.home_continue_watching_watched
 import nuvio.composeapp.generated.resources.media_movie
 import nuvio.composeapp.generated.resources.media_series
+import nuvio.composeapp.generated.resources.player_torrent_connecting_peers
+import nuvio.composeapp.generated.resources.player_torrent_peer_info
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -97,6 +102,8 @@ internal fun ActiveDownloadRow(
     val failed = item.status == DownloadStatus.Failed
     val stateText = activeStateText(item, fetchingInfo)
     val detail = if (failed) emptyList() else activeDetailParts(item, speedBytesPerSecond)
+    val torrentStats by DownloadTorrentStatsStore.stats.collectAsState()
+    val queuedTorrents by DownloadTorrentStatsStore.queued.collectAsState()
     DownloadRow(
         artwork = {
             DownloadThumbnail(urls = item.landscapeArtworkChain())
@@ -114,6 +121,19 @@ internal fun ActiveDownloadRow(
             )
             if (detail.isNotEmpty()) {
                 StatusParts(parts = detail, color = tokens.colors.textMuted)
+            }
+            // fork:services:torrent-peers - upstream's seeds/peers line for a running torrent download
+            if (item.torrent != null && item.status == DownloadStatus.Downloading) {
+                StatusParts(
+                    parts = listOf(
+                        if (item.id in queuedTorrents) {
+                            stringResource(Res.string.downloads_torrent_waiting)
+                        } else {
+                            torrentStatusText(torrentStats[item.id])
+                        },
+                    ),
+                    color = tokens.colors.textMuted,
+                )
             }
         },
         bottom = {
@@ -472,6 +492,14 @@ private fun activeStateText(item: DownloadItem, fetchingInfo: Boolean): String =
     )
     DownloadStatus.Completed -> stringResource(Res.string.downloads_status_downloading_plain)
 }
+
+@Composable
+private fun torrentStatusText(stats: P2pDownloadStreamStats?): String =
+    if (stats == null || stats.connectedPeers <= 0) {
+        stringResource(Res.string.player_torrent_connecting_peers)
+    } else {
+        stringResource(Res.string.player_torrent_peer_info, stats.connectedSeeds, stats.connectedPeers)
+    }
 
 /** "77%", "1.2/1.6 GB", "4.2 MB/s", "2m left"; parts without data are left out. */
 @Composable

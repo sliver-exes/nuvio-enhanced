@@ -36,8 +36,13 @@ import platform.posix.rewind
 
 @OptIn(ExperimentalForeignApi::class)
 internal actual object SubtitleFontStorage {
+    private val bundledBytes: ByteArray? by lazy {
+        // fork:player:subtitle-font - Roboto, the font mpv draws its own subtitles with
+        NSBundle.mainBundle.pathForResource("Roboto-Regular", "ttf")?.let(::readFontFile)
+    }
+
     private val bundledFamily: FontFamily by lazy {
-        NSBundle.mainBundle.pathForResource("Roboto-Regular", "ttf")?.let(::readFontFile)?.let {
+        bundledBytes?.let {
             FontFamily(Font(identity = "subtitle-default", data = it))
         } ?: FontFamily.SansSerif
     }
@@ -76,6 +81,12 @@ internal actual object SubtitleFontStorage {
             data.close()
         }
         FontFamily(Font(identity = id, data = bytes))
+    }
+
+    actual fun lineHeightEm(id: String): Float? = when (id) {
+        "serif", "mono", "sans" -> null
+        "default" -> bundledBytes?.let(::subtitleFontLineHeightEm)
+        else -> (read(id) ?: bundledBytes)?.let(::subtitleFontLineHeightEm)
     }
 }
 

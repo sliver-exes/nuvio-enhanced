@@ -13,6 +13,7 @@ import com.nuvio.app.features.player.PlayerLaunchStore
 import com.nuvio.app.features.player.externalPlaybackSession
 import com.nuvio.app.features.player.externalResumePositionMs
 import com.nuvio.app.features.streams.StreamLaunchStore
+import com.nuvio.app.features.fork.ForkNscHooks
 import com.nuvio.app.features.streams.StreamsRepository
 import com.nuvio.app.features.watchprogress.ResumePromptRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
@@ -29,6 +30,7 @@ internal val navigationSavedStateConfiguration = SavedStateConfiguration {
             subclass(PersonDetailRoute::class, PersonDetailRoute.serializer())
             subclass(EntityBrowseRoute::class, EntityBrowseRoute.serializer())
             subclass(HomescreenSettingsRoute::class, HomescreenSettingsRoute.serializer())
+            subclass(CatalogsSettingsRoute::class, CatalogsSettingsRoute.serializer())
             subclass(MetaScreenSettingsRoute::class, MetaScreenSettingsRoute.serializer())
             subclass(ContinueWatchingSettingsRoute::class, ContinueWatchingSettingsRoute.serializer())
             subclass(DownloadsRoute::class, DownloadsRoute.serializer())
@@ -57,6 +59,7 @@ internal fun disposeRouteResources(route: AppRoute) {
     when (route) {
         is StreamRoute -> {
             StreamsRepository.clear()
+            ForkNscHooks.clearFocus() // fork:streams:focus-restore
             StreamLaunchStore.remove(route.launchId)
         }
 

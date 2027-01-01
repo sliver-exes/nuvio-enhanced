@@ -1,6 +1,7 @@
 package com.nuvio.app
 
 import com.nuvio.app.features.settings.PreloadAppBrandWordmark
+import com.nuvio.app.fork.ForkAppHooks
 import com.nuvio.app.features.settings.ThemeSettingsRepository
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.MutableTransitionState
@@ -128,7 +129,10 @@ internal fun AppGate() {
         }
     }
     var introHoldElapsed by rememberSaveable { mutableStateOf(false) }
+    // fork:app:splash - upstream's animated splash decides when the intro is over; without motion the timer does
+    val introAnimated = ForkAppHooks.introAnimationEnabled(gateScope)
     LaunchedEffect(Unit) {
+        if (introAnimated) return@LaunchedEffect
         kotlinx.coroutines.delay(AppIntroMinDurationMs)
         introHoldElapsed = true
     }
@@ -225,6 +229,7 @@ internal fun AppGate() {
     }
 
     fun selectProfile(profile: NuvioProfile, sync: Boolean) {
+        ProfileUnlockSession.markSelected() // fork:app:profile-gate (the fork called this from ProfileRepository.selectProfile)
         ProfileRepository.selectProfile(profile.profileIndex)
         if (sync) {
             SyncManager.pullAllForProfile(profile.profileIndex)
@@ -416,7 +421,12 @@ internal fun AppGate() {
         ) { currentGate ->
             when (currentGate) {
                 AppGateScreen.Loading.name -> {
-                    AppIntroContent(modifier = Modifier.fillMaxSize())
+                    ForkAppHooks.AppIntro( // fork:app:splash
+                        playAnimation = introAnimated && !introHoldElapsed,
+                        onAnimationFinished = { introHoldElapsed = true },
+                        modifier = Modifier.fillMaxSize(),
+                        upstreamIntroPlayed = introAnimated,
+                    )
                 }
                 AppGateScreen.Auth.name -> {
                     AuthScreen(

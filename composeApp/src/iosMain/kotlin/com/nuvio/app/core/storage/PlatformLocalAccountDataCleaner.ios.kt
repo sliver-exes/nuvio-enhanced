@@ -5,6 +5,7 @@ package com.nuvio.app.core.storage
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSHomeDirectory
+import com.nuvio.app.features.debrid.DebridSettingsStorage
 import com.nuvio.app.features.profiles.MAX_PROFILES
 import com.nuvio.app.core.storage.ProfileScopedKey
 import com.nuvio.app.features.p2p.P2pSettingsStorage
@@ -27,6 +28,9 @@ internal actual object PlatformLocalAccountDataCleaner {
         "sync_dirty_addons_",
         "sync_dirty_settings_",
         "sync_dirty_home_catalog_",
+        "installed_manifest_urls_",
+        "installed_manifest_enabled_states_",
+        "pending_addon_edits_",
         "plugins_state_",
         "library_payload_",
         "watched_payload_",
@@ -138,6 +142,7 @@ internal actual object PlatformLocalAccountDataCleaner {
         com.nuvio.app.features.downloads.DownloadsStorage.clearUnfinishedDownloads()
 
         plainKeys.forEach(defaults::removeObjectForKey)
+        val scopedBaseKeys = profileScopedBaseKeys + DebridSettingsStorage.baseKeys()
         defaults.removeObjectForKey(PlayerSettingsStorage.pendingExternalPlaybackStorageKey)
 
         (1..MAX_PROFILES).forEach { profileId ->
@@ -147,7 +152,7 @@ internal actual object PlatformLocalAccountDataCleaner {
             profilePinCachePrefixes.forEach { prefix ->
                 defaults.removeObjectForKey("$prefix$profileId")
             }
-            (profileScopedBaseKeys + playerKeyBases + p2pKeyBases).forEach { baseKey ->
+            (scopedBaseKeys + playerKeyBases + p2pKeyBases).forEach { baseKey ->
                 defaults.removeObjectForKey(ProfileScopedKey.of(baseKey, profileId))
             }
         }

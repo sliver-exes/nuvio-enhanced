@@ -2,6 +2,8 @@ package com.nuvio.app.features.player
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +18,7 @@ import nuvio.composeapp.generated.resources.player_reconnecting
 import nuvio.composeapp.generated.resources.player_reconnecting_hint
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -222,7 +225,7 @@ internal fun BoxScope.PlayerPlaybackOverlays(
                 .onSizeChanged { skipHeightPx = it.height },
         ) {
             SkipIntroButton(
-                interval = if (!initialLoadCompleted || pausedOverlayVisible) null else activeSkipInterval,
+                interval = if (!initialLoadCompleted || (pausedOverlayVisible && !controlsVisible)) null else activeSkipInterval,
                 skipsToPostCredits = skipsToPostCredits,
                 dismissed = skipIntervalDismissed,
                 controlsVisible = controlsVisible,

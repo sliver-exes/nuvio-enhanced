@@ -113,27 +113,46 @@ internal object SubtitleAudioAligner {
         minShiftMs: Double,
         maxShiftMs: Double,
         detectorBiasMs: Double = DETECTOR_BIAS_MS,
+        perWindowCenter: Boolean = false,
     ): PreparedSpeech? {
         val frameMs = SpeechTimeline.FRAME_DURATION_MS
         val minLag = (minShiftMs + detectorBiasMs).roundToInt().floorDiv(frameMs.toInt())
         val maxLag = (maxShiftMs + detectorBiasMs).roundToInt().floorDiv(frameMs.toInt()) + 1
         val lagCount = maxLag - minLag + 1
 
-        // One mean and norm over every known frame, as if the stretches were a single array.
+        val activeSegments = if (perWindowCenter) splitIntoWindows(segments) else segments
+
+        // One mean and norm over every known frame (or per-window mean when perWindowCenter is set).
         var count = 0
         var sum = 0.0
-        for (segment in segments) for (p in segment.probabilities) if (!p.isNaN()) {
-            count++
-            sum += p
+        for (segment in activeSegments) {
+            var segKnown = 0
+            var segSum = 0.0
+            for (p in segment.probabilities) if (!p.isNaN()) {
+                segKnown++
+                segSum += p
+            }
+            if (perWindowCenter && segKnown < 2) continue
+            count += segKnown
+            sum += segSum
         }
         if (count < 2) return null
-        val mean = sum / count
+        val globalMean = sum / count
         var energy = 0.0
         var speechSeconds = 0.0
-        val parts = ArrayList<Part>(segments.size)
-        for (segment in segments) {
+        val parts = ArrayList<Part>(activeSegments.size)
+        for (segment in activeSegments) {
             val n = segment.probabilities.size
             if (n == 0) continue
+            var segKnown = 0
+            var segSum = 0.0
+            for (p in segment.probabilities) if (!p.isNaN()) {
+                segKnown++
+                segSum += p
+            }
+            if (segKnown == 0) continue
+            if (perWindowCenter && segKnown < 2) continue
+            val mean = if (perWindowCenter) segSum / segKnown else globalMean
             // g covers frames [fromFrame - maxLag, fromFrame + n - minLag).
             val gLength = n + lagCount - 1
             if (lagCount <= INTERVAL_MAX_LAGS) {
@@ -154,7 +173,7 @@ internal object SubtitleAudioAligner {
                     mask[i + 1] = mask[i] + if (p.isNaN()) 0.0 else 1.0
                 }
                 if (known == 0) continue
-                parts += Part(null, centered, mask, n, segment.fromFrame, gLength)
+                parts += Part(null, centered, mask, n, segment.fromFrame, gLength, knownCount = known)
                 continue
             }
             if (n <= EDGE_MAX_FRAMES) {
@@ -170,7 +189,7 @@ internal object SubtitleAudioAligner {
                         energy += c * c
                         speechSeconds += p * frameMs / 1_000.0
                     }
-                    parts += Part(null, reversed, DoubleArray(0), n, segment.fromFrame, gLength, runs)
+                    parts += Part(null, reversed, DoubleArray(0), n, segment.fromFrame, gLength, runs, knownCount = segKnown)
                     continue
                 }
             }
@@ -197,11 +216,34 @@ internal object SubtitleAudioAligner {
             }
             val fft = Fft.of(size)
             fft.transform(audioRe, audioIm)
-            parts += Part(fft, audioRe, audioIm, n, segment.fromFrame, gLength, runs)
+            parts += Part(fft, audioRe, audioIm, n, segment.fromFrame, gLength, runs, knownCount = known)
         }
         if (energy <= 1e-9 || parts.isEmpty()) return null
-        return PreparedSpeech(parts, count, sqrt(energy), speechSeconds, minLag, maxLag, detectorBiasMs)
+        return PreparedSpeech(parts, count, sqrt(energy), speechSeconds, minLag, maxLag, detectorBiasMs, perWindowCenter)
     }
+
+    /** Splits long continuous segments into ~30 s windows so silent openings cannot dominate the mean. */
+    private fun splitIntoWindows(segments: List<SpeechSegment>): List<SpeechSegment> {
+        val out = ArrayList<SpeechSegment>(segments.size)
+        val chunk = WINDOW_CHUNK_FRAMES
+        for (segment in segments) {
+            val n = segment.probabilities.size
+            if (n <= chunk * 3 / 2) {
+                out += segment
+                continue
+            }
+            var pos = 0
+            while (pos < n) {
+                val remaining = n - pos
+                val take = if (remaining < chunk * 3 / 2) remaining else chunk
+                out += SpeechSegment(segment.fromFrame + pos, segment.probabilities.copyOfRange(pos, pos + take))
+                pos += take
+            }
+        }
+        return out
+    }
+
+    private const val WINDOW_CHUNK_FRAMES = 938
 
     /** A few known runs are cheaper to sum directly. Fragmented masks use the general FFT. */
     private fun knownRuns(values: FloatArray): List<IntRange>? {
@@ -234,6 +276,7 @@ internal object SubtitleAudioAligner {
         val gLength: Int,
         /** Empty for continuous audio, null for fragmented masks or interval searches. */
         val runs: List<IntRange>? = null,
+        val knownCount: Int = n,
     )
 
     /**
@@ -249,18 +292,43 @@ internal object SubtitleAudioAligner {
         private val minLag: Int,
         private val maxLag: Int,
         private val detectorBiasMs: Double,
+        private val perWindowCenter: Boolean = false,
     ) {
+        // Dense dialogue can give unrelated scenes similar scores. In the fallback
+        // search discount large offsets smoothly and prefer common release rates.
+        // Keep this table out of the normal search and reuse it across the batch.
+        private val offsetPenalties by lazy(LazyThreadSafetyMode.NONE) {
+            DoubleArray(maxLag - minLag + 1) { i ->
+                val offset = abs((maxLag - i) * SpeechTimeline.FRAME_DURATION_MS - detectorBiasMs)
+                0.02 * kotlin.math.ln(1.0 + offset / 1_800.0)
+            }
+        }
+
+        private fun ratePenalty(scale: Double): Double = when (scale) {
+            1.0 -> 0.0
+            25.0 / 23.976, 23.976 / 25.0 -> 0.025
+            25.0 / 24.0, 24.0 / 25.0 -> 0.065
+            else -> 0.045
+        }
+
         // Search all rate/shift pairs together. A long opening without dialogue can make
         // coverage alone look good at many offsets. Line starts distinguish those offsets.
-        fun jointMatch(track: SubtitleSpeechTrack, evidence: JointStarts): JointMatch? {
+        fun jointMatch(
+            track: SubtitleSpeechTrack,
+            evidence: JointStarts,
+            preferCommon: Boolean = false,
+        ): JointMatch? {
             val starts = evidence.prepared
             require(minLag == starts.minLag && maxLag == starts.maxLag && detectorBiasMs == starts.detectorBiasMs)
             val scales = CANDIDATE_SCALES.toList()
             computeCorrelations(track, scales.filter { (track to it) !in correlations })
             // Only the current file needs its onset scores. Reuse the transform
             // and working buffers without keeping seven lag arrays per file.
-            starts.correlations.clear()
-            starts.computeCorrelations(track.starts, scales)
+            if (starts.correlations.size != scales.size || starts.correlations.keys.firstOrNull()?.first !== track.starts) {
+                starts.correlations.clear()
+                starts.computeCorrelations(track.starts, scales)
+            }
+            val penalties = if (preferCommon) offsetPenalties else null
             var top = 0.0
             var best = -1
             var rate = 0.0
@@ -271,10 +339,11 @@ internal object SubtitleAudioAligner {
             for (scale in scales) {
                 val x = correlations.getValue(track to scale)
                 val y = starts.correlations.getValue(track.starts to scale)
+                val penalty = ratePenalty(scale)
                 for (i in x.indices) {
                     if (x[i] > maxOverlap) maxOverlap = x[i]
                     if (y[i] > maxOnset) maxOnset = y[i]
-                    val score = x[i] + y[i]
+                    val score = if (penalties == null) x[i] + y[i] else x[i] + 0.8 * y[i] - penalty - penalties[i]
                     if (score > top) {
                         top = score
                         best = i
@@ -290,9 +359,10 @@ internal object SubtitleAudioAligner {
             for (scale in scales) {
                 val x = correlations.getValue(track to scale)
                 val y = starts.correlations.getValue(track.starts to scale)
+                val penalty = ratePenalty(scale)
                 for (i in x.indices) {
                     if (scale == rate && abs(i - best) * SpeechTimeline.FRAME_DURATION_MS <= 1_000.0) continue
-                    val score = x[i] + y[i]
+                    val score = if (penalties == null) x[i] + y[i] else x[i] + 0.8 * y[i] - penalty - penalties[i]
                     if (score > rival) rival = score
                     if (abs(scale - rate) > 0.002 && score > family) family = score
                 }
@@ -304,7 +374,11 @@ internal object SubtitleAudioAligner {
         // Use the ordinary sub-frame overlap timing when the two peaks agree. Prefer
         // the earlier of the two, since line starts can lead speech. Never jump to a
         // different dialogue line just because its coverage score was slightly higher.
-        fun jointEstimate(track: SubtitleSpeechTrack, fit: JointMatch): Estimate? {
+        fun jointEstimate(
+            track: SubtitleSpeechTrack,
+            fit: JointMatch,
+            allowWeakerOverlap: Boolean = false,
+        ): Estimate? {
             val ordinary = estimate(track, doubleArrayOf(fit.scale)) ?: return null
             if (fit.shiftMs - ordinary.shiftMs in 0.0..400.0) return ordinary
             val frameMs = SpeechTimeline.FRAME_DURATION_MS
@@ -312,9 +386,8 @@ internal object SubtitleAudioAligner {
             val peak = correlationPeak(
                 correlations.getValue(track to fit.scale), maxLag, fit.scale, frameMs, detectorBiasMs, index,
             ) ?: return null
-            // If another stretch of dialogue fits the same rate better, line
-            // starts alone cannot resolve which offset to display.
-            if (peak.separation < 0.0) return null
+            // Only independent scene or file support may overrule a better coverage peak.
+            if (!allowWeakerOverlap && peak.separation < 0.0) return null
             return withEvidence(peak, track)
         }
 
@@ -406,25 +479,38 @@ internal object SubtitleAudioAligner {
             val c1 = List(scales.size) { DoubleArray(lagCount) }
             val cm = List(scales.size) { DoubleArray(lagCount) }
             val cm2 = List(scales.size) { DoubleArray(lagCount) }
+            val partCm = if (perWindowCenter) DoubleArray(lagCount) else null
+            val partCm2 = if (perWindowCenter) DoubleArray(lagCount) else null
             for (part in parts) {
                 // Only a pair of renderings is live at once, even for the full seven-rate search.
                 val pair = renderBuffers(part.gLength, minOf(2, scales.size))
+                val invPartKnown = 1.0 / part.knownCount
                 for (first in scales.indices step 2) {
                     val last = minOf(first + 1, scales.lastIndex)
                     for (j in first..last) {
                         track.renderInto(pair[j - first], part.fromFrame - maxLag, scales[j])
                     }
                     val fft = part.fft
+                    fun accumulateMasks(j: Int, fill: (DoubleArray, DoubleArray) -> Unit) {
+                        if (partCm != null && partCm2 != null) {
+                            partCm.fill(0.0)
+                            partCm2.fill(0.0)
+                            fill(partCm, partCm2)
+                            addWindowVariance(cm[j], cm2[j], partCm, partCm2, invPartKnown)
+                        } else {
+                            fill(cm[j], cm2[j])
+                        }
+                    }
                     if (fft == null && part.runs != null) {
                         val buffers = scratch(part.gLength + 1)
                         for (j in first..last) {
                             val g = pair[j - first]
                             accumulateEdges(part.audioRe, g, lagCount, c1[j], buffers.a)
-                            accumulateWindowSums(g, part, lagCount, cm[j], cm2[j], buffers)
+                            accumulateMasks(j) { m, m2 -> accumulateWindowSums(g, part, lagCount, m, m2, buffers) }
                         }
                     } else if (fft == null) {
                         for (j in first..last) {
-                            accumulateIntervalTerms(part, pair[j - first], lagCount, c1[j], cm[j], cm2[j])
+                            accumulateMasks(j) { m, m2 -> accumulateIntervalTerms(part, pair[j - first], lagCount, c1[j], m, m2) }
                         }
                     } else if (part.runs != null) {
                         val second = last.takeIf { it != first }
@@ -435,11 +521,11 @@ internal object SubtitleAudioAligner {
                         // Reuse the inverse transform's storage for both prefix sums.
                         val prefix = scratch(maxOf(fft.size, part.gLength + 1))
                         for (j in first..last) {
-                            accumulateWindowSums(pair[j - first], part, lagCount, cm[j], cm2[j], prefix)
+                            accumulateMasks(j) { m, m2 -> accumulateWindowSums(pair[j - first], part, lagCount, m, m2, prefix) }
                         }
                     } else {
                         for (j in first..last) {
-                            accumulateTerms(part, pair[j - first], lagCount, c1[j], cm[j], cm2[j], scratch(fft.size))
+                            accumulateMasks(j) { m, m2 -> accumulateTerms(part, pair[j - first], lagCount, c1[j], m, m2, scratch(fft.size)) }
                         }
                     }
                 }
@@ -447,12 +533,26 @@ internal object SubtitleAudioAligner {
             for (j in scales.indices) {
                 val result = c1[j]
                 for (k in 0 until lagCount) {
-                    val variance = cm2[j][k] - cm[j][k] * cm[j][k] / count
+                    val variance = if (perWindowCenter) cm2[j][k] else cm2[j][k] - cm[j][k] * cm[j][k] / count
                     result[k] = if (variance > 1e-6 * count && cm[j][k] > 0.5) {
                         result[k] / (norm * sqrt(variance))
                     } else Double.NaN
                 }
                 correlations[track to scales[j]] = result
+            }
+        }
+
+        private fun addWindowVariance(
+            sumG: DoubleArray,
+            varG: DoubleArray,
+            partCm: DoubleArray,
+            partCm2: DoubleArray,
+            invPartKnown: Double,
+        ) {
+            for (k in sumG.indices) {
+                sumG[k] += partCm[k]
+                val v = partCm2[k] - partCm[k] * partCm[k] * invPartKnown
+                if (v > 0.0) varG[k] += v
             }
         }
     }
@@ -682,8 +782,9 @@ internal object SubtitleAudioAligner {
                 if (!value.isNaN() && (peakIndex < 0 || value > correlation[peakIndex])) peakIndex = k
             }
         }
-        if (peakIndex < 0) return null
+        if (peakIndex !in 0 until lagCount) return null
         val peak = correlation[peakIndex]
+        if (peak.isNaN()) return null
         val exclusion = (PROMINENCE_EXCLUSION_MS / frameMs).toInt()
         var runnerUp = Double.NEGATIVE_INFINITY
         for (k in 0 until lagCount) {

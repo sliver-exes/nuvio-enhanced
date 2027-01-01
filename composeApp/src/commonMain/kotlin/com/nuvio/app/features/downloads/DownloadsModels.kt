@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.coroutines.runBlocking
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.downloads_enqueue_missing_url
+import nuvio.composeapp.generated.resources.downloads_enqueue_p2p_disabled
 import nuvio.composeapp.generated.resources.downloads_enqueue_replaced
 import nuvio.composeapp.generated.resources.downloads_enqueue_queued
 import nuvio.composeapp.generated.resources.downloads_enqueue_started
@@ -115,6 +116,8 @@ data class DownloadItem(
     val streamSubtitle: String? = null,
     val providerName: String,
     val providerAddonId: String? = null,
+    /** Stable identity of the stream this came from (url, infoHash and file, or name); Downloads opens the list on it. */
+    val sourceStreamKey: String? = null, // fork:streams:source-key
     val bingeGroup: String? = null,
     val sourceUrl: String,
     /** Set when the file comes from a torrent, which the P2P engine serves while the download runs. */
@@ -149,6 +152,10 @@ data class DownloadItem(
     @kotlinx.serialization.Transient
     val extracting: Boolean = false,
 ) {
+    /** Upstream's name for [torrent]; the fork keeps one stored field. */
+    val torrentSource: DownloadTorrentSource?
+        get() = torrent
+
     val contentId: String
         get() = parentMetaId.trim().ifBlank { id }
 
@@ -198,13 +205,21 @@ data class DownloadsUiState(
         get() = items.filter { it.status == DownloadStatus.Completed }
 }
 
+@Serializable
+data class DownloadTorrentSource(
+    val infoHash: String,
+    val fileIdx: Int? = null,
+    val filename: String? = null,
+    val trackers: List<String> = emptyList(),
+)
+
 enum class DownloadEnqueueResult {
     Started,
     Replaced,
     Queued,
     MissingUrl,
     UnsupportedFormat,
-    TorrentsDisabled;
+    P2pDisabled;
 
     val isSuccess: Boolean
         get() = this == Started || this == Replaced || this == Queued
@@ -216,7 +231,7 @@ enum class DownloadEnqueueResult {
             Queued -> getString(Res.string.downloads_enqueue_queued)
             MissingUrl -> getString(Res.string.downloads_enqueue_missing_url)
             UnsupportedFormat -> getString(Res.string.downloads_enqueue_unsupported_format)
-            TorrentsDisabled -> getString(Res.string.downloads_enqueue_torrents_disabled)
+            P2pDisabled -> getString(Res.string.downloads_enqueue_p2p_disabled)
         }
     }
 }

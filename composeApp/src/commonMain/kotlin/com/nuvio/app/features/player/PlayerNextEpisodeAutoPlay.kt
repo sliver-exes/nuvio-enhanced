@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.fork.knownOutroStartMs
 import com.nuvio.app.features.downloads.DownloadsSettingsRepository
 import com.nuvio.app.features.streams.SmartStreamRanking
 import com.nuvio.app.features.streams.SmartStreamSettingsRepository
@@ -16,6 +17,7 @@ import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.player.skip.NextEpisodeInfo
 import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
+import com.nuvio.app.features.streams.AddonStreamGroup
 import com.nuvio.app.features.streams.StreamAutoPlayMode
 import com.nuvio.app.features.streams.AnimePreferredAddonRepository
 import com.nuvio.app.features.streams.StreamAutoPlaySelector
@@ -98,6 +100,8 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
     contentType: String?,
     settings: PlayerSettingsUiState,
     currentStreamBingeGroup: String?,
+    currentAddonId: String?,
+    currentAddonName: String?,
     onDownloadedEpisodeSelected: (DownloadItem, MetaVideo) -> Unit,
     /** The source auto-play picked, the episode, and the sources tried before the source. */
     onEpisodeStreamSelected: (StreamItem, MetaVideo, PlayerSourceFallbackTried) -> Unit,
@@ -200,6 +204,8 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
     } else {
         null
     }
+    // The addon of the episode that is ending gets the first chance to supply the next one.
+    val watchedAddonId = currentAddonId?.takeIf { it.isNotBlank() && settings.streamAutoPlayPreferBingeGroup }
 
     return launch {
         // Connectivity may have dropped between the request and the actual search.
@@ -232,6 +238,17 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         val animeMatcher = AnimePreferredAddonRepository.matcherFor(type, nextVideo.id, parentMetaId)
 
         val timeoutSeconds = settings.streamAutoPlayTimeoutSeconds
+        val watchedPassesFilters = currentAddonName != null && if (currentAddonName in installedAddonNames) {
+            effectiveSource != StreamAutoPlaySource.ENABLED_PLUGINS_ONLY &&
+                (effectiveSelectedAddons.isEmpty() || currentAddonName in effectiveSelectedAddons)
+        } else {
+            effectiveSource != StreamAutoPlaySource.INSTALLED_ADDONS_ONLY &&
+                (effectiveSelectedPlugins.isEmpty() || currentAddonName in effectiveSelectedPlugins)
+        }
+        // Binge group matches ignore the source filters, so they are worth waiting for too.
+        var holdForWatchedAddon = watchedAddonId != null &&
+            timeoutSeconds != 0 &&
+            (watchedPassesFilters || preferredBingeGroup != null)
         var autoSelectTriggered = false
         var timeoutElapsed = false
         var selectedStream: StreamItem? = null
@@ -279,6 +296,21 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
                 activeResolverProviderId = debridSettings.activeResolverProviderId,
             )
 
+        fun watchedAddonStreams(groups: List<AddonStreamGroup>): List<StreamItem> =
+            groups.filter { it.addonId == watchedAddonId }.flatMap { it.streams }.filterNot { it.otherSeason } // fork:player:in-season-only
+
+        fun orderedStreams(groups: List<AddonStreamGroup>): List<StreamItem> {
+            if (watchedAddonId == null) return groups.flatMap { it.streams }.filterNot { it.otherSeason } // fork:player:in-season-only
+            val (watched, rest) = groups.partition { it.addonId == watchedAddonId }
+            return (watched + rest).flatMap { it.streams }.filterNot { it.otherSeason } // fork:player:in-season-only
+        }
+
+        fun tryFinalSelect(groups: List<AddonStreamGroup>): StreamItem? {
+            val watched = watchedAddonStreams(groups)
+            val fromWatched = if (watched.isEmpty()) null else trySelectStream(watched)
+            return fromWatched ?: orderedStreams(groups).takeIf { it.isNotEmpty() }?.let(::trySelectStream)
+        }
+
         fun tryBingeGroupOnly(streams: List<StreamItem>): StreamItem? {
             if (preferredBingeGroup == null || !settings.streamAutoPlayPreferBingeGroup) return null
             return StreamAutoPlaySelector.selectAutoPlayStream(
@@ -301,17 +333,15 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             PlayerStreamsRepository.episodeStreamsState.collectLatest { state ->
                 if (state.groups.isEmpty() && state.isAnyLoading) return@collectLatest
 
-                val allStreams = state.inSeasonStreams
+                val allStreams = orderedStreams(state.groups)
+                if (state.groups.any { it.addonId == watchedAddonId && !it.isLoading }) {
+                    holdForWatchedAddon = false
+                }
 
-                if (autoSelectTriggered) {
-                    // Already resolved.
+                if (autoSelectTriggered || holdForWatchedAddon) {
+                    // Already resolved, or still waiting for the watched addon.
                 } else if (timeoutElapsed) {
-                    if (allStreams.isNotEmpty()) {
-                        val candidate = trySelectStream(allStreams)
-                        if (candidate != null) {
-                            selectStream(candidate)
-                        }
-                    }
+                    tryFinalSelect(state.groups)?.let(::selectStream)
                 } else if (allStreams.isNotEmpty()) {
                     val earlyMatch = tryBingeGroupOnly(allStreams)
                     if (earlyMatch != null) {
@@ -320,12 +350,8 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
                 }
 
                 if (!autoSelectTriggered && !state.isAnyLoading) {
-                    if (allStreams.isNotEmpty()) {
-                        val candidate = trySelectStream(allStreams)
-                        if (candidate != null) {
-                            selectStream(candidate)
-                        }
-                    }
+                    holdForWatchedAddon = false
+                    tryFinalSelect(state.groups)?.let(::selectStream)
                     if (!autoSelectTriggered) {
                         finishWithoutSelection()
                     }
@@ -345,14 +371,9 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             val settled = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { autoSelectSettled.await() }
             if (settled == null) {
                 timeoutElapsed = true
+                holdForWatchedAddon = false
                 if (!autoSelectTriggered) {
-                    val allStreams = PlayerStreamsRepository.episodeStreamsState.value.inSeasonStreams
-                    if (allStreams.isNotEmpty()) {
-                        val candidate = trySelectStream(allStreams)
-                        if (candidate != null) {
-                            selectStream(candidate)
-                        }
-                    }
+                    tryFinalSelect(PlayerStreamsRepository.episodeStreamsState.value.groups)?.let(::selectStream)
                 }
             }
             innerJob.cancel()
@@ -361,19 +382,13 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             }
         } else {
             timeoutElapsed = true
-            if (!autoSelectTriggered) {
-                val allStreams = PlayerStreamsRepository.episodeStreamsState.value.inSeasonStreams
-                if (allStreams.isNotEmpty()) {
-                    trySelectStream(allStreams)?.let(::selectStream)
-                }
+            if (!autoSelectTriggered && !holdForWatchedAddon) {
+                tryFinalSelect(PlayerStreamsRepository.episodeStreamsState.value.groups)?.let(::selectStream)
             }
             val completed = withTimeoutOrNull(NEXT_EPISODE_HARD_TIMEOUT_MS) { autoSelectSettled.await() }
             innerJob.cancel()
             if (completed == null && !autoSelectTriggered) {
-                val allStreams = PlayerStreamsRepository.episodeStreamsState.value.inSeasonStreams
-                if (allStreams.isNotEmpty()) {
-                    selectedStream = trySelectStream(allStreams)
-                }
+                selectedStream = tryFinalSelect(PlayerStreamsRepository.episodeStreamsState.value.groups)
                 finishWithoutSelection()
             }
         }
@@ -399,7 +414,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
                 },
                 nextCandidate = { failed, triedKeys ->
                     nextSourceFallbackCandidate(
-                        streams = PlayerStreamsRepository.episodeStreamsState.value.inSeasonStreams,
+                        streams = orderedStreams(PlayerStreamsRepository.episodeStreamsState.value.groups),
                         settings = settings,
                         triedKeys = triedKeys,
                         failedAddonId = failed.addonId,

@@ -9,6 +9,9 @@ import com.nuvio.app.features.downloads.isMatroskaSource
 import com.nuvio.app.isIos
 import com.nuvio.app.features.watching.application.WatchingState
 import com.nuvio.app.features.home.MetaPreview
+import com.nuvio.app.features.player.skip.creditsStartSeconds
+import androidx.compose.runtime.setValue
+import com.nuvio.app.features.tracking.TrackingScrobbleCoordinator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.ExperimentalAnimationApi
@@ -63,11 +66,10 @@ import com.nuvio.app.features.streams.streamAddonInstanceId
 import com.nuvio.app.features.usenet.UsenetPlayback
 import kotlinx.coroutines.launch
 import com.nuvio.app.core.i18n.localizedSeasonEpisodeCode
-import com.nuvio.app.features.ratings.UserRatingPlayerOverlay
-import com.nuvio.app.features.ratings.rememberCanRate
-import com.nuvio.app.features.ratings.rememberUserRating
-import com.nuvio.app.features.ratings.toUserRatingTarget
 import com.nuvio.app.features.tracking.TrackingRatingTarget
+import com.nuvio.app.features.details.components.RatingSheet
+import com.nuvio.app.features.details.components.rememberRatingState
+import kotlin.math.roundToInt
 import com.nuvio.app.features.livetv.LiveTvRepository
 import com.nuvio.app.features.livetv.currentProgram
 import com.nuvio.app.features.livetv.rememberLiveTvEpgNowMillis
@@ -357,7 +359,19 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         }
         val resolvedAutoEngine = resolvedAutoEngineState.value
 
-        if (playerSurfaceSourceUrl != null) {
+        var trackersPrepared by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            val media = currentTrackingMedia()
+            if (media.hasResolvableIdentity) {
+                TrackingScrobbleCoordinator.preparePlayback(
+                    media = media,
+                    progressPercent = ((initialProgressFraction ?: 0f) * 100f).toDouble(),
+                )
+            }
+            trackersPrepared = true
+        }
+
+        if (playerSurfaceSourceUrl != null && trackersPrepared) {
             key(playbackKey) {
                 val active = remember { mutableStateOf(true) }
                 DisposableEffect(Unit) {
@@ -555,9 +569,11 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     LaunchedEffect(seekPreview, playbackSnapshot.isLoading) {
         seekPreview?.playbackBuffering = playbackSnapshot.isLoading
     }
-    val userRatingTarget = currentUserRatingTarget()
-    val canRate = rememberCanRate(userRatingTarget)
-    val userRating = rememberUserRating(userRatingTarget.takeIf { canRate })
+    // fork:player:rating - in-player Rate button on upstream's tracking rating state
+    val ratingMedia = if (isLiveTvPlayback) null else currentTrackingMedia()
+    val ratingState by rememberRatingState(ratingMedia ?: currentTrackingMedia())
+    val canRate = ratingMedia != null && ratingState.isAvailable
+    val userRating: Int? = if (canRate) ratingState.rating?.roundToInt() else null
     val liveTvEpgNowMillis = rememberLiveTvEpgNowMillis()
     LaunchedEffect(isLiveTvPlayback) {
         if (isLiveTvPlayback) LiveTvRepository.ensureChannelsLoaded()
@@ -621,6 +637,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             onRuntimeClick = { showRemainingTime = !showRemainingTime },
             releaseInfo = metaUiState.meta?.takeIf { it.id == parentMetaId }?.releaseInfo,
             badges = playerBadges,
+            hideDetails = activeSkipInterval != null,
             onNextEpisodeClick = if (nextEpisodeInfo?.hasAired == true && !nextEpisodeAutoPlaySearching && nextEpisodeAutoPlayCountdown == null) {
                 {
                     if (!partyBlocksControl()) playNextEpisode()
@@ -685,6 +702,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                     showSubtitleModal = true
                 }
             } else null,
+            onSubtitleLongClick = { toggleSubtitlesFromControls() },
             onAudioClick = {
                 refreshTracks()
                 showAudioModal = true
@@ -789,6 +807,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                             season = activeSeasonNumber,
                             episode = activeEpisodeNumber,
                             episodeTitle = activeEpisodeTitle,
+                            contentEndSeconds = contentEndMarkerIntervals().creditsStartSeconds(),
                         ),
                     )
                 }
@@ -836,9 +855,9 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                     scrubbingPositionMs = null
                 } else {
                     finishTimelineScrub(targetMs)
-                    reachedPlayback.onSeek(targetMs)
+                    reachedPosition.onSeek(targetMs)
                     playerController?.seekTo(targetMs)
-                    scheduleProgressSyncAfterSeek()
+                    scheduleProgressSyncAfterSeek(targetMs)
                     publishPartyPlayback(positionMs = targetMs)
                 }
             },
@@ -950,9 +969,9 @@ private fun BoxScope.RenderPlaybackOverlays(
                             "postCredits=${action.skipsToPostCredits} " +
                             "startSec=${interval.startTime} endSec=${interval.endTime}",
                     )
-                    reachedPlayback.onSeek(seekMs)
+                    reachedPosition.onSeek(seekMs)
                     playerController?.seekTo(seekMs)
-                    scheduleProgressSyncAfterSeek()
+                    scheduleProgressSyncAfterSeek(seekMs)
                     publishPartyPlayback(positionMs = seekMs)
                     skipIntervalDismissed = true
                 }
@@ -1139,38 +1158,9 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         subtitleDelayMs = subtitleDelayMs,
         selectedAddonSubtitle = selectedAddonSubtitle,
         subtitleAutoSyncState = subtitleAutoSyncState,
-        onBuiltInSubtitleTrackSelected = { index ->
-            clearAutoSubtitleState()
-            if (serverSubtitleTracks.isNotEmpty() && index >= 0) {
-                selectServerSubtitleTrack(index)
-            } else {
-                val wasCustom = useCustomSubtitles
-                isUserExplicitSubtitleSelection = true
-                preferredSubtitleSelectionApplied = true
-                selectedSubtitleIndex = index
-                selectedAddonSubtitleId = null
-                useCustomSubtitles = false
-                persistInternalSubtitlePreference(subtitleTracks.firstOrNull { it.index == index })
-                if (wasCustom) {
-                    playerController?.clearExternalSubtitleAndSelect(index)
-                } else {
-                    playerController?.selectSubtitleTrack(index)
-                }
-                if (hasBurnedInServerSubtitle) clearServerSubtitleTrack()
-            }
-        },
-        onAddonSubtitleSelected = { addon ->
-            clearAutoSubtitleState()
-            isUserExplicitSubtitleSelection = true
-            selectedAddonSubtitleId = addon.selectionKey
-            selectedSubtitleIndex = -1
-            useCustomSubtitles = true
-            preferredSubtitleSelectionApplied = true
-            persistAddonSubtitlePreference(addon)
-            RcloneSubtitleChoice.rememberPick(activeProviderAddonId, activeStreamTitle, addon.language, addon.display)
-            attachSelectedAddonSubtitleWithAutoSync(addon.url) // AutoSync hook
-            if (hasBurnedInServerSubtitle) clearServerSubtitleTrack()
-        },
+        onBuiltInSubtitleTrackSelected = { index -> selectBuiltInSubtitleByUser(index) },
+        onAddonSubtitleSelected = { addon -> selectAddonSubtitleByUser(addon) },
+        onAddonSubtitleLongPress = { addon -> openSubtitleSyncPanel(addon) },
         onSubtitleStyleChanged = { style ->
             if (isAssSubtitleStyleActive) {
                 PlayerSettingsRepository.setAssSubtitleStyle(style)
@@ -1184,7 +1174,10 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         onAutoSyncCapture = { captureSubtitleAutoSyncTime() },
         onAutoSyncCueSelected = { cue -> applySubtitleAutoSyncCue(cue) },
         onAutoSyncReload = { loadSubtitleAutoSyncCues(force = true) },
-        onSubtitleModalDismissed = { showSubtitleModal = false },
+        onSubtitleModalDismissed = {
+            subtitleSyncPanel = null
+            showSubtitleModal = false
+        },
         showVideoSettingsModal = showVideoSettingsModal,
         playerSettings = playerSettingsUiState,
         onVideoSettingsModalDismissed = { showVideoSettingsModal = false },
@@ -1330,26 +1323,35 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         onStreamInfoModalDismissed = { showStreamInfoModal = false },
     )
 
-    if (showUserRatingSheet) {
-        currentUserRatingTarget()?.let { target ->
-            UserRatingPlayerOverlay(
-                target = target,
-                title = activeEpisodeTitle?.takeIf { target.episode != null && it.isNotBlank() } ?: title,
-                subtitle = if (target.episode != null) {
-                    listOfNotNull(
-                        title,
-                        localizedSeasonEpisodeCode(target.season, target.episode),
-                    ).joinToString(" · ")
-                } else {
-                    null
-                },
-                onDismiss = {
-                    showUserRatingSheet = false
-                    controlsVisible = true
-                },
-            )
-        }
+
+    LaunchedEffect(showSubtitleModal) {
+        if (!showSubtitleModal) subtitleSyncPanel = null
     }
+    SubtitleSyncPanel(
+        panel = subtitleSyncPanel.takeIf { showSubtitleModal },
+        positionMs = displayedPositionMs,
+        userDelayMs = subtitleDelayMs,
+        onAction = { action -> applySubtitleSyncAction(action) },
+        onDismiss = { subtitleSyncPanel = null },
+    )
+    if (showUserRatingSheet && !isLiveTvPlayback) {
+        val ratingTarget = currentTrackingMedia()
+        RatingSheet(
+            media = ratingTarget,
+            title = activeEpisodeTitle?.takeIf { ratingTarget.episode != null && it.isNotBlank() } ?: title,
+            state = rememberRatingState(ratingTarget).value,
+            subtitle = if (ratingTarget.episode != null) {
+                listOfNotNull(
+                    title,
+                    ratingTarget.episode?.let { ep -> ep.season?.let { localizedSeasonEpisodeCode(it, ep.number) } },
+                ).joinToString(" · ")
+            } else null,
+            onDismiss = {
+                showUserRatingSheet = false
+                controlsVisible = true
+            },
+        )
+    } // fork:player:rating
     StreamInfoOverlay(
         visible = showStreamInfo,
         addonName = activeProviderName,
@@ -1402,12 +1404,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
     }
 }
 
-/** The movie or episode currently playing, for in-player rating. */
-@Composable
-private fun PlayerScreenRuntime.currentUserRatingTarget(): TrackingRatingTarget? =
-    remember(parentMetaId, contentType, parentMetaType, activeVideoId, activeSeasonNumber, activeEpisodeNumber) {
-        if (isLiveTvPlayback) null else currentTrackingMedia().toUserRatingTarget()
-    }
+
 
 private const val MOVIE_RECOMMENDATION_LIMIT = 10
 

@@ -305,7 +305,7 @@ object SyncManager {
         syncMediaServers = { profileId -> MediaServerSync.syncFromRemote(profileId) },
     )
     private val profileActivitySyncOperations = ProfileActivitySyncOperations(
-        pullAddons = { profileId -> AddonRepository.refreshFromServer(profileId) },
+        pullAddons = { profileId -> AddonRepository.pullFromServer(profileId) },
         pullLibrary = { profileId -> LibraryRepository.pullFromServer(profileId) },
         pullWatchActivity = { profileId ->
             val result = WatchProgressSourceCoordinator.refreshActiveSource(profileId = profileId, force = false)
@@ -362,6 +362,7 @@ object SyncManager {
         val authState = AuthRepository.state.value
         if (authState !is AuthState.Authenticated || authState.isAnonymous) return
 
+        AddonRepository.retryPendingEdits(profileId)
         if (!force && hasRecentActivityPull(profileId)) {
             return
         }

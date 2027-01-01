@@ -1,15 +1,12 @@
 package com.nuvio.app.features.collection
 
 import co.touchlab.kermit.Logger
-import com.nuvio.app.core.sync.SYNC_DIRTY_COLLECTIONS
-import com.nuvio.app.core.sync.SyncDirtyStorage
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.requiredExtraNames
 import com.nuvio.app.features.addons.requiredGenreDefault
 import com.nuvio.app.features.addons.requiresExtra
-import com.nuvio.app.features.profiles.ProfileRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -53,7 +50,7 @@ object CollectionRepository {
 
     private var hasLoaded = false
 
-    /** True while the stored payload could not be decoded: nothing local may be pushed over the server copy. */
+    /** True while the stored payload could not be decoded: nothing local may be pushed over the server copy. */ // fork:app:collection-unreadable
     @kotlin.concurrent.Volatile
     internal var isLocalUnreadable = false
         private set
@@ -76,7 +73,7 @@ object CollectionRepository {
             }
         }.onFailure { e ->
             log.e(e) { "Failed to load collections from storage" }
-            // Kept once in a side copy; edits made now must not sync over the unread data.
+            // fork:collections:unreadable - kept once in a side copy; edits made now must not sync over the unread data.
             isLocalUnreadable = true
             rawCollectionsJson = JsonArray(emptyList())
             runCatching {
@@ -263,9 +260,7 @@ object CollectionRepository {
     private fun persist(sync: Boolean = true) {
         runCatching {
             CollectionStorage.savePayload(mergedCollectionsJson().toString())
-            if (sync && !isLocalUnreadable) {
-                // Remembered on disk until a push succeeds, so a pull cannot replace this edit.
-                SyncDirtyStorage.setDirty(SYNC_DIRTY_COLLECTIONS, ProfileRepository.activeProfileId, true)
+            if (sync && !isLocalUnreadable) { // fork:collections:unreadable
                 _localChangeEvents.tryEmit(Unit)
             }
         }.onFailure { e ->

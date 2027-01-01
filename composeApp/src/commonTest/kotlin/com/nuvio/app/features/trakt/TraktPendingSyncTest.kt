@@ -1,6 +1,5 @@
 package com.nuvio.app.features.trakt
 
-import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -53,41 +52,10 @@ class TraktPendingSyncTest {
         assertTrue(state.withoutRemoval(state.removals.single()).isEmpty)
     }
 
-    @Test
-    fun `tombstone hides a removed card from a stale refresh until it expires`() {
-        val removed = entry("show", 1, 2)
-        val other = entry("show", 1, 3)
-        val stale = listOf(removed, other)
-        val tombstone = TraktRemovalTombstone(contentId = "show", seasonNumber = 1, episodeNumber = 2, expiresAtMs = 1_000L)
-
-        assertEquals(listOf(other), stale.withoutTraktRemovalTombstones(listOf(tombstone), nowMs = 500L))
-        assertEquals(stale, stale.withoutTraktRemovalTombstones(listOf(tombstone), nowMs = 1_000L))
-        assertEquals(stale, stale.withoutTraktRemovalTombstones(emptyList(), nowMs = 0L))
-    }
-
-    @Test
-    fun `show wide and video id tombstones match`() {
-        val a = entry("show", 1, 2)
-        val b = entry("other", 1, 2)
-        val showWide = TraktRemovalTombstone(contentId = "show", expiresAtMs = 10L)
-        assertEquals(listOf(b), listOf(a, b).withoutTraktRemovalTombstones(listOf(showWide), 0L))
-        val byVideo = TraktRemovalTombstone(videoId = b.videoId, expiresAtMs = 10L)
-        assertEquals(listOf(a), listOf(a, b).withoutTraktRemovalTombstones(listOf(byVideo), 0L))
-    }
+    // The removal tombstone tests were dropped with the fork tombstone (OVL-4 DROP T2): upstream's
+    // TraktTrackingProgressProvider.applyOptimisticRemoval/isRemoved (3 min TTL, show-wide key) does the same, and
+    // TraktSimTest.removed_continue_watching_card_stays_gone_while_a_stale_refresh_lands proves it end to end.
 
     private fun stop(itemKey: String, body: String, createdAtMs: Long) =
         TraktPendingStop(profileId = 1, itemKey = itemKey, body = body, createdAtMs = createdAtMs)
-
-    private fun entry(contentId: String, season: Int, episode: Int) = WatchProgressEntry(
-        contentType = "series",
-        parentMetaId = contentId,
-        parentMetaType = "series",
-        videoId = "$contentId:$season:$episode",
-        title = "Show",
-        seasonNumber = season,
-        episodeNumber = episode,
-        lastPositionMs = 100L,
-        durationMs = 1_000L,
-        lastUpdatedEpochMs = 10L,
-    )
 }

@@ -1,25 +1,22 @@
 package com.nuvio.app.features.trakt
 
-import com.nuvio.app.features.cloud.CloudLibraryContentType
-import com.nuvio.app.features.rclone.RcloneTracking
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.build.AppVersionConfig
-import com.nuvio.app.features.addons.RawHttpResponse
 import com.nuvio.app.features.addons.httpRequestRaw
+import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.profiles.ProfileRepository
-import com.nuvio.app.features.tracking.TrackingAnimeIdMapper
+import com.nuvio.app.features.tracking.TRACKING_COMPLETION_BAR_PERCENT
 import com.nuvio.app.features.tracking.TrackingMediaKind
 import com.nuvio.app.features.tracking.TrackingMediaReference
 import com.nuvio.app.features.tracking.TrackingProviderId
 import com.nuvio.app.features.tracking.TrackingProviderRegistry
+import com.nuvio.app.features.tracking.TrackingRefreshIntent
 import com.nuvio.app.features.tracking.TrackingScrobbleAction
 import com.nuvio.app.features.tracking.TrackingScrobbleEvent
 import com.nuvio.app.features.tracking.TrackingScrobbler
 import com.nuvio.app.features.tracking.TrackingSeekScrobblePolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -65,38 +62,29 @@ internal data class TraktEpisodeMappingInput(
 internal fun TrackingMediaReference.toTraktEpisodeMappingInput(): TraktEpisodeMappingInput? {
     val episodeReference = episode ?: return null
     val season = episodeReference.season ?: return null
-    // A cloud file's catalog id is its file key; the matched title's ids are what the mapping can use.
-    val contentId = catalog?.contentId?.takeIf { it.isNotBlank() && RcloneTracking.fileKey(it) == null }
+    val contentId = ForkSyncHooks.traktUsableContentId(catalog?.contentId) // fork:sync:rclone-ids
         ?: ids.imdb?.takeIf(String::isNotBlank)
         ?: ids.tmdb?.let { value -> "tmdb:$value" }
         ?: ids.trakt?.let { value -> "trakt:$value" }
         ?: return null
     return TraktEpisodeMappingInput(
         contentId = contentId,
-        contentType = catalog?.contentType?.takeIf { it.isNotBlank() && !it.equals(CloudLibraryContentType, ignoreCase = true) } ?: "series",
-        videoId = catalog?.videoId?.takeIf { it.isNotBlank() && RcloneTracking.fileKey(it) == null },
+        contentType = ForkSyncHooks.traktUsableContentType(catalog?.contentType) ?: "series", // fork:sync:rclone-ids
+        videoId = ForkSyncHooks.traktUsableContentId(catalog?.videoId), // fork:sync:rclone-ids
         season = season,
         episode = episodeReference.number,
         episodeTitle = episodeReference.title,
     )
 }
 
-internal enum class TraktStopOutcome { DELIVERED, RETRY_LATER, DROP }
-
-/** 2xx and 409 (already scrobbled) are done; a rate limit or server error is worth replaying; other 4xx never will succeed. */
-internal fun traktStopOutcome(status: Int): TraktStopOutcome = when {
-    status in 200..299 || status == 409 -> TraktStopOutcome.DELIVERED
-    isTransientTraktWatchedStatus(status) -> TraktStopOutcome.RETRY_LATER
-    else -> TraktStopOutcome.DROP
-}
-
-private fun RawHttpResponse.retryAfterHeader(): String? =
-    headers.entries.firstOrNull { (name, _) -> name.equals("retry-after", ignoreCase = true) }?.value
-
 internal object TraktScrobbleRepository : TrackingScrobbler {
     override val providerId: TrackingProviderId = TrackingProviderId.TRAKT
     override val seekScrobblePolicy: TrackingSeekScrobblePolicy =
         TrackingSeekScrobblePolicy.STOP_AND_RESTART
+    internal var authorizedHeaders: suspend () -> Map<String, String>? = { TraktAuthRepository.authorizedHeaders() }
+    internal var http = TraktWriteHttp { method, url, headers, body ->
+        httpRequestRaw(method = method, url = url, body = body, headers = headers)
+    }
 
     private data class ScrobbleStamp(
         val profileId: Int,
@@ -114,9 +102,13 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
     }
 
     private var lastScrobbleStamp: ScrobbleStamp? = null
-    private val replayMutex = Mutex()
     private val minSendIntervalMs = 8_000L
     private val progressWindow = 1.5f
+    /*
+     * A playback that stops above the bar, resumes and ends again reports two completions. The
+     * player's run id lets the repeat be dropped without touching a later, separate viewing.
+     */
+    private var lastCompletedPlaybackId = 0L
     private val maxStopRetries = 2
     private val retryDelayMs = 1_500L
     private val serverOverloadedRetryDelayMs = 5_000L
@@ -132,13 +124,37 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
         action: TrackingScrobbleAction,
         event: TrackingScrobbleEvent,
     ) {
-        val item = buildItem(TrackingAnimeIdMapper.toImdbReference(event.media)) ?: return
-        sendScrobble(
+        /*
+         * A playback that resumes above the completion bar is not a new viewing here. The player
+         * sends the start for the trackers that report a "watching now" state, and this one skips
+         * it: Trakt would otherwise record the same watch twice, once through the start and once
+         * through the stop that ends the playback.
+         */
+        if (
+            action == TrackingScrobbleAction.START &&
+            event.progressPercent >= TRACKING_COMPLETION_BAR_PERCENT
+        ) {
+            return
+        }
+        val completesPlayback = action == TrackingScrobbleAction.STOP &&
+            event.progressPercent >= TRACKING_COMPLETION_BAR_PERCENT
+        if (
+            completesPlayback &&
+            event.playbackId != 0L &&
+            event.playbackId == lastCompletedPlaybackId
+        ) {
+            return
+        }
+        val item = buildItem(ForkSyncHooks.animeImdbReference(event.media)) ?: return // fork:sync:anime-ids
+        val written = sendScrobble(
             profileId = profileId,
             action = action.wireValue,
             item = item,
             progressPercent = event.progressPercent.toFloat(),
         )
+        if (completesPlayback && written && event.playbackId != 0L) {
+            lastCompletedPlaybackId = event.playbackId
+        }
     }
 
     suspend fun scrobbleStart(profileId: Int, item: TraktScrobbleItem, progressPercent: Float) {
@@ -244,12 +260,12 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
         action: String,
         item: TraktScrobbleItem,
         progressPercent: Float,
-    ) {
-        if (ProfileRepository.activeProfileId != profileId) return
-        val headers = TraktAuthRepository.authorizedHeaders() ?: return
-        if (ProfileRepository.activeProfileId != profileId) return
+    ): Boolean {
+        if (ProfileRepository.activeProfileId != profileId) return false
+        val headers = authorizedHeaders() ?: return false
+        if (ProfileRepository.activeProfileId != profileId) return false
         val clampedProgress = progressPercent.coerceIn(0f, 100f)
-        if (shouldSkip(profileId, action, item.itemKey, clampedProgress)) return
+        if (shouldSkip(profileId, action, item.itemKey, clampedProgress)) return false
 
         val url = "$BASE_URL/scrobble/$action"
         val requestBody = json.encodeToString(buildRequestBody(item, clampedProgress))
@@ -277,14 +293,10 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
 
         val attempts = if (action == "stop") maxStopRetries + 1 else 1
         var wasSent = false
+        var resultAction: String? = null
         for (attempt in 1..attempts) {
             val response = runCatching {
-                httpRequestRaw(
-                    method = "POST",
-                    url = url,
-                    body = requestBody,
-                    headers = requestHeaders,
-                )
+                http.send("POST", url, requestHeaders, requestBody)
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 log.w(error) {
@@ -297,8 +309,8 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
                     delay(retryDelayMs * attempt)
                     continue
                 }
-                if (action == "stop") queueStop(profileId, item, requestBody)
-                return
+                if (action == "stop") ForkSyncHooks.traktStopFailed(profileId, item.itemKey, requestBody, null) // fork:sync:stop-queue
+                return false
             }
 
             log.d {
@@ -325,15 +337,20 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
 
             if (response.status in 200..299 || response.status == 409) {
                 wasSent = true
+                resultAction = runCatching {
+                    json.decodeFromString<TraktScrobbleResultBody>(response.body).action
+                }.getOrNull()
                 break
             }
 
-            if (isTransientTraktWatchedStatus(response.status) && attempt < attempts) {
-                val delayMs = when {
-                    response.status == 429 -> traktWatchedRetryDelayMs(attempt - 1, response.retryAfterHeader())
-                    response.status in 502..504 -> serverOverloadedRetryDelayMs
-                    else -> retryDelayMs * attempt
-                }
+            if (isTransientTraktWatchedStatus(response.status) && attempt < attempts) { // fork:sync:stop-queue (429 too)
+                val delayMs = ForkSyncHooks.traktRetryDelayMs( // fork:sync:stop-queue
+                    response.status,
+                    attempt,
+                    response.headers.entries.firstOrNull { (name, _) -> name.equals("retry-after", ignoreCase = true) }?.value,
+                    retryDelayMs,
+                    serverOverloadedRetryDelayMs,
+                )
                 delay(delayMs)
                 continue
             }
@@ -341,13 +358,11 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
             log.w {
                 "Failed Trakt scrobble $action: HTTP ${response.status} ${response.statusText.ifBlank { "<no-status-text>" }}"
             }
-            if (action == "stop" && traktStopOutcome(response.status) == TraktStopOutcome.RETRY_LATER) {
-                queueStop(profileId, item, requestBody)
-            }
-            return
+            if (action == "stop") ForkSyncHooks.traktStopFailed(profileId, item.itemKey, requestBody, response.status) // fork:sync:stop-queue
+            return false
         }
 
-        if (!wasSent) return
+        if (!wasSent) return false
 
         lastScrobbleStamp = ScrobbleStamp(
             profileId = profileId,
@@ -358,58 +373,55 @@ internal object TraktScrobbleRepository : TrackingScrobbler {
         )
 
         if (action == "stop") {
-            // A delivered stop supersedes an older queued one for the same title.
-            TraktPendingSync.update { state ->
-                state.copy(stops = state.stops.filterNot { it.profileId == profileId && it.itemKey == item.itemKey })
-            }
-            runCatching { TraktProgressRepository.invalidateAndRefresh() }
+            ForkSyncHooks.traktStopDelivered(profileId, item.itemKey) // fork:sync:stop-queue
+            runCatching { commitStop(item, resultAction, clampedProgress) }
                 .onFailure { error ->
                     if (error is CancellationException) throw error
-                    log.w { "Failed to refresh Trakt progress after stop: ${error.message}" }
+                    log.w { "Failed to commit Trakt scrobble stop: ${error.message}" }
                 }
         }
+        return true
     }
 
-    private suspend fun queueStop(profileId: Int, item: TraktScrobbleItem, requestBody: String) {
-        TraktPendingSync.update { state ->
-            state.withStop(
-                TraktPendingStop(
-                    profileId = profileId,
-                    itemKey = item.itemKey,
-                    body = requestBody,
-                    createdAtMs = TraktPlatformClock.nowEpochMs(),
-                ),
+    private suspend fun commitStop(item: TraktScrobbleItem, resultAction: String?, progress: Float) {
+        val now = TraktPlatformClock.nowEpochMs()
+        val receipt = when (resultAction) {
+            "scrobble" -> item.watchedReceipt(now)
+            "pause" -> item.pausedReceipt(progress, now)
+            else -> null
+        }
+        receipt?.let { TraktSyncRepository.commit(it) }
+        TraktSyncRepository.refreshAsync(TrackingRefreshIntent.INVALIDATED)
+    }
+
+    private fun TraktScrobbleItem.watchedReceipt(nowMs: Long): TraktMutationReceipt? = when (this) {
+        is TraktScrobbleItem.Movie -> ids.toSyncIds()?.let { syncIds ->
+            TraktMutationReceipt.HistoryAdded(movies = listOf(TraktSyncMedia(syncIds, title, year)), watchedAtMs = nowMs)
+        }
+        is TraktScrobbleItem.Episode -> showIds.toSyncIds()?.let { syncIds ->
+            TraktMutationReceipt.HistoryAdded(
+                shows = listOf(TraktReceiptShow(TraktSyncMedia(syncIds, showTitle, showYear), listOf(season to number))),
+                watchedAtMs = nowMs,
             )
         }
-        log.w { "Queued Trakt stop for ${item.itemKey}; it is replayed on the next progress refresh" }
     }
 
-    /** Sends the stops that failed earlier. Stops at the first transient failure so the order and the rest are kept. */
-    suspend fun replayPendingStops(profileId: Int) {
-        replayMutex.withLock {
-            val pending = TraktPendingSync.snapshot().stops.filter { it.profileId == profileId }
-            if (pending.isEmpty()) return
-            val headers = TraktAuthRepository.authorizedHeaders() ?: return
-            val requestHeaders = mapOf(
-                "Accept" to "application/json",
-                "Content-Type" to "application/json",
-            ) + headers
-            for (stop in pending) {
-                if (ProfileRepository.activeProfileId != profileId) return
-                val response = runCatching {
-                    httpRequestRaw(
-                        method = "POST",
-                        url = "$BASE_URL/scrobble/stop",
-                        body = stop.body,
-                        headers = requestHeaders,
-                    )
-                }.onFailure { error -> if (error is CancellationException) throw error }.getOrNull() ?: return
-                when (traktStopOutcome(response.status)) {
-                    TraktStopOutcome.DELIVERED, TraktStopOutcome.DROP ->
-                        TraktPendingSync.update { it.withoutStop(stop) }
-                    TraktStopOutcome.RETRY_LATER -> return
-                }
-            }
+    private fun TraktScrobbleItem.pausedReceipt(progress: Float, nowMs: Long): TraktMutationReceipt? = when (this) {
+        is TraktScrobbleItem.Movie -> ids.toSyncIds()?.let { syncIds ->
+            TraktMutationReceipt.PlaybackPaused(
+                TraktSyncPlayback(id = -nowMs, progress = progress, pausedAtMs = nowMs, movie = TraktSyncMedia(syncIds, title, year)),
+            )
+        }
+        is TraktScrobbleItem.Episode -> showIds.toSyncIds()?.let { syncIds ->
+            TraktMutationReceipt.PlaybackPaused(
+                TraktSyncPlayback(
+                    id = -nowMs,
+                    progress = progress,
+                    pausedAtMs = nowMs,
+                    show = TraktSyncMedia(syncIds, showTitle, showYear),
+                    episode = TraktSyncPlaybackEpisode(season = season, number = number, title = episodeTitle),
+                ),
+            )
         }
     }
 
@@ -530,4 +542,9 @@ private data class TraktIdsBody(
     @SerialName("trakt") val trakt: Int? = null,
     @SerialName("imdb") val imdb: String? = null,
     @SerialName("tmdb") val tmdb: Int? = null,
+)
+
+@Serializable
+private data class TraktScrobbleResultBody(
+    @SerialName("action") val action: String? = null,
 )

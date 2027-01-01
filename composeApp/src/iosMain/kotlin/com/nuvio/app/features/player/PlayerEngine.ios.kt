@@ -35,6 +35,7 @@ import com.nuvio.app.core.ui.collectAfterPlayback
 import com.nuvio.app.core.ui.trimImageMemoryForPlayback
 import com.nuvio.app.features.autosync.AutoSyncMpvCoordinator
 import com.nuvio.app.features.autosync.AutoSyncMpvEngineController
+import com.nuvio.app.features.audiosync.AudioSyncNativeRegistry
 import com.nuvio.app.features.audiosync.createIosAudioSyncFallback
 import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.downloads.rangeOrigins
@@ -532,6 +533,8 @@ actual fun PlatformPlayerSurface(
             getSubtitleHeaders = subtitleHeaders,
             getPreferredLanguage = { latestPlayerSettings.value.preferredSubtitleLanguage },
             platform = IosAutoSyncMpvPlatform,
+            getPlaybackPositionMs = { bridge.getPositionMs().coerceAtLeast(0L) },
+            isPlaybackPaused = { !bridge.getIsPlaying() },
             audioFallbackFactory = {
                 createIosAudioSyncFallback(
                     scope = coroutineScope,
@@ -541,6 +544,7 @@ actual fun PlatformPlayerSurface(
                     getSubtitleHeaders = subtitleHeaders,
                 )
             },
+            canUseAudioFallback = { AudioSyncNativeRegistry.bridge != null },
         )
     }
     DisposableEffect(autoSyncCoordinator) {

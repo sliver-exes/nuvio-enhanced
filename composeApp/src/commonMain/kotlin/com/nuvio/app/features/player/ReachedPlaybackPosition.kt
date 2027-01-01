@@ -2,78 +2,84 @@ package com.nuvio.app.features.player
 
 import kotlin.math.abs
 
+/** A seek this close to the end can finish before a position is read there. */
+private const val SEEK_TO_END_MS = 5_000L
+
+/** How close to the duration an engine can report the end of the file. */
+private const val NEAR_END_MS = 500L
+
+/** fork:player:abrupt-end - an end more than this long before the duration is a dead stream. */
+internal const val ABRUPT_END_MIN_REMAINING_MS = 60_000L
+
 /**
- * Remembers the last position that really played, apart from the position a seek asked for.
+ * Whether the position is where a viewing ends: within [ABRUPT_END_MIN_REMAINING_MS] of the
+ * duration. An unknown duration is left to the normal path.
+ */
+internal fun hasReachedPlaybackEnd(positionMs: Long, durationMs: Long): Boolean =
+    durationMs <= 0L || durationMs - positionMs <= ABRUPT_END_MIN_REMAINING_MS
+
+/**
+ * Tells the real end of a playback from the one an engine reports when the stream dies.
  *
- * Engines report the requested target as soon as a seek is issued, and libmpv with keep-open
- * jumps to the end of the file when a seek finds no data. If the stream then dies, the reported
- * position (the target or the duration) overstates what was watched. A seek counts as reached only
- * once playback has moved on from the target; until then [reachedMs] stays at the last position
- * that played before the seek.
+ * An expired link or a server that stops answering ends the file mid-way. After a seek the engines
+ * report its target before anything shows there, and when that seek finds no data, mpv with
+ * `keep-open` even moves to the end of the file. What counts is where playback really got to.
  */
 internal class ReachedPlaybackPosition {
-    var reachedMs: Long = 0L
-        private set
+    private var reachedMs = 0L
     private var seekTargetMs: Long? = null
-    private var seekIsResume = false
+    private var hasRendered = false
 
-    /** A new source or engine instance starts at [startPositionMs]. */
-    fun onLoad(startPositionMs: Long = 0L) {
-        reachedMs = startPositionMs.coerceAtLeast(0L)
+    /** What to keep while a seek is on its way: never ahead of what played. */
+    private val beforeArrivalMs: Long
+        get() = seekTargetMs?.let { minOf(it, reachedMs) } ?: reachedMs
+
+    fun onLoad(startMs: Long) {
+        reachedMs = startMs
         seekTargetMs = null
-        seekIsResume = false
+        hasRendered = false
     }
 
     fun onSeek(targetMs: Long) {
-        seekTargetMs = targetMs.coerceAtLeast(0L)
-        seekIsResume = false
+        seekTargetMs = targetMs
+        // Before anything has shown, a seek only moves the start.
+        if (!hasRendered) reachedMs = targetMs
     }
 
-    /**
-     * The first seek of a playback, to the saved resume point. The user had already watched up to
-     * there, so it counts as reached from the start and frames played before the seek lands
-     * (from the beginning of the file) never lower it.
-     */
-    fun onResumeSeek(targetMs: Long) {
-        val target = targetMs.coerceAtLeast(0L)
-        seekTargetMs = target
-        seekIsResume = true
-        reachedMs = target
-    }
-
-    /** Feeds an engine snapshot. Only frames that are playing count as played. */
-    fun onSnapshot(positionMs: Long, isPlaying: Boolean, isLoading: Boolean, isEnded: Boolean) {
-        if (isEnded || isLoading || !isPlaying) return
-        val target = seekTargetMs
-        if (target == null) {
-            seekIsResume = false
-            reachedMs = positionMs.coerceAtLeast(0L)
-            return
+    /** [snapshot] with an end that came early marked as such, at the position playback got to. */
+    fun resolve(snapshot: PlayerPlaybackSnapshot): PlayerPlaybackSnapshot {
+        val durationMs = snapshot.durationMs
+        if (!snapshot.isEnded && !snapshot.isOnItsWay) {
+            onReached(snapshot.positionMs)
+            return snapshot
         }
-        val advancedPastTarget = positionMs - target
-        if (advancedPastTarget in SeekReachedMinAdvanceMs..SeekReachedMaxAdvanceMs) {
-            seekTargetMs = null
-            seekIsResume = false
-            reachedMs = positionMs.coerceAtLeast(0L)
-        } else if (!seekIsResume && abs(positionMs - target) > SeekReachedMaxAdvanceMs) {
-            // Still playing the part from before the seek (the seek has not landed yet).
-            reachedMs = positionMs.coerceAtLeast(0L)
-        }
+        if (!snapshot.isEnded && snapshot.positionMs < durationMs - NEAR_END_MS) return snapshot
+        val positionMs = atEnd(snapshot.positionMs, durationMs)
+        val endedEarly = snapshot.isEnded && !(hasRendered && hasReachedPlaybackEnd(positionMs, durationMs))
+        return snapshot.copy(
+            positionMs = positionMs,
+            isEnded = snapshot.isEnded && !endedEarly,
+            endedEarly = endedEarly,
+        )
     }
 
-    /**
-     * The position to keep when playback ends. When a seek never reached playing and its target
-     * is more than [farFromEndMs] before the end, the end is not a real one and the last played
-     * position is returned; otherwise [reportedMs].
-     */
-    fun positionForEnd(reportedMs: Long, durationMs: Long, farFromEndMs: Long): Long {
-        val target = seekTargetMs ?: return reportedMs
-        if (durationMs <= 0L || durationMs - target <= farFromEndMs) return reportedMs
-        return reachedMs
+    /** A resolved [snapshot] at the position to save or to report as watched: a seek target only once it shows. */
+    fun reached(snapshot: PlayerPlaybackSnapshot): PlayerPlaybackSnapshot =
+        if (snapshot.isOnItsWay) snapshot.copy(positionMs = beforeArrivalMs) else snapshot
+
+    private val PlayerPlaybackSnapshot.isOnItsWay: Boolean
+        get() = isLoading || isOpening
+
+    private fun onReached(positionMs: Long) {
+        // A position read just before the seek runs is still the old one: it does not reach the target.
+        seekTargetMs = seekTargetMs?.takeIf { abs(positionMs - it) > abs(positionMs - reachedMs) }
+        reachedMs = positionMs
+        hasRendered = true
     }
 
-    private companion object {
-        const val SeekReachedMinAdvanceMs = 1_000L
-        const val SeekReachedMaxAdvanceMs = 30_000L
+    private fun atEnd(reportedMs: Long, durationMs: Long): Long {
+        val endMs = seekTargetMs?.takeIf { it >= durationMs - SEEK_TO_END_MS } ?: beforeArrivalMs
+        val endedEarly = hasReachedPlaybackEnd(reportedMs, durationMs) && !hasReachedPlaybackEnd(endMs, durationMs)
+        return if (endedEarly) endMs else reportedMs
     }
 }

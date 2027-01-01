@@ -122,10 +122,8 @@ import com.nuvio.app.features.downloads.DownloadNetworkGuard
 import com.nuvio.app.features.library.LibraryItem
 import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.library.LibraryUiState
-import com.nuvio.app.features.library.LibraryUpcomingEpisode
-import com.nuvio.app.features.library.libraryUpcomingEpisodesFlow
-import com.nuvio.app.features.library.forceRefreshLibraryReleaseSchedule
-import com.nuvio.app.features.library.warmLibraryReleaseSchedule
+import com.nuvio.app.fork.ForkServicesHooks
+import com.nuvio.app.fork.ForkUpcomingEpisode
 import com.nuvio.app.features.profiles.AvatarCatalogItem
 import com.nuvio.app.features.profiles.AvatarRepository
 import com.nuvio.app.features.profiles.NuvioProfile
@@ -214,11 +212,8 @@ private fun ProfileInsightsBody(
     }.collectAsStateWithLifecycle()
     val todayIsoDate = remember { CurrentDateProvider.todayIsoDate() }
     val upcomingEpisodes by remember {
-        libraryUpcomingEpisodesFlow(days = PROFILE_UPCOMING_EPISODE_DAYS)
+        ForkServicesHooks.upcomingEpisodes(days = PROFILE_UPCOMING_EPISODE_DAYS) // fork:services:insights-upcoming
     }.collectAsStateWithLifecycle(initialValue = emptyList())
-    LaunchedEffect(libraryState.items) {
-        warmLibraryReleaseSchedule(libraryState.items)
-    }
 
     LaunchedEffect(Unit) {
         AvatarRepository.fetchAvatars()
@@ -368,7 +363,7 @@ private fun ProfileInsightsBody(
             ProfileInsightCollectionKind.Upcoming to ProfileInsightCollection(
                 title = upcomingTitle,
                 subtitle = "",
-                items = upcomingEpisodes.map(LibraryUpcomingEpisode::toProfileInsightPosterItem),
+                items = upcomingEpisodes.map(ForkUpcomingEpisode::toProfileInsightPosterItem),
             )
         )
     }
@@ -3124,7 +3119,7 @@ private object ProfileInsightsRefresher {
                         }
                     }
                     launch {
-                        runRefreshStep("calendar") { forceRefreshLibraryReleaseSchedule(target.libraryItems) }
+                        runRefreshStep("calendar") { ForkServicesHooks.refreshCalendar() }
                     }
                     launch {
                         runRefreshStep("titles") { target.hydrationRequest?.let { ProfileTitleFactsStore.hydrate(it) } }
@@ -3447,15 +3442,15 @@ private data class ProfileInsightsStats(
 
 private const val PROFILE_UPCOMING_EPISODE_DAYS = 7
 
-private fun LibraryUpcomingEpisode.toProfileInsightPosterItem(): ProfileInsightPosterItem =
+private fun ForkUpcomingEpisode.toProfileInsightPosterItem(): ProfileInsightPosterItem =
     ProfileInsightPosterItem(
         id = "upcoming:$key",
-        title = item.name.trim().takeIf { it.isNotBlank() } ?: item.id,
+        title = name.trim().takeIf { it.isNotBlank() } ?: contentId,
         secondaryText = subtitle,
         releaseInfo = dateIso,
-        imageUrl = item.poster ?: imageUrl ?: item.banner,
-        lookupType = item.type,
-        lookupId = item.id,
+        imageUrl = poster ?: imageUrl,
+        lookupType = contentType,
+        lookupId = contentId,
     )
 
 private enum class ProfileInsightCollectionKind {

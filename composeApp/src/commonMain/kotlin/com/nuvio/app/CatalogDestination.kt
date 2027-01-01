@@ -54,9 +54,7 @@ internal fun NuvioNavigator.openPreview(meta: MetaPreview) {
     if (collection == null) MetaDetailsRepository.load(meta.type, meta.id)
 
     if (collection == null) {
-        navigate(DetailRoute(type = meta.type, id = meta.id, title = meta.name)) {
-            launchSingleTop = true
-        }
+        navigate(DetailRoute(type = meta.type, id = meta.id, title = meta.name))
         return
     }
     val subtitle = ServerCatalog.sourceLabel(collection)

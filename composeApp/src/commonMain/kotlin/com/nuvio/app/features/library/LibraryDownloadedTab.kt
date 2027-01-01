@@ -1,0 +1,144 @@
+package com.nuvio.app.features.library
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.features.downloads.DownloadDeleteConfirmation
+import com.nuvio.app.features.downloads.DownloadItem
+import com.nuvio.app.features.downloads.DownloadStatus
+import com.nuvio.app.features.downloads.DownloadsQueueDialog
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.DownloadsUiState
+import com.nuvio.app.features.downloads.OpenDownloadsFolderButton
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.downloads_show_active_queued
+import org.jetbrains.compose.resources.stringResource
+
+/*
+ * Library > Downloaded: the titles with downloads, shown through the same sections, filters and grid as Saved.
+ * LibraryScreen asks [rememberDownloadedTab] (via ForkLibraryHooks) for a state that stands in for the library state
+ * while the tab is on, so the upstream saved flow renders it unchanged.
+ */
+internal class DownloadedTab(
+    val active: Boolean,
+    /** The library state the screen reads: the real one, or (Downloaded) one holding the downloaded titles. */
+    val uiState: LibraryUiState,
+    private val downloads: DownloadsUiState,
+    private val onOpenDownload: ((DownloadItem) -> Unit)?,
+    private val showQueue: MutableState<Boolean>,
+    private val pendingDeletion: MutableState<List<String>?>,
+) {
+    /** A browser download has no catalogue page to open: it plays like a row of the Downloads list. */
+    fun posterClick(base: ((LibraryItem) -> Unit)?): ((LibraryItem) -> Unit)? {
+        if (!active) return base
+        return { item ->
+            val browserFile = downloads.items.firstOrNull {
+                it.status == DownloadStatus.Completed && it.parentMetaId == item.id && item.id.startsWith(BROWSER_DOWNLOAD_ID_PREFIX)
+            }
+            if (browserFile != null && onOpenDownload != null) onOpenDownload.invoke(browserFile) else base?.invoke(item)
+        }
+    }
+
+    /** Long press on a downloaded title asks to delete its downloads. */
+    fun posterLongClick(base: ((LibraryItem, LibrarySection) -> Unit)?): ((LibraryItem, LibrarySection) -> Unit)? {
+        if (!active) return base
+        return { item, _ ->
+            val matching = downloads.items.filter { it.contentId == item.id }
+            if (matching.isNotEmpty()) pendingDeletion.value = matching.map { it.id }
+        }
+    }
+
+    val activeDownloadItemFor: ((LibraryItem) -> ActiveDownloadCard?)?
+        get() = if (active) { item -> activeDownloadShelfItem(item, downloads.items) } else null
+
+    fun togglePause(card: ActiveDownloadCard) {
+        val movie = card.movieDownload
+        if (movie != null) DownloadsRepository.togglePause(movie.id) else DownloadsRepository.toggleShowPause(card.contentId)
+    }
+
+    /** Header buttons of the tab: the downloads folder, and the active / queued list while something is downloading. */
+    @Composable
+    fun HeaderActions() {
+        if (!active) return
+        OpenDownloadsFolderButton()
+        if (downloads.activeItems.isNotEmpty()) {
+            IconButton(onClick = { showQueue.value = true }, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = stringResource(Res.string.downloads_show_active_queued),
+                    modifier = Modifier.size(22.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+
+    @Composable
+    fun Dialogs() {
+        if (showQueue.value) {
+            DownloadsQueueDialog(onDismissRequest = { showQueue.value = false }, onOpenDownload = onOpenDownload)
+        }
+        val ids = pendingDeletion.value
+        if (!ids.isNullOrEmpty()) {
+            DownloadDeleteConfirmation(
+                count = ids.size,
+                onConfirm = {
+                    DownloadsRepository.cancelDownloads(ids)
+                    pendingDeletion.value = null
+                },
+                onDismiss = { pendingDeletion.value = null },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun rememberDownloadedTab(
+    mode: LibraryViewMode,
+    raw: LibraryUiState,
+    onOpenDownload: ((DownloadItem) -> Unit)?,
+): DownloadedTab {
+    val downloads by remember {
+        DownloadsRepository.ensureLoaded()
+        DownloadsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val showQueue = rememberSaveable { mutableStateOf(false) }
+    val pendingDeletion = remember { mutableStateOf<List<String>?>(null) }
+    val active = mode == LibraryViewMode.Downloaded
+    val uiState = if (!active) {
+        raw
+    } else {
+        val sections = remember(raw.sections, raw.items, downloads.items) {
+            buildDownloadedSections(
+                savedSections = raw.sections,
+                savedItems = raw.items,
+                downloadItems = downloads.items,
+                offlineMetadataFor = DownloadsRepository::getOfflineMetadata,
+            )
+        }
+        remember(raw, sections) {
+            raw.copy(
+                items = sections.flatMap { it.items }.distinctBy { "${it.type.lowercase()}:${it.id}" },
+                sections = sections,
+                isLoaded = true,
+                isLoading = false,
+                errorMessage = null,
+            )
+        }
+    }
+    return remember(active, uiState, downloads, onOpenDownload) {
+        DownloadedTab(active, uiState, downloads, onOpenDownload, showQueue, pendingDeletion)
+    }
+}

@@ -116,3 +116,29 @@ class P2pMetadataTest {
         assertEquals(4L * 1024 * 1024, MAX_TORRENT_BYTES)
     }
 }
+
+class ForkTorrentMagnetTest {
+    private val hash = "0123456789abcdef0123456789abcdef01234567"
+
+    @Test
+    fun publicMagnetCarriesAddonThenPublicTrackers() {
+        val magnet = magnetForRequest(P2pStreamRequest(hash, null, trackers = listOf("udp://addon.example:1337/announce")))
+        assertTrue(magnet.indexOf("addon.example") in 0 until magnet.indexOf("opentrackr"))
+    }
+
+    @Test
+    fun privateMagnetKeepsThePasskeyAndAddsNothingPublic() {
+        val passkey = "https://tracker.private.example/announce?passkey=0123456789abcdef0123456789abcdef"
+        val magnet = magnetForRequest(P2pStreamRequest(hash, null, trackers = listOf(passkey)))
+        assertTrue(magnet.contains("passkey%3D0123456789abcdef0123456789abcdef") || magnet.contains("passkey=0123456789abcdef"))
+        assertFalse(magnet.contains("opentrackr"))
+        assertEquals(1, Regex("tr=").findAll(magnet).count())
+    }
+
+    @Test
+    fun privateTorrentNeverAsksThePublicCaches() {
+        val passkey = "https://t.example/announce?passkey=0123456789abcdef"
+        assertFalse(com.nuvio.app.fork.ForkTorrentHooks.allowPublicCaches(P2pStreamRequest(hash, null, trackers = listOf(passkey))))
+        assertTrue(com.nuvio.app.fork.ForkTorrentHooks.allowPublicCaches(P2pStreamRequest(hash, null)))
+    }
+}

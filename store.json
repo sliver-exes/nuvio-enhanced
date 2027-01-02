@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "4.5.0",
+          "buildVersion": "225",
+          "date": "2027-01-02T09:39:50Z",
+          "localizedDescription": "### New\n- Play while downloading: start watching a file before it finishes. Finished parts play from your phone; the rest streams from the source.\n- Faster downloads: a file now downloads over up to 8 connections at once (16 at most) when the site allows it.\n- Zip downloads at full speed when there is enough room; the video is only unpacked while downloading when storage is short.\n- Downloads: select several downloads, including ones that are downloading, queued or failed, and delete them together. New \"Copy URL\" action.\n- Player: a new \"i\" button next to the quality badges shows the full media info: file size, container, bitrate, resolution, frame rate, HDR, and every audio and subtitle track.\n- Cloud: a folder added to the Library now opens as a folder you can browse.\n- Cloud: playing a file from a folder continues with the next files automatically, in number order (1, 2, 3 … 10, 11, 12).\n- Videos without artwork show a frame from the video as their thumbnail.\n- In-app browser: links open in a centered Play / Download dialog with a loading bar, and a link is downloaded only once however many times you tap.\n- Streams: the audio language filter now lives in the filter button; web-page streams show a \"Page\" tag; direct links show their status (for example 403).\n- Torrents: more public trackers for public torrents; private torrents keep only their own trackers.\n\n### Improved\n- Much stronger ad blocking in the in-app browser: many more ad networks blocked, in-page ad pop-ups hidden, and ad websites never open in a new window.\n- Download progress now shows on the stream or link you picked instead of a banner at the bottom.\n- Lighter and smoother: less work in the background (Trakt sync runs only while the app is open, trailers stop when you leave Home) and fewer redraws on Home, Streams, Details and in the player.\n\n### Fixed\n- Downloads that had no poster now get their artwork.\n- Downloads started from a web page show the title's poster, even while a zip is still downloading.\n- The torrent peers count in Downloads now shows live numbers.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v4.5.0/nuvio-4.5.0-enhanced-release.ipa",
+          "size": 107737252,
+          "sha256": "aaf4b30a805ab1828469dbb0db4efdbc0abd14005ae8c8163d6d7f78de1ce9eb",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "4.4.0",
           "buildVersion": "224",
           "date": "2027-01-01T00:40:28Z",

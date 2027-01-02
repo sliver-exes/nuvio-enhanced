@@ -22,6 +22,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "4.5.1",
+          "buildVersion": "229",
+          "date": "2027-01-02T16:40:34Z",
+          "localizedDescription": "### Fixed\n- Library > Downloaded now shows a poster for downloads that had none, found from the file name, including older downloads and files with plain names.\n- Downloads that still have no poster show a frame from the video instead of an empty placeholder.\n- A poster found for a download now appears right away, without restarting the app.\n- Opening details from a link download now shows that download as a playable source (the finished file, play while downloading, or the original link) for as long as the download exists, and opens the real title page when the file was recognised.\n- Downloads: every active download (downloading or paused) now has a Play button. Parts already downloaded play from your phone, the rest streams from the source, and the download keeps going.\n- Playing a link from the in-app browser no longer leaves a white block over half of the player.\n- Playing from the browser now keeps the movie's real title, poster and episode in the player, and respects your External player setting.\n- Opening a download from a notification or share while the browser is open now closes the browser first.\n- Pop-up videos that go fullscreen inside the browser now leave fullscreen properly on Back.\n- Tapping a download whose file was removed now tells you, instead of doing nothing.\n- Library > Downloaded no longer reshuffles while downloads make progress.\n- Link downloads in Library open their download (with retry for failed ones) instead of an empty details page, and deleting one also clears its Continue Watching entry.\n- Details page: the buttons now always fit your screen; the ones that don't fit move into the ⋮ menu, which now looks like the other buttons.\n- Links are no longer wrongly marked \"403\". A link the server really blocks now shows a small \"Blocked\" tag in the corner, and tapping it shows a short warning with Play anyway.\n- Big cloud folders (hundreds of episodes) now open and scroll smoothly; thumbnails and details load as you scroll.\n",
+          "downloadURL": "https://github.com/sliver-exes/nuvio-enhanced/releases/download/v4.5.1/nuvio-4.5.1-enhanced-release.ipa",
+          "size": 107821559,
+          "sha256": "81b497bff544888ac271c47249c719c8485acbdb6715dd615851013e2c57a003",
+          "minOSVersion": "16.1"
+        },
+        {
           "version": "4.5.0",
           "buildVersion": "227",
           "date": "2027-01-02T09:39:50Z",

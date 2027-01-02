@@ -5,7 +5,7 @@ package com.nuvio.app.features.downloads
  * browser was opened from. Only pictures: the record keeps its browser id, so the downloads list, the library and
  * the file matching treat it as before.
  */
-internal class UrlDownloadArtwork(
+class UrlDownloadArtwork(
     val poster: String?,
     val background: String?,
     val logo: String?,

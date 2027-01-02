@@ -57,7 +57,8 @@ class PartialPlaybackTest {
 
     @Test
     fun noLocalPartMeansNoPlayNeverTheSourceUrl() {
-        assertFalse(item().canPlayPartially({ false }) { null })
+        assertFalse(item(url = "torrent://abc", torrent = DownloadTorrentSource(infoHash = "abc")).canPlayPartially({ false }) { null })
+        assertTrue(item().canPlayPartially({ false }) { null }, "a link plays from its source (fork:hotfix451)")
         assertFalse(item(downloaded = 10 * mb).canPlayPartially({ false }) { part(safe = 60 * mb) })
         assertFalse(item(total = null).canPlayPartially({ false }) { part(safe = 60 * mb) })
     }

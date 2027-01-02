@@ -40,9 +40,27 @@ class LocalPartialPlaybackTest {
     }
 
     @Test
-    fun noPartFileMeansNothingToPlayNotTheSourceUrl() {
-        assertNull(item().localPartialSource(null))
-        assertEquals(false, item().canPlayPartially({ false }) { null })
+    fun noPartFileMeansNothingToPlayForATorrentAndTheSourceForALink() {
+        val torrent = DownloadTorrentSource(infoHash = "h")
+        assertNull(item(torrent = torrent).localPartialSource(null))
+        assertEquals(false, item(torrent = torrent).canPlayPartially({ false }) { null })
+        // fork:hotfix451: a link plays from its source when nothing is on disk yet
+        val source = assertNotNull(item().localPartialSource(null))
+        assertNotNull(source.growing?.openRemote)
+        assertEquals(0L, assertNotNull(source.growing).safeBytes())
+        assertEquals(true, item().canPlayPartially({ false }) { null })
+    }
+
+    @Test
+    fun everyActiveLinkPlaysFromTheSource() {
+        listOf(DownloadStatus.Queued, DownloadStatus.Paused, DownloadStatus.Downloading).forEach { status ->
+            val source = assertNotNull(item(status = status, downloaded = 10 * mb).localPartialSource(part(size = 10 * mb).copy(remoteFill = true)), "$status")
+            assertEquals("d1", source.growing?.downloadId)
+        }
+        assertNull(item(status = DownloadStatus.Failed, downloaded = 0L).localPartialSource(part(size = 0).copy(remoteFill = true)), "failed with no data")
+        assertNotNull(item(status = DownloadStatus.Failed, downloaded = 10 * mb).localPartialSource(part(size = 10 * mb).copy(remoteFill = true)))
+        assertNull(item(status = DownloadStatus.Completed).localPartialSource(part().copy(remoteFill = true)))
+        assertNull(item(total = null).localPartialSource(part().copy(remoteFill = true)), "no size, no loopback Content-Length")
     }
 
     @Test
@@ -76,8 +94,7 @@ class LocalPartialPlaybackTest {
         // No .part yet, bytes held by the platform's background session.
         assertEquals(true, item().canPlayPartially({ true }) { null })
         assertEquals(false, item(downloaded = 10 * mb).canPlayPartially({ true }) { null })
-        assertEquals(false, item(status = DownloadStatus.Paused).canPlayPartially({ true }) { null })
-        assertEquals(false, item().canPlayPartially({ false }) { null })
+        assertEquals(true, item(status = DownloadStatus.Paused).canPlayPartially({ true }) { null }, "paused: from the source")
     }
 
     @Test

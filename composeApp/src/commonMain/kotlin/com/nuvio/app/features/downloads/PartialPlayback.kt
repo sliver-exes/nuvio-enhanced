@@ -70,6 +70,8 @@ internal class GrowingLocalFile(
     val coverage: (() -> ByteCoverage?)? = null, // fork:dl:partial-remote
     /** Opens the download's source for the ranges that are not on disk (play while downloading); null when there is none. */
     val openRemote: (() -> GrowingFileReader?)? = null, // fork:dl:partial-remote
+    /** The download this file belongs to: its connections make room while the player reads from the source. fork:hotfix451 */
+    val downloadId: String? = null,
 ) {
     private val reads = GrowingReadTracker()
 
@@ -157,39 +159,67 @@ internal fun DownloadItem.localPartialSource(
     isRunning: () -> Boolean = { false },
     awaitingTransfer: Boolean = false,
 ): PartialPlaySource? {
-    if (location == null || extracting) return null
-    if (status != DownloadStatus.Downloading && status != DownloadStatus.Paused) return null
+    if (extracting) return null
+    // fork:hotfix451: with a source that serves ranges, an active download always plays (missing ranges come from the
+    // source), even with no file on disk yet; without one the old rule stands (a safe prefix of 5%).
+    val remoteCapable = isRemoteCapable()
+    val place = location ?: (if (remoteCapable) remoteOnlyLocation() else null) ?: return null
+    if (!hasPlayableStatus(remoteCapable && place.remoteFill)) return null
     // downloadedBytes counts every written byte, holes included; only the safe prefix is playable.
     // A background-session download has its bytes outside the .part until it is moved to the in-app
     // transfer: its reported progress stands in, and the loopback server holds reads until they land.
     // A source that serves ranges fills what is not on disk, so what was downloaded anywhere in the file counts.
-    val remote = remoteFillAllowed(location)
-    val playable = if (awaitingTransfer || remote) {
-        PartialPlayback.isPlayable(downloadedBytes, totalBytes) // fork:dl:partial-remote
-    } else {
-        PartialPlayback.isPlayable(location.safeBytes(), totalBytes)
+    val remote = remoteCapable && place.remoteFill
+    val playable = when {
+        remote -> totalBytes?.let { it > 0L } == true // fork:hotfix451
+        awaitingTransfer -> PartialPlayback.isPlayable(downloadedBytes, totalBytes)
+        else -> PartialPlayback.isPlayable(place.safeBytes(), totalBytes)
     }
     if (!playable) return null
     return PartialPlaySource(
-        url = location.finalUri,
+        url = place.finalUri,
         headers = emptyMap(),
         growing = GrowingLocalFile(
-            partPath = location.partPath,
-            finalPath = location.finalPath,
+            partPath = place.partPath,
+            finalPath = place.finalPath,
             totalBytes = totalBytes?.takeIf { it > 0L },
-            safeBytes = location.safeBytes,
-            openReader = location.openReader,
+            safeBytes = place.safeBytes,
+            openReader = place.openReader,
             isRunning = isRunning,
-            coverage = location.coverage, // fork:dl:partial-remote
+            coverage = place.coverage, // fork:dl:partial-remote
             openRemote = if (remote) remoteRangeOpener(sourceUrl, sourceHeaders) else null, // fork:dl:partial-remote
+            downloadId = id, // fork:hotfix451
         ),
     )
 }
 
-/** Play may fetch what is not on disk from the source: a plain http(s) link, not a torrent or a loopback (cloud) address. */
-private fun DownloadItem.remoteFillAllowed(location: PartialFileLocation): Boolean =
-    location.remoteFill && torrent == null && !isLoopbackDownloadUrl(sourceUrl) &&
+/** fork:hotfix451: a download in any of these states may be played: running, waiting, paused, or failed with data kept. */
+private fun DownloadItem.hasPlayableStatus(remote: Boolean): Boolean = when (status) {
+    DownloadStatus.Downloading, DownloadStatus.Paused -> true
+    DownloadStatus.Queued -> remote
+    DownloadStatus.Failed -> remote && downloadedBytes > 0L
+    DownloadStatus.Completed -> false
+}
+
+/** A plain http(s) link the player may read ranges of: not a torrent, not a loopback (cloud) address. */
+private fun DownloadItem.isRemoteCapable(): Boolean =
+    torrent == null && !isLoopbackDownloadUrl(sourceUrl) &&
         (sourceUrl.startsWith("http://", ignoreCase = true) || sourceUrl.startsWith("https://", ignoreCase = true))
+
+/** fork:hotfix451: a download with no file on disk yet (queued, or paused before the first byte): every read is from the source. */
+private fun DownloadItem.remoteOnlyLocation(): PartialFileLocation {
+    val final = "/nuvio-remote/$id-$fileName"
+    return PartialFileLocation(
+        partPath = "$final.part",
+        finalPath = final,
+        finalUri = "file://$final",
+        partSizeBytes = 0L,
+        safeBytes = { 0L },
+        coverage = { ByteCoverage.prefix(0L) },
+        remoteFill = true,
+        openReader = { null },
+    )
+}
 
 /**
  * True when the local .part holds a playable safe prefix, the same test [localPartialSource] applies.
@@ -202,10 +232,13 @@ internal fun DownloadItem.canPlayPartially(
     location: () -> PartialFileLocation? = { DownloadsPlatformDownloader.partialFileLocation(fileName) },
 ): Boolean {
     if (extracting) return false
-    if (status != DownloadStatus.Downloading && status != DownloadStatus.Paused) return false
-    if (!PartialPlayback.isPlayable(downloadedBytes, totalBytes)) return false
-    if (status == DownloadStatus.Downloading && inBackgroundSession()) return true
-    return localPartialSource(location()) != null
+    if (status == DownloadStatus.Downloading && inBackgroundSession()) return PartialPlayback.isPlayable(downloadedBytes, totalBytes)
+    val place = location()
+    // fork:hotfix451: the 5% rule only guards a download that cannot be read from its source
+    val remote = isRemoteCapable() && (place == null || place.remoteFill)
+    if (!hasPlayableStatus(remote)) return false
+    if (!remote && !PartialPlayback.isPlayable(downloadedBytes, totalBytes)) return false
+    return localPartialSource(place) != null
 }
 
 /** Progress bucket that decides when [rememberCanPlayPartially] looks at the file again. */

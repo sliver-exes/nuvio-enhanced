@@ -17,4 +17,24 @@ internal object StreamingPriority {
     fun onPlaybackStopped() {
         watched.value = null
     }
+
+    @kotlin.concurrent.Volatile
+    private var sourceReadId: String? = null
+
+    @kotlin.concurrent.Volatile
+    private var sourceReadAtMs = 0L
+
+    /** The player just read bytes of [downloadId] from its source (not from disk): its download should make room. */
+    fun playerReadsSource(downloadId: String?) {
+        sourceReadId = downloadId
+        sourceReadAtMs = DownloadsClock.nowEpochMs()
+    }
+
+    /** True for [YIELD_WINDOW_MS] after the player last read [downloadId] from its source. */
+    fun downloadShouldYield(downloadId: String): Boolean =
+        sourceReadId == downloadId && DownloadsClock.nowEpochMs() - sourceReadAtMs < YIELD_WINDOW_MS
+
+    /** How long each connection of the download waits after a chunk while the player is being served from the source. */
+    const val YIELD_PAUSE_MS = 25L
+    private const val YIELD_WINDOW_MS = 2_000L
 }

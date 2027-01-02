@@ -164,6 +164,7 @@ import com.nuvio.app.features.home.isRewatchRunCard
 import com.nuvio.app.features.home.opensDetails
 import com.nuvio.app.features.home.components.shouldBlurContinueWatchingArtwork
 import com.nuvio.app.features.library.LibraryItem
+import com.nuvio.app.features.library.BROWSER_DOWNLOAD_ID_PREFIX
 import com.nuvio.app.features.library.LibraryPlaySheet
 import com.nuvio.app.features.library.LibraryMembershipLookup
 import com.nuvio.app.features.library.LocalLibraryMembershipLookup
@@ -986,6 +987,7 @@ internal fun MainAppContent(
             val sourceUrl = sourceUrlOverride ?: partial?.url ?: DownloadsRepository.resolvePlayableUri(item)
             if (sourceUrl == null) {
                 if (DownloadsRepository.isFolderAccessLost(item)) folderAccessPromptVisible = true
+                else NuvioToastController.show(localCopyUnavailableMessage)
                 return
             }
             // A download that is really a zip of one video asks first: extract it, or play it in place.
@@ -1216,6 +1218,11 @@ internal fun MainAppContent(
             val targetResumeProgressFraction = if (startFromBeginning) null else resumeProgressFraction
 
             fun openStreams() {
+                // A browser / link download has no streams: its file is gone, so say so instead of searching.
+                if (parentMetaId.startsWith(BROWSER_DOWNLOAD_ID_PREFIX)) {
+                    NuvioToastController.show(localCopyUnavailableMessage)
+                    return
+                }
                 val isPartyMedia = PartyRepository.state.value.party?.media?.key ==
                     partyMediaKey(parentMetaType, parentMetaId, seasonNumber, episodeNumber)
                 if (!isPartyMedia && !PlaybackAvailability.current().canPlay(type, videoId, parentMetaId, seasonNumber, episodeNumber)) {
@@ -1617,7 +1624,7 @@ internal fun MainAppContent(
 
         val onContinueWatchingClick: (ContinueWatchingItem) -> Unit = { item ->
             if (
-                !item.isCloudLibraryContinueWatchingItem() &&
+                !item.hasNoDetailsPage() &&
                 continueWatchingPreferencesUiState.clickAction.opensDetails(item)
             ) {
                 navController.navigate(item.toContinueWatchingDetailRoute())
@@ -2425,7 +2432,7 @@ internal fun MainAppContent(
                 selectedContinueWatchingZoomAnchor?.let { anchor ->
                     key(item.videoId, anchor) {
                         val showManualPlayOption = canSelectContinueWatchingStreams(item)
-                        val showDetailsOption = !item.isCloudLibraryContinueWatchingItem()
+                        val showDetailsOption = !item.hasNoDetailsPage()
                         NuvioPosterZoomActionOverlay(
                             imageUrl = cloudLibraryDisplayArtworkUrl(anchor.imageUrl ?: item.poster ?: item.imageUrl),
                             title = item.title,
@@ -2498,7 +2505,7 @@ internal fun MainAppContent(
             NuvioContinueWatchingActionSheet(
                 item = selectedContinueWatchingForActions.takeIf { selectedContinueWatchingZoomAnchor == null },
                 showManualPlayOption = selectedContinueWatchingForActions?.let(::canSelectContinueWatchingStreams) == true,
-                showDetailsOption = selectedContinueWatchingForActions?.isCloudLibraryContinueWatchingItem() != true,
+                showDetailsOption = selectedContinueWatchingForActions?.hasNoDetailsPage() != true,
                 onDismiss = { selectedContinueWatchingForActions = null },
                 onOpenDetails = {
                     selectedContinueWatchingForActions?.let { item ->

@@ -21,6 +21,7 @@ import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.downloads.DownloadsQueueDialog
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.DownloadsUiState
+import com.nuvio.app.features.downloads.OfflineMetadataRepository
 import com.nuvio.app.features.downloads.OpenDownloadsFolderButton
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.downloads_show_active_queued
@@ -31,6 +32,13 @@ import org.jetbrains.compose.resources.stringResource
  * LibraryScreen asks [rememberDownloadedTab] (via ForkLibraryHooks) for a state that stands in for the library state
  * while the tab is on, so the upstream saved flow renders it unchanged.
  */
+/** The download behind a browser card: the finished file if there is one, else the newest still-listed record. */
+internal fun browserDownloadFor(downloads: List<DownloadItem>, contentId: String): DownloadItem? {
+    val matching = downloads.filter { it.parentMetaId == contentId }
+    return matching.firstOrNull { it.status == DownloadStatus.Completed }
+        ?: matching.maxByOrNull { it.updatedAtEpochMs }
+}
+
 internal class DownloadedTab(
     val active: Boolean,
     /** The library state the screen reads: the real one, or (Downloaded) one holding the downloaded titles. */
@@ -44,10 +52,13 @@ internal class DownloadedTab(
     fun posterClick(base: ((LibraryItem) -> Unit)?): ((LibraryItem) -> Unit)? {
         if (!active) return base
         return { item ->
-            val browserFile = downloads.items.firstOrNull {
-                it.status == DownloadStatus.Completed && it.parentMetaId == item.id && item.id.startsWith(BROWSER_DOWNLOAD_ID_PREFIX)
+            val browserFile = if (item.id.startsWith(BROWSER_DOWNLOAD_ID_PREFIX)) browserDownloadFor(downloads.items, item.id) else null
+            when {
+                browserFile != null && onOpenDownload != null -> onOpenDownload.invoke(browserFile)
+                // Its id is not in any catalogue: the details page would only fail to load.
+                item.id.startsWith(BROWSER_DOWNLOAD_ID_PREFIX) -> Unit
+                else -> base?.invoke(item)
             }
-            if (browserFile != null && onOpenDownload != null) onOpenDownload.invoke(browserFile) else base?.invoke(item)
         }
     }
 
@@ -114,13 +125,14 @@ internal fun rememberDownloadedTab(
         DownloadsRepository.ensureLoaded()
         DownloadsRepository.uiState
     }.collectAsStateWithLifecycle()
+    val offlineMetaRevision by OfflineMetadataRepository.revision.collectAsStateWithLifecycle()
     val showQueue = rememberSaveable { mutableStateOf(false) }
     val pendingDeletion = remember { mutableStateOf<List<String>?>(null) }
     val active = mode == LibraryViewMode.Downloaded
     val uiState = if (!active) {
         raw
     } else {
-        val sections = remember(raw.sections, raw.items, downloads.items) {
+        val sections = remember(raw.sections, raw.items, downloads.items, offlineMetaRevision) {
             buildDownloadedSections(
                 savedSections = raw.sections,
                 savedItems = raw.items,

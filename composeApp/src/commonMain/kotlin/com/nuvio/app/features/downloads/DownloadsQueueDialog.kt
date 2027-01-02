@@ -167,7 +167,13 @@ fun DownloadsQueueDialog(
                     onSelectionChange = { ids, selected ->
                         selectedIds = if (selected) selectedIds + ids else selectedIds - ids
                     },
-                    onOpenDownload = onOpenDownload,
+                    onOpenDownload = onOpenDownload?.let { open ->
+                        { item ->
+                            // The dialog is its own window: close it first or it stays drawn over the player.
+                            onDismissRequest()
+                            open(item)
+                        }
+                    },
                     onDelete = { pendingDeleteIds = listOf(it) },
                 )
             }

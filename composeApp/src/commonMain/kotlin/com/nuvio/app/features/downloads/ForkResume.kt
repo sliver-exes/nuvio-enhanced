@@ -1,6 +1,8 @@
 package com.nuvio.app.features.downloads
 
 import com.nuvio.app.features.streams.StreamItem
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 
 // fork:resume — a download whose link changed keeps its partial file and finished ranges (issue 22).
 // Fork-only file: pure rules, no platform code. The transfers (Android, iOS) and the repository call into it.
@@ -20,7 +22,7 @@ internal enum class ResumeFailure { ExpiredLink, OtherFile }
 
 /** Set by the platform transfer when it fails, read once by the repository's failure handler. */
 internal object ForkResumeSignals {
-    private val lock = Any()
+    private val lock = SynchronizedObject()
     private val marks = HashMap<String, ResumeFailure>()
 
     fun mark(downloadId: String, failure: ResumeFailure) = synchronized(lock) { marks[downloadId] = failure }
@@ -161,7 +163,7 @@ internal fun DownloadItem.canRefreshLink(): Boolean =
  * bytes it had at the last try, so a link that keeps failing does not loop.
  */
 internal class ReresolveGate {
-    private val lock = Any()
+    private val lock = SynchronizedObject()
     private val lastBytes = HashMap<String, Long>()
 
     fun tryAcquire(downloadId: String, downloadedBytes: Long): Boolean = synchronized(lock) {

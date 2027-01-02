@@ -1,5 +1,8 @@
 package com.nuvio.app.features.downloads
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
+
 // fork:hosts — what a download learns about how many connections a host allows (issue 23). Fork-only file.
 
 /** A browser's User-Agent; the link's own headers win, this only fills in when it carries none. */
@@ -30,7 +33,7 @@ internal const val REFUSAL_RETRIES = 5
  * host's share (never under one); a file that finished with no refusal raises it by one, up to what was asked for.
  */
 internal object AdaptiveHostLimits {
-    private val lock = Any()
+    private val lock = SynchronizedObject()
     private val limits = HashMap<String, Int>()
 
     fun hostOf(url: String): String =

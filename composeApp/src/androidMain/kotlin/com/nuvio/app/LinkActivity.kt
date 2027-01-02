@@ -3,7 +3,7 @@ package com.nuvio.app
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import com.nuvio.app.core.deeplink.buildBrowseDeepLinkUrl
+import com.nuvio.app.core.deeplink.buildShareLinkDeepLinkUrl
 import com.nuvio.app.features.browser.firstHttpUrlIn
 import com.nuvio.app.features.settings.AppIconPlatform
 
@@ -12,7 +12,7 @@ class LinkActivity : Activity() {
         super.onCreate(savedInstanceState)
         // Share > Nuvio: the first web link in the shared text opens in the in-app browser.
         val sharedLink = if (intent?.action == Intent.ACTION_SEND) {
-            firstHttpUrlIn(intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())?.let(::buildBrowseDeepLinkUrl)
+            firstHttpUrlIn(intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())?.let(::buildShareLinkDeepLinkUrl) // fork:downloads:add-link: open in browser or download
         } else {
             null
         }

@@ -88,4 +88,14 @@ class AppUrlBridgeTest {
             parseAppDeepLink(buildBrowseDeepLinkUrl("https://a.example/p?x=1&y=2")),
         )
     }
+
+    @Test
+    fun sharedLinkOffersBrowserOrDownload() {
+        assertEquals(
+            AppDeepLink.ShareLink("https://a.example/f.mkv?x=1&y=2"),
+            parseAppDeepLink(buildShareLinkDeepLinkUrl("https://a.example/f.mkv?x=1&y=2")),
+        )
+        assertNull(parseAppDeepLink("nuvio://sharelink?url=javascript%3Aalert(1)"))
+        assertNull(parseAppDeepLink("nuvio://sharelink"))
+    }
 }

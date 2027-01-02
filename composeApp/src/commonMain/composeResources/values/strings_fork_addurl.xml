@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addlink_action">Add link</string>
+    <string name="addlink_title">Add link</string>
+    <string name="addlink_subtitle">Paste a direct link to a file.</string>
+    <string name="addlink_field_label">Link</string>
+    <string name="addlink_field_hint">https://example.com/file.mkv</string>
+    <string name="addlink_unknown_size">Size unknown</string>
+    <string name="addlink_page_note">This link is a web page. Open it to find the file.</string>
+    <string name="addlink_failed">Could not reach this link (%1$s).</string>
+    <string name="addlink_not_a_link">Enter a web link that starts with http or https.</string>
+    <string name="addlink_share_title">Shared link</string>
+    <string name="addlink_share_browser">Open in browser</string>
+    <string name="addlink_share_download">Download</string>
+</resources>

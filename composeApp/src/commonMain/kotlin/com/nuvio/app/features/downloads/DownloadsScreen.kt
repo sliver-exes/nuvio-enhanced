@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
@@ -68,6 +69,7 @@ import nuvio.composeapp.generated.resources.downloads_start_over_confirm_message
 import nuvio.composeapp.generated.resources.downloads_start_over_confirm_title
 import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.action_delete
+import nuvio.composeapp.generated.resources.addlink_action
 import nuvio.composeapp.generated.resources.action_delete_confirm_message
 import nuvio.composeapp.generated.resources.compose_settings_page_root
 import nuvio.composeapp.generated.resources.compose_settings_root_downloads_title
@@ -155,8 +157,14 @@ fun DownloadsScreen(
     val shareFailedText = stringResource(Res.string.downloads_share_failed)
     val clipboardManager = LocalClipboardManager.current // fork:dl:copy-url
     val urlCopiedText = stringResource(Res.string.downloads_url_copied) // fork:dl:copy-url
+<<<<<<< HEAD
     val linkRefreshedText = stringResource(Res.string.downloads_refresh_link_done) // fork:resume:refresh
     val linkRefreshFailedText = stringResource(Res.string.downloads_refresh_link_failed) // fork:resume:refresh
+=======
+    var addLinkUrl by remember { mutableStateOf<String?>(null) } // fork:downloads:add-link
+    val sharedLink by ForkAddLinkRequests.pending.collectAsStateWithLifecycle() // fork:downloads:add-link
+    LaunchedEffect(sharedLink) { sharedLink?.let { addLinkUrl = it; ForkAddLinkRequests.consume(it) } } // fork:downloads:add-link
+>>>>>>> origin/part/addurl450
 
     PlatformBackHandler(enabled = selectedShowId != null) {
         selectedShowId = null
@@ -215,6 +223,13 @@ fun DownloadsScreen(
                         )
                         return@NuvioScreenHeader
                     }
+                    if (selectedShowId == null) {
+                        NuvioTooltipIconButton(
+                            icon = Icons.Rounded.Link,
+                            contentDescription = stringResource(Res.string.addlink_action),
+                            onClick = { addLinkUrl = clipboardLink(clipboardManager.getText()?.text) },
+                        )
+                    } // fork:downloads:add-link
                     if (selectableKeys.isNotEmpty()) {
                         NuvioTooltipIconButton(
                             icon = Icons.Rounded.Checklist,
@@ -305,6 +320,7 @@ fun DownloadsScreen(
         onStartOver = { startOverItemId = actionsItem?.id }, // fork:resume:other-file
     )
 
+<<<<<<< HEAD
     val startOverItem = startOverItemId?.let { id -> uiState.items.firstOrNull { it.id == id } } // fork:resume:other-file
     if (startOverItem != null) {
         NuvioStatusModal(
@@ -321,6 +337,9 @@ fun DownloadsScreen(
             onDismiss = { startOverItemId = null },
         )
     }
+=======
+    addLinkUrl?.let { ForkAddLinkSheet(initialUrl = it, onDismiss = { addLinkUrl = null }) } // fork:downloads:add-link
+>>>>>>> origin/part/addurl450
 
     val deleteItem = deleteItemId?.let { id -> uiState.items.firstOrNull { it.id == id } }
     if (deleteItem != null) {

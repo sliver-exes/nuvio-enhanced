@@ -32,6 +32,11 @@ internal sealed interface AppDeepLink {
     data class Party(
         val code: String,
     ) : AppDeepLink
+
+    /** A link shared into the app: the person chooses to open it in the browser or download it (fork:downloads:add-link). */
+    data class ShareLink(
+        val url: String,
+    ) : AppDeepLink
 }
 
 internal object AppDeepLinkRepository {
@@ -75,6 +80,8 @@ fun buildDownloadsDeepLinkUrl(): String = "nuvio://downloads"
 
 fun buildBrowseDeepLinkUrl(url: String): String = "nuvio://browse?url=" + url.trim().encodeURLParameter()
 
+fun buildShareLinkDeepLinkUrl(url: String): String = "nuvio://sharelink?url=" + url.trim().encodeURLParameter() // fork:downloads:add-link
+
 internal fun parseAppDeepLink(url: String): AppDeepLink? {
     val parsedUrl = runCatching { Url(url) }.getOrNull() ?: return null
     val scheme = parsedUrl.protocol.name.lowercase()
@@ -115,6 +122,8 @@ internal fun parseAppDeepLink(url: String): AppDeepLink? {
             // A link without an address opens a blank browser; one with something that is not a web page is dropped.
             if (target == null) AppDeepLink.Browse(null) else if (isHttpUrl(target)) AppDeepLink.Browse(target) else null
         }
+
+        "sharelink" -> firstParameter(parsedUrl, "url")?.takeIf { isHttpUrl(it) }?.let(AppDeepLink::ShareLink) // fork:downloads:add-link
 
         "party" -> partyDeepLink(pathSegments.firstOrNull() ?: firstParameter(parsedUrl, "code"))
 

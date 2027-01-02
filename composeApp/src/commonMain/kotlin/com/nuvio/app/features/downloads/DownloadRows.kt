@@ -67,6 +67,7 @@ import nuvio.composeapp.generated.resources.downloads_episodes
 import nuvio.composeapp.generated.resources.downloads_speed
 import nuvio.composeapp.generated.resources.downloads_status_extracting
 import nuvio.composeapp.generated.resources.downloads_status_failed
+import nuvio.composeapp.generated.resources.downloads_status_other_file
 import nuvio.composeapp.generated.resources.downloads_status_paused
 import nuvio.composeapp.generated.resources.downloads_torrent_waiting
 import nuvio.composeapp.generated.resources.downloads_status_queued

@@ -247,4 +247,68 @@ class ForkResumeTest {
         listOf(200, 206, 404, 410, 416, 500).forEach { assertFalse(isHostRefusalStatus(it)) }
         assertEquals(listOf(1000L, 2000L, 4000L, 8000L, 8000L), (1..5).map(::refusalBackoffMillis))
     }
+
+    // ---- connections per download (issue 24) ------------------------------------------------------------------------
+
+    @Test
+    fun theRampClimbsWhileSpeedRisesAndFallsBackToTheLastGoodCount() {
+        val ramp = RampPlanner(start = 1, max = 32)
+        assertEquals(2, ramp.onSample(1.0))
+        assertEquals(4, ramp.onSample(2.0))
+        assertEquals(8, ramp.onSample(4.0))
+        assertEquals(4, ramp.onSample(4.2), "8 connections were not 15% faster: back to 4")
+        assertTrue(ramp.settled)
+        assertEquals(4, ramp.best)
+        assertNull(ramp.onSample(100.0), "a settled ramp stays put")
+    }
+
+    @Test
+    fun theRampStopsAtTheMostItMayUse() {
+        val ramp = RampPlanner(start = 1, max = 4)
+        assertEquals(2, ramp.onSample(1.0))
+        assertEquals(4, ramp.onSample(2.0))
+        assertNull(ramp.onSample(4.0))
+        assertTrue(ramp.settled)
+        assertEquals(4, ramp.best)
+    }
+
+    @Test
+    fun aRampStartsFromWhatTheHostDidBestBefore() {
+        val ramp = RampPlanner(start = 8, max = 32)
+        assertEquals(8, ramp.current)
+        assertEquals(16, ramp.onSample(10.0))
+        assertEquals(RampPlanner(start = 99, max = 32).current, 32, "never above the maximum")
+    }
+
+    @Test
+    fun aRefusalEndsTheClimbAtTheCountThatWorked() {
+        val ramp = RampPlanner(start = 1, max = 32)
+        assertEquals(2, ramp.onSample(1.0))
+        ramp.stopAt(1)
+        assertTrue(ramp.settled)
+        assertEquals(1, ramp.current)
+        assertEquals(1, ramp.best)
+        assertNull(ramp.onSample(2.0))
+    }
+
+    @Test
+    fun theConnectionsSettingDefaultsToAutoAndKeepsWhatWasChosen() {
+        assertEquals(ConnectionsSetting.Auto, ConnectionsSetting.DEFAULT)
+        assertEquals(ConnectionsSetting.Auto, ConnectionsSetting.fromStorage(null))
+        assertEquals(ConnectionsSetting.Auto, ConnectionsSetting.fromStorage("7"))
+        assertEquals(listOf(null, 1, 2, 4, 8, 16, 32), ConnectionsSetting.entries.map { it.count })
+        ConnectionsSetting.entries.forEach { assertEquals(it, ConnectionsSetting.fromStorage(it.storageValue)) }
+        assertEquals(32, ConnectionsSetting.Auto.maxConnections)
+        assertEquals(4, ConnectionsSetting.Four.maxConnections)
+        assertEquals(32, SEGMENT_COUNT_MAX)
+    }
+
+    @Test
+    fun aHostRemembersItsBestCount() {
+        AdaptiveHostLimits.reset()
+        assertNull(AdaptiveHostLimits.bestFor("https://cdn.example/a"))
+        AdaptiveHostLimits.rememberBest("https://cdn.example/a", 16)
+        assertEquals(16, AdaptiveHostLimits.bestFor("https://CDN.example/b?x"))
+        AdaptiveHostLimits.reset()
+    }
 }

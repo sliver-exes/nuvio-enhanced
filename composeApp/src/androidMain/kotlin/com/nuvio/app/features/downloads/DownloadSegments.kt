@@ -20,6 +20,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 private const val SEGMENT_RETRIES = 3
+private const val RAMP_WINDOW_TICKS = 2 // fork:hosts:ramp: seconds per speed sample
 
 /** The download engine serves its loopback HTTP with this many workers; one segment holds one. */
 internal const val ENGINE_HTTP_WORKERS = 8
@@ -114,6 +115,9 @@ internal class ConnectionGate(initial: Int, private val clock: () -> Long = Syst
 
     fun release() = synchronized(lock) { running = (running - 1).coerceAtLeast(0) }
 
+    /** The Auto ramp moves the share up (or back to the last good count). Never above what was planned. */
+    fun setAllowed(count: Int) = synchronized(lock) { allowed = count.coerceAtLeast(1) }
+
     /** The new share when this refusal shrank it, null when it was part of a burst already counted or is at one. */
     fun refuse(): Int? = synchronized(lock) {
         val now = clock()
@@ -148,6 +152,8 @@ internal suspend fun downloadSegments(
     onSegmentState: (SegmentState?) -> Unit = {},
     initialDone: List<Long>? = null,
     gate: ConnectionGate? = null, // fork:hosts:gate
+    /** Auto connections: raises [gate] while the total speed keeps rising (needs [gate]). */
+    ramp: RampPlanner? = null, // fork:hosts:ramp
 ): SegmentedOutcome {
     val refusals = java.util.concurrent.atomic.AtomicInteger()
     val done = AtomicLongArray(segments.size)
@@ -163,9 +169,20 @@ internal suspend fun downloadSegments(
     try {
         coroutineScope {
             val reporter = launch {
+                var ticks = 0
+                var sampledBytes = from + snapshot().sum()
                 while (true) {
                     delay(1_000L)
                     val state = snapshot()
+                    if (ramp != null && gate != null) {
+                        // fork:hosts:ramp: a sample every two seconds; a refusal that shrank the gate ends the climb
+                        if (gate.allowed < ramp.current) ramp.stopAt(gate.allowed)
+                        if (++ticks % RAMP_WINDOW_TICKS == 0) {
+                            val now = from + state.sum()
+                            ramp.onSample((now - sampledBytes).toDouble() / RAMP_WINDOW_TICKS)?.let { gate.setAllowed(it) }
+                            sampledBytes = now
+                        }
+                    }
                     onProgress(from + state.sum(), total)
                     onSegmentState(stateOf(state))
                     onSafeOffset(contiguousSegmentPrefix(segments, state, from))
@@ -195,6 +212,7 @@ internal suspend fun downloadSegments(
     }
     val finished = snapshot()
     val prefix = contiguousSegmentPrefix(segments, finished, from)
+    if (ramp != null) AdaptiveHostLimits.rememberBest(item.sourceUrl, ramp.best) // fork:hosts:ramp
     // fork:resume:keep-ranges: a link that is refused for good (expired) keeps every finished range for the next link.
     val keepRanges = (failure as? DownloadHttpException)?.let { isExpiredLinkStatus(it.statusCode) } == true
     if (failure != null && keepRanges) {

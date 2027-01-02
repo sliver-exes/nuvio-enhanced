@@ -9,7 +9,7 @@ internal const val SEGMENT_COUNT = 8 // fork:dl:segments
 /** No part under this size (aria2 `--min-split-size`, default 20M, https://aria2.github.io/manual/en/html/aria2c.html). */
 internal const val MIN_SEGMENT_BYTES = 20L * 1024 * 1024 // fork:dl:segments
 /** The most connections one file may ever use; the default is [SEGMENT_COUNT]. */
-internal const val SEGMENT_COUNT_MAX = 16 // fork:dl:segments
+internal const val SEGMENT_COUNT_MAX = 32 // fork:dl:segments
 
 /** Bytes `[start, endInclusive]` of the file, fetched by one connection. */
 @Serializable

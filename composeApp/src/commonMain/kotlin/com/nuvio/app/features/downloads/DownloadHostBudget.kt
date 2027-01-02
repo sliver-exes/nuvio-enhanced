@@ -48,6 +48,6 @@ internal class DownloadHostBudget(private val capPerHost: Int = HOST_CONNECTION_
     fun usedBy(url: String): Int = rangeOrigin(url)?.let { synchronized(lock) { inUse[it] ?: 0 } } ?: 0
 
     companion object {
-        const val HOST_CONNECTION_CAP = 16
+        const val HOST_CONNECTION_CAP = 32
     }
 }

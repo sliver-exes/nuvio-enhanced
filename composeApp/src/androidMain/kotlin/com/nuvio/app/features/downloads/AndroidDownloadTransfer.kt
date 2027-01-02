@@ -74,6 +74,8 @@ internal suspend fun transferAndroidDownload(
     minSegmentBytes: Long = MIN_SEGMENT_BYTES,
     /** Connections per file on a host that honours Range. */
     segmentCount: Int = SEGMENT_COUNT,
+    /** fork:hosts:ramp — Auto connections: [segmentCount] is the most; the host's remembered best is where it starts, then it climbs. */
+    autoRamp: Boolean = false,
     /** Called once a partial file adopted from another source has been checked against this one. */
     onResumeVerified: () -> Unit = {},
     onHeaders: (totalBytes: Long?, validator: String?) -> Unit,
@@ -237,7 +239,7 @@ internal suspend fun transferAndroidDownload(
                             if (totalBytes == null) onHeaders(probed, responseValidator)
                         }
                     }
-                    if (catchUp == null && !segmentsTried && planTotal != null && planTotal >= segmentedMinTotalBytes && rangesKnown) {
+                    if (catchUp == null && !segmentsTried && (segmentCount > 1 || item.torrent != null) && planTotal != null && planTotal >= segmentedMinTotalBytes && rangesKnown) {
                         segmentsTried = true
                         val wanted = if (item.torrent != null) {
                             torrentSegmentCount(TorrentDownloadEngine.activeTorrents)
@@ -362,6 +364,10 @@ internal suspend fun transferAndroidDownload(
                 resumeState = null
                 segmentsTried = true
                 val start = plan.first().start
+                // fork:hosts:ramp: Auto starts where this host did best before (1 for a new host) and climbs from there
+                val ramp = if (autoRamp && item.torrent == null) {
+                    RampPlanner(AdaptiveHostLimits.bestFor(item.sourceUrl) ?: 1, plan.size)
+                } else null
                 val outcome = try {
                     // Inside the try: a failing truncate must not leave the host lease held for the rest of the process.
                     if (start == 0L && segmentDone == null) sink.truncate(0L)
@@ -370,7 +376,8 @@ internal suspend fun transferAndroidDownload(
                         segments = plan, from = start, total = segmentTotal,
                         onProgress = onProgress, onSafeOffset = onSafeOffset,
                         onSegmentState = onSegmentState, initialDone = segmentDone,
-                        gate = ConnectionGate(plan.size), // fork:hosts:gate
+                        gate = ConnectionGate(ramp?.current ?: plan.size), // fork:hosts:gate
+                        ramp = ramp,
                     )
                 } finally {
                     segmentLease?.release() // fork:dl:segments

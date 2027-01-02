@@ -57,5 +57,81 @@ internal object AdaptiveHostLimits {
         if (used >= current && current < wanted) limits[host] = current + 1
     }
 
-    internal fun reset() = synchronized(lock) { limits.clear() }
+    private val bestByHost = HashMap<String, Int>()
+
+    /** The connection count that gave this host its best speed, if a run found it. */
+    fun bestFor(url: String): Int? = synchronized(lock) { bestByHost[hostOf(url)] }
+
+    fun rememberBest(url: String, count: Int) = synchronized(lock) { bestByHost[hostOf(url)] = count.coerceAtLeast(1) }
+
+    internal fun reset() = synchronized(lock) {
+        limits.clear()
+        bestByHost.clear()
+    }
+}
+
+/** The steps the Auto ramp climbs: 1, 2, 4, 8, 16, 32. */
+internal val RAMP_STEPS = listOf(1, 2, 4, 8, 16, 32)
+
+/** How much faster the whole download must get for the next step to count as worth it. */
+internal const val RAMP_GAIN = 1.15
+
+/**
+ * Auto connections for one file: climbs [RAMP_STEPS] from [start] while the total speed keeps rising by [RAMP_GAIN]
+ * per step, and stops at the last count that paid (or [max]). Feed it one speed sample per window at the current count.
+ */
+internal class RampPlanner(start: Int, private val max: Int) {
+    var current: Int = start.coerceIn(1, max.coerceAtLeast(1))
+        private set
+    var best: Int = current
+        private set
+    var settled: Boolean = false
+        private set
+    private var lastSpeed = -1.0
+
+    /** The count to run at from now on when this sample changed it, else null. */
+    fun onSample(bytesPerSecond: Double): Int? {
+        if (settled) return null
+        if (lastSpeed >= 0.0 && bytesPerSecond < lastSpeed * RAMP_GAIN) {
+            settled = true
+            current = best
+            return best
+        }
+        best = current
+        lastSpeed = bytesPerSecond
+        val next = RAMP_STEPS.firstOrNull { it > current && it <= max }
+        if (next == null) {
+            settled = true
+            return null
+        }
+        current = next
+        return next
+    }
+
+    /** The host refused at [count] connections: stay there and never climb again in this file. */
+    fun stopAt(count: Int) {
+        settled = true
+        current = count.coerceAtLeast(1)
+        best = minOf(best, current)
+    }
+}
+
+/** "Connections per download": Auto ramps per host, the others are a fixed count (1 = no parallel ranges). */
+internal enum class ConnectionsSetting(val storageValue: String, val count: Int?) {
+    Auto("auto", null),
+    One("1", 1),
+    Two("2", 2),
+    Four("4", 4),
+    Eight("8", 8),
+    Sixteen("16", 16),
+    ThirtyTwo("32", 32);
+
+    /** The most connections a file may open under this setting. */
+    val maxConnections: Int get() = count ?: SEGMENT_COUNT_MAX
+
+    companion object {
+        val DEFAULT = Auto
+
+        fun fromStorage(value: String?): ConnectionsSetting = entries.firstOrNull { it.storageValue == value } ?: DEFAULT
+    }
 }

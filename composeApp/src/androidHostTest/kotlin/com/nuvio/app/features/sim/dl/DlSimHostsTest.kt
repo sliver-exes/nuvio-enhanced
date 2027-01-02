@@ -22,6 +22,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Issue 23: a link that finishes in another downloader but fails here with 403 after a few percent. Each test is one
@@ -64,17 +65,25 @@ class DlSimHostsTest {
         DlEnv.numbersFile?.appendText("DLSIM $line\n")
     }
 
-    private fun run(path: String, content: PatternContent, item: DownloadItem = downloadItem(server.url(path)).copy(fileName = "host.mkv")): File {
+    private fun run(
+        path: String,
+        content: PatternContent,
+        item: DownloadItem = downloadItem(server.url(path)).copy(fileName = "host.mkv"),
+        segmentCount: Int = 8,
+        autoRamp: Boolean = false,
+        minTotal: Long = 4L shl 20,
+    ): File {
         val part = File(temporary.newFolder(), "host.mkv.part")
         runBlocking {
-            withTimeout(120_000) {
+            withTimeout(170_000) {
                 transferAndroidDownload(
                     item = item.copy(sourceUrl = server.url(path)),
                     sink = FileDownloadSink(part),
                     validator = null,
-                    segmentedMinTotalBytes = 4L shl 20,
+                    segmentedMinTotalBytes = minTotal,
                     minSegmentBytes = 1L shl 20,
-                    segmentCount = 8,
+                    segmentCount = segmentCount,
+                    autoRamp = autoRamp,
                     onHeaders = { _, _ -> },
                     onProgress = { _, _ -> },
                 )
@@ -136,7 +145,34 @@ class DlSimHostsTest {
         run("/one.mkv", content)
         say("host e (one connection at a time, cut connections linger): byte exact, ${route.bytesServed.get()} bytes served of $size")
     }
+
+    // ---- item 24: connections per download ---------------------------------------------------------------------------
+
+    @Test
+    fun f_hostThatRefusesAboveOneConnectionFinishesOnOne() {
+        val content = PatternContent(48L shl 20)
+        val route = server.route("/single.mkv", content) { maxConcurrent = 1; lingerMs = 300; bytesPerSecond = 8L shl 20 }
+        run("/single.mkv", content, segmentCount = 32, autoRamp = true, minTotal = 8L shl 20)
+        val share = com.nuvio.app.features.downloads.AdaptiveHostLimits.allowed(server.url("/single.mkv"), 32)
+        say("auto on a host that takes one connection: byte exact, the host share is remembered as $share, peak ${route.peakInFlight.get()} in flight, ${route.log.size} requests")
+        kotlin.test.assertEquals(1, share, "the host is remembered as a one-connection host")
+    }
+
+    @Test
+    fun g_perConnectionThrottledHostRampsToThirtyTwoAndGetsFaster() {
+        val content = PatternContent(200L shl 20)
+        val route = server.route("/throttled.mkv", content) { bytesPerSecond = 512L shl 10 }
+        val started = System.nanoTime()
+        run("/throttled.mkv", content, segmentCount = 32, autoRamp = true, minTotal = 8L shl 20)
+        val seconds = (System.nanoTime() - started) / 1e9
+        val oneConnection = 200.0 * 1024 / 512
+        say("auto on a host that throttles each connection to 512 KB/s: 200 MB in ${"%.1f".format(seconds)} s (one connection: ${"%.0f".format(oneConnection)} s), " +
+            "peak ${route.peakInFlight.get()} connections, remembered best ${com.nuvio.app.features.downloads.AdaptiveHostLimits.bestFor(server.url("/throttled.mkv"))}")
+        kotlin.test.assertEquals(32, route.peakInFlight.get(), "the ramp reaches 32 connections")
+        assertTrue(seconds < oneConnection / 5, "at least 5x faster than one connection ($seconds s)")
+    }
 }
+
 
 /** Forgets what the downloader remembered about hosts between tests. */
 internal fun resetHostLimits() = com.nuvio.app.features.downloads.AdaptiveHostLimits.reset()

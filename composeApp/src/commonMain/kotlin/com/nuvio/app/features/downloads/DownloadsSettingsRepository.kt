@@ -17,6 +17,7 @@ object DownloadsSettingsRepository {
     private const val PREFERRED_RESOLUTION_KEY = "preferred_download_resolution"
     private const val BACKGROUND_DOWNLOADS_KEY = "ios_background_downloads"
     private const val SEEK_CACHE_KEY = "seek_cache"
+    private const val CONNECTIONS_KEY = "connections_per_download"
     private const val SMART_ENABLED_KEY = "smart_downloads_enabled"
     private const val SMART_AUTO_DELETE_KEY = "smart_downloads_auto_delete_watched"
     private const val SMART_AUTO_NEXT_KEY = "smart_downloads_auto_download_next"
@@ -47,6 +48,9 @@ object DownloadsSettingsRepository {
     private val _seekCache = MutableStateFlow(SeekCacheSetting.DEFAULT)
     internal val seekCache: StateFlow<SeekCacheSetting> = _seekCache.asStateFlow()
 
+    private val _connections = MutableStateFlow(ConnectionsSetting.DEFAULT) // fork:hosts:connections
+    internal val connections: StateFlow<ConnectionsSetting> = _connections.asStateFlow()
+
     private val _smartDownloadsPreferences = MutableStateFlow(SmartDownloadsSettings())
     val smartDownloadsPreferences: StateFlow<SmartDownloadsSettings> = _smartDownloadsPreferences.asStateFlow()
 
@@ -76,6 +80,7 @@ object DownloadsSettingsRepository {
         _downloadLocationUri.value = DownloadsStorage.getDownloadLocationUri()
         _backgroundDownloads.value = DownloadsSettingsStorage.loadString(BACKGROUND_DOWNLOADS_KEY) != "false"
         _seekCache.value = SeekCacheSetting.fromStorage(DownloadsSettingsStorage.loadString(SEEK_CACHE_KEY))
+        _connections.value = ConnectionsSetting.fromStorage(DownloadsSettingsStorage.loadString(CONNECTIONS_KEY)) // fork:hosts:connections
         val autoDeleteWatched = DownloadsSettingsStorage.loadString(SMART_AUTO_DELETE_KEY) == "true"
         val autoDownloadNext = DownloadsSettingsStorage.loadString(SMART_AUTO_NEXT_KEY) == "true"
         val preferences = SmartDownloadsSettings(
@@ -195,6 +200,13 @@ object DownloadsSettingsRepository {
         if (_seekCache.value == setting) return
         _seekCache.value = setting
         DownloadsSettingsStorage.saveString(SEEK_CACHE_KEY, setting.storageValue)
+    }
+
+    internal fun setConnections(setting: ConnectionsSetting) { // fork:hosts:connections
+        ensureLoaded()
+        if (_connections.value == setting) return
+        _connections.value = setting
+        DownloadsSettingsStorage.saveString(CONNECTIONS_KEY, setting.storageValue)
     }
 
     fun setPreferredResolution(resolution: DownloadPreferredResolution) {

@@ -477,6 +477,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
         var lastBytes = 0L
         val dropBudget = DropRetryBudget()
         val waitId = transfer.item.id
+        val connectionsSetting = DownloadsSettingsRepository.run { ensureLoaded(); connections.value } // fork:hosts:connections
         val progress: (Long, Long?) -> Unit = { bytes, total ->
             lastBytes = bytes
             if (bytes > bytesAtDrop && drops > 0) {
@@ -499,6 +500,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     // Written through while paused: a pause cancels the run, whose last report is the one that counts.
                     onSafeOffset = { offset -> updateActive(transfer, allowPaused = true) { it.copy(safeOffset = offset) } },
                     segmentState = store.get(transfer.item.fileName)?.segmentState,
+                    segmentCount = connectionsSetting.maxConnections, // fork:hosts:connections
+                    autoRamp = connectionsSetting.count == null,
                     onSegmentState = { state -> updateActive(transfer, allowPaused = true) { it.copy(segmentState = state) } },
                     onResumeVerified = {
                         updateActive(transfer) { it.copy(item = it.item.copy(resumeFromFileName = null)) }

@@ -164,6 +164,8 @@ internal class SimRoute(val content: SimContent) {
     @Volatile var forbidStatus = 403
     val bytesServed = java.util.concurrent.atomic.AtomicLong()
     val inFlight = AtomicInteger()
+    /** The most requests that were in flight at once. */
+    val peakInFlight = AtomicInteger()
     val log = CopyOnWriteArrayList<SimRequest>()
     private val counter = AtomicInteger()
     fun nextIndex(): Int = counter.getAndIncrement()
@@ -255,7 +257,7 @@ internal class SimServer(private val host: String = "127.0.0.1") : AutoCloseable
             plain(out, route.refuseStatus, "Too many connections")
             return
         }
-        route.inFlight.incrementAndGet()
+        route.peakInFlight.accumulateAndGet(route.inFlight.incrementAndGet()) { a, b -> maxOf(a, b) }
         var aborted = false
         try {
             serve(client, out, route, method, path, query, headers, index)

@@ -118,14 +118,14 @@ class DlSimSegmentsTest {
     @Test
     fun s01_speedScalesFromOneToSixteenConnections() {
         assertEquals(8, SEGMENT_COUNT, "the default is 8 connections per file (it was 4)")
-        assertEquals(16, SEGMENT_COUNT_MAX)
+        assertEquals(32, SEGMENT_COUNT_MAX)
         val size = 24L * 1024 * 1024
         val content = PatternContent(size)
         server.route("/speed.mkv", content) { bytesPerSecond = 2L * 1024 * 1024 }
         val t1 = timed("/speed.mkv", content, 1)
         val t4 = timed("/speed.mkv", content, 4)
         val t8 = timed("/speed.mkv", content, SEGMENT_COUNT)
-        val t16 = timed("/speed.mkv", content, SEGMENT_COUNT_MAX)
+        val t16 = timed("/speed.mkv", content, 16)
         fun mbps(t: Double) = "%.1f".format(size / 1048576.0 / t)
         say("speed 24 MB at 2 MB/s per connection: 1 conn ${"%.2f".format(t1)} s (${mbps(t1)} MB/s), 4 conn (4.4.0 default) ${"%.2f".format(t4)} s (${mbps(t4)} MB/s), " +
             "8 conn (4.4.1 default) ${"%.2f".format(t8)} s (${mbps(t8)} MB/s), 16 conn ${"%.2f".format(t16)} s (${mbps(t16)} MB/s)")

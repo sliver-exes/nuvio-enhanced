@@ -110,7 +110,11 @@ internal object ForkIosSegments {
         if (resumeFromBytes > 0L && (validator == null && sizeOf() != resumeFromBytes)) return null
         if (!roomFor(total, resumeFromBytes)) return null
         // fork:hosts:limit: what this host took before caps the connections; one connection is the ordinary path
-        val hostShare = AdaptiveHostLimits.allowed(url, SEGMENT_COUNT)
+        DownloadsSettingsRepository.ensureLoaded()
+        val setting = DownloadsSettingsRepository.connections.value
+        if (setting.count == 1) return null // "1": no parallel ranges
+        val wanted = setting.maxConnections
+        val hostShare = AdaptiveHostLimits.allowed(url, wanted)
         if (hostShare < 2) return null
         val lease = ForkDownloadHooks.hostBudget.lease(url, hostShare)
         val plan = planDownloadSegments(resumeFromBytes, total, maxParts = lease.count)
@@ -130,6 +134,7 @@ internal object ForkIosSegments {
             allowsCellular = cellular,
             timeoutSeconds = timeoutSeconds,
             onProgress = onProgress,
+            ramp = if (setting.count == null) RampPlanner(AdaptiveHostLimits.bestFor(url) ?: 1, plan.size) else null, // fork:hosts:ramp
         )
         IosSegmentRegistry.put(request.destinationFileName, runner::coverage)
         NSFileManager.defaultManager.createFileAtPath(markerOf(tempPath), null, null)
@@ -148,7 +153,7 @@ internal object ForkIosSegments {
             NSFileManager.defaultManager.removeItemAtPath(tempPath, null)
             return null
         }
-        if (runner.hostRefusals == 0) AdaptiveHostLimits.clean(url, plan.size, SEGMENT_COUNT) // fork:hosts:limit
+        if (runner.hostRefusals == 0) AdaptiveHostLimits.clean(url, plan.size, wanted) // fork:hosts:limit
         return IosDownloadResult(statusCode = 200, contentRange = null, contentLength = total)
     }
 }
@@ -175,6 +180,7 @@ private class IosSegmentRunner(
     private val allowsCellular: Boolean,
     private val timeoutSeconds: Double,
     private val onProgress: (Long, Long?) -> Unit,
+    private val ramp: RampPlanner? = null,
 ) : NSObject(), NSURLSessionDataDelegateProtocol {
     private val lock = NSLock()
     private val done = LongArray(segments.size)
@@ -189,7 +195,7 @@ private class IosSegmentRunner(
     private var stopped = false
 
     // fork:hosts:gate: how many segments may hold a connection at once; a refusal from the host halves it
-    private var allowed = segments.size
+    private var allowed = ramp?.current ?: segments.size
     private var running = 0
     private val pending = ArrayList<Int>()
     private var lastShrinkAt = 0.0
@@ -225,6 +231,7 @@ private class IosSegmentRunner(
             )
             session = created
             onProgress(from, total)
+            ramp?.let { planner -> scope.launch { rampLoop(planner) } } // fork:hosts:ramp
             for (index in segments.indices) startSegment(index)
             completion.await()
             success = true
@@ -421,6 +428,32 @@ private class IosSegmentRunner(
         scope.launch {
             delay(if (failure.hostRefusal) refusalBackoffMillis(attempt) else 1_000L * attempt)
             startSegment(index)
+        }
+    }
+
+    /** Auto connections: a speed sample every two seconds; climbs while the total speed rises, stops at a refusal. */
+    private suspend fun rampLoop(planner: RampPlanner) {
+        var sampledBytes = from
+        while (true) {
+            delay(2_000L)
+            lock.lock()
+            val now = from + done.sum()
+            val shrunk = allowed < planner.current
+            val count = allowed
+            lock.unlock()
+            if (shrunk) planner.stopAt(count)
+            val target = planner.onSample((now - sampledBytes).toDouble() / 2.0)
+            sampledBytes = now
+            if (target != null) {
+                lock.lock()
+                allowed = target
+                lock.unlock()
+                startPending()
+            }
+            if (planner.settled) {
+                AdaptiveHostLimits.rememberBest(url, planner.best)
+                return
+            }
         }
     }
 

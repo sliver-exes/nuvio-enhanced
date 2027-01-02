@@ -253,7 +253,6 @@ fun NuvioPosterCard(
             }
 
             NuvioPosterReleaseBadge(text = releaseBadge)
-            NuvioPosterWatchedOverlay(isWatched = isWatched)
             NuvioPosterWatchedOverlay(isWatched = isWatched, isInLibrary = isInLibrary)
         }
         if (shouldShowTitleBelow) {

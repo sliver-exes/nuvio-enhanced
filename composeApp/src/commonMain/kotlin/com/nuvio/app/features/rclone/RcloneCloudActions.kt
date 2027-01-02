@@ -81,14 +81,15 @@ internal object RcloneCloudActions {
         card: CloudCard,
         entries: Collection<WatchProgressEntry>,
         watchedKeys: Set<String>,
+        index: WatchEntryIndex? = null,
     ): Boolean = when (card.kind) {
         CloudCardKind.Movie ->
             watchedItemKeys(type = "movie", id = card.id).any(watchedKeys::contains) ||
-                RcloneWatch.resolve(card.remote, card.path, entries, watchedKeys).watched
+                RcloneWatch.resolve(card.remote, card.path, entries, watchedKeys, index).watched
         CloudCardKind.Series ->
             card.episodes.isNotEmpty() && card.episodes.all { episode ->
                 watchedItemKeys(type = "series", id = card.id, season = episode.season, episode = episode.episode).any(watchedKeys::contains) ||
-                    RcloneWatch.resolve(episode.remote, episode.path, entries, watchedKeys).watched
+                    RcloneWatch.resolve(episode.remote, episode.path, entries, watchedKeys, index).watched
             }
         CloudCardKind.Folder -> false
     }

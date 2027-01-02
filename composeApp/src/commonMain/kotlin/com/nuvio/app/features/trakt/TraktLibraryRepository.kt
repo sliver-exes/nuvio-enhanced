@@ -48,6 +48,7 @@ private const val PERSONAL_LIST_PREFIX = "trakt:list:"
 private const val LIST_FETCH_CONCURRENCY = 3
 private const val TRAKT_PAGE_LIMIT = 1_000
 private const val SNAPSHOT_CACHE_TTL_MS = 60_000L
+private const val PARTIAL_FAILURE_BACKOFF_MS = 5L * 60_000L
 private const val FULL_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1_000L
 private const val FORCE_REFRESH_DEDUP_MS = 10_000L
 private const val MAX_VISIBLE_ERROR_MESSAGE_LENGTH = 240
@@ -80,6 +81,8 @@ object TraktLibraryRepository {
     private val refreshMutex = Mutex()
     private var refreshJob: Job? = null
     private var lastRefreshAtMs: Long = 0L
+    // fork:perf:list-error-backoff - when a list failed but the rest loaded, automatic refreshes wait before refetching everything
+    private var partialFailureAtMs: Long = 0L
     private var refreshJobMode = RefreshMode.AUTOMATIC
     private val activeMutations = MutableStateFlow(0)
     private var mutationVersion = 0L
@@ -164,6 +167,7 @@ object TraktLibraryRepository {
             if (clearStorage) storage.save("")
             hasLoaded = loaded
             lastRefreshAtMs = 0L
+            partialFailureAtMs = 0L
             hasCompleteSnapshot = false
             markers = TraktLibraryMarkers()
             _uiState.value = TraktLibraryUiState()
@@ -236,6 +240,9 @@ object TraktLibraryRepository {
                 RefreshMode.FULL -> now - markers.fullRefreshAtMs <= FORCE_REFRESH_DEDUP_MS
             }
             if (hasCompleteSnapshot && current.errorMessage == null && isRecent) return
+            if (mode == RefreshMode.AUTOMATIC && hasCompleteSnapshot && current.errorMessage != null &&
+                partialFailureAtMs != 0L && now - partialFailureAtMs < PARTIAL_FAILURE_BACKOFF_MS
+            ) return
 
             val headers = headers()
             if (!isCurrent(profileId, generation)) return
@@ -320,6 +327,7 @@ object TraktLibraryRepository {
                         errorMessage = failureMessage, // fork:trakt:list-isolation
                     )
                     markers = fetchedMarkers
+                    partialFailureAtMs = if (failureMessage != null) now() else 0L
                     hasCompleteSnapshot = true
                     return true
                 }

@@ -10,6 +10,7 @@ import com.nuvio.app.features.tracking.TrackingProviderRegistry
 import com.nuvio.app.features.tracking.TrackingRefreshGate
 import com.nuvio.app.features.tracking.TrackingRefreshIntent
 import kotlinx.coroutines.CancellationException
+import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
@@ -132,6 +133,21 @@ internal object TraktSyncRepository : TrackingProfileStore {
 
     fun refreshAsync(intent: TrackingRefreshIntent) {
         scope.launch { refresh(intent) }
+    }
+
+    // fork:perf:stop-after-idle - seek/pause stops must not run sync work under a playing file; bursts collapse into one
+    private val idleRefreshPending = atomic(false)
+
+    fun refreshWhenIdleAsync(intent: TrackingRefreshIntent) {
+        if (!idleRefreshPending.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                PlaybackActivity.awaitIdle()
+            } finally {
+                idleRefreshPending.value = false
+            }
+            refresh(intent)
+        }
     }
 
     suspend fun refresh(intent: TrackingRefreshIntent) {

@@ -21,6 +21,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -36,8 +38,9 @@ object TraktTrackingProgressProvider : TrackingProgressProvider {
     private val version = MutableStateFlow(0L)
 
     override val providerId: TrackingProviderId = TrackingProviderId.TRAKT
+    // fork:perf:distinct-changes - idle polls only flip isLoading/lastChecked; those must not republish Continue Watching
     override val changes: Flow<Unit> = combine(
-        TraktSyncRepository.state,
+        TraktSyncRepository.state.map(::ProgressStateKey).distinctUntilChanged(),
         TraktSyncRepository.projection,
         version,
         TraktAddonEpisodeCache.version,
@@ -250,6 +253,22 @@ object TraktTrackingProgressProvider : TrackingProgressProvider {
 
     private fun addonEpisodeKey(contentId: String, season: Int, episode: Int): String =
         "${ProfileRepository.activeProfileId}|${contentId.trim()}|$season|$episode"
+}
+
+private class ProgressStateKey(state: TraktSyncState) {
+    private val hasLoaded = state.hasLoaded
+    private val initialized = state.snapshot.isInitialized
+    private val errorMessage = state.errorMessage
+    private val playback: Any? = state.snapshot.playback
+
+    override fun equals(other: Any?): Boolean =
+        other is ProgressStateKey &&
+            hasLoaded == other.hasLoaded &&
+            initialized == other.initialized &&
+            errorMessage == other.errorMessage &&
+            playback === other.playback
+
+    override fun hashCode(): Int = hasLoaded.hashCode() * 31 + initialized.hashCode()
 }
 
 private fun WatchProgressEntry.inAddonNumbering(addon: EpisodeMappingEntry): WatchProgressEntry =

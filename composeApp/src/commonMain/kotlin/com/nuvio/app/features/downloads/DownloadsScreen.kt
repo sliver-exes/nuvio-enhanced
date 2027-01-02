@@ -36,6 +36,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
@@ -71,6 +73,7 @@ import nuvio.composeapp.generated.resources.downloads_action_select
 import nuvio.composeapp.generated.resources.downloads_deselect_all
 import nuvio.composeapp.generated.resources.downloads_select_all
 import nuvio.composeapp.generated.resources.downloads_share
+import nuvio.composeapp.generated.resources.downloads_url_copied
 import nuvio.composeapp.generated.resources.downloads_share_failed
 import nuvio.composeapp.generated.resources.downloads_share_nothing
 import nuvio.composeapp.generated.resources.downloads_selected_count
@@ -133,7 +136,9 @@ fun DownloadsScreen(
         }
     }
     val selectableKeys = remember(showEpisodes, uiState.items) {
-        showEpisodes?.map { it.id } ?: uiState.items.downloadedEntries().map { it.key }
+        showEpisodes?.map { it.id }
+            // fork:dl:select-active: queued, running, paused and failed downloads can be ticked too
+            ?: (uiState.items.filter { it.status != DownloadStatus.Completed }.map { it.id } + uiState.items.downloadedEntries().map { it.key })
     }
     LaunchedEffect(selectableKeys) { selection = selection.retain(selectableKeys) }
     val selectedDownloadIds = remember(selection, showEpisodes, uiState.items) {
@@ -141,6 +146,8 @@ fun DownloadsScreen(
     }
     val shareNothingText = stringResource(Res.string.downloads_share_nothing)
     val shareFailedText = stringResource(Res.string.downloads_share_failed)
+    val clipboardManager = LocalClipboardManager.current // fork:dl:copy-url
+    val urlCopiedText = stringResource(Res.string.downloads_url_copied) // fork:dl:copy-url
 
     PlatformBackHandler(enabled = selectedShowId != null) {
         selectedShowId = null
@@ -272,6 +279,12 @@ fun DownloadsScreen(
             }
         },
         onDelete = { deleteItemId = actionsItem?.id },
+        onCopyUrl = actionsItem?.takeIf { it.copyableSourceUrl() != null }?.let { item ->
+            {
+                clipboardManager.setText(AnnotatedString(item.sourceUrl))
+                NuvioToastController.show(urlCopiedText)
+            }
+        }, // fork:dl:copy-url
         onBrowseArchive = { actionsItem?.let(ArchiveBrowseRequests::open) },
     )
 
@@ -376,14 +389,21 @@ private fun LazyListScope.downloadsRootContent(
             )
         }
         items(items = activeItems, key = { it.id }) { item ->
-            ActiveDownloadRow(
-                item = item,
-                speedBytesPerSecond = speeds[item.id],
-                inShowPage = false,
-                onToggle = item::toggleTransfer,
-                onOpenActions = { onOpenActions(item) },
-                onPlay = { onPlay(item) },
-            )
+            SelectableRow(
+                selecting = selection.active,
+                selected = item.id in selection.ids,
+                onToggle = { onToggle(item.id) },
+            ) {
+                ActiveDownloadRow(
+                    item = item,
+                    speedBytesPerSecond = speeds[item.id],
+                    inShowPage = false,
+                    onToggle = item::toggleTransfer,
+                    onOpenActions = { onOpenActions(item) },
+                    onPlay = { onPlay(item) },
+                    onLongClick = { onStartSelection(item.id) },
+                )
+            }
         }
     }
 
@@ -670,4 +690,10 @@ private fun DownloadItem.toggleTransfer() {
         DownloadStatus.Paused, DownloadStatus.Failed -> DownloadsRepository.resumeDownload(id)
         DownloadStatus.Completed -> Unit
     }
+}
+
+/** The link worth copying: a plain http(s) source, not a torrent or a loopback (cloud) address. */
+internal fun DownloadItem.copyableSourceUrl(): String? = sourceUrl.takeIf {
+    torrent == null && !isLoopbackDownloadUrl(it) &&
+        (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true))
 }

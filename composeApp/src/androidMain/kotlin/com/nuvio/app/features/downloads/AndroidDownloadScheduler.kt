@@ -1,6 +1,7 @@
 package com.nuvio.app.features.downloads
 
 import android.app.job.JobInfo
+import com.nuvio.app.fork.ForkDownloadHooks
 import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
@@ -419,6 +420,16 @@ internal class AndroidDownloadScheduler(val context: Context) {
         }
     }
 
+    /**
+     * True when the whole zip and its unpacked video fit in the free space: the zip then downloads like any file
+     * (several connections) and is unpacked afterwards; only a phone that cannot hold both unpacks while downloading.
+     */
+    private fun zipFitsOnDisk(transfer: AndroidDownloadTransfer, plan: ArchiveVideoPlan): Boolean {
+        val free = transfer.exportTreeUri?.let { DownloadsStoragePlatform.freeBytesAt(it) }
+            ?: runCatching { StatFs(directory.path).availableBytes }.getOrNull()
+        return !ForkDownloadHooks.zipNeedsStreaming(free, plan.archiveLength, plan.videoSize)
+    }
+
     /** Fails the download up front, with a plain message, when the rest of the file cannot fit on the phone. */
     private fun requireRoomOnDisk(transfer: AndroidDownloadTransfer, totalBytes: Long?) {
         if (totalBytes == null) return
@@ -508,14 +519,18 @@ internal class AndroidDownloadScheduler(val context: Context) {
                 !isLoopbackDownloadUrl(item.sourceUrl)
             if (archivePlan == null && canDetect && isArchiveUrl(item.sourceUrl.substringBefore('?').substringBefore('#'))) {
                 // The link says .zip: look inside before downloading anything.
-                archivePlan = withContext(downloadDispatcher) { peekArchiveVideo(item, client) }?.also(rememberPlan)
+                archivePlan = withContext(downloadDispatcher) { peekArchiveVideo(item, client) }
+                    ?.takeUnless { zipFitsOnDisk(transfer, it) } // fork:dl:zip-gate: room for it all -> a normal fast download
+                    ?.also(rememberPlan)
                 if (archivePlan == null) plainTransfer(false)
             } else if (archivePlan == null) {
                 try {
                     plainTransfer(canDetect)
                 } catch (_: DownloadArchiveBodyException) {
                     // The body started like a zip although the link did not say so.
-                    archivePlan = withContext(downloadDispatcher) { peekArchiveVideo(item, client) }?.also(rememberPlan)
+                    archivePlan = withContext(downloadDispatcher) { peekArchiveVideo(item, client) }
+                        ?.takeUnless { zipFitsOnDisk(transfer, it) } // fork:dl:zip-gate
+                        ?.also(rememberPlan)
                     if (archivePlan == null) plainTransfer(false)
                 }
             }

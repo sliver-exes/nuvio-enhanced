@@ -2226,6 +2226,8 @@
     <string name="downloads_match_rest_toggle">Match later selected episodes to this pick</string>
     <string name="downloads_match_missed">No equivalent source, kept the earlier pick</string>
     <string name="downloads_copy_season_links">Copy URLs for season</string>
+    <string name="downloads_copy_url">Copy URL</string>
+    <string name="downloads_url_copied">Copied</string>
     <string name="downloads_season_links_copied">Copied %1$d links</string>
     <string name="downloads_season_links_copied_skipped">Copied %1$d links, skipped %2$d without a direct link</string>
     <string name="downloads_season_links_none">No direct links to copy</string>

@@ -106,9 +106,11 @@ fi
 
 mkdir -p build/dl-sim
 : > "${dwork}/report.txt"
+: > "${dwork}/numbers.txt"
 {
   echo "dir=${dwork}/fx"
   echo "report=${dwork}/report.txt"
+  echo "numbers=${dwork}/numbers.txt"
 } > build/dl-sim/env.properties
 
 
@@ -200,6 +202,14 @@ for f in "${rwork}/report.txt" "${dwork}/report.txt" "${svc_report}"; do
     { echo '### known bugs that still reproduce'; echo '```'; cat "${f}"; echo '```'; } >> "${GITHUB_STEP_SUMMARY}"
   fi
 done
+if [[ -s "${dwork}/numbers.txt" ]]; then
+  echo "::group::measured numbers (downloads)"
+  cat "${dwork}/numbers.txt"
+  echo "::endgroup::"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    { echo '### measured numbers (downloads)'; echo '```'; cat "${dwork}/numbers.txt"; echo '```'; } >> "${GITHUB_STEP_SUMMARY}"
+  fi
+fi
 if (( gradle_status != 0 )); then
   echo "::error::the simulation tests failed (status ${gradle_status}); rcd log tail follows."
   tail -n 40 "${rwork}/rcd.log"

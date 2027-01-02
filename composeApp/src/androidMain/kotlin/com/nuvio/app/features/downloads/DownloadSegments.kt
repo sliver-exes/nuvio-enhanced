@@ -19,10 +19,6 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-/** Files at least this big are fetched in parallel segments when the server honours Range. */
-internal const val SEGMENTED_MIN_TOTAL_BYTES = 50L * 1024 * 1024
-internal const val SEGMENT_COUNT = 4
-internal const val MIN_SEGMENT_BYTES = 8L * 1024 * 1024
 private const val SEGMENT_RETRIES = 3
 
 /** The download engine serves its loopback HTTP with this many workers; one segment holds one. */
@@ -35,45 +31,6 @@ internal const val TORRENT_MAX_SEGMENTS = 6
  */
 internal fun torrentSegmentCount(activeTorrents: Int): Int =
     (ENGINE_HTTP_WORKERS / activeTorrents.coerceAtLeast(1)).coerceIn(2, TORRENT_MAX_SEGMENTS)
-
-/** Bytes `[start, endInclusive]` of the file, fetched by one connection. */
-@Serializable
-internal data class DownloadSegment(val start: Long, val endInclusive: Long) {
-    val length: Long get() = endInclusive - start + 1
-}
-
-/**
- * Splits `[from, total)` into at most [maxParts] near-equal segments, none under [minSegmentBytes].
- * Empty when the rest is too small to be worth more than one connection.
- */
-internal fun planDownloadSegments(
-    from: Long,
-    total: Long,
-    maxParts: Int = SEGMENT_COUNT,
-    minSegmentBytes: Long = MIN_SEGMENT_BYTES,
-): List<DownloadSegment> {
-    val remaining = total - from
-    if (from < 0L || remaining <= 0L) return emptyList()
-    val parts = minOf(maxParts.toLong(), remaining / minSegmentBytes).toInt()
-    if (parts < 2) return emptyList()
-    val base = remaining / parts
-    val extra = remaining % parts
-    var cursor = from
-    return List(parts) { index ->
-        val size = base + if (index < extra) 1 else 0
-        DownloadSegment(cursor, cursor + size - 1).also { cursor += size }
-    }
-}
-
-/** First byte not yet contiguously written, given how many bytes of each segment are done. */
-internal fun contiguousSegmentPrefix(segments: List<DownloadSegment>, done: LongArray, from: Long): Long {
-    var prefix = from
-    for ((index, segment) in segments.withIndex()) {
-        prefix = segment.start + done[index]
-        if (done[index] < segment.length) break
-    }
-    return prefix
-}
 
 /**
  * What a stopped segmented run leaves on disk: the plan and how many bytes of each segment are written.

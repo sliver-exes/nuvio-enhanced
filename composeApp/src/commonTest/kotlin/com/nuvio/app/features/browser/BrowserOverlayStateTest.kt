@@ -118,4 +118,45 @@ class BrowserOverlayStateTest {
         overlay.onPlayerOpen(false)
         assertFalse(overlay.hidden)
     }
+
+    @Test
+    fun aLinkOpenedWhileThePlayerIsOnTopWaitsUntilThePlayerIsLeft() {
+        val overlay = BrowserOverlayState()
+        overlay.onPlayerOpen(true)
+        overlay.open("https://late")
+        assertNull(overlay.opening, "nothing is drawn over the playing player")
+
+        overlay.onPlayerOpen(false)
+        assertEquals("https://late", overlay.opening?.url)
+        assertFalse(overlay.hidden)
+    }
+
+    @Test
+    fun aQueuedLinkReplacesTheHiddenBrowserAndCloseDropsIt() {
+        val overlay = BrowserOverlayState()
+        overlay.open("https://a")
+        overlay.hideForPlayback()
+        overlay.onPlayerOpen(true)
+        overlay.open("https://b")
+        assertEquals("https://a", overlay.opening?.url)
+        overlay.onPlayerOpen(false)
+        assertEquals("https://b", overlay.opening?.url)
+        assertFalse(overlay.hidden)
+
+        overlay.onPlayerOpen(true)
+        overlay.open("https://c")
+        overlay.close()
+        overlay.onPlayerOpen(false)
+        assertNull(overlay.opening, "a closed browser does not bring the queued link back")
+    }
+
+    @Test
+    fun openingWhileOpenGivesANewOpeningSoTheHostStartsAFreshPage() {
+        val overlay = BrowserOverlayState()
+        overlay.open("https://a")
+        val first = assertNotNull(overlay.opening)
+        overlay.open("https://b")
+        assertTrue(first !== overlay.opening, "the host keys the screen on the opening")
+        assertEquals("https://b", overlay.opening?.url)
+    }
 }

@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -143,6 +144,11 @@ internal fun BrowserScreen(
     }
 
     // The page stays alive under the player: stop whatever it was playing so two sounds never overlap.
+    // The native view really disappears and the mirror dialog goes away while hidden (zero size alone leaves both drawn).
+    SideEffect {
+        state.hidden = hidden
+        controller.setHidden(hidden)
+    }
     LaunchedEffect(hidden) {
         if (hidden) state.evaluateScript?.invoke(PAUSE_PAGE_MEDIA_SCRIPT) {}
         // The script only reaches the top frame; this pauses every frame's media, and resumes it when the browser is back.
@@ -150,6 +156,7 @@ internal fun BrowserScreen(
     }
 
     PlatformBackHandler(enabled = !hidden) {
+        if (state.exitFullscreen?.invoke() == true) return@PlatformBackHandler
         if (state.canGoBack) state.goBack() else onClose()
     }
 
@@ -234,8 +241,10 @@ internal fun BrowserScreen(
                 Box(modifier = Modifier.fillMaxWidth().weight(1f))
             }
         }
-        BrowserMirrorPill(controller, Modifier.align(Alignment.BottomCenter))
-        BrowserMirrorSheet(controller)
+        if (!hidden) {
+            BrowserMirrorPill(controller, Modifier.align(Alignment.BottomCenter))
+            BrowserMirrorSheet(controller)
+        }
     }
 }
 

@@ -3,6 +3,7 @@ package com.nuvio.app.features.webresolver
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
@@ -131,14 +132,17 @@ internal object WebResolverHost {
         }
         LaunchedEffect(browser.hidden, browser.opening) { browser.watchPlayerStart() }
         browser.opening?.let { opening ->
-            BrowserScreen(
-                startUrl = opening.url,
-                onClose = { if (browser.opening === opening) browser.close() },
-                // Hidden = zero size, still composed: the web view is never recreated, so the page is not reloaded.
-                modifier = if (browser.hidden) Modifier.size(0.dp) else modifier,
-                hidden = browser.hidden,
-                titleContext = opening.title, // fork:poster:artwork
-            )
+            // One composition per opening: a new page while a browser is open gets its own web view and state.
+            key(opening) {
+                BrowserScreen(
+                    startUrl = opening.url,
+                    onClose = { if (browser.opening === opening) browser.close() },
+                    // Hidden = zero size and an invisible native view, still composed: the web view is never recreated, so the page is not reloaded.
+                    modifier = if (browser.hidden) Modifier.size(0.dp) else modifier,
+                    hidden = browser.hidden,
+                    titleContext = opening.title, // fork:poster:artwork
+                )
+            }
         }
         val current = pending ?: return
         WebResolverScreen(

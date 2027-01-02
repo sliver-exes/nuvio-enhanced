@@ -139,8 +139,26 @@ internal class BrowserMirrorController(
         attached = browser
     }
 
+    // The browser is out of sight under the player: captures are kept but no dialog may open over the player.
+    private var hidden = false
+    private var openWhenShown = false
+
+    /** Tells the controller whether the browser is hidden; a capture that arrived meanwhile opens its sheet when the browser is back. */
+    fun setHidden(value: Boolean) {
+        if (hidden == value) return
+        hidden = value
+        if (value) {
+            probeJob?.cancel()
+            _state.update { it.copy(sheetOpen = false, probing = false, notice = null) }
+        } else if (openWhenShown) {
+            openWhenShown = false
+            openSheet()
+        }
+    }
+
     /** [scanPage] on the attached browser state. */
     fun scanPage() {
+        if (hidden) return
         attached?.let(::scanPage)
     }
 
@@ -173,6 +191,10 @@ internal class BrowserMirrorController(
             return
         }
         publishCount(_state.value.pageUrl ?: attached?.currentUrl?.invoke())
+        if (hidden) {
+            openWhenShown = true
+            return
+        }
         openSheet()
     }
 

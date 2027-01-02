@@ -268,6 +268,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nuvio.composeapp.generated.resources.*
@@ -361,12 +362,23 @@ internal fun MainAppContent(
             LiveTvRepository.ensureLoaded()
             LiveTvRepository.uiState
         }.collectMappedAsState { it.showInNavigation }
-        val libraryUiStateForBadge by LibraryRepository.uiState.collectAsStateWithLifecycle()
         val showLibraryBadge by remember {
             PosterCardStyleRepository.ensureLoaded()
             PosterCardStyleRepository.uiState
         }.collectMappedAsState { it.showLibraryBadge }
-        val libraryMembershipLookup = remember(libraryUiStateForBadge, showLibraryBadge) {
+        // fork:perf:library-badge-collect - collect only badge-relevant library data, and only when the badge is on
+        val libraryBadgeKey by remember(showLibraryBadge) {
+            if (showLibraryBadge) {
+                LibraryRepository.uiState
+                    .map { it.items to it.sections }
+                    .distinctUntilChanged()
+            } else {
+                flowOf(null)
+            }
+        }.collectAsStateWithLifecycle(
+            initialValue = if (showLibraryBadge) LibraryRepository.uiState.value.let { it.items to it.sections } else null,
+        )
+        val libraryMembershipLookup = remember(libraryBadgeKey, showLibraryBadge) {
             if (showLibraryBadge) LibraryRepository.membershipLookup() else LibraryMembershipLookup.NONE
         }
         val authState by AuthRepository.state.collectAsStateWithLifecycle()

@@ -168,7 +168,9 @@ internal object RcloneCardMenuLogic {
 
 /** The two stores watched state is read from, as [rememberCloudWatchLookup] reads them. */
 internal class CloudWatchState(val entries: List<WatchProgressEntry>, val watchedKeys: Set<String>) {
-    fun isWatched(card: CloudCard): Boolean = RcloneCloudActions.isWatched(card, entries, watchedKeys)
+    private val index: WatchEntryIndex by lazy(LazyThreadSafetyMode.NONE) { WatchEntryIndex(entries) }
+
+    fun isWatched(card: CloudCard): Boolean = RcloneCloudActions.isWatched(card, entries, watchedKeys, index)
 }
 
 @Composable

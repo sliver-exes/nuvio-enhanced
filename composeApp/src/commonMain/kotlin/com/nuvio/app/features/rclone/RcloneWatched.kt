@@ -29,14 +29,45 @@ internal object RcloneWatch {
     fun ids(remote: String, path: String): Pair<String, String> =
         RcloneItemRef(remote, path).encode() to RclonePaths.videoId(remote, path)
 
-    fun resolve(remote: String, path: String, entries: Collection<WatchProgressEntry>, watchedKeys: Set<String>): CloudWatch {
+    fun resolve(remote: String, path: String, entries: Collection<WatchProgressEntry>, watchedKeys: Set<String>): CloudWatch =
+        resolve(remote, path, entries, watchedKeys, null)
+
+    /**
+     * Same answer as the plain [resolve]. With an [index] (built once per progress list) a file costs a few lookups
+     * instead of a scan of every progress entry, so a folder of hundreds of files stays cheap on the main thread.
+     */
+    fun resolve(remote: String, path: String, entries: Collection<WatchProgressEntry>, watchedKeys: Set<String>, index: WatchEntryIndex?): CloudWatch {
         val (discoverId, cloudId) = ids(remote, path)
         val markedWatched = watchedItemKeys(type = "movie", id = discoverId).any(watchedKeys::contains) ||
             watchedItemKeys(type = CloudLibraryContentType, id = cloudId).any(watchedKeys::contains)
-        val mine = entries.filter { it.parentMetaId == discoverId || it.videoId == discoverId || it.parentMetaId == cloudId || it.videoId == cloudId }
+        val mine = index?.of(discoverId, cloudId)
+            ?: entries.filter { it.parentMetaId == discoverId || it.videoId == discoverId || it.parentMetaId == cloudId || it.videoId == cloudId }
         if (markedWatched || mine.any { it.isEffectivelyCompleted }) return CloudWatch(watched = true, fraction = 1f)
         val latest = mine.maxByOrNull { it.lastUpdatedEpochMs } ?: return CloudWatch.None
         return CloudWatch(watched = false, fraction = latest.progressFraction)
+    }
+}
+
+/** Progress entries by parent id and by video id: the entries that mention an id without scanning the list. */
+internal class WatchEntryIndex(entries: Collection<WatchProgressEntry>) {
+    private val byId = HashMap<String, MutableList<WatchProgressEntry>>()
+
+    init {
+        for (entry in entries) {
+            byId.getOrPut(entry.parentMetaId) { ArrayList(1) }.add(entry)
+            if (entry.videoId != entry.parentMetaId) byId.getOrPut(entry.videoId) { ArrayList(1) }.add(entry)
+        }
+    }
+
+    /** The entries whose parent or video id is [a] or [b], each once. */
+    fun of(a: String, b: String): List<WatchProgressEntry> {
+        val first = byId[a]
+        val second = if (b == a) null else byId[b]
+        if (second == null) return first ?: emptyList()
+        if (first == null) return second
+        val out = LinkedHashSet<WatchProgressEntry>(first)
+        out.addAll(second)
+        return out.toList()
     }
 }
 
@@ -45,7 +76,9 @@ internal class CloudWatchLookup(
     private val entries: List<WatchProgressEntry>,
     private val watchedKeys: Set<String>,
 ) {
-    fun of(hit: IndexHit): CloudWatch = RcloneWatch.resolve(hit.remote, hit.path, entries, watchedKeys)
+    private val index: WatchEntryIndex by lazy(LazyThreadSafetyMode.NONE) { WatchEntryIndex(entries) }
+
+    fun of(hit: IndexHit): CloudWatch = RcloneWatch.resolve(hit.remote, hit.path, entries, watchedKeys, index)
 }
 
 @Composable

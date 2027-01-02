@@ -71,9 +71,10 @@ internal class VideoFrameStore(
      * the key untouched (asked again later); [open] null counts as a failed video.
      */
     suspend fun frameFrom(key: String, remote: Boolean, admit: () -> Boolean = { true }, open: suspend () -> Source?): String? {
+        // The disk check runs off the main thread: a card entering the screen must not wait for the file system.
         val file = fileFor(key) ?: return null
         val path = file.toPath()
-        if (FileSystem.SYSTEM.exists(path)) return "file://$file"
+        if (withContext(Dispatchers.Default) { FileSystem.SYSTEM.exists(path) }) return "file://$file"
         if (hasFailed(key)) return null
         return try {
             gate.withPermit {
@@ -135,6 +136,9 @@ internal object VideoFrames {
     private val store = VideoFrameStore(::videoFrameCacheDir, ::grabVideoFrameJpeg)
 
     fun cached(key: String): String? = store.cached(key)
+
+    /** [cached], read off the main thread. */
+    suspend fun cachedOffMain(key: String): String? = withContext(Dispatchers.Default) { store.cached(key) }
 
     suspend fun frameFrom(key: String, remote: Boolean, admit: () -> Boolean = { true }, open: suspend () -> VideoFrameStore.Source?): String? =
         store.frameFrom(key, remote, admit, open)

@@ -55,7 +55,7 @@ internal fun rememberCloudFrame(ref: RcloneItemRef?, enabled: Boolean): String? 
         if (!enabled || ref == null || frame != null) return@LaunchedEffect
         val key = "rclone:${ref.remote}:${ref.path}"
         // A frame already on disk costs nothing; a new one costs reads from the cloud, so those are counted.
-        frame = VideoFrames.cached(key) ?: VideoFrames.frameFrom(key, remote = true, admit = CloudFrameBudget::take) {
+        frame = VideoFrames.cachedOffMain(key) ?: VideoFrames.frameFrom(key, remote = true, admit = CloudFrameBudget::take) {
             val playback = try {
                 RcloneLibrary.playback(ref.remote, ref.path, knownSubtitleNames = emptyList())
             } catch (e: CancellationException) {

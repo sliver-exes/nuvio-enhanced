@@ -6,8 +6,10 @@ import android.net.Uri
 import com.nuvio.app.features.player.seekpreview.SeekPreviewAndroid
 import java.io.ByteArrayOutputStream
 import java.io.File
-import kotlin.concurrent.thread
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -18,18 +20,38 @@ internal actual fun videoFrameCacheDir(): String? {
 }
 
 /**
- * MediaMetadataRetriever has no timeout and its blocking read ignores coroutine cancellation, so the read runs on its
- * own thread and a stalled server is abandoned after [GRAB_GIVE_UP_MS]: the caller (and its permit) moves on.
+ * Runs blocking jobs on at most [threads] threads. A job whose caller is cancelled before it started never runs; one that
+ * already runs keeps its thread until it returns, so the number of live native readers never exceeds [threads], however
+ * fast the caller starts and cancels work (a long fling over a big folder).
  */
-internal actual suspend fun grabVideoFrameJpeg(source: String, headers: Map<String, String>, maxWidthPx: Int, atMs: Long): ByteArray? =
-    withTimeoutOrNull(GRAB_GIVE_UP_MS) {
-        suspendCancellableCoroutine { cont ->
-            thread(isDaemon = true, name = "video-frame") {
-                val bytes = grabBlocking(source, headers, maxWidthPx, atMs)
-                if (cont.isActive) cont.resume(bytes)
+internal class BoundedBlockingRunner(threads: Int, name: String) {
+    private val pool: ExecutorService = Executors.newFixedThreadPool(threads) { task -> Thread(task, name).apply { isDaemon = true } }
+
+    suspend fun <T> run(giveUpMs: Long, job: () -> T): T? =
+        withTimeoutOrNull(giveUpMs) {
+            suspendCancellableCoroutine { cont ->
+                val future = pool.submit {
+                    try {
+                        val result = job()
+                        if (cont.isActive) cont.resume(result)
+                    } catch (e: Throwable) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+                }
+                cont.invokeOnCancellation { future.cancel(false) }
             }
         }
-    }
+}
+
+private val frameRunner = BoundedBlockingRunner(threads = 2, name = "video-frame")
+
+/**
+ * MediaMetadataRetriever has no timeout and its blocking read ignores coroutine cancellation, so the read runs on a small
+ * fixed pool ([BoundedBlockingRunner]) and a stalled server is abandoned after [GRAB_GIVE_UP_MS]: the caller moves on,
+ * while the pool still bounds how many reads exist.
+ */
+internal actual suspend fun grabVideoFrameJpeg(source: String, headers: Map<String, String>, maxWidthPx: Int, atMs: Long): ByteArray? =
+    frameRunner.run(GRAB_GIVE_UP_MS) { grabBlocking(source, headers, maxWidthPx, atMs) }
 
 private const val GRAB_GIVE_UP_MS = 25_000L
 

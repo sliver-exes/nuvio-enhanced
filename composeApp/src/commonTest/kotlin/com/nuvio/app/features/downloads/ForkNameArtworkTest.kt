@@ -220,6 +220,7 @@ class ForkNameArtworkTest {
         tmdb(results(movie(1, "Kill Boksoon", 2023), movie(2, "Kill Bill: Vol. 1", 2003)))
         val kill = ForkNameArtwork.posterFor("Kill.Boksoon.2023.2160p.REPACK.NF.WEB-DL.DDP5.1.Atmos.HEVC-xxx.mkv")
         assertTrue(assertNotNull(kill).endsWith("/m1.jpg"), "poster: $kill")
+        asked.clear()
         tmdb(results(movie(3, "Kingdom of the Planet of the Apes", 2024), movie(4, "Kingdom of Heaven", 2005), movie(5, "Planet of the Apes", 1968)))
         val kingdom = ForkNameArtwork.posterFor("Kingdom.of.the.Planet.of.the.Apes.2024.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-xxx.mkv")
         assertTrue(assertNotNull(kingdom).endsWith("/m3.jpg"), "poster: $kingdom")

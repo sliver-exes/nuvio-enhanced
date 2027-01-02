@@ -80,7 +80,7 @@ class Hotfix451SimTest {
                 val q = url.replace("%20", " ").replace("+", " ")
                 if (q.contains("query=Kill Boksoon")) {
                     """{"results":[{"id":1,"media_type":"movie","title":"Kill Boksoon","release_date":"2023-03-31","poster_path":"/kb.jpg"}]}"""
-                } else if (q.contains("query=Kingdom of the Planet of the Apes")) {
+                } else if (q.lowercase().contains("query=kingdom of the planet of the apes")) {
                     """{"results":[{"id":2,"media_type":"movie","title":"Kingdom of the Planet of the Apes","release_date":"2024-05-08","poster_path":"/kg.jpg"}]}"""
                 } else {
                     """{"results":[]}"""

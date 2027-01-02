@@ -2013,6 +2013,7 @@ internal fun MainAppContent(
                             p2pEnabled = p2pSettingsUiState.p2pEnabled,
                             openExternalPlayback = ::openExternalPlayback,
                             openExternalStreamUrl = ::openExternalStreamUrl,
+                            openDownload = ::openDownloadedItem, // fork:hotfix451
                         )
                     }
                 }

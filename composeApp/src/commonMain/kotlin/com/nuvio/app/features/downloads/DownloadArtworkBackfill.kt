@@ -14,7 +14,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /** The artwork found for a download after it was queued. */
-internal class ResolvedArtwork(val poster: String?, val background: String?, val episodeThumbnail: String?)
+internal class ResolvedArtwork(
+    val poster: String?,
+    val background: String?,
+    val episodeThumbnail: String?,
+    /** The real title a file name matched (fork:hotfix451); null for artwork that came from a title id. */
+    val link: NameLink? = null,
+)
+
+/** A catalogue title a download's file name matched: its id (IMDb), type ("movie" or "series") and name. */
+internal class NameLink(val metaId: String, val metaType: String, val title: String)
 
 /**
  * A download is queued with the artwork of the page it was started from. When that page had none (its addon sends no
@@ -63,6 +72,9 @@ internal object DownloadArtworkBackfill {
         poster = item.poster?.takeIf { it.isNotBlank() } ?: art.poster,
         background = item.background?.takeIf { it.isNotBlank() } ?: art.background,
         episodeThumbnail = item.episodeThumbnail?.takeIf { it.isNotBlank() } ?: art.episodeThumbnail,
+        linkedMetaId = item.linkedMetaId ?: art.link?.metaId, // fork:hotfix451
+        linkedMetaType = item.linkedMetaType ?: art.link?.metaType,
+        linkedTitle = item.linkedTitle ?: art.link?.title,
     )
 
     /**

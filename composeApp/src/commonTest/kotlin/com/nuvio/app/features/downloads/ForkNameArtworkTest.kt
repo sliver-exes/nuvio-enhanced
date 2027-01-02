@@ -247,4 +247,33 @@ class ForkNameArtworkTest {
         DownloadArtworkBackfill.resolve(listOf(item), lookup = { _, _ -> null }, apply = { _, _ -> error("nothing to apply") }, tried = HashSet())
         assertTrue(ForkNameArtwork.needsName(item), "the page had none: the name is tried")
     }
+
+    @Test
+    fun aMatchedNameIsTiedToItsCatalogueTitle() = runTest {
+        tmdb(results(movie(1, "Kill Boksoon", 2023)))
+        val link = assertNotNull(ForkNameArtwork.linkFor("Kill.Boksoon.2023.2160p.REPACK.NF.WEB-DL.DDP5.1.Atmos.HEVC-xxx.mkv"))
+        assertEquals("tt0000001", link.metaId)
+        assertEquals("movie", link.metaType)
+        assertEquals("Kill Boksoon", link.title)
+        assertNull(ForkNameArtwork.linkFor("Holiday video.mp4"))
+    }
+
+    @Test
+    fun theBackfillTiesARecordToItsTitleEvenWhenItAlreadyHasAPoster() = runTest {
+        val withPoster = record("p", poster = "https://img/has.jpg")
+        val plain = record("q")
+        val applied = HashMap<String, ResolvedArtwork>()
+        ForkNameArtwork.resolve(
+            listOf(withPoster, plain),
+            lookup = { "https://img/kb.jpg" },
+            apply = { id, art -> applied[id] = art },
+            link = { NameLink("tt9", "movie", "Kill Boksoon") },
+        )
+        assertNull(applied.getValue("p").poster, "its own poster stays")
+        assertEquals("https://img/kb.jpg", applied.getValue("q").poster)
+        val merged = DownloadArtworkBackfill.merge(withPoster, applied.getValue("p"))
+        assertEquals("tt9", merged.linkedMetaId)
+        assertEquals("https://img/has.jpg", merged.poster)
+        assertFalse(ForkNameArtwork.needsLink(merged))
+    }
 }

@@ -12,6 +12,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import com.nuvio.app.features.downloads.DownloadItem
+import com.nuvio.app.features.downloads.ForkOwnSource
 import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.profiles.ProfileRepository
@@ -108,6 +109,7 @@ internal object ForkNscHooks {
      * stream, so the caller opens the details page as before.
      */
     fun openSourceStream(item: DownloadItem, navigator: NuvioNavigator): Boolean {
+        if (ForkOwnSource.isLinkDownload(item)) return openLinkDownload(item, navigator) // fork:hotfix451
         val key = item.sourceStreamKey ?: return false
         if (item.status == DownloadStatus.Failed) return false
         ForkStreamFocus.request(
@@ -137,6 +139,32 @@ internal object ForkNscHooks {
             ),
         )
         navigator.navigate(StreamRoute(launchId = launchId, title = item.title))
+        return true
+    }
+
+    /**
+     * fork:hotfix451: a direct-link download opens the streams of the title its name matched (the addons' streams, its
+     * own rows on top), or, with no match, its own page with its rows instead of "No streams found".
+     */
+    private fun openLinkDownload(item: DownloadItem, navigator: NuvioNavigator): Boolean {
+        val target = ForkOwnSource.target(item)
+        val launchId = StreamLaunchStore.put(
+            StreamLaunch(
+                profileId = ProfileRepository.activeProfileId,
+                type = target.type,
+                videoId = target.videoId,
+                parentMetaId = target.metaId,
+                parentMetaType = target.type,
+                title = target.title,
+                logo = item.logo,
+                poster = item.poster,
+                background = item.background,
+                seasonNumber = target.season,
+                episodeNumber = target.episode,
+                manualSelection = true,
+            ),
+        )
+        navigator.navigate(StreamRoute(launchId = launchId, title = target.title))
         return true
     }
 }

@@ -16,6 +16,7 @@ import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.rclone.RcloneItemRef
+import com.nuvio.app.features.downloads.ForkOwnSource
 import com.nuvio.app.features.rclone.RclonePlaylist
 import com.nuvio.app.features.rclone.RclonePlaylistRefs
 import com.nuvio.app.features.rclone.RcloneStreamQuery
@@ -913,18 +914,35 @@ object StreamsRepository {
             seasonNumber = season,
             episodeNumber = episode,
             videoId = videoId,
-        ) ?: return null
-        val localUri = DownloadsRepository.playableLocalFileUri(downloadedItem) ?: return null
-
-        val streamItem = downloadedItem.toLocalStream(
-            localUri = localUri,
-            type = type,
-            providerLabel = runBlocking { getString(Res.string.provider_downloaded) },
         )
+        val providerLabel = runBlocking { getString(Res.string.provider_downloaded) }
+        val localUri = downloadedItem?.let { DownloadsRepository.playableLocalFileUri(it) }
+        val playable = if (downloadedItem != null && localUri != null) {
+            downloadedItem.toLocalStream(localUri = localUri, type = type, providerLabel = providerLabel)
+        } else {
+            null
+        }
+        // fork:hotfix451: a direct-link download lists its own file, running file and link for as long as it exists
+        val own = ForkOwnSource.streams(
+            items = DownloadsRepository.uiState.value.items,
+            parentMetaId = parentMetaId ?: videoId,
+            videoId = videoId,
+            season = season,
+            episode = episode,
+            type = type,
+            labels = ForkOwnSource.Labels(
+                downloaded = providerLabel,
+                directLink = runBlocking { getString(Res.string.own_source_direct_link) },
+                downloading = runBlocking { getString(Res.string.download_live_downloading) },
+            ),
+            localUriOf = { DownloadsRepository.playableLocalFileUri(it) },
+        )
+        val streams = (listOfNotNull(playable) + own).distinctBy { it.url }
+        if (streams.isEmpty()) return null
         return AddonStreamGroup(
             addonName = DOWNLOADED_ADDON_ID,
             addonId = DOWNLOADED_ADDON_ID,
-            streams = listOf(streamItem),
+            streams = streams,
             isLoading = false,
         )
     }

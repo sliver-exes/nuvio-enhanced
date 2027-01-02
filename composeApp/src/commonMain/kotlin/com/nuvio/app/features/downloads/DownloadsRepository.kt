@@ -344,7 +344,6 @@ object DownloadsRepository {
         archivePick: ArchivePick? = null,
     ): DownloadEnqueueResult { // fork:downloads:single-flight (one download per stream; a second tap is ignored)
         ensureLoaded()
-        val before = _uiState.value.items.mapTo(HashSet()) { it.id }
         val streamKey = ForkStreamKeys.of(stream)
         val result = ForkDownloadGate.atomically {
             if (activeStreamDownload(_uiState.value.items, videoId, streamKey) != null) {
@@ -358,7 +357,6 @@ object DownloadsRepository {
             }
         }
         ForkDownloadGate.flights.release(ForkDownloadGate.streamTapKey(videoId, streamKey))
-        ForkDownloadBannerHooks.enqueued(title, result, before, _uiState.value.items)
         return result
     }
 

@@ -16,7 +16,7 @@ internal const val PLAYER_START_TIMEOUT_MS = 3_000L
  * back when the player route is left.
  */
 internal class BrowserOverlayState {
-    class Opening(val url: String?)
+    class Opening(val url: String?, val title: WebTitleContext? = null) // fork:poster:artwork
 
     var opening by mutableStateOf<Opening?>(null)
         private set
@@ -28,8 +28,8 @@ internal class BrowserOverlayState {
     // The player route is pushed a moment after the hand-off, so "not open" alone does not mean "left".
     private var sawPlayer = false
 
-    fun open(url: String?) {
-        opening = Opening(url)
+    fun open(url: String?, title: WebTitleContext? = null) {
+        opening = Opening(url, title)
         hidden = false
         sawPlayer = false
     }

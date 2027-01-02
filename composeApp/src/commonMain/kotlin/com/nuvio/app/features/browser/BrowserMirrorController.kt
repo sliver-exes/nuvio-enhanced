@@ -86,10 +86,14 @@ internal object BrowserPlayRequests {
 internal class MirrorActions(
     val play: (PlayerLaunch) -> Boolean = { launch -> BrowserPlayRequests.handler?.also { it(launch) } != null },
     val download: (url: String, headers: Map<String, String>, fileName: String?) -> DownloadEnqueueResult =
-        { url, headers, fileName -> DownloadsRepository.enqueueFromUrl(url, headers, fileName) },
+        { url, headers, fileName -> BrowserDownloadArtwork.start(url, headers, fileName, null) }, // fork:poster:artwork
+    /** The same with the title the browser was opened from (fork:poster:artwork). */
+    val downloadTitled: (url: String, headers: Map<String, String>, fileName: String?, title: WebTitleContext) -> DownloadEnqueueResult =
+        { url, headers, fileName, title -> BrowserDownloadArtwork.start(url, headers, fileName, title) },
     val openPage: (String) -> Unit = { url -> BrowserPlayRequests.openPage?.invoke(url) },
     val profileId: () -> Int = { ProfileRepository.activeProfileId },
     val openBrowser: (String) -> Unit = { url -> WebResolverHost.openBrowser(url) },
+    val openBrowserTitled: (String, WebTitleContext) -> Unit = { url, title -> WebResolverHost.openBrowser(url, title) }, // fork:poster:artwork
     val archiveProxy: suspend (url: String, headers: Map<String, String>, nameHint: String?) -> String? =
         { url, headers, nameHint -> ArchiveStreamGate.proxied(url, headers, nameHint) },
 )
@@ -104,6 +108,8 @@ internal class BrowserMirrorController(
     private val http: MirrorProbeHttp = platformMirrorProbeHttp,
     private val actions: MirrorActions = MirrorActions(),
     private val memory: HostFileMemory = HostFileMemory(),
+    /** The title page this browser was opened from; its pictures go to every download queued here (fork:poster:artwork). */
+    private val titleContext: WebTitleContext? = null,
     /** The automatic search for the direct link behind a web page. */
     private val autoResolve: suspend (String) -> AutoResult = ::defaultAutoResolve,
     /** One start per link: a second tap while the first is being set up is dropped (shared with the repository's guard). */
@@ -211,7 +217,7 @@ internal class BrowserMirrorController(
     /** "Open in browser": the visible in-app browser (ad list on) at the page the search stopped on; same cookies. */
     fun openInBrowser() {
         val target = _state.value.openUrl ?: _state.value.pageUrl ?: return
-        actions.openBrowser(target)
+        titleContext?.let { actions.openBrowserTitled(target, it) } ?: actions.openBrowser(target) // fork:poster:artwork
         dismiss()
     }
 
@@ -337,7 +343,8 @@ internal class BrowserMirrorController(
                     _state.update { it.copy(notice = MirrorNotice.AllDied) }
                     return@launch
                 }
-                val result = actions.download(good.url, good.headers, good.fileName.ifBlank { null })
+                val result = titleContext?.let { actions.downloadTitled(good.url, good.headers, good.fileName.ifBlank { null }, it) } // fork:poster:artwork
+                    ?: actions.download(good.url, good.headers, good.fileName.ifBlank { null })
                 val notice = when {
                     !result.isSuccess -> MirrorNotice.DownloadFailed
                     fellBack -> MirrorNotice.FellBack

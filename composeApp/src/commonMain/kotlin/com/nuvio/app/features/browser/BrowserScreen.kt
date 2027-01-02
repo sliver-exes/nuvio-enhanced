@@ -100,6 +100,8 @@ internal fun BrowserScreen(
     modifier: Modifier = Modifier,
     /** The player is on top: the page stays alive but Back is the player's, not the browser's. */
     hidden: Boolean = false,
+    /** The title page the browser was opened from, for the artwork of its downloads (fork:poster:artwork). */
+    titleContext: WebTitleContext? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     val adBlock by produceState<AdBlockList?>(initialValue = cachedAdBlockList) { value = bundledAdBlockList() }
@@ -114,7 +116,7 @@ internal fun BrowserScreen(
     }
     val state = remember(request) { WebResolverBrowserState() }
     val scope = rememberCoroutineScope()
-    val controller = remember(state) { BrowserMirrorController(scope).also { it.attach(state) } }
+    val controller = remember(state) { BrowserMirrorController(scope, titleContext = titleContext).also { it.attach(state) } }
     DisposableEffect(state, controller) {
         state.onPageFinished = { controller.scanPage() }
         // "Open page" on a mirror row loads that page in this visible browser.

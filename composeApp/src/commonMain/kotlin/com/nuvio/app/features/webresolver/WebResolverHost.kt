@@ -18,6 +18,7 @@ import com.nuvio.app.features.browser.BrowserOverlayState
 import com.nuvio.app.features.browser.BrowserMirrorController
 import com.nuvio.app.features.browser.BrowserMirrorSheet
 import com.nuvio.app.features.browser.BrowserScreen
+import com.nuvio.app.features.browser.WebTitleContext
 
 private class PendingWebResolver(
     val request: WebResolverRequest,
@@ -41,17 +42,19 @@ internal object WebResolverHost {
     private val browser = BrowserOverlayState()
 
     /** Opens the general in-app browser, on [url] when given and on a blank page otherwise. */
-    fun openBrowser(url: String? = null) {
-        browser.open(url)
+    fun openBrowser(url: String? = null, title: WebTitleContext? = null) { // fork:poster:artwork
+        browser.open(url, title)
     }
 
     private var finding by mutableStateOf<String?>(null)
+    private var findingTitle: WebTitleContext? = null // fork:poster:artwork
 
     /**
      * A web page link (a file host's page): the app first looks for the direct file by itself behind a
      * "Finding direct link..." sheet, and only when that fails offers the visible browser.
      */
-    fun findDirectLink(url: String) {
+    fun findDirectLink(url: String, title: WebTitleContext? = null) { // fork:poster:artwork
+        findingTitle = title
         finding = url
     }
 
@@ -121,7 +124,7 @@ internal object WebResolverHost {
         }
         finding?.let { url ->
             val scope = rememberCoroutineScope()
-            val finder = remember(url) { BrowserMirrorController(scope).also { it.findDirectLink(url) } }
+            val finder = remember(url) { BrowserMirrorController(scope, titleContext = findingTitle).also { it.findDirectLink(url) } }
             val finderState by finder.state.collectAsState()
             BrowserMirrorSheet(finder)
             if (!finderState.sheetOpen) LaunchedEffect(finder) { if (finding == url) finding = null }
@@ -134,6 +137,7 @@ internal object WebResolverHost {
                 // Hidden = zero size, still composed: the web view is never recreated, so the page is not reloaded.
                 modifier = if (browser.hidden) Modifier.size(0.dp) else modifier,
                 hidden = browser.hidden,
+                titleContext = opening.title, // fork:poster:artwork
             )
         }
         val current = pending ?: return

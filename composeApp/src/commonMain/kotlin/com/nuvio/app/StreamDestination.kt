@@ -48,6 +48,8 @@ import com.nuvio.app.features.servers.ServerPlayback
 import com.nuvio.app.features.servers.serverPlaybackMessage
 import com.nuvio.app.features.usenet.BUILT_IN_USENET_GROUP_ID
 import com.nuvio.app.features.usenet.UsenetPlayback
+import com.nuvio.app.features.browser.ForkWebTitle
+import com.nuvio.app.features.browser.webTitle
 import com.nuvio.app.features.streams.StreamBehaviorHints
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamLaunch
@@ -658,7 +660,7 @@ internal fun StreamDestination(
         }
         if (sourceUrl == null && stream.isNuvioLink()) {
             // A nuvio:// link opens a page inside Nuvio; if it cannot be opened the next candidate is tried.
-            val opened = stream.externalOpenUrl?.let { url -> openExternalStreamUrl(url) } == true
+            val opened = stream.externalOpenUrl?.let { url -> ForkWebTitle.offer(launch.webTitle(effectiveVideoId, launchLogo)); openExternalStreamUrl(url) } == true // fork:poster:artwork
             if (opened) {
                 autoPlayHandled = true
                 StreamsRepository.consumeAutoPlay()
@@ -985,7 +987,7 @@ internal fun StreamDestination(
             return
         }
         if (stream.shouldOpenExternally) {
-            val opened = stream.externalOpenUrl?.let { url -> openExternalStreamUrl(url) } == true
+            val opened = stream.externalOpenUrl?.let { url -> ForkWebTitle.offer(launch.webTitle(effectiveVideoId, launchLogo)); openExternalStreamUrl(url) } == true // fork:poster:artwork
             if (opened) {
                 StreamsRepository.cancelLoading()
             }

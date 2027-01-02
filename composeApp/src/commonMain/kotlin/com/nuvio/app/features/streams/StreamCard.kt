@@ -92,8 +92,10 @@ internal fun StreamCard(
     val labelBadges = stream.badges.filter { it.isLabelBadge() }
     val hasBadges = badgeImages.isNotEmpty() || labelBadges.isNotEmpty() ||
         (showFileSizeBadges && stream.behaviorHints.videoSize != null)
+    val guardedClick = ForkStreamProbeHooks.guardedClick(stream, onClick) // fork:streams:probe-tags
+    Box(modifier = modifier) {
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 68.dp)
             .shadow(
@@ -132,7 +134,7 @@ internal fun StreamCard(
             )
             .combinedClickable(
                 enabled = enabled,
-                onClick = onClick,
+                onClick = guardedClick,
                 onLongClick = onLongClick,
             )
             .padding(14.dp),
@@ -229,6 +231,11 @@ internal fun StreamCard(
                 )
             }
         }
+    }
+    ForkStreamProbeHooks.CornerTags( // fork:streams:probe-tags
+        stream,
+        Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 6.dp),
+    )
     }
 }
 

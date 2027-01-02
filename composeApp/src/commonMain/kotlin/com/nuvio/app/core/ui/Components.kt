@@ -633,6 +633,21 @@ fun NuvioToastHost(
                         style = MaterialTheme.typography.bodyMedium,
                         color = tokens.colors.textPrimary,
                     )
+                    val action = currentToast.onAction
+                    if (currentToast.actionLabel != null && action != null) {
+                        Text(
+                            text = currentToast.actionLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(NuvioTokens.Radius.xl))
+                                .clickable {
+                                    NuvioToastController.dismiss(currentToast.id)
+                                    action()
+                                }
+                                .padding(horizontal = NuvioTokens.Space.s8, vertical = NuvioTokens.Space.s4),
+                        )
+                    }
                 }
             }
         }
@@ -644,6 +659,8 @@ data class NuvioToastMessage(
     val message: String,
     val durationMillis: Long,
     val icon: ImageVector? = null,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null,
 )
 
 object NuvioToastController {
@@ -655,6 +672,8 @@ object NuvioToastController {
         message: String,
         durationMillis: Long = 2500L,
         icon: ImageVector? = null,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
     ) {
         nextToastId += 1L
         _currentToast.value = NuvioToastMessage(
@@ -662,6 +681,8 @@ object NuvioToastController {
             message = message,
             durationMillis = durationMillis,
             icon = icon,
+            actionLabel = actionLabel,
+            onAction = onAction,
         )
     }
 

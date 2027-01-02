@@ -206,7 +206,8 @@ class Brx441Test {
         assertEquals(StreamLinkProbe(200, StreamLinkKind.Page), classifyStreamProbe(reply(200, "text/html", "<html>".encodeToByteArray())))
         assertEquals(StreamLinkProbe(403, StreamLinkKind.Dead), classifyStreamProbe(reply(403)))
         assertEquals(StreamLinkProbe(404, StreamLinkKind.Dead), classifyStreamProbe(reply(404)))
-        assertEquals(StreamLinkProbe(500, StreamLinkKind.Dead), classifyStreamProbe(reply(500)))
+        assertEquals(StreamLinkProbe(500, StreamLinkKind.Unknown), classifyStreamProbe(reply(500)), "a server error is a passing state")
+        assertEquals(StreamLinkProbe(429, StreamLinkKind.Unknown), classifyStreamProbe(reply(429)), "a rate limit is not a verdict")
         assertEquals(StreamLinkKind.Unknown, classifyStreamProbe(reply(416)).kind, "a range a server cannot serve is not dead")
         assertEquals(StreamLinkKind.Unknown, classifyStreamProbe(reply(200, "application/json", "{}".encodeToByteArray())).kind)
         assertEquals(StreamLinkProbe(null, StreamLinkKind.Unknown), classifyStreamProbe(null), "no answer is never a verdict")
@@ -230,6 +231,11 @@ class Brx441Test {
     fun tagsArePageAndTheErrorCodeAndNothingForAGoodOrUnknownLink() {
         assertEquals(listOf<StreamTag>(StreamTag.Page), streamTags(true, null))
         assertEquals(listOf<StreamTag>(StreamTag.Page), streamTags(false, StreamLinkProbe(200, StreamLinkKind.Page)))
+        assertEquals(StreamTagWord.Blocked, streamTagWord(403))
+        assertEquals(StreamTagWord.Blocked, streamTagWord(401))
+        assertEquals(StreamTagWord.Gone, streamTagWord(404))
+        assertEquals(StreamTagWord.Gone, streamTagWord(410))
+        assertEquals(StreamTagWord.Unplayable, streamTagWord(400))
         assertEquals(listOf<StreamTag>(StreamTag.Status(403)), streamTags(false, StreamLinkProbe(403, StreamLinkKind.Dead)))
         assertEquals(emptyList<StreamTag>(), streamTags(false, StreamLinkProbe(206, StreamLinkKind.File)))
         assertEquals(emptyList<StreamTag>(), streamTags(false, StreamLinkProbe(null, StreamLinkKind.Unknown)))
@@ -250,12 +256,12 @@ class Brx441Test {
             active--
             assertEquals("bytes=0-${STREAM_PROBE_BYTES - 1}", range)
             assertEquals(STREAM_PROBE_BYTES, maxBytes)
-            reply(403)
+            reply(404)
         }
         val scheduler = StreamProbeScheduler(now = { 0L }, http = { http })
         val streams = List(6) { direct("https://cdn.example/$it.mkv") }
         val results = streams.map { async { scheduler.probe(it) } }.awaitAll()
-        assertTrue(results.all { it?.httpStatus == 403 })
+        assertTrue(results.all { it?.httpStatus == 404 })
         assertEquals(STREAM_PROBE_CONCURRENCY, peak)
         assertEquals(6, calls)
         scheduler.probe(streams[0])
@@ -282,6 +288,45 @@ class Brx441Test {
         clock = 11 * 60_000L
         scheduler.probe(s)
         assertEquals(2, calls)
+    }
+
+    @Test
+    fun theProbeSendsWhatPlaybackSendsAndAsksAgainAfterARefusalLikeThePlayer() {
+        val plain = streamProbeAttempts(null)
+        assertEquals(3, plain.size)
+        assertTrue(plain[0].first.getValue("User-Agent").startsWith("Mozilla/"), "a browser User-Agent when the link has none")
+        assertEquals(STREAM_PROBE_FALLBACK_UA, plain[1].first.getValue("User-Agent"), "then the player's fallback agent")
+        assertEquals(plain[0].first, plain[2].first, "then the first request again, after the backoff")
+        assertTrue(plain[2].second > 0L)
+        val own = streamProbeAttempts(mapOf("user-agent" to "Lavf/60", "Referer" to "https://a.example/", "Range" to "bytes=5-"))
+        assertEquals(2, own.size, "a non-browser agent of the link is kept and has no fallback agent")
+        assertEquals("Lavf/60", own[0].first["user-agent"])
+        assertEquals("https://a.example/", own[0].first["Referer"])
+        assertFalse(own[0].first.keys.any { it.equals("Range", true) }, "the probe's own Range is the only one")
+    }
+
+    @Test
+    fun aRefusedLinkIsTaggedOnlyWhenEveryAskIsRefused() = runBlocking {
+        val seen = ArrayList<String?>()
+        var answers = listOf(403, 403, 206)
+        val http = MirrorProbeHttp { _, _, headers, _, _ ->
+            seen += headers["User-Agent"]
+            val code = answers[seen.size - 1]
+            reply(code, "video/mp4", if (code == 206) mp4 else ByteArray(0))
+        }
+        val recovered = probeStreamLink(direct("https://cdn.example/a.mkv"), http)
+        assertEquals(StreamLinkKind.File, recovered?.kind, "accepted on the third ask: no tag")
+        assertEquals(3, seen.size)
+        seen.clear()
+        answers = listOf(403, 206, 206)
+        assertEquals(StreamLinkKind.File, probeStreamLink(direct("https://cdn.example/b.mkv"), http)?.kind)
+        assertEquals(2, seen.size, "the fallback agent worked: no third ask")
+        seen.clear()
+        answers = listOf(403, 403, 403)
+        assertEquals(StreamLinkProbe(403, StreamLinkKind.Dead), probeStreamLink(direct("https://cdn.example/c.mkv"), http))
+        seen.clear()
+        answers = listOf(429, 429, 429)
+        assertEquals(StreamLinkKind.Unknown, probeStreamLink(direct("https://cdn.example/d.mkv"), http)?.kind, "rate limited: no tag")
     }
 
     // ---- FIX-450 ---------------------------------------------------------------------------------------------------

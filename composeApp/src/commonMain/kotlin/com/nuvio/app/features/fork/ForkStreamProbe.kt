@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -29,6 +30,11 @@ import androidx.compose.ui.Modifier
 import com.nuvio.app.features.browser.MirrorProbeHttp
 import com.nuvio.app.features.browser.MirrorReply
 import com.nuvio.app.features.browser.isPageReply
+import com.nuvio.app.features.downloads.BROWSER_USER_AGENT
+import com.nuvio.app.features.downloads.isHostRefusalStatus
+import com.nuvio.app.features.downloads.refusalBackoffMillis
+import com.nuvio.app.features.player.sanitizePlaybackHeaders
+import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.browser.platformMirrorProbeHttp
 import com.nuvio.app.features.browser.signatureKind
 import com.nuvio.app.features.streams.StreamItem
@@ -44,6 +50,16 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.streams_tag_page
+import nuvio.composeapp.generated.resources.streams_tag_blocked
+import nuvio.composeapp.generated.resources.streams_tag_gone
+import nuvio.composeapp.generated.resources.streams_tag_unplayable
+import nuvio.composeapp.generated.resources.streams_probe_warn_blocked
+import nuvio.composeapp.generated.resources.streams_probe_warn_gone
+import nuvio.composeapp.generated.resources.streams_probe_warn_other
+import nuvio.composeapp.generated.resources.streams_probe_play_anyway
+import org.jetbrains.compose.resources.getString
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /** What a cheap look at a stream's direct link found. The three FILE / PAGE / DEAD outcomes of MirrorProbe, plus "no answer". */
@@ -61,7 +77,10 @@ internal const val STREAM_PROBE_BYTES = 2048
 /** Links probed at once, from a list of many rows. */
 internal const val STREAM_PROBE_CONCURRENCY = 2
 
-private const val STREAM_PROBE_TIMEOUT_MS = 5_000L
+private const val STREAM_PROBE_TIMEOUT_MS = 15_000L
+
+/** The player's second User-Agent, asked when a host refuses a browser one (PlayerPlaybackNetworking.FALLBACK_USER_AGENT). */
+internal const val STREAM_PROBE_FALLBACK_UA = "NuvioPlayer/1.0"
 private const val STREAM_PROBE_DEBOUNCE_MS = 400L
 private const val STREAM_PROBE_TTL_MS = 10 * 60_000L
 private const val STREAM_PROBE_CACHE_MAX = 400
@@ -86,11 +105,15 @@ internal fun isProbeableStreamLink(stream: StreamItem): Boolean {
 /** A stream that is a web page by its own shape: only an external address, nothing to play. */
 internal fun StreamItem.isPageByShape(): Boolean = shouldOpenExternally
 
-/** Pure: the verdict on one reply. 2xx with a file signature is a file, 2xx text is a page, 4xx/5xx is dead (with its code). */
+/**
+ * Pure: the verdict on one reply. 2xx with a file signature is a file, 2xx text is a page. Dead (with its code) only for
+ * an answer playback cannot get past: 401/403 (already asked again the way the player and the downloader do), 404, 410
+ * and the other plain client errors. 429, 408, 425, 416 and 5xx are passing states the player retries: no verdict.
+ */
 internal fun classifyStreamProbe(reply: MirrorReply?): StreamLinkProbe {
     if (reply == null) return StreamLinkProbe(null, StreamLinkKind.Unknown)
     val status = reply.status
-    if (status == 416) return StreamLinkProbe(status, StreamLinkKind.Unknown)
+    if (status in INCONCLUSIVE_ERRORS || status >= 500) return StreamLinkProbe(status, StreamLinkKind.Unknown)
     if (status >= 400) return StreamLinkProbe(status, StreamLinkKind.Dead)
     if (status !in 200..299 || status == 204) return StreamLinkProbe(status, StreamLinkKind.Unknown)
     val type = reply.headers["content-type"]?.substringBefore(';')?.trim()?.lowercase().orEmpty()
@@ -101,13 +124,45 @@ internal fun classifyStreamProbe(reply: MirrorReply?): StreamLinkProbe {
     }
 }
 
-/** Probes [stream]'s link once with a tiny Range GET, with the stream's own request headers. Null when it is not worth a look. */
+private val INCONCLUSIVE_ERRORS = setOf(408, 416, 425, 429)
+
+/**
+ * The requests one probe may make, in order, each with the wait before it: exactly what playback sends (the link's own
+ * headers with [sanitizePlaybackHeaders], a browser User-Agent when it has none), then, like the player, the same with the
+ * fallback User-Agent when the first was a browser one, then, like the downloader, the first request again after the
+ * first refusal backoff. Only a refusal (401/403/429) moves on to the next; any other answer ends the probe.
+ */
+internal fun streamProbeAttempts(proxyHeaders: Map<String, String>?): List<Pair<Map<String, String>, Long>> {
+    val base = sanitizePlaybackHeaders(proxyHeaders)
+    val agentKey = base.keys.firstOrNull { it.equals("User-Agent", ignoreCase = true) }
+    val primary = if (agentKey != null) base else base + ("User-Agent" to BROWSER_USER_AGENT)
+    val agent = primary.entries.first { it.key.equals("User-Agent", ignoreCase = true) }.value
+    return buildList {
+        add(primary to 0L)
+        if (agent.trim().startsWith("Mozilla/", ignoreCase = true)) {
+            add(primary.filterKeys { !it.equals("User-Agent", ignoreCase = true) }.plus("User-Agent" to STREAM_PROBE_FALLBACK_UA) to 0L)
+        }
+        add(primary to refusalBackoffMillis(1))
+    }
+}
+
+/**
+ * Probes [stream]'s link with the request playback sends (a Range GET with the link's own headers and the player's
+ * User-Agent rules), asking again after a refusal the way the player and the downloader do. Null when it is not worth
+ * a look. A timeout, a network error or a passing state gives no verdict.
+ */
 internal suspend fun probeStreamLink(stream: StreamItem, http: MirrorProbeHttp = platformMirrorProbeHttp): StreamLinkProbe? {
     if (!isProbeableStreamLink(stream)) return null
-    val headers = stream.behaviorHints.proxyHeaders?.request.orEmpty()
+    val url = checkNotNull(stream.url).trim()
     val reply = try {
         withTimeout(STREAM_PROBE_TIMEOUT_MS) {
-            http.request("GET", checkNotNull(stream.url).trim(), headers, "bytes=0-${STREAM_PROBE_BYTES - 1}", STREAM_PROBE_BYTES)
+            var last: MirrorReply? = null
+            for ((headers, wait) in streamProbeAttempts(stream.behaviorHints.proxyHeaders?.request)) {
+                if (wait > 0L) delay(wait)
+                last = http.request("GET", url, headers, "bytes=0-${STREAM_PROBE_BYTES - 1}", STREAM_PROBE_BYTES)
+                if (last == null || !isHostRefusalStatus(last.status)) break
+            }
+            last
         }
     } catch (timeout: TimeoutCancellationException) {
         null
@@ -124,6 +179,13 @@ internal class StreamProbeScheduler(
     private val gate = Semaphore(concurrency)
     private val lock = SynchronizedObject()
     private val cache = LinkedHashMap<String, Pair<Long, StreamLinkProbe>>()
+    private val warned = HashSet<String>()
+
+    /** True once for a link: the first tap on a tagged card warns, the next one plays. */
+    fun firstWarning(url: String): Boolean = synchronized(lock) {
+        if (warned.size >= STREAM_PROBE_CACHE_MAX) warned.clear()
+        warned.add(url)
+    }
 
     fun cached(url: String): StreamLinkProbe? = synchronized(lock) {
         val hit = cache[url] ?: return@synchronized null
@@ -159,40 +221,95 @@ internal object ForkStreamProbeHooks {
     private val scheduler = StreamProbeScheduler(now = { com.nuvio.app.features.downloads.DownloadsClock.nowEpochMs() })
 
     /**
-     * The tags of a stream card, inside its name row: the live download ("Downloading 42%", "Failed"), "Page" for a web
-     * page, the HTTP status ("403") for a link that answered with an error. The probe starts only when the card is
-     * composed (a visible row) and stays for 400 ms, so a fast scroll probes nothing. Nothing is hidden: a link that
-     * answers badly is tagged, never dropped. The download text is derived per row, so a tick recomposes only a row
-     * whose text changed.
+     * The live download text of a stream card ("Downloading 42%", "Failed"), inside its name row. It is derived per row,
+     * so a tick recomposes only a row whose text changed.
      */
     @Composable
     fun Tags(stream: StreamItem, modifier: Modifier = Modifier) {
+        val badge = LocalForkDownloadBadge.current
+        val liveText by remember(stream, badge) { derivedStateOf { badge?.textFor(stream) } }
+        val download = liveText ?: return
+        Row(modifier = modifier.padding(start = NuvioTokens.Space.s8)) { ForkTag(download) }
+    }
+
+    /**
+     * The probe chips of a card, drawn in its top-right corner ([modifier] places them): "Page" for a web page, and for a
+     * link playback cannot get past a plain word ("Blocked", "Gone", "Can't play") with the code in the chip when it
+     * fits. The probe starts only when the card is composed (a visible row) and stays for 400 ms, so a fast scroll probes
+     * nothing. Nothing is hidden: a tagged link is marked, never dropped.
+     */
+    @Composable
+    fun CornerTags(stream: StreamItem, modifier: Modifier = Modifier) {
         val url = stream.url?.trim()
         val probe by produceState<StreamLinkProbe?>(initialValue = url?.let(scheduler::cached), stream.url) {
             if (value != null || url == null || !isProbeableStreamLink(stream)) return@produceState
             delay(STREAM_PROBE_DEBOUNCE_MS)
             value = scheduler.probe(stream)
         }
-        val badge = LocalForkDownloadBadge.current
-        val liveText by remember(stream, badge) { derivedStateOf { badge?.textFor(stream) } }
         val tags = streamTags(stream.isPageByShape(), probe)
-        val download = liveText
-        if (tags.isEmpty() && download == null) return
-        Row(
-            modifier = modifier.padding(start = NuvioTokens.Space.s8),
-            horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
-        ) {
-            if (download != null) ForkTag(download)
+        if (tags.isEmpty()) return
+        Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4)) {
             tags.forEach { tag ->
                 ForkTag(
                     when (tag) {
                         is StreamTag.Page -> stringResource(Res.string.streams_tag_page)
-                        is StreamTag.Status -> tag.code.toString()
+                        is StreamTag.Status -> stringResource(
+                            when (streamTagWord(tag.code)) {
+                                StreamTagWord.Blocked -> Res.string.streams_tag_blocked
+                                StreamTagWord.Gone -> Res.string.streams_tag_gone
+                                StreamTagWord.Unplayable -> Res.string.streams_tag_unplayable
+                            },
+                        ) + " · " + tag.code,
                     },
                 )
             }
         }
     }
+
+    /**
+     * Wraps a card's tap: a card the probe really tagged shows one small toast ("This link is blocked by the server, it
+     * may not play", with "Play anyway") on the first tap; the toast action, or a second tap, plays. An untagged card
+     * plays as before, at once.
+     */
+    @Composable
+    fun guardedClick(stream: StreamItem, onClick: () -> Unit): () -> Unit {
+        val scope = rememberCoroutineScope()
+        val current by rememberUpdatedState(onClick)
+        return remember(stream) {
+            {
+                val url = stream.url?.trim()
+                val status = url?.let(scheduler::cached)?.takeIf { it.kind == StreamLinkKind.Dead }?.httpStatus
+                if (url == null || status == null || !scheduler.firstWarning(url)) {
+                    current()
+                } else {
+                    scope.launch {
+                        val message = getString(
+                            when (streamTagWord(status)) {
+                                StreamTagWord.Blocked -> Res.string.streams_probe_warn_blocked
+                                StreamTagWord.Gone -> Res.string.streams_probe_warn_gone
+                                StreamTagWord.Unplayable -> Res.string.streams_probe_warn_other
+                            },
+                        )
+                        NuvioToastController.show(
+                            message = message,
+                            durationMillis = 6_000L,
+                            actionLabel = getString(Res.string.streams_probe_play_anyway),
+                            onAction = { current() },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal enum class StreamTagWord { Blocked, Gone, Unplayable }
+
+/** Pure: the plain word for an error code: 401/403 Blocked, 404/410 Gone, any other real failure Can't play. */
+internal fun streamTagWord(code: Int): StreamTagWord = when (code) {
+    401, 403 -> StreamTagWord.Blocked
+    404, 410 -> StreamTagWord.Gone
+    else -> StreamTagWord.Unplayable
 }
 
 /**

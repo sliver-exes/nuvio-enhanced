@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+/** What Play in the browser hands to the player. */
 class BrowserPlayerLaunchTest {
     private val mirror = ProbedMirror(
         url = "https://cdn.example/movie.mkv",

@@ -249,19 +249,23 @@ internal object ForkStreamProbeHooks {
         val tags = streamTags(stream.isPageByShape(), probe)
         if (tags.isEmpty()) return
         Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4)) {
+            val pageText = stringResource(Res.string.streams_tag_page)
+            val blockedText = stringResource(Res.string.streams_tag_blocked)
+            val goneText = stringResource(Res.string.streams_tag_gone)
+            val unplayableText = stringResource(Res.string.streams_tag_unplayable)
             tags.forEach { tag ->
-                ForkTag(
-                    when (tag) {
-                        is StreamTag.Page -> stringResource(Res.string.streams_tag_page)
-                        is StreamTag.Status -> stringResource(
-                            when (streamTagWord(tag.code)) {
-                                StreamTagWord.Blocked -> Res.string.streams_tag_blocked
-                                StreamTagWord.Gone -> Res.string.streams_tag_gone
-                                StreamTagWord.Unplayable -> Res.string.streams_tag_unplayable
-                            },
-                        ) + " · " + tag.code,
-                    },
-                )
+                val text = when (tag) {
+                    is StreamTag.Page -> pageText
+                    is StreamTag.Status -> {
+                        val word = when (streamTagWord(tag.code)) {
+                            StreamTagWord.Blocked -> blockedText
+                            StreamTagWord.Gone -> goneText
+                            StreamTagWord.Unplayable -> unplayableText
+                        }
+                        "$word · ${tag.code}"
+                    }
+                }
+                ForkTag(text)
             }
         }
     }

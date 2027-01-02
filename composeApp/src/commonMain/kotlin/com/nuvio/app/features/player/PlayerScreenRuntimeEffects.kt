@@ -906,8 +906,10 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         }
     }
 
+    // fork:perf:skip-effect-key - with no intervals the key ignores position ticks, so the effect stops restarting 4x/s
     LaunchedEffect(
-        playbackSnapshot.positionMs, playbackSnapshot.durationMs, playbackSnapshot.isPlaying, skipIntervals,
+        if (skipIntervals.isEmpty()) 0L else playbackSnapshot.positionMs,
+        playbackSnapshot.durationMs, playbackSnapshot.isPlaying, skipIntervals,
         playerSettingsUiState.autoSkipSegmentTypes,
         playerSettingsUiState.skipIntroEnabled, isScrubbingTimeline, initialSeekApplied,
         lastManualSkipSeekPositions,

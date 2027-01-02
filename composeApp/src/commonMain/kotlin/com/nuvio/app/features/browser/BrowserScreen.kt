@@ -67,7 +67,12 @@ private var cachedAdBlockList: AdBlockList? = null
 
 /** The bundled ad host list, read once; an unreadable asset leaves blocking off instead of failing the browser. */
 internal suspend fun bundledAdBlockList(): AdBlockList =
-    cachedAdBlockList ?: runCatching { AdBlockList.parse(Res.readBytes(ADBLOCK_LIST_RESOURCE).decodeToString()) }
+    cachedAdBlockList ?: runCatching {
+        // Both bundled lists as one set; an unreadable second list still leaves the first one working.
+        val base = Res.readBytes(ADBLOCK_LIST_RESOURCE).decodeToString()
+        val servers = runCatching { Res.readBytes(ADBLOCK_SERVERS_RESOURCE).decodeToString() }.getOrDefault("")
+        AdBlockList.parse(base + "\n" + servers)
+    }
         .getOrDefault(AdBlockList.Empty)
         .also { cachedAdBlockList = it }
 

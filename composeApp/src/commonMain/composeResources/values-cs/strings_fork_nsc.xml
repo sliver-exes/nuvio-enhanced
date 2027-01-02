@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">Stahování zahájeno: %1$s</string>
-    <string name="downloads_banner_start_failed">Stahování se nepodařilo zahájit: %1$s</string>
-    <string name="downloads_banner_many">Zahájená stahování: %1$d</string>
-    <string name="downloads_banner_status_starting">Spouští se…</string>
-    <string name="downloads_banner_status_progress">Stahuje se %1$s</string>
-    <string name="downloads_banner_status_downloading">Stahuje se</string>
-    <string name="downloads_banner_status_failed">Selhalo: %1$s</string>
-    <string name="downloads_banner_status_done">Hotovo</string>
-    <string name="downloads_banner_dismiss">Zavřít</string>
-    <string name="downloads_banner_open">Otevřít Stahování</string>
-    <string name="downloads_banner_sum_downloading">%1$d se stahuje</string>
-    <string name="downloads_banner_sum_failed">%1$d selhalo</string>
-    <string name="downloads_banner_sum_done">%1$d hotovo</string>
     <string name="streams_badge_downloading">Stahuje se</string>
 </resources>

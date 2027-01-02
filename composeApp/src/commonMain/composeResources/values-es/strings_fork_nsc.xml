@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">Descarga iniciada: %1$s</string>
-    <string name="downloads_banner_start_failed">No se pudo iniciar la descarga: %1$s</string>
-    <string name="downloads_banner_many">Descargas iniciadas: %1$d</string>
-    <string name="downloads_banner_status_starting">Iniciando…</string>
-    <string name="downloads_banner_status_progress">Descargando %1$s</string>
-    <string name="downloads_banner_status_downloading">Descargando</string>
-    <string name="downloads_banner_status_failed">Error: %1$s</string>
-    <string name="downloads_banner_status_done">Listo</string>
-    <string name="downloads_banner_dismiss">Cerrar</string>
-    <string name="downloads_banner_open">Abrir Descargas</string>
-    <string name="downloads_banner_sum_downloading">%1$d descargando</string>
-    <string name="downloads_banner_sum_failed">%1$d con error</string>
-    <string name="downloads_banner_sum_done">%1$d listas</string>
     <string name="streams_badge_downloading">Descargando</string>
 </resources>

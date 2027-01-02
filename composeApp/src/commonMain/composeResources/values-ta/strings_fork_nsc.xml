@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">பதிவிறக்கம் தொடங்கியது: %1$s</string>
-    <string name="downloads_banner_start_failed">பதிவிறக்கத்தைத் தொடங்க முடியவில்லை: %1$s</string>
-    <string name="downloads_banner_many">தொடங்கிய பதிவிறக்கங்கள்: %1$d</string>
-    <string name="downloads_banner_status_starting">தொடங்குகிறது…</string>
-    <string name="downloads_banner_status_progress">பதிவிறக்குகிறது %1$s</string>
-    <string name="downloads_banner_status_downloading">பதிவிறக்குகிறது</string>
-    <string name="downloads_banner_status_failed">தோல்வி: %1$s</string>
-    <string name="downloads_banner_status_done">முடிந்தது</string>
-    <string name="downloads_banner_dismiss">மூடு</string>
-    <string name="downloads_banner_open">பதிவிறக்கங்களைத் திற</string>
-    <string name="downloads_banner_sum_downloading">%1$d பதிவிறக்குகிறது</string>
-    <string name="downloads_banner_sum_failed">%1$d தோல்வி</string>
-    <string name="downloads_banner_sum_done">%1$d முடிந்தது</string>
     <string name="streams_badge_downloading">பதிவிறக்குகிறது</string>
 </resources>

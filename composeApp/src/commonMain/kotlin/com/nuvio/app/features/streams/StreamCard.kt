@@ -13,6 +13,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import com.nuvio.app.features.fork.ForkStreamProbeHooks
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -91,8 +92,9 @@ internal fun StreamCard(
     val labelBadges = stream.badges.filter { it.isLabelBadge() }
     val hasBadges = badgeImages.isNotEmpty() || labelBadges.isNotEmpty() ||
         (showFileSizeBadges && stream.behaviorHints.videoSize != null)
+    Box(modifier = modifier) { // fork:streams:probe-tags
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 68.dp)
             .shadow(
@@ -227,6 +229,8 @@ internal fun StreamCard(
                 )
             }
         }
+    }
+    ForkStreamProbeHooks.Tags(stream, Modifier.align(Alignment.TopEnd)) // fork:streams:probe-tags
     }
 }
 

@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">İndirme başladı: %1$s</string>
-    <string name="downloads_banner_start_failed">İndirme başlatılamadı: %1$s</string>
-    <string name="downloads_banner_many">Başlatılan indirmeler: %1$d</string>
-    <string name="downloads_banner_status_starting">Başlatılıyor…</string>
-    <string name="downloads_banner_status_progress">İndiriliyor %1$s</string>
-    <string name="downloads_banner_status_downloading">İndiriliyor</string>
-    <string name="downloads_banner_status_failed">Başarısız: %1$s</string>
-    <string name="downloads_banner_status_done">Bitti</string>
-    <string name="downloads_banner_dismiss">Kapat</string>
-    <string name="downloads_banner_open">İndirmeleri aç</string>
-    <string name="downloads_banner_sum_downloading">%1$d indiriliyor</string>
-    <string name="downloads_banner_sum_failed">%1$d başarısız</string>
-    <string name="downloads_banner_sum_done">%1$d bitti</string>
     <string name="streams_badge_downloading">İndiriliyor</string>
 </resources>

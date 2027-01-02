@@ -2,7 +2,9 @@ package com.nuvio.app.features.downloads
 
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.buildP2pMagnetUri
-import com.nuvio.app.features.fork.ForkDownloadBannerHooks
+import com.nuvio.app.features.fork.ForkDownloadGate
+import com.nuvio.app.features.fork.activeStreamDownload
+import com.nuvio.app.features.fork.activeUrlDownload
 import com.nuvio.app.features.fork.ForkStreamKeys
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.core.sync.AppForegroundMonitor
@@ -338,14 +340,22 @@ object DownloadsRepository {
         episodeOverview: String? = null,
         showMeta: MetaDetails? = null,
         archivePick: ArchivePick? = null,
-    ): DownloadEnqueueResult { // fork:downloads:banner (reports every enqueue to the in-app banner)
+    ): DownloadEnqueueResult { // fork:downloads:single-flight (one download per stream; a second tap is ignored)
         ensureLoaded()
         val before = _uiState.value.items.mapTo(HashSet()) { it.id }
-        val result = enqueueFromStreamCore(
-            contentType, videoId, parentMetaId, parentMetaType, title, logo,
-            poster ?: showMeta?.poster ?: OfflineMetadataRepository[parentMetaId]?.poster, // fork:downloads:artwork
-            background, seasonNumber, episodeNumber, episodeTitle, episodeThumbnail, stream, episodeOverview, showMeta, archivePick,
-        )
+        val streamKey = ForkStreamKeys.of(stream)
+        val result = ForkDownloadGate.atomically {
+            if (activeStreamDownload(_uiState.value.items, videoId, streamKey) != null) {
+                DownloadEnqueueResult.Started
+            } else {
+                enqueueFromStreamCore(
+                    contentType, videoId, parentMetaId, parentMetaType, title, logo,
+                    poster ?: showMeta?.poster ?: OfflineMetadataRepository[parentMetaId]?.poster, // fork:downloads:artwork
+                    background, seasonNumber, episodeNumber, episodeTitle, episodeThumbnail, stream, episodeOverview, showMeta, archivePick,
+                )
+            }
+        }
+        ForkDownloadGate.flights.release(ForkDownloadGate.streamTapKey(videoId, streamKey))
         ForkDownloadBannerHooks.enqueued(title, result, before, _uiState.value.items)
         return result
     }
@@ -517,11 +527,16 @@ object DownloadsRepository {
      * [fileName] (a Content-Disposition or URL name). A finished archive goes through [ArchiveAutoExtract]
      * like any other download.
      */
-    fun enqueueFromUrl(url: String, headers: Map<String, String>, fileName: String?): DownloadEnqueueResult { // fork:downloads:banner
+    fun enqueueFromUrl(url: String, headers: Map<String, String>, fileName: String?): DownloadEnqueueResult { // fork:downloads:single-flight
         ensureLoaded()
-        val before = _uiState.value.items.mapTo(HashSet()) { it.id }
-        val result = enqueueFromUrlCore(url, headers, fileName)
-        ForkDownloadBannerHooks.enqueued(fileName?.takeIf { it.isNotBlank() } ?: url.trim().substringAfterLast('/').substringBefore('?').ifBlank { url }, result, before, _uiState.value.items)
+        val result = ForkDownloadGate.atomically {
+            if (activeUrlDownload(_uiState.value.items, url) != null) {
+                DownloadEnqueueResult.Started
+            } else {
+                enqueueFromUrlCore(url, headers, fileName)
+            }
+        }
+        ForkDownloadGate.flights.release(ForkDownloadGate.urlTapKey(url))
         return result
     }
 

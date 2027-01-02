@@ -3,6 +3,8 @@ package com.nuvio.app.features.browser
 import com.nuvio.app.features.archive.ArchiveStreamGate
 import com.nuvio.app.features.downloads.DownloadEnqueueResult
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.fork.ForkDownloadGate
+import com.nuvio.app.features.fork.SingleFlight
 import com.nuvio.app.features.player.PlayerLaunch
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.webresolver.DOM_SCAN_SCRIPT
@@ -45,6 +47,8 @@ internal data class BrowserMirrorState(
     /** Set when the search ended without a file; the sheet says why and offers "Open in browser" at [openUrl]. */
     val findFailure: FindFailure? = null,
     val openUrl: String? = null,
+    /** The link a Play or Download tap is working on: the dialog shows a loading bar until it is done. */
+    val busy: MirrorBusy? = null,
 ) {
     /** The leading button of the best file's row. */
     val primary: MirrorAction get() = primaryActionFor(remembered, files.firstOrNull())
@@ -60,6 +64,11 @@ internal data class BrowserMirrorState(
     /** True once probing ended with nothing to offer: the sheet says "No working link found". */
     val noneFound: Boolean get() = !probing && files.isEmpty() && pages.isEmpty()
 }
+
+internal enum class MirrorAct { Play, Download }
+
+/** What the dialog is busy with: one link, one action. Taps on the same link while this is set do nothing. */
+internal data class MirrorBusy(val url: String, val action: MirrorAct)
 
 /** True when Play makes sense: a video or manifest, or an archive the server serves by Range. */
 internal fun ProbedMirror.canPlay(): Boolean =
@@ -97,6 +106,10 @@ internal class BrowserMirrorController(
     private val memory: HostFileMemory = HostFileMemory(),
     /** The automatic search for the direct link behind a web page. */
     private val autoResolve: suspend (String) -> AutoResult = ::defaultAutoResolve,
+    /** One start per link: a second tap while the first is being set up is dropped (shared with the repository's guard). */
+    private val flights: SingleFlight = ForkDownloadGate.flights,
+    /** Play taps have their own table: a Download of the same link is a different action. */
+    private val playFlights: SingleFlight = SingleFlight(now = { com.nuvio.app.features.downloads.DownloadsClock.nowEpochMs() }),
     /** The hidden web view, tried once for a page with no links of its own; null in tests. */
     private val hiddenTier: (suspend (String, Map<String, String>) -> WebResolverCapture?)? = { url, headers ->
         withTimeoutOrNull(HIDDEN_TIER_MS) {
@@ -110,6 +123,9 @@ internal class BrowserMirrorController(
     private var attached: WebResolverBrowserState? = null
     private var pageCandidates: List<String> = emptyList()
     private val captures = LinkedHashMap<String, WebResolverCapture>()
+
+    /** Links a popup asked for: checked only for a file behind them, never searched as a page and never listed as "Open page". */
+    private val silentUrls = LinkedHashSet<String>()
     private var probeJob: Job? = null
     private var probeGeneration = 0
 
@@ -133,6 +149,7 @@ internal class BrowserMirrorController(
             if (previous != null && previous != pageUrl) {
                 probeJob?.cancel()
                 captures.clear()
+                silentUrls.clear()
                 _state.value = BrowserMirrorState(pageUrl = pageUrl)
             }
             pageCandidates = links
@@ -143,6 +160,12 @@ internal class BrowserMirrorController(
     /** A navigation turned out to be a download: it joins the candidates, the sheet opens and everything is probed. */
     fun onCapture(capture: WebResolverCapture) {
         captures[capture.url] = capture
+        // A popup's link only joins the candidates; the person did not ask for the dialog.
+        if (capture.silent) {
+            silentUrls += capture.url
+            publishCount(_state.value.pageUrl ?: attached?.currentUrl?.invoke())
+            return
+        }
         publishCount(_state.value.pageUrl ?: attached?.currentUrl?.invoke())
         openSheet()
     }
@@ -201,7 +224,8 @@ internal class BrowserMirrorController(
         probeJob?.cancel()
         val browser = attached
         val pageUrl = _state.value.pageUrl ?: browser?.currentUrl?.invoke() ?: captures.values.firstOrNull()?.url ?: return
-        val candidates = (captures.keys + pageCandidates).toList()
+        val candidates = (captures.keys.filter { it !in silentUrls } + pageCandidates).toList()
+        val popupLinks = silentUrls.filter { it !in candidates }
         _state.update { it.copy(probing = true, mirrors = emptyList(), remembered = memory.entry(pageUrl)?.action) }
         val generation = ++probeGeneration
         probeJob = scope.launch {
@@ -217,6 +241,16 @@ internal class BrowserMirrorController(
                     headersFor = { url -> captures[url]?.headers },
                     onResult = { mirror -> _state.update { it.copy(mirrors = it.mirrors + mirror) } },
                 )
+                // fork:browser:popup: a popup's link counts only when a real file is behind it.
+                for (link in popupLinks) {
+                    // No cookies and no Referer to a site the person never opened: one plain look for a file signature.
+                    val headers = (captures[link]?.headers ?: continue)
+                        .filterKeys { !it.equals("Cookie", true) && !it.equals("Authorization", true) && !it.equals("Referer", true) }
+                    val checked = probeMirror(link, headers, http)
+                    if (checked.status == MirrorStatus.File) {
+                        _state.update { st -> if (st.mirrors.any { it.url == checked.url }) st else st.copy(mirrors = st.mirrors + checked) }
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } finally {
@@ -259,24 +293,32 @@ internal class BrowserMirrorController(
      */
     fun play(mirror: ProbedMirror) {
         if (!mirror.canPlay()) return
+        val key = mirror.url
+        if (_state.value.busy != null || !playFlights.tryAcquire(key)) return // fork:browser:single-flight
         remember(MirrorAction.Play, mirror)
+        _state.update { it.copy(busy = MirrorBusy(key, MirrorAct.Play), notice = null) }
         scope.launch {
-            val (good, fellBack) = reverified(mirror) ?: run {
-                _state.update { it.copy(notice = MirrorNotice.AllDied) }
-                return@launch
-            }
-            if (!good.canPlay()) {
-                _state.update { it.copy(notice = MirrorNotice.CannotPlay) }
-                return@launch
-            }
-            val target: Pair<String, Map<String, String>>? = when (good.kind) {
-                MirrorKind.Archive -> actions.archiveProxy(good.url, good.headers, good.fileName)?.let { it to emptyMap() }
-                else -> good.url to good.headers
-            }
-            if (target == null || !actions.play(playerLaunchFor(good, target.first, target.second, actions.profileId()))) {
-                _state.update { it.copy(notice = MirrorNotice.CannotPlay) }
-            } else {
-                _state.update { it.copy(sheetOpen = false, notice = if (fellBack) MirrorNotice.FellBack else null) }
+            try {
+                val (good, fellBack) = reverified(mirror) ?: run {
+                    _state.update { it.copy(notice = MirrorNotice.AllDied) }
+                    return@launch
+                }
+                if (!good.canPlay()) {
+                    _state.update { it.copy(notice = MirrorNotice.CannotPlay) }
+                    return@launch
+                }
+                val target: Pair<String, Map<String, String>>? = when (good.kind) {
+                    MirrorKind.Archive -> actions.archiveProxy(good.url, good.headers, good.fileName)?.let { it to emptyMap() }
+                    else -> good.url to good.headers
+                }
+                if (target == null || !actions.play(playerLaunchFor(good, target.first, target.second, actions.profileId()))) {
+                    _state.update { it.copy(notice = MirrorNotice.CannotPlay) }
+                } else {
+                    _state.update { it.copy(sheetOpen = false, notice = if (fellBack) MirrorNotice.FellBack else null) }
+                }
+            } finally {
+                playFlights.release(key)
+                _state.update { it.copy(busy = null) }
             }
         }
     }
@@ -284,20 +326,29 @@ internal class BrowserMirrorController(
     /** Download: the link is verified again (falling back like Play), then queued under its file name; a finished archive is unpacked by the repository's completion hook. */
     fun download(mirror: ProbedMirror) {
         if (!mirror.alive) return
+        val key = ForkDownloadGate.urlTapKey(mirror.url)
+        // Three quick taps are one download: the first holds the link until it is queued (fork:browser:single-flight).
+        if (_state.value.busy != null || !flights.tryAcquire(key)) return
         remember(MirrorAction.Download, mirror)
+        _state.update { it.copy(busy = MirrorBusy(mirror.url, MirrorAct.Download), notice = null) }
         scope.launch {
-            val (good, fellBack) = reverified(mirror) ?: run {
-                _state.update { it.copy(notice = MirrorNotice.AllDied) }
-                return@launch
+            try {
+                val (good, fellBack) = reverified(mirror) ?: run {
+                    _state.update { it.copy(notice = MirrorNotice.AllDied) }
+                    return@launch
+                }
+                val result = actions.download(good.url, good.headers, good.fileName.ifBlank { null })
+                val notice = when {
+                    !result.isSuccess -> MirrorNotice.DownloadFailed
+                    fellBack -> MirrorNotice.FellBack
+                    result == DownloadEnqueueResult.Queued -> MirrorNotice.DownloadQueued
+                    else -> MirrorNotice.DownloadStarted
+                }
+                _state.update { it.copy(notice = notice) }
+            } finally {
+                flights.release(key)
+                _state.update { it.copy(busy = null) }
             }
-            val result = actions.download(good.url, good.headers, good.fileName.ifBlank { null })
-            val notice = when {
-                !result.isSuccess -> MirrorNotice.DownloadFailed
-                fellBack -> MirrorNotice.FellBack
-                result == DownloadEnqueueResult.Queued -> MirrorNotice.DownloadQueued
-                else -> MirrorNotice.DownloadStarted
-            }
-            _state.update { it.copy(notice = notice) }
         }
     }
 

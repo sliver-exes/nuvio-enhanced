@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">Nedlasting startet: %1$s</string>
-    <string name="downloads_banner_start_failed">Kunne ikke starte nedlastingen: %1$s</string>
-    <string name="downloads_banner_many">Nedlastinger startet: %1$d</string>
-    <string name="downloads_banner_status_starting">Starter…</string>
-    <string name="downloads_banner_status_progress">Laster ned %1$s</string>
-    <string name="downloads_banner_status_downloading">Laster ned</string>
-    <string name="downloads_banner_status_failed">Mislyktes: %1$s</string>
-    <string name="downloads_banner_status_done">Ferdig</string>
-    <string name="downloads_banner_dismiss">Lukk</string>
-    <string name="downloads_banner_open">Åpne nedlastinger</string>
-    <string name="downloads_banner_sum_downloading">%1$d lastes ned</string>
-    <string name="downloads_banner_sum_failed">%1$d mislyktes</string>
-    <string name="downloads_banner_sum_done">%1$d ferdige</string>
     <string name="streams_badge_downloading">Laster ned</string>
 </resources>

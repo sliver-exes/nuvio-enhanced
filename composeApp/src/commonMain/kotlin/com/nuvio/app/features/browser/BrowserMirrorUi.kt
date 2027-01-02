@@ -22,7 +22,26 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.window.DialogProperties
+import com.nuvio.app.core.ui.DialogButton
+import com.nuvio.app.core.ui.DialogButtonStyle
+import com.nuvio.app.core.ui.DialogButtons
+import com.nuvio.app.core.ui.DialogSurface
+import com.nuvio.app.features.fork.ForkTag
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.fork.DownloadLive
+import com.nuvio.app.features.fork.LivePhase
+import com.nuvio.app.features.fork.formatLive
+import com.nuvio.app.features.fork.liveForUrl
+import com.nuvio.app.features.fork.rememberDownloadLive
+import com.nuvio.app.features.fork.rememberLiveTexts
+import nuvio.composeapp.generated.resources.browser_dialog_close
+import nuvio.composeapp.generated.resources.browser_dialog_working_download
+import nuvio.composeapp.generated.resources.browser_dialog_working_play
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,132 +119,125 @@ internal fun BrowserMirrorPill(controller: BrowserMirrorController, modifier: Mo
     }
 }
 
-/** Working links first-come in probe order, dead ones greyed without actions. Per working row: Play (when it can) and Download. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * The center dialog over the page: the files found on it, each with Play and Download. A tap shows a loading bar
+ * (and greys the buttons) until playback is handed over or the download is queued; a download then shows its own
+ * speed and percent on its row, in place. Working links first-come in probe order; dead ones are never listed.
+ */
 @Composable
 internal fun BrowserMirrorSheet(controller: BrowserMirrorController) {
     val state by controller.state.collectAsState()
     if (!state.sheetOpen) return
     val tokens = MaterialTheme.nuvio
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    NuvioModalBottomSheet(
-        onDismissRequest = { scope.launch { dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = controller::dismiss) } },
-        sheetState = sheetState,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = nuvioSafeBottomPadding(tokens.spacing.screenHorizontal)),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = tokens.spacing.screenHorizontal, vertical = NuvioTokens.Space.s8),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s8),
-            ) {
-                Text(
-                    text = stringResource(Res.string.browser_mirror_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = tokens.colors.textPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                if (state.probing) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = tokens.colors.accent)
+    val live by rememberDownloadLive()
+    val texts = rememberLiveTexts()
+    DialogSurface(onDismissRequest = controller::dismiss, properties = DialogProperties(dismissOnClickOutside = state.busy == null)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(Res.string.browser_mirror_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = tokens.colors.textPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = controller::dismiss, modifier = Modifier.size(NuvioTokens.Space.s36)) {
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(Res.string.browser_dialog_close), tint = tokens.colors.textSecondary)
+            }
+        }
+        val working = state.probing || state.finding || state.busy != null
+        if (working) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = tokens.colors.accent)
+            val busy = state.busy
+            Text(
+                text = stringResource(
+                    when {
+                        busy?.action == MirrorAct.Play -> Res.string.browser_dialog_working_play
+                        busy?.action == MirrorAct.Download -> Res.string.browser_dialog_working_download
+                        state.finding -> Res.string.browser_find_title
+                        else -> Res.string.browser_mirror_checking
+                    },
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.colors.textSecondary,
+            )
+        }
+        state.notice?.let { notice ->
+            Text(
+                text = stringResource(noticeText(notice)),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.colors.textSecondary,
+            )
+        }
+        if (state.finding) {
+            Text(
+                text = stringResource(Res.string.browser_find_cancel),
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.colors.accent,
+                modifier = Modifier.clickable { controller.dismiss() }.padding(vertical = NuvioTokens.Space.s8),
+            )
+        }
+        state.findFailure?.let { failure ->
+            Text(
+                text = stringResource(
+                    when (failure) {
+                        FindFailure.Challenge -> Res.string.browser_find_challenge
+                        FindFailure.TimedOut -> Res.string.browser_find_timeout
+                        FindFailure.NothingFound -> Res.string.browser_find_nothing
+                    },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.colors.textSecondary,
+            )
+            Text(
+                text = stringResource(Res.string.browser_find_open),
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.colors.accent,
+                modifier = Modifier.clickable { controller.openInBrowser() }.padding(vertical = NuvioTokens.Space.s8),
+            )
+        }
+        val files = state.files
+        val pages = state.pages
+        var expanded by remember { mutableStateOf(false) }
+        if (files.isEmpty() && pages.isEmpty() && !state.finding && !state.probing && state.findFailure == null) {
+            Text(
+                text = stringResource(Res.string.browser_mirror_none),
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.colors.textSecondary,
+            )
+        }
+        val items = DownloadsRepository.uiState.value.items
+        val idle = state.busy == null
+        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = NuvioTokens.Space.s48 * 8)) {
+            files.firstOrNull()?.let { best ->
+                item(key = "best ${best.url}") {
+                    MirrorRow(best, state.primary, idle, state.busy?.takeIf { it.url == best.url }?.action, liveForUrl(items, live, best.url)?.let { formatLive(it, texts) to it }, { controller.play(best) }, { controller.download(best) })
                 }
             }
-            state.notice?.let { notice ->
-                Text(
-                    text = stringResource(noticeText(notice)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.colors.textSecondary,
-                    modifier = Modifier.padding(horizontal = tokens.spacing.screenHorizontal, vertical = NuvioTokens.Space.s4),
-                )
-            }
-            if (state.finding) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = tokens.spacing.screenHorizontal, vertical = NuvioTokens.Space.s8),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s8),
-                ) {
-                    Text(
-                        text = stringResource(Res.string.browser_find_title),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.colors.textSecondary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = stringResource(Res.string.browser_find_cancel),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = tokens.colors.accent,
-                        modifier = Modifier.clickable { controller.dismiss() }.padding(NuvioTokens.Space.s8),
-                    )
-                }
-            }
-            state.findFailure?.let { failure ->
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = tokens.spacing.screenHorizontal, vertical = NuvioTokens.Space.s8)) {
-                    Text(
-                        text = stringResource(
-                            when (failure) {
-                                FindFailure.Challenge -> Res.string.browser_find_challenge
-                                FindFailure.TimedOut -> Res.string.browser_find_timeout
-                                FindFailure.NothingFound -> Res.string.browser_find_nothing
-                            },
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.colors.textSecondary,
-                    )
-                    Text(
-                        text = stringResource(Res.string.browser_find_open),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = tokens.colors.accent,
-                        modifier = Modifier.clickable { controller.openInBrowser() }.padding(vertical = NuvioTokens.Space.s12),
-                    )
-                }
-            }
-            val files = state.files
-            val pages = state.pages
-            var expanded by remember { mutableStateOf(false) }
-            if (files.isEmpty() && pages.isEmpty() && !state.finding && state.findFailure == null) {
-                Text(
-                    text = stringResource(if (state.probing) Res.string.browser_mirror_checking else Res.string.browser_mirror_none),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.textSecondary,
-                    modifier = Modifier.padding(horizontal = tokens.spacing.screenHorizontal, vertical = NuvioTokens.Space.s8),
-                )
-            }
-            LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
-                files.firstOrNull()?.let { best ->
-                    item(key = "best ${best.url}") {
-                        MirrorRow(best, primary = state.primary, onPlay = { controller.play(best) }, onDownload = { controller.download(best) })
+            if (files.size > 1) {
+                item(key = "others") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expanded = !expanded }
+                            .padding(vertical = NuvioTokens.Space.s8),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.browser_mirror_other_links, files.size - 1),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.colors.textSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = tokens.colors.textSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
-                if (files.size > 1) {
-                    item(key = "others") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { expanded = !expanded }
-                                .padding(horizontal = NuvioTokens.Space.s8 * 2, vertical = NuvioTokens.Space.s8),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(Res.string.browser_mirror_other_links, files.size - 1),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = tokens.colors.textSecondary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = tokens.colors.textSecondary, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    if (expanded) {
-                        itemsIndexed(files.drop(1), key = { index, mirror -> "other $index ${mirror.url}" }) { _, mirror ->
-                            MirrorRow(mirror, primary = state.primary, onPlay = { controller.play(mirror) }, onDownload = { controller.download(mirror) })
-                        }
+                if (expanded) {
+                    itemsIndexed(files.drop(1), key = { index, mirror -> "other $index ${mirror.url}" }) { _, mirror ->
+                        MirrorRow(mirror, state.primary, idle, state.busy?.takeIf { it.url == mirror.url }?.action, liveForUrl(items, live, mirror.url)?.let { formatLive(it, texts) to it }, { controller.play(mirror) }, { controller.download(mirror) })
                     }
                 }
-                itemsIndexed(pages, key = { index, mirror -> "page $index ${mirror.url}" }) { _, mirror ->
-                    PageRow(mirror, onOpen = { controller.openPage(mirror) })
-                }
+            }
+            itemsIndexed(pages, key = { index, mirror -> "page $index ${mirror.url}" }) { _, mirror ->
+                PageRow(mirror, onOpen = { controller.openPage(mirror) })
             }
         }
     }
@@ -247,55 +259,77 @@ private fun kindIcon(kind: MirrorKind): ImageVector = when (kind) {
 }
 
 @Composable
-private fun MirrorRow(mirror: ProbedMirror, primary: MirrorAction, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun MirrorRow(
+    mirror: ProbedMirror,
+    primary: MirrorAction,
+    enabled: Boolean,
+    busy: MirrorAct?,
+    live: Pair<String, DownloadLive>?,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+) {
     val tokens = MaterialTheme.nuvio
-    // The button for what the person did last (or the default) is the one with the tinted disc.
-    val leadingMark = Modifier.background(tokens.colors.accent.copy(alpha = 0.16f), CircleShape)
     val detail = listOfNotNull(
         mirror.sizeBytes?.let { formatBytes(it) },
         mirror.mimeType,
         mirror.host.ifBlank { null },
     ).joinToString(" · ")
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = NuvioTokens.Space.s8)
-            .padding(NuvioTokens.Space.s8),
-        horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s8),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(kindIcon(mirror.kind), contentDescription = null, tint = tokens.colors.textSecondary, modifier = Modifier.size(24.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = mirror.fileName.ifBlank { mirror.host },
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.textPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (mirror.alive && mirror.kind == MirrorKind.Archive && !mirror.supportsRange) {
+    val running = live?.second?.phase.let { it == LivePhase.Queued || it == LivePhase.Downloading || it == LivePhase.Paused }
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = NuvioTokens.Space.s8)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s8), verticalAlignment = Alignment.CenterVertically) {
+            Icon(kindIcon(mirror.kind), contentDescription = null, tint = tokens.colors.textSecondary, modifier = Modifier.size(NuvioTokens.Space.s24))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(Res.string.browser_mirror_archive_no_range),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.colors.textDisabled,
+                    text = mirror.fileName.ifBlank { mirror.host },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // The picked link shows its own progress here, in place, as a tag of the same look as the stream tags.
+                live?.let { ForkTag(it.first, modifier = Modifier.padding(top = NuvioTokens.Space.s4)) }
+                if (mirror.alive && mirror.kind == MirrorKind.Archive && !mirror.supportsRange && live == null) {
+                    Text(
+                        text = stringResource(Res.string.browser_mirror_archive_no_range),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.colors.textDisabled,
+                    )
+                }
+            }
+        }
+        val percent = live?.second?.takeIf { running }?.percent
+        if (running) {
+            if (percent != null) {
+                LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth().padding(top = NuvioTokens.Space.s4), color = tokens.colors.accent)
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = NuvioTokens.Space.s4), color = tokens.colors.accent)
             }
         }
         if (mirror.alive) {
-            if (mirror.canPlay()) {
-                IconButton(onClick = onPlay, modifier = Modifier.size(40.dp).then(if (primary == MirrorAction.Play) leadingMark else Modifier)) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(Res.string.browser_mirror_play), tint = tokens.colors.accent)
+            DialogButtons {
+                if (mirror.canPlay()) {
+                    DialogButton(
+                        text = stringResource(Res.string.browser_mirror_play),
+                        onClick = onPlay,
+                        style = if (primary == MirrorAction.Play) DialogButtonStyle.Primary else DialogButtonStyle.Secondary,
+                        enabled = enabled,
+                        loading = busy == MirrorAct.Play,
+                    )
                 }
-            }
-            IconButton(onClick = onDownload, modifier = Modifier.size(40.dp).then(if (primary == MirrorAction.Download) leadingMark else Modifier)) {
-                Icon(Icons.Rounded.Download, contentDescription = stringResource(Res.string.browser_mirror_download), tint = tokens.colors.textPrimary)
+                DialogButton(
+                    text = stringResource(Res.string.browser_mirror_download),
+                    onClick = onDownload,
+                    style = if (primary == MirrorAction.Download) DialogButtonStyle.Primary else DialogButtonStyle.Secondary,
+                    enabled = enabled && !running,
+                    loading = busy == MirrorAct.Download,
+                )
             }
         }
     }
@@ -314,7 +348,7 @@ private fun PageRow(page: ProbedMirror, onOpen: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s8),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Language, contentDescription = null, tint = tokens.colors.textSecondary, modifier = Modifier.size(24.dp))
+        Icon(Icons.Rounded.Language, contentDescription = null, tint = tokens.colors.textSecondary, modifier = Modifier.size(NuvioTokens.Space.s24))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = stringResource(Res.string.browser_mirror_open_page),

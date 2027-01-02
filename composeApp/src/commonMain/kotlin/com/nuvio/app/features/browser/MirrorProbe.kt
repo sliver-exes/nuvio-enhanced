@@ -196,7 +196,7 @@ internal fun signatureKind(bytes: ByteArray): MirrorKind? = when {
     else -> null
 }
 
-private fun isPageReply(type: String, body: ByteArray): Boolean = isLandingPageResponse(type, body) || type.startsWith("text/")
+internal fun isPageReply(type: String, body: ByteArray): Boolean = isLandingPageResponse(type, body) || type.startsWith("text/")
 
 /**
  * The strict check of one link: a real GET with Range bytes=0-65535 (HEAD is never enough). A transport failure

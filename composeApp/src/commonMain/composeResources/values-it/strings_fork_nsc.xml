@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">Download avviato: %1$s</string>
-    <string name="downloads_banner_start_failed">Impossibile avviare il download: %1$s</string>
-    <string name="downloads_banner_many">Download avviati: %1$d</string>
-    <string name="downloads_banner_status_starting">Avvio…</string>
-    <string name="downloads_banner_status_progress">Download in corso %1$s</string>
-    <string name="downloads_banner_status_downloading">Download in corso</string>
-    <string name="downloads_banner_status_failed">Non riuscito: %1$s</string>
-    <string name="downloads_banner_status_done">Fatto</string>
-    <string name="downloads_banner_dismiss">Chiudi</string>
-    <string name="downloads_banner_open">Apri Download</string>
-    <string name="downloads_banner_sum_downloading">%1$d in download</string>
-    <string name="downloads_banner_sum_failed">%1$d non riusciti</string>
-    <string name="downloads_banner_sum_done">%1$d completati</string>
     <string name="streams_badge_downloading">Download in corso</string>
 </resources>

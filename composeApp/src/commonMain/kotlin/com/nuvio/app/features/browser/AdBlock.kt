@@ -5,6 +5,9 @@ import com.nuvio.app.features.webresolver.urlHost
 /** Where the bundled host list lives and who made it; shown in About and the README. */
 internal const val ADBLOCK_LIST_RESOURCE = "files/adblock/hosts.txt"
 
+/** The second bundled list: ad-network servers from EasyList and AdGuard Mobile (see its header for licences). */
+internal const val ADBLOCK_SERVERS_RESOURCE = "files/adblock/hosts-adservers.txt"
+
 /** WebKit refuses a content rule list above this many rules. */
 internal const val IOS_MAX_CONTENT_RULES = 150_000
 

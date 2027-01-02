@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">Transferência iniciada: %1$s</string>
-    <string name="downloads_banner_start_failed">Não foi possível iniciar a transferência: %1$s</string>
-    <string name="downloads_banner_many">Transferências iniciadas: %1$d</string>
-    <string name="downloads_banner_status_starting">A iniciar…</string>
-    <string name="downloads_banner_status_progress">A transferir %1$s</string>
-    <string name="downloads_banner_status_downloading">A transferir</string>
-    <string name="downloads_banner_status_failed">Falhou: %1$s</string>
-    <string name="downloads_banner_status_done">Concluído</string>
-    <string name="downloads_banner_dismiss">Fechar</string>
-    <string name="downloads_banner_open">Abrir Transferências</string>
-    <string name="downloads_banner_sum_downloading">%1$d a transferir</string>
-    <string name="downloads_banner_sum_failed">%1$d com falha</string>
-    <string name="downloads_banner_sum_done">%1$d concluídas</string>
     <string name="streams_badge_downloading">A transferir</string>
 </resources>

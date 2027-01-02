@@ -5,7 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -234,6 +237,7 @@ private fun DialogHeader(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectionActionsBar(
     selected: List<DownloadItem>,
@@ -247,12 +251,12 @@ private fun SelectionActionsBar(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
     ) {
-        Row(
+        // Count above, pills wrap below: four labelled pills beside the count overflow a 360 dp dialog.
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = stringResource(Res.string.downloads_selected_count, selected.size),
@@ -260,7 +264,10 @@ private fun SelectionActionsBar(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 if (toPause.isNotEmpty()) {
                     ActionPill(
                         icon = Icons.Rounded.Pause,
@@ -291,26 +298,27 @@ private fun SelectionActionsBar(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuickActionsRow(
     counts: DownloadStatusCounts,
     onSelectAll: () -> Unit,
 ) {
-    Row(
+    // Wraps instead of squeezing three weighted pills into ~80 dp each at 360 dp (labels were cut mid-word).
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ActionPill(
             icon = Icons.Rounded.Check,
             label = stringResource(Res.string.downloads_select_all),
-            modifier = Modifier.weight(1f),
             onClick = onSelectAll,
         )
         if (counts.hasActive) {
             ActionPill(
                 icon = Icons.Rounded.Pause,
                 label = stringResource(Res.string.downloads_action_pause_all),
-                modifier = Modifier.weight(1f),
                 onClick = DownloadsRepository::pauseActiveDownloads,
             )
         }
@@ -318,7 +326,6 @@ private fun QuickActionsRow(
             ActionPill(
                 icon = Icons.Rounded.PlayArrow,
                 label = stringResource(Res.string.downloads_action_resume_all),
-                modifier = Modifier.weight(1f),
                 onClick = DownloadsRepository::resumeOrRetryAllDownloads,
             )
         }
@@ -386,7 +393,7 @@ private fun DownloadsList(
                 }
                 if (!isCollapsed) {
                     items(items = episodes, key = { it.id }) { episode ->
-                        Box(modifier = Modifier.padding(start = 24.dp)) { queueRow(episode) }
+                        Box(modifier = Modifier.padding(start = QueueRowLayout.episodeIndentDp.dp)) { queueRow(episode) }
                     }
                 }
             }
@@ -459,6 +466,7 @@ private fun GroupHeader(
                 text = trailing,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
             )
         }
     }
@@ -508,11 +516,15 @@ private fun SeasonFolderHeader(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = status,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                     color = if (counts.downloading > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Icon(
@@ -586,6 +598,7 @@ private fun ActionPill(
                 color = contentColor,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -618,6 +631,8 @@ private fun ActiveDownloadQueueRow(
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val showThumbnail = QueueRowLayout.showThumbnail(maxWidth.value)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -628,7 +643,7 @@ private fun ActiveDownloadQueueRow(
                     onCheckedChange = onSelectedChange,
                     modifier = Modifier.size(24.dp),
                 )
-                QueueRowThumbnail(item = item, progress = progress)
+                if (showThumbnail) QueueRowThumbnail(item = item, progress = progress)
                 QueueRowDetails(item = item, modifier = Modifier.weight(1f))
                 DownloadItemActions(
                     item = item,
@@ -637,6 +652,7 @@ private fun ActiveDownloadQueueRow(
                     buttonSize = 32.dp,
                     iconSize = 18.dp,
                 )
+            }
             }
             if (item.status == DownloadStatus.Downloading) {
                 DownloadProgressBar(

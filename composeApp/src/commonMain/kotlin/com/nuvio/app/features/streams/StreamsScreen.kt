@@ -1296,6 +1296,7 @@ private fun StreamSectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row( // fork:streams:pin-sheet
+            modifier = Modifier.weight(1f, fill = false),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -1309,17 +1310,21 @@ private fun StreamSectionHeader(
             }
             Text(
                 text = group.displayName(),
+                modifier = Modifier.weight(1f, fill = false),
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                 ),
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.9f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         AnimatedVisibility(visible = isLoading, enter = fadeIn(), exit = fadeOut()) {
             Text(
                 text = fetchingText,
-                modifier = Modifier.shimmer(),
+                modifier = Modifier.padding(start = 8.dp).shimmer(),
+                maxLines = 1,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
                 color = MaterialTheme.colorScheme.primary,
             )

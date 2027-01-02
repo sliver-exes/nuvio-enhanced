@@ -615,6 +615,7 @@ private fun SectionHeader(
                     text = detail,
                     style = MaterialTheme.nuvioTypeScale.bodySm,
                     color = MaterialTheme.nuvio.colors.textMuted,
+                    maxLines = 1,
                 )
             }
             if (actionText != null) NuvioActionLabel(text = actionText, onClick = onAction)

@@ -461,7 +461,7 @@ private fun PlayerLiveChannelCategoryFilterChip(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             modifier = Modifier
-                .widthIn(min = 360.dp, max = 480.dp)
+                .widthIn(min = 240.dp, max = 480.dp)
                 .heightIn(max = 560.dp),
         ) {
             options.forEach { option ->

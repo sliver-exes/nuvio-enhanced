@@ -5,6 +5,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -110,6 +112,7 @@ fun BatchDownloadDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EpisodeSelectionDialog(
     plan: BatchDownloadPlan,
@@ -166,23 +169,19 @@ private fun EpisodeSelectionDialog(
             val currentSeasonEpisodes = plan.episodesBySeason[plan.visibleSeason].orEmpty()
             val currentSeasonLabel = seasonLabel(plan.visibleSeason)
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+            // Three text buttons (~270 dp) beside the label left it no room in a 360 dp dialog: buttons wrap below.
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = currentSeasonLabel,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f, fill = false),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     SelectionTextButton(Res.string.downloads_select_unwatched) {
                         BatchDownloadCoordinator.selectUnwatchedForSeason(

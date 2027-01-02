@@ -545,6 +545,7 @@ private fun <T> Segmented(
                     ),
                     color = if (isSelected) colors.onAccent else colors.textSecondary,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

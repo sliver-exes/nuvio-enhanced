@@ -213,10 +213,10 @@ private fun UIImage.Companion.gifImageWithBytes(
         val data = bytes.toCFData() ?: return null
         try {
             val source = CGImageSourceCreateWithData(data, null) ?: return null
+            val thumbnailOptions = gifThumbnailOptions()
             try {
                 val count = CGImageSourceGetCount(source).toInt()
                 val frames = mutableListOf<GifFrame>()
-                val thumbnailOptions = gifThumbnailOptions()
 
                 for (index in 0 until count) {
                     val imageRef: CGImageRef = CGImageSourceCreateThumbnailAtIndex(source, index.toULong(), thumbnailOptions) ?: continue

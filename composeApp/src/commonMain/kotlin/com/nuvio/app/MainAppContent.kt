@@ -75,6 +75,10 @@ import com.nuvio.app.core.auth.DeviceSessionRegistration
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.core.deeplink.AppDeepLink
 import com.nuvio.app.core.deeplink.AppDeepLinkRepository
+import com.nuvio.app.core.deeplink.buildDownloadsDeepLinkUrl
+import com.nuvio.app.features.downloads.ForkAddLinkRequests
+import com.nuvio.app.features.downloads.ForkShareLink
+import com.nuvio.app.features.downloads.ForkShareLinkChooser
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.network.NetworkCondition
@@ -874,6 +878,11 @@ internal fun MainAppContent(
                     is AppDeepLink.Browse -> {
                         InAppLogger.info("App/DeepLink", "browse")
                         WebResolverHost.openBrowser(deepLink.url)
+                        AppDeepLinkRepository.markConsumed(deepLink)
+                    }
+
+                    is AppDeepLink.ShareLink -> { // fork:downloads:add-link
+                        ForkShareLink.offer(deepLink.url)
                         AppDeepLinkRepository.markConsumed(deepLink)
                     }
 
@@ -2675,6 +2684,7 @@ internal fun MainAppContent(
             )
 
             WebResolverHost.Content(modifier = Modifier.fillMaxSize().zIndex(30f))
+            ForkShareLinkChooser(onDownload = { link -> ForkAddLinkRequests.offer(link); AppDeepLinkRepository.handleUrl(buildDownloadsDeepLinkUrl()) }) // fork:downloads:add-link
 
             }
         }

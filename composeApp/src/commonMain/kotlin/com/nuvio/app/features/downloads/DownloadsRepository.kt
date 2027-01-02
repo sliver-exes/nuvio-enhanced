@@ -1202,6 +1202,7 @@ object DownloadsRepository {
     private fun backfillArtwork(items: List<DownloadItem> = _uiState.value.items) {
         if (isOfflineNow()) return
         DownloadArtworkBackfill.schedule(items) { id, art -> scope.launch { setArtwork(id, art) } }
+        ForkNameArtwork.schedule(items) { id, art -> scope.launch { setArtwork(id, art) } } // fork:downloads:name-artwork
     }
 
     /** Fills the artwork a record lacks; what it already has stays. */

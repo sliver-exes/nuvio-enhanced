@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
@@ -62,6 +63,7 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.action_delete
+import nuvio.composeapp.generated.resources.addlink_action
 import nuvio.composeapp.generated.resources.action_delete_confirm_message
 import nuvio.composeapp.generated.resources.compose_settings_page_root
 import nuvio.composeapp.generated.resources.compose_settings_root_downloads_title
@@ -148,6 +150,9 @@ fun DownloadsScreen(
     val shareFailedText = stringResource(Res.string.downloads_share_failed)
     val clipboardManager = LocalClipboardManager.current // fork:dl:copy-url
     val urlCopiedText = stringResource(Res.string.downloads_url_copied) // fork:dl:copy-url
+    var addLinkUrl by remember { mutableStateOf<String?>(null) } // fork:downloads:add-link
+    val sharedLink by ForkAddLinkRequests.pending.collectAsStateWithLifecycle() // fork:downloads:add-link
+    LaunchedEffect(sharedLink) { sharedLink?.let { addLinkUrl = it; ForkAddLinkRequests.consume(it) } } // fork:downloads:add-link
 
     PlatformBackHandler(enabled = selectedShowId != null) {
         selectedShowId = null
@@ -206,6 +211,13 @@ fun DownloadsScreen(
                         )
                         return@NuvioScreenHeader
                     }
+                    if (selectedShowId == null) {
+                        NuvioTooltipIconButton(
+                            icon = Icons.Rounded.Link,
+                            contentDescription = stringResource(Res.string.addlink_action),
+                            onClick = { addLinkUrl = clipboardLink(clipboardManager.getText()?.text) },
+                        )
+                    } // fork:downloads:add-link
                     if (selectableKeys.isNotEmpty()) {
                         NuvioTooltipIconButton(
                             icon = Icons.Rounded.Checklist,
@@ -287,6 +299,8 @@ fun DownloadsScreen(
         }, // fork:dl:copy-url
         onBrowseArchive = { actionsItem?.let(ArchiveBrowseRequests::open) },
     )
+
+    addLinkUrl?.let { ForkAddLinkSheet(initialUrl = it, onDismiss = { addLinkUrl = null }) } // fork:downloads:add-link
 
     val deleteItem = deleteItemId?.let { id -> uiState.items.firstOrNull { it.id == id } }
     if (deleteItem != null) {

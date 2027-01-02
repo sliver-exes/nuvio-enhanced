@@ -7,7 +7,7 @@ import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.ResolvedArtwork
 import com.nuvio.app.features.downloads.UrlDownloadArtwork
 import com.nuvio.app.features.player.PlayerLaunch
-import com.nuvio.app.features.rclone.RcloneArt
+import com.nuvio.app.features.downloads.ForkNameArtwork
 import com.nuvio.app.features.streams.StreamLaunch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,9 +61,7 @@ internal object BrowserDownloadArtwork {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Title and year from a release-style file name, looked up online: the poster, or null. Test seam. */
-    internal var nameLookup: suspend (fileName: String) -> String? = { name ->
-        RcloneArt.lookup(remote = "", path = name, name = name)?.posterUrl?.takeIf { it.isNotBlank() }
-    }
+    internal var nameLookup: suspend (fileName: String) -> String? = ForkNameArtwork::posterFor // fork:downloads:name-artwork
 
     /** The details of a title by id. Test seam. */
     internal var metaLookup: suspend (type: String, id: String) -> ResolvedArtwork? = { type, id ->

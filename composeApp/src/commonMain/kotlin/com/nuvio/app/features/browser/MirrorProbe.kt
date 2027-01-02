@@ -165,7 +165,7 @@ private fun percentDecode(text: String): String {
 private fun Map<String, String>.int64(name: String): Long? = this[name]?.trim()?.toLongOrNull()?.takeIf { it >= 0L }
 
 /** Total size of the file: Content-Range's total on a 206, else Content-Length of a full answer. */
-private fun totalSize(reply: MirrorReply): Long? {
+internal fun totalSize(reply: MirrorReply): Long? { // fork:downloads:add-link (shared with the Add link probe)
     reply.headers["content-range"]?.substringAfter('/', "")?.trim()?.toLongOrNull()?.let { return it }
     return if (reply.status == 206) null else reply.headers.int64("content-length")
 }

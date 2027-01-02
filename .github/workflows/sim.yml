@@ -40,8 +40,6 @@ jobs:
         shard: [dl-resume, dl-net, dl-rclone, svc]
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
-      # Measured in run 53313727947 at 5g: compileAndroidMain 3m14s to 5m25s on the four shards. The runner has 16 GB.
-      SIM_GRADLE_XMX: 9g
 
     steps:
       - name: Check out source

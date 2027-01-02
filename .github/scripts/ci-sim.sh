@@ -201,7 +201,7 @@ if ! grep -Eq '^[[:space:]]*TRAKT_CLIENT_ID[[:space:]]*=[[:space:]]*[^[:space:]]
   printf '\nTRAKT_CLIENT_ID=sim-client-id\n' >> local.properties
 fi
 
-jvmargs="-Xmx${SIM_GRADLE_XMX:-5g} -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC"
+jvmargs="-Xmx5g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC"
 
 # -Pkotlin.incremental=false: the restored build state can break the incremental compile (run 52124849677: "Incremental
 # compilation failed: The following FqNames can't be derived from DirtyData"); this job compiles from the task inputs.

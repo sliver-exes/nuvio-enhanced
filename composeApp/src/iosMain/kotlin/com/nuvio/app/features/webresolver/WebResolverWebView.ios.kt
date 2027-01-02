@@ -151,6 +151,7 @@ internal actual fun WebResolverWebView(
     UIKitView(
         factory = { webView },
         modifier = modifier,
+        update = { view -> view.hidden = state.hidden },
     )
 }
 

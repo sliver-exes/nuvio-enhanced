@@ -28,13 +28,30 @@ internal class BrowserOverlayState {
     // The player route is pushed a moment after the hand-off, so "not open" alone does not mean "left".
     private var sawPlayer = false
 
+    // Whether the player route is on top right now (fed by onPlayerOpen whatever the browser is doing).
+    private var playerOnTop = false
+
+    // A page asked for while the player is on top (an external link): shown once the player is left, never over it.
+    private var queued: Opening? = null
+
     fun open(url: String?, title: WebTitleContext? = null) {
-        opening = Opening(url, title)
+        val next = Opening(url, title)
+        if (playerOnTop) {
+            queued = next
+            return
+        }
+        show(next)
+    }
+
+    private fun show(next: Opening) {
+        queued = null
+        opening = next
         hidden = false
         sawPlayer = false
     }
 
     fun close() {
+        queued = null
         opening = null
         hidden = false
         sawPlayer = false
@@ -49,6 +66,8 @@ internal class BrowserOverlayState {
 
     /** Fed with whether the player route is on top; shows the browser again once a player that was open is gone. */
     fun onPlayerOpen(open: Boolean) {
+        playerOnTop = open
+        if (!open) queued?.let { show(it); return }
         if (!hidden) return
         if (open) {
             sawPlayer = true

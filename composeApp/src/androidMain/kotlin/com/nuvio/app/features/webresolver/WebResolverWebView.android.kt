@@ -1,6 +1,12 @@
 package com.nuvio.app.features.webresolver
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Color
+import android.view.View
+import android.widget.FrameLayout
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -21,6 +27,29 @@ import com.nuvio.app.features.fork.PopupAction
 import com.nuvio.app.features.fork.popupAction
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
+
+/** A page video shown fullscreen: [leave] takes its window view away and tells the page it was closed (once). */
+private class FullscreenVideo(
+    private val decor: ViewGroup,
+    private val holder: FrameLayout,
+    private val callback: WebChromeClient.CustomViewCallback,
+) {
+    var left = false
+        private set
+
+    fun leave() {
+        if (left) return
+        left = true
+        decor.removeView(holder)
+        callback.onCustomViewHidden()
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -95,6 +124,8 @@ internal actual fun WebResolverWebView(
                     )
                 }
 
+                var fullscreen: FullscreenVideo? = null
+
                 fun injectCosmetics(view: WebView) { // fork:browser:cosmetic
                     if (adBlock != null) view.evaluateJavascript(ForkBrowserScripts.COSMETIC_SCRIPT, null)
                 }
@@ -153,6 +184,26 @@ internal actual fun WebResolverWebView(
 
                     override fun onProgressChanged(view: WebView, newProgress: Int) {
                         if (newProgress in 20..90) injectCosmetics(view)
+                    }
+
+                    // A page video's fullscreen button: the video view covers the window until it is left, hidden or released.
+                    override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                        val decor = (context.findActivity()?.window?.decorView as? ViewGroup)
+                        if (decor == null) {
+                            callback.onCustomViewHidden()
+                            return
+                        }
+                        fullscreen?.leave()
+                        val holder = FrameLayout(context).apply {
+                            setBackgroundColor(Color.BLACK)
+                            addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                        }
+                        decor.addView(holder, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                        fullscreen = FullscreenVideo(decor, holder, callback)
+                    }
+
+                    override fun onHideCustomView() {
+                        fullscreen?.leave()
                     }
 
                     override fun onCreateWindow(
@@ -220,6 +271,11 @@ internal actual fun WebResolverWebView(
                         )
                     }
                 }
+                state.exitFullscreen = {
+                    val showing = fullscreen?.takeIf { !it.left }
+                    showing?.leave()
+                    showing != null
+                }
                 state.goBackAction = { if (canGoBack()) goBack() }
                 state.goForwardAction = { if (canGoForward()) goForward() }
                 state.reloadAction = { reload() }
@@ -238,7 +294,18 @@ internal actual fun WebResolverWebView(
                 loadUrl(request.url, request.headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
             }
         },
+        update = { webView ->
+            // Hidden under the player: the native view is really invisible (not just zero-sized) and a fullscreen video is left.
+            if (state.hidden) {
+                state.exitFullscreen?.invoke()
+                webView.visibility = View.INVISIBLE
+            } else {
+                webView.visibility = View.VISIBLE
+            }
+        },
         onRelease = { webView ->
+            state.exitFullscreen?.invoke()
+            state.exitFullscreen = null
             webView.stopLoading()
             webView.destroy()
         },

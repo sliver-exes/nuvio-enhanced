@@ -60,6 +60,12 @@ internal class WebResolverBrowserState {
     /** True when the page can step forward. */
     var canGoForward by mutableStateOf(false)
 
+    /** True while the browser is out of sight under the player: the platform web view is made invisible. */
+    var hidden by mutableStateOf(false)
+
+    /** Set by the platform web view; leaves a fullscreen page video. Returns true when one was showing. */
+    var exitFullscreen: (() -> Boolean)? = null
+
     /** The address the person typed or opened last; ad blocking never touches that site. */
     var typedUrl: String? = null
 

@@ -167,8 +167,8 @@ class DlSimSegmentsTest {
         val content = PatternContent(24L * 1024 * 1024)
         val route = server.route("/busy.mkv", content) {
             bytesPerSecond = 8L * 1024 * 1024
-            // Request 0 is the download's own GET, request 1 the probe; every later Range request is answered 429.
-            rangeFailFromIndex = 2
+            // Request 0 is the download's own plain GET (it announces Accept-Ranges, so there is no probe); every Range request after it is answered 429.
+            rangeFailFromIndex = 1
             rangeFailStatus = 429
         }
         val seconds = timed("/busy.mkv", content, SEGMENT_COUNT)

@@ -115,6 +115,7 @@ internal object ForkIosSegments {
             lease.release()
             return null
         }
+        InAppLogger.info("Downloads/iOS", "segmented transfer of ${request.destinationFileName}: ${plan.size} connections from byte ${resumeFromBytes} of $total")
         val runner = IosSegmentRunner(
             url = url,
             headers = request.sourceHeaders,

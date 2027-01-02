@@ -42,8 +42,11 @@ class DlSimResumeTest {
     private lateinit var server: SimServer
     private lateinit var context: Context
     private val size = 12L * 1024 * 1024
-    /** The three 64 KB samples of the check plus what a closed open-ended request had already put on the wire. */
-    private val probeSlack = 1536L shl 10
+    /**
+     * The three 64 KB samples of the check plus what the open-ended request that learns the headers had already put on the
+     * wire when it was closed (about 1.4 MB of socket buffer, measured). Fetching the finished part again would add 6 MB or more.
+     */
+    private val probeSlack = 2560L shl 10
 
     @Before
     fun setUp() {

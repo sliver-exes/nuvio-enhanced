@@ -222,7 +222,7 @@ private fun PosterGridTile(
                 )
             }
             // A cloud file without artwork shows a frame of the video; the poster replaces it when it arrives.
-            val frame = ForkThumbHooks.cloudFrame(item) // fork:thumbs:cloud
+            val frame = ForkThumbHooks.cloudFrame(item) ?: ForkThumbHooks.downloadedCardFrame(item) // fork:thumbs:cloud fork:thumbs:library-download
             if (item.poster == null && frame != null) {
                 AsyncImage(model = frame, contentDescription = item.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else if (item.poster == null) {

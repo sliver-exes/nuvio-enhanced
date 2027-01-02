@@ -1264,8 +1264,10 @@ object DownloadsRepository {
     /** Downloads queued without artwork get it from their title's details (see [DownloadArtworkBackfill]). */
     private fun backfillArtwork(items: List<DownloadItem> = _uiState.value.items) {
         if (isOfflineNow()) return
-        DownloadArtworkBackfill.schedule(items) { id, art -> scope.launch { setArtwork(id, art) } }
-        ForkNameArtwork.schedule(items) { id, art -> scope.launch { setArtwork(id, art) } } // fork:downloads:name-artwork
+        val apply: (String, ResolvedArtwork) -> Unit = { id, art -> scope.launch { setArtwork(id, art) } }
+        // fork:hotfix451: once the title pages were asked, the records they had nothing for go to the name lookup
+        DownloadArtworkBackfill.schedule(items, apply) { scope.launch { ForkNameArtwork.schedule(_uiState.value.items, apply) } }
+        ForkNameArtwork.schedule(items, apply) // fork:downloads:name-artwork
     }
 
     /** Fills the artwork a record lacks; what it already has stays. */

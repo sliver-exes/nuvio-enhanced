@@ -200,4 +200,50 @@ class ForkNameArtworkTest {
         ForkNameArtwork.resolve(items, lookup, { id, _ -> applied += id }, tried)
         assertEquals(listOf("a"), applied)
     }
+
+    // ---- hotfix 4.5.1 (issue 451 item 27): the two names of the report ----------------------------------------
+
+    @Test
+    fun theTwoReportedReleaseNamesParseAndAreSearched() {
+        val kill = RcloneNameParser.parse("Kill.Boksoon.2023.2160p.REPACK.NF.WEB-DL.DDP5.1.Atmos.HEVC-xxx.mkv")
+        assertEquals("Kill Boksoon", kill.title)
+        assertEquals(2023, kill.year)
+        val kingdom = RcloneNameParser.parse("Kingdom.of.the.Planet.of.the.Apes.2024.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-xxx.mkv")
+        assertEquals("Kingdom of the Planet of the Apes", kingdom.title)
+        assertEquals(2024, kingdom.year)
+        assertTrue(ForkNameArtwork.isSearchable("Kill.Boksoon.2023.2160p.REPACK.NF.WEB-DL.DDP5.1.Atmos.HEVC-xxx.mkv"))
+        assertTrue(ForkNameArtwork.isSearchable("Kingdom.of.the.Planet.of.the.Apes.2024.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-xxx.mkv"))
+    }
+
+    @Test
+    fun theReportedNamesResolveToTheRightTitleAndYear() = runTest {
+        tmdb(results(movie(1, "Kill Boksoon", 2023), movie(2, "Kill Bill: Vol. 1", 2003)))
+        val kill = ForkNameArtwork.posterFor("Kill.Boksoon.2023.2160p.REPACK.NF.WEB-DL.DDP5.1.Atmos.HEVC-xxx.mkv")
+        assertTrue(assertNotNull(kill).endsWith("/m1.jpg"), "poster: $kill")
+        tmdb(results(movie(3, "Kingdom of the Planet of the Apes", 2024), movie(4, "Kingdom of Heaven", 2005), movie(5, "Planet of the Apes", 1968)))
+        val kingdom = ForkNameArtwork.posterFor("Kingdom.of.the.Planet.of.the.Apes.2024.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-xxx.mkv")
+        assertTrue(assertNotNull(kingdom).endsWith("/m3.jpg"), "poster: $kingdom")
+        assertTrue(asked.single().contains("query=Kingdom of the Planet of the Apes"), "searched by the parsed title: ${asked.single()}")
+    }
+
+    @Test
+    fun aPlainTitleWithoutYearIsSearchedButOnlyAnExactTitleGivesAPoster() = runTest {
+        assertTrue(ForkNameArtwork.isSearchable("Kingdom Of The Planet Of The Apes.mkv"))
+        listOf("Holiday video.mp4", "Study Notes Lecture 04.mp4", "IMG_0042.mp4", "My holiday in Goa.mp4").forEach {
+            assertFalse(ForkNameArtwork.isSearchable(it), "left to the frame: $it")
+        }
+        tmdb(results(movie(3, "Kingdom of the Planet of the Apes", 2024), movie(5, "Planet of the Apes", 1968)))
+        assertTrue(assertNotNull(ForkNameArtwork.posterFor("Kingdom Of The Planet Of The Apes.mkv")).endsWith("/m3.jpg"))
+        // A name that is a title of nothing the service has close: no poster, the frame stays.
+        tmdb(results(movie(6, "Planet of the Apes", 1968)))
+        assertNull(ForkNameArtwork.posterFor("Kingdom Of The Planet Of The Apes.mkv"))
+    }
+
+    @Test
+    fun aCatalogueRecordWhoseTitlePageHasNoArtworkFallsBackToItsName() = runTest {
+        val item = record("cat451", metaId = "tt9999999", name = "Kill.Boksoon.2023.2160p.mkv")
+        assertFalse(ForkNameArtwork.needsName(item), "the id-based backfill goes first")
+        DownloadArtworkBackfill.resolve(listOf(item), lookup = { _, _ -> null }, apply = { _, _ -> error("nothing to apply") }, tried = HashSet())
+        assertTrue(ForkNameArtwork.needsName(item), "the page had none: the name is tried")
+    }
 }

@@ -47,7 +47,25 @@ internal object ForkNameArtwork {
     fun isSearchable(fileName: String): Boolean {
         val parsed = RcloneNameParser.parse(fileName)
         val query = RcloneLookupNames.query(fileName, parsed)
-        return !RcloneLookupNames.isWeak(query.title) && RcloneMatcher.isTitleLike(parsed, query)
+        if (RcloneLookupNames.isWeak(query.title)) return false
+        return RcloneMatcher.isTitleLike(parsed, query) || isPlainTitle(query.title) // fork:hotfix451
+    }
+
+    private val titleStopWords = setOf("a", "an", "and", "at", "for", "in", "of", "on", "or", "the", "to", "vs", "with")
+
+    /**
+     * A name with no year, episode or release tag that still reads as a film title: three or more words, letters only,
+     * each one capitalised (or a small joining word: "Kingdom Of The Planet Of The Apes"). The lookup's title-only
+     * threshold then wants a near-exact title, so a wrong poster is not picked; "Holiday video", "Lecture 04" and
+     * "IMG_0042" stay with the frame.
+     */
+    private fun isPlainTitle(title: String): Boolean {
+        val words = title.trim().split(' ').filter { it.isNotEmpty() }
+        if (words.size < 3) return false
+        return words.all { word ->
+            word.all { it.isLetter() || it == '\'' || it == ':' } &&
+                (word.lowercase() in titleStopWords || word.first().isUpperCase())
+        }
     }
 
     /** The name a record's poster is looked up by: the file name the link or the cloud gave, else the title. */
@@ -60,7 +78,8 @@ internal object ForkNameArtwork {
      */
     fun needsName(item: DownloadItem): Boolean =
         item.poster.isNullOrBlank() && item.background.isNullOrBlank() && item.episodeThumbnail.isNullOrBlank() &&
-            (item.parentMetaId.isBlank() || item.parentMetaId.startsWith(BROWSER_DOWNLOAD_ID_PREFIX) || RcloneItemRef.isRcloneId(item.parentMetaId)) &&
+            (item.parentMetaId.isBlank() || item.parentMetaId.startsWith(BROWSER_DOWNLOAD_ID_PREFIX) || RcloneItemRef.isRcloneId(item.parentMetaId) ||
+                DownloadArtworkBackfill.hasNoCatalogueArtwork(item.id)) && // fork:hotfix451: a catalogue record whose title page has no artwork
             nameOf(item) != null
 
     /**
@@ -101,8 +120,20 @@ internal object ForkNameArtwork {
 
     /** Starts [resolve] unless one is running; [apply] is called off the main thread. */
     fun schedule(items: List<DownloadItem>, apply: (String, ResolvedArtwork) -> Unit) {
-        if (job?.isActive == true) return
+        if (job?.isActive == true) {
+            later = items to apply // fork:hotfix451: a record that completes while a pass runs is not left until the next launch
+            return
+        }
         if (items.none { needsName(it) && it.id !in tried }) return
-        job = scope.launch { resolve(items, lookup, apply, tried, gapMs) }
+        job = scope.launch {
+            resolve(items, lookup, apply, tried, gapMs)
+            while (true) {
+                val (next, nextApply) = later ?: break
+                later = null
+                resolve(next, lookup, nextApply, tried, gapMs)
+            }
+        }
     }
+
+    private var later: Pair<List<DownloadItem>, (String, ResolvedArtwork) -> Unit>? = null
 }

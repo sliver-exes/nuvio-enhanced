@@ -154,7 +154,7 @@ private fun List<DownloadItem>.toLibraryItem(
         id = contentId,
         type = offlineMeta?.type?.ifBlank { null } ?: first.parentMetaType.ifBlank { defaultType },
         name = offlineMeta?.title?.ifBlank { null } ?: first.title,
-        poster = offlineMeta?.poster ?: first.poster,
+        poster = offlineMeta?.poster?.takeIf { it.isNotBlank() } ?: firstNotNullOfOrNull { it.poster?.takeIf(String::isNotBlank) }, // fork:hotfix451
         banner = offlineMeta?.background ?: first.background,
         logo = offlineMeta?.logo ?: first.logo,
         description = offlineMeta?.description,

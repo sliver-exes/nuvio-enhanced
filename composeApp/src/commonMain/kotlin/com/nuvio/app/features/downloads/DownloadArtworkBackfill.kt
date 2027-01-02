@@ -4,6 +4,8 @@ import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.library.BROWSER_DOWNLOAD_ID_PREFIX
 import com.nuvio.app.features.rclone.RcloneItemRef
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +29,12 @@ internal object DownloadArtworkBackfill {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val tried = HashSet<String>()
     private var job: Job? = null
+
+    // fork:hotfix451: records whose title page was asked and held no artwork; the file name is tried for them (ForkNameArtwork).
+    private val noArtwork = HashSet<String>()
+    private val noArtworkLock = SynchronizedObject()
+
+    fun hasNoCatalogueArtwork(downloadId: String): Boolean = synchronized(noArtworkLock) { downloadId in noArtwork }
 
     fun needsArtwork(item: DownloadItem): Boolean =
         item.poster.isNullOrBlank() && item.background.isNullOrBlank() && item.episodeThumbnail.isNullOrBlank() &&
@@ -85,12 +93,13 @@ internal object DownloadArtworkBackfill {
                     continue
                 }
             }
-            artworkOf(item, meta)?.let { apply(item.id, it) }
+            val found = artworkOf(item, meta)
+            if (found != null) apply(item.id, found) else synchronized(noArtworkLock) { noArtwork += item.id } // fork:hotfix451
         }
     }
 
     /** Starts [resolve] over the app's details repository unless one is running; [apply] is called off the main thread. */
-    fun schedule(items: List<DownloadItem>, apply: (String, ResolvedArtwork) -> Unit) {
+    fun schedule(items: List<DownloadItem>, apply: (String, ResolvedArtwork) -> Unit, done: () -> Unit = {}) {
         if (job?.isActive == true) return
         if (items.none { needsArtwork(it) && it.id !in tried }) return
         job = scope.launch {
@@ -100,6 +109,7 @@ internal object DownloadArtworkBackfill {
                 apply = apply,
                 tried = tried,
             )
+            done() // fork:hotfix451
         }
     }
 }

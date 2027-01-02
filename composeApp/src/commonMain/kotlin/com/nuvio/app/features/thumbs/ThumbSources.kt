@@ -28,6 +28,13 @@ internal fun DownloadItem.frameSource(): FrameSource? {
     return FrameSource(key = "dl:$id:$fileName", source = uri)
 }
 
+/**
+ * The finished download a library card with no poster stands for (its content id is [contentId]): the newest one that
+ * has a file to read, or null. The Downloaded grid draws a frame of it in place of the poster. // fork:hotfix451
+ */
+internal fun List<DownloadItem>.frameRecordFor(contentId: String): DownloadItem? =
+    filter { it.contentId == contentId && it.frameSource() != null }.maxByOrNull { it.updatedAtEpochMs }
+
 /** The rclone file a poster card stands for; null for a folder, an archive, a playlist or any other title. */
 internal fun MetaPreview.cloudFile(): RcloneItemRef? {
     val ref = RcloneItemRef.parse(id) ?: return null

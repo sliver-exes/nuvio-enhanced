@@ -2431,6 +2431,7 @@
     <string name="details_status">Status</string>
     <string name="details_videos">Videos</string>
     <string name="details_episode_badge_file">FILE</string>
+    <string name="downloads_file_missing">The downloaded file is missing. Delete this download and add it again.</string>
     <string name="downloads_enqueue_missing_url">No direct stream link available</string>
     <string name="downloads_enqueue_torrents_disabled">Turn on P2P streaming in Settings to download torrents</string>
     <string name="downloads_enqueue_p2p_disabled">Turn on P2P streaming in settings to download torrents</string>

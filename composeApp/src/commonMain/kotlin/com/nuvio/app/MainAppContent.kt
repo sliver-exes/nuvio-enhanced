@@ -867,6 +867,8 @@ internal fun MainAppContent(
 
                     AppDeepLink.Downloads -> {
                         InAppLogger.info("App/DeepLink", "downloads")
+                        // The in-app browser is drawn above everything; it would hide the Downloads screen.
+                        WebResolverHost.closeBrowser()
                         activateTab(AppScreenTab.Library)
                         navController.navigate(DownloadsRoute(downloadsTitle)) {
                             launchSingleTop = true
@@ -985,7 +987,11 @@ internal fun MainAppContent(
             }
             val sourceUrl = sourceUrlOverride ?: partial?.url ?: DownloadsRepository.resolvePlayableUri(item)
             if (sourceUrl == null) {
-                if (DownloadsRepository.isFolderAccessLost(item)) folderAccessPromptVisible = true
+                if (DownloadsRepository.isFolderAccessLost(item)) {
+                    folderAccessPromptVisible = true
+                } else {
+                    NuvioToastController.show(getString(Res.string.downloads_file_missing))
+                }
                 return
             }
             // A download that is really a zip of one video asks first: extract it, or play it in place.

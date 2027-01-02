@@ -164,7 +164,8 @@ private fun List<DownloadItem>.toLibraryItem(
         genres = offlineMeta?.genres.orEmpty(),
         posterShape = PosterShape.Poster,
         imdbId = contentId.takeIf { it.startsWith("tt") },
-        savedAtEpochMs = maxOf { it.updatedAtEpochMs },
+        // createdAt, not updatedAt: progress ticks re-stamp updatedAt and would reshuffle the cards.
+        savedAtEpochMs = maxOf { it.createdAtEpochMs },
     )
 }
 

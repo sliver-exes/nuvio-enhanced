@@ -15,6 +15,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.core.deeplink.AppDeepLinkRepository
+import com.nuvio.app.core.deeplink.buildDownloadsDeepLinkUrl
 import com.nuvio.app.features.downloads.DownloadDeleteConfirmation
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadStatus
@@ -47,7 +49,14 @@ internal class DownloadedTab(
             val browserFile = downloads.items.firstOrNull {
                 it.status == DownloadStatus.Completed && it.parentMetaId == item.id && item.id.startsWith(BROWSER_DOWNLOAD_ID_PREFIX)
             }
-            if (browserFile != null && onOpenDownload != null) onOpenDownload.invoke(browserFile) else base?.invoke(item)
+            when {
+                browserFile != null && onOpenDownload != null -> onOpenDownload.invoke(browserFile)
+                // Still running, paused, queued or failed: there is no catalogue page behind this id, so the
+                // Downloads screen (with its actions) is the place to open.
+                item.id.startsWith(BROWSER_DOWNLOAD_ID_PREFIX) && downloads.items.any { it.parentMetaId == item.id } ->
+                    AppDeepLinkRepository.handleUrl(buildDownloadsDeepLinkUrl())
+                else -> base?.invoke(item)
+            }
         }
     }
 

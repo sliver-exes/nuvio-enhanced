@@ -5,6 +5,7 @@ package com.nuvio.app.core.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -285,6 +286,7 @@ private fun decodeAnimation(
     targetWidth: Int,
     targetHeight: Int,
     budgetBytes: Long,
+    onSingleFrame: () -> Unit = {},
 ): AnimationFrames? {
     val data = runCatching { Data.makeFromBytes(source) }.getOrNull() ?: return null
     val codec = runCatching { Codec.makeFromData(data) }.getOrNull()
@@ -296,7 +298,10 @@ private fun decodeAnimation(
     var sourceBitmap: Bitmap? = null
     try {
         val frameCount = codec.frameCount
-        if (frameCount <= 1) return null
+        if (frameCount <= 1) {
+            onSingleFrame()
+            return null
+        }
 
         val info = codec.imageInfo
         val sourceWidth = info.width
@@ -513,9 +518,24 @@ private fun bucket(value: Int): Int {
     return ((clamped + SizeBucketPx - 1) / SizeBucketPx) * SizeBucketPx
 }
 
+// fork:perf:static-webp-negative-cache
+// URLs whose file decoded to a single frame. Static .webp badges look animated by extension, so
+// remember the result and let Coil take them straight away instead of repeating fetch and decode.
+private const val MaxStaticUrlMemory = 512
+private val staticSourceUrls = LinkedHashSet<String>()
+
+private fun rememberStaticSource(url: String) {
+    staticSourceUrls.remove(url)
+    staticSourceUrls.add(url)
+    while (staticSourceUrls.size > MaxStaticUrlMemory) {
+        staticSourceUrls.remove(staticSourceUrls.first())
+    }
+}
+
 private suspend fun acquireShared(url: String, targetWidth: Int, targetHeight: Int): SharedAnimation? {
     installLifecycleObservers()
     if (animationsHeldForPlayback) return null
+    if (url in staticSourceUrls) return null
     val key = "$url|${targetWidth}x$targetHeight"
 
     registry[key]?.let { existing ->
@@ -531,12 +551,23 @@ private suspend fun acquireShared(url: String, targetWidth: Int, targetHeight: I
         val remaining = MaxAnimationBudgetBytes - budgetUsedBytes
         if (remaining <= 0) return@async null
 
+        var singleFrame = false
         val animation = decodeSemaphore.withPermit {
             if (animationsHeldForPlayback) return@withPermit null
             withContext(Dispatchers.Default) {
-                decodeAnimation(bytes, targetWidth, targetHeight, MaxAnimationBudgetBytes - budgetUsedBytes)
+                decodeAnimation(
+                    bytes,
+                    targetWidth,
+                    targetHeight,
+                    MaxAnimationBudgetBytes - budgetUsedBytes,
+                    onSingleFrame = { singleFrame = true },
+                )
             }
-        } ?: return@async null
+        }
+        if (animation == null) {
+            if (singleFrame) rememberStaticSource(url)
+            return@async null
+        }
 
         registry[key]?.let { return@async it }
         if (animationsHeldForPlayback) return@async null
@@ -612,8 +643,11 @@ private fun evictIfIdle(key: String) {
 // Compose entry point
 // ---------------------------------------------------------------------------
 
+private val NoFrame: State<ImageBitmap?> = mutableStateOf(null)
+
 internal class AnimatedFrame(
-    val bitmap: ImageBitmap?,
+    // fork:perf:frame-draw-phase — read inside a draw scope so a tick invalidates draw only.
+    val frame: State<ImageBitmap?>,
     val unavailable: Boolean,
 )
 
@@ -654,5 +688,8 @@ internal fun rememberAnimatedFrame(
         }
     }
 
-    return AnimatedFrame(bitmap = shared?.frame?.value, unavailable = unavailable)
+    val current = shared
+    return remember(current, unavailable) {
+        AnimatedFrame(frame = current?.frame ?: NoFrame, unavailable = unavailable)
+    }
 }

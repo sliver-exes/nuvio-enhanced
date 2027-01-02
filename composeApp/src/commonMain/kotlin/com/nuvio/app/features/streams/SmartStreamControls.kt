@@ -704,7 +704,7 @@ private fun SmartFiltersSheet(state: SmartStreamsState, onDismiss: () -> Unit, l
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SecondaryButton(
                 text = stringResource(Res.string.smart_streams_reset),
-                onClick = { updateFilters { SmartStreamFilters() } },
+                onClick = { updateFilters { SmartStreamFilters() }; ForkStreamAudioFilter.reset() }, // fork:streams:audio-reset
                 modifier = Modifier.weight(1f),
             )
             PrimaryButton(

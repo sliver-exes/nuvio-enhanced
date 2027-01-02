@@ -346,7 +346,9 @@ object DownloadsRepository {
         ensureLoaded()
         val streamKey = ForkStreamKeys.of(stream)
         val result = ForkDownloadGate.atomically {
-            if (activeStreamDownload(_uiState.value.items, videoId, streamKey) != null) {
+            val running = activeStreamDownload(_uiState.value.items, videoId, streamKey)
+            if (running != null) {
+                if (running.status == DownloadStatus.Paused) resumeDownload(running.id) // fork:downloads:resume-paused
                 DownloadEnqueueResult.Started
             } else {
                 enqueueFromStreamCore(
@@ -509,7 +511,7 @@ object DownloadsRepository {
         }
         currentItems.add(0, queuedItem)
         publish(currentItems)
-        persist()
+        persist(writeThrough = true) // a kill right after the tap must not lose the queued item
         advanceDownloadQueue()
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: queuedItem
 
@@ -530,7 +532,9 @@ object DownloadsRepository {
     fun enqueueFromUrl(url: String, headers: Map<String, String>, fileName: String?): DownloadEnqueueResult { // fork:downloads:single-flight
         ensureLoaded()
         val result = ForkDownloadGate.atomically {
-            if (activeUrlDownload(_uiState.value.items, url) != null) {
+            val running = activeUrlDownload(_uiState.value.items, url)
+            if (running != null) {
+                if (running.status == DownloadStatus.Paused) resumeDownload(running.id) // fork:downloads:resume-paused
                 DownloadEnqueueResult.Started
             } else {
                 enqueueFromUrlCore(url, headers, fileName)
@@ -1309,7 +1313,9 @@ object DownloadsRepository {
         if (changed) {
             publish(updated)
             val item = updated.firstOrNull { it.id == downloadId }
-            if (item == null || item.status != DownloadStatus.Downloading || shouldPersistProgress(item)) persist()
+            // A state change (done, failed, paused) is written before this returns; a progress tick is only queued.
+            if (item == null || item.status != DownloadStatus.Downloading) persist(writeThrough = true)
+            else if (shouldPersistProgress(item)) persist()
         }
     }
 
@@ -1375,13 +1381,13 @@ object DownloadsRepository {
     private var writtenSequence = 0L
     private var pendingItems: List<DownloadItem>? = null
 
-    private fun persist() {
+    private fun persist(writeThrough: Boolean = false) {
         val mySequence = synchronized(persistLock) {
             persistSequence += 1
             pendingItems = _uiState.value.items
             persistSequence
         }
-        scope.launch(Dispatchers.Default) {
+        val write = {
             synchronized(writeLock) {
                 val items = synchronized(persistLock) {
                     if (mySequence <= writtenSequence) return@synchronized null
@@ -1391,6 +1397,8 @@ object DownloadsRepository {
                 DownloadsStorage.savePayload(DownloadsCodec.encodePayload(items))
             }
         }
+        // Write-through (enqueue, completion) runs here so a process kill cannot lose it; the rest runs off main.
+        if (writeThrough) write() else scope.launch(Dispatchers.Default) { write() }
     }
 
     private fun nextDownloadId(nowEpochMs: Long): String {

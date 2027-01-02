@@ -1,5 +1,7 @@
 package com.nuvio.app.features.thumbs
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,16 +48,15 @@ internal fun rememberCloudFrame(ref: RcloneItemRef?, enabled: Boolean): String? 
         if (!enabled || ref == null || frame != null) return@LaunchedEffect
         val key = "rclone:${ref.remote}:${ref.path}"
         // A frame already on disk costs nothing; a new one costs reads from the cloud, so those are counted.
-        frame = VideoFrames.cached(key) ?: run {
-            if (!CloudFrameBudget.take()) return@run null
+        frame = VideoFrames.cached(key) ?: VideoFrames.frameFrom(key, remote = true, admit = CloudFrameBudget::take) {
             val playback = try {
                 RcloneLibrary.playback(ref.remote, ref.path, knownSubtitleNames = emptyList())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 null
-            } ?: return@run null
-            VideoFrames.frameFor(key, playback.url, playback.headers, remote = true)
+            }
+            playback?.let { VideoFrameStore.Source(it.url, it.headers) }
         }
     }
     return frame
@@ -65,5 +66,6 @@ internal const val CLOUD_SESSION_LIMIT = 80
 
 private object CloudFrameBudget {
     private var used = 0
-    fun take(): Boolean = if (used >= CLOUD_SESSION_LIMIT) false else { used++; true }
+    private val lock = SynchronizedObject()
+    fun take(): Boolean = synchronized(lock) { if (used >= CLOUD_SESSION_LIMIT) false else { used++; true } }
 }

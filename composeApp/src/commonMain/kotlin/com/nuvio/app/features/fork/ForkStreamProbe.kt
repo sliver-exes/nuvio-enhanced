@@ -4,8 +4,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import com.nuvio.app.core.ui.NuvioTokens
-import com.nuvio.app.features.streams.StreamBadge
-import com.nuvio.app.features.streams.StreamLabelBadge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.streams.StreamBadgeChipDefaults
+import com.nuvio.app.features.streams.StreamBadgeChipSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -137,13 +152,18 @@ internal class StreamProbeScheduler(
     }
 }
 
+/** The live download figures of the streams screen's title; the holder is stable, rows read their own text from it. */
+internal val LocalForkDownloadBadge = staticCompositionLocalOf<DownloadBadgeSource?> { null }
+
 internal object ForkStreamProbeHooks {
     private val scheduler = StreamProbeScheduler(now = { com.nuvio.app.features.downloads.DownloadsClock.nowEpochMs() })
 
     /**
-     * The tags in the top-right corner of a stream card: "Page" for a web page, the HTTP status ("403") for a link
-     * that answered with an error. The probe starts only when the card is composed (a visible row) and stays for
-     * 400 ms, so a fast scroll probes nothing. Nothing is hidden: a link that answers badly is tagged, never dropped.
+     * The tags of a stream card, inside its name row: the live download ("Downloading 42%", "Failed"), "Page" for a web
+     * page, the HTTP status ("403") for a link that answered with an error. The probe starts only when the card is
+     * composed (a visible row) and stays for 400 ms, so a fast scroll probes nothing. Nothing is hidden: a link that
+     * answers badly is tagged, never dropped. The download text is derived per row, so a tick recomposes only a row
+     * whose text changed.
      */
     @Composable
     fun Tags(stream: StreamItem, modifier: Modifier = Modifier) {
@@ -153,12 +173,16 @@ internal object ForkStreamProbeHooks {
             delay(STREAM_PROBE_DEBOUNCE_MS)
             value = scheduler.probe(stream)
         }
+        val badge = LocalForkDownloadBadge.current
+        val liveText by remember(stream, badge) { derivedStateOf { badge?.textFor(stream) } }
         val tags = streamTags(stream.isPageByShape(), probe)
-        if (tags.isEmpty()) return
+        val download = liveText
+        if (tags.isEmpty() && download == null) return
         Row(
-            modifier = modifier.padding(top = NuvioTokens.Space.s8, end = NuvioTokens.Space.s8),
+            modifier = modifier.padding(start = NuvioTokens.Space.s8),
             horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
         ) {
+            if (download != null) ForkTag(download)
             tags.forEach { tag ->
                 ForkTag(
                     when (tag) {
@@ -171,11 +195,38 @@ internal object ForkStreamProbeHooks {
     }
 }
 
-/** The one tag look of the fork's additions: the stream list's own label badge (same pill as the source and size tags). */
+/**
+ * The one tag look of the fork's additions: the stream list's own label pill (same colours, radius and type as the
+ * source and size tags), but it grows with the font, cuts a long text with an ellipsis and is capped in width.
+ */
 @Composable
 internal fun ForkTag(text: String, modifier: Modifier = Modifier) {
-    Box(modifier = modifier) { StreamLabelBadge(StreamBadge(name = text)) }
+    val shape = StreamBadgeChipDefaults.shape
+    Box(
+        modifier = modifier
+            .widthIn(max = FORK_TAG_MAX_WIDTH)
+            .heightIn(min = StreamBadgeChipSize.STREAM.containerHeight)
+            .clip(shape)
+            .background(MaterialTheme.nuvio.colors.surfacePopover)
+            .padding(horizontal = StreamBadgeChipDefaults.fileSizeHorizontalPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = StreamBadgeChipDefaults.fileSizeFontSize,
+                lineHeight = StreamBadgeChipDefaults.fileSizeLineHeight,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = StreamBadgeChipDefaults.fileSizeLetterSpacing,
+            ),
+            color = MaterialTheme.nuvio.colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
+
+private val FORK_TAG_MAX_WIDTH = 160.dp
 
 internal sealed interface StreamTag {
     data object Page : StreamTag

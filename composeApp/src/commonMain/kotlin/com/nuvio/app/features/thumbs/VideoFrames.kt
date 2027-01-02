@@ -6,11 +6,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileSystem
 import okio.Path.Companion.toPath
@@ -39,6 +42,9 @@ internal class VideoFrameStore(
 ) {
     private val gate = Semaphore(concurrency)
     private val failed = HashSet<String>()
+    private val failedLock = SynchronizedObject()
+    private fun markFailed(key: String) = synchronized(failedLock) { failed += key }
+    private fun hasFailed(key: String) = synchronized(failedLock) { key in failed }
     private var pruned = false
 
     private fun fileFor(key: String): String? = dir()?.let { "$it/${key.encodeUtf8().sha1().hex()}.jpg" }
@@ -49,22 +55,38 @@ internal class VideoFrameStore(
         return if (FileSystem.SYSTEM.exists(file.toPath())) "file://$file" else null
     }
 
+    /** Where a frame is read from; [headers] go with an http address. */
+    class Source(val address: String, val headers: Map<String, String> = emptyMap())
+
     /**
      * The address (`file://...`) of the frame for [key], taken from [source] when it is not on disk yet.
      * [remote]: [source] is a network address, so the frame is taken from near the start (less to read).
      */
-    suspend fun frameFor(key: String, source: String, headers: Map<String, String> = emptyMap(), remote: Boolean = false): String? {
+    suspend fun frameFor(key: String, source: String, headers: Map<String, String> = emptyMap(), remote: Boolean = false): String? =
+        frameFrom(key, remote) { Source(source, headers) }
+
+    /**
+     * Like [frameFor], but the source is found by [open] only once this row has its turn (a permit) and [admit] says
+     * yes: a long scroll of cancelled cards spends neither the lookups nor a per-launch budget. [admit] false leaves
+     * the key untouched (asked again later); [open] null counts as a failed video.
+     */
+    suspend fun frameFrom(key: String, remote: Boolean, admit: () -> Boolean = { true }, open: suspend () -> Source?): String? {
         val file = fileFor(key) ?: return null
         val path = file.toPath()
         if (FileSystem.SYSTEM.exists(path)) return "file://$file"
-        if (key in failed) return null
+        if (hasFailed(key)) return null
         return try {
             gate.withPermit {
                 withContext(Dispatchers.Default) {
                     if (FileSystem.SYSTEM.exists(path)) return@withContext "file://$file"
-                    val bytes = grab(source, headers, MAX_WIDTH_PX, if (remote) REMOTE_AT_MS else LOCAL_AT_MS)
+                    if (!admit()) return@withContext null
+                    val source = open()
+                    val bytes = source?.let {
+                        // A server that stalls holds one of the few permits: give up after a while.
+                        withTimeoutOrNull(GRAB_TIMEOUT_MS) { grab(it.address, it.headers, MAX_WIDTH_PX, if (remote) REMOTE_AT_MS else LOCAL_AT_MS) }
+                    }
                     if (bytes == null || bytes.isEmpty()) {
-                        failed += key
+                        markFailed(key)
                         return@withContext null
                     }
                     val tmp = "$file.tmp".toPath()
@@ -77,7 +99,7 @@ internal class VideoFrameStore(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            failed += key
+            markFailed(key)
             null
         }
     }
@@ -104,6 +126,7 @@ internal class VideoFrameStore(
         const val KEEP_FILES = 600
         const val LOCAL_AT_MS = 60_000L
         const val REMOTE_AT_MS = 20_000L
+        const val GRAB_TIMEOUT_MS = 30_000L
     }
 }
 
@@ -112,6 +135,9 @@ internal object VideoFrames {
     private val store = VideoFrameStore(::videoFrameCacheDir, ::grabVideoFrameJpeg)
 
     fun cached(key: String): String? = store.cached(key)
+
+    suspend fun frameFrom(key: String, remote: Boolean, admit: () -> Boolean = { true }, open: suspend () -> VideoFrameStore.Source?): String? =
+        store.frameFrom(key, remote, admit, open)
 
     suspend fun frameFor(key: String, source: String, headers: Map<String, String> = emptyMap(), remote: Boolean = false): String? =
         store.frameFor(key, source, headers, remote)

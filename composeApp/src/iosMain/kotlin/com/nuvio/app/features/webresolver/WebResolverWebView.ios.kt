@@ -19,8 +19,6 @@ import platform.Foundation.NSURLResponse
 import platform.Foundation.NSURLRequestUseProtocolCachePolicy
 import platform.Foundation.setValue
 import platform.Foundation.valueForHTTPHeaderField
-import platform.WebKit.WKContentRuleList
-import platform.WebKit.WKContentRuleListStore
 import platform.WebKit.WKDownload
 import platform.WebKit.WKDownloadDelegateProtocol
 import platform.WebKit.WKNavigation
@@ -137,7 +135,7 @@ internal actual fun WebResolverWebView(
             if (adBlock == null) {
                 firstLoad()
             } else {
-                // The rule list is compiled once per list content and cached by its hash; the first page waits for it.
+                // The rule list is compiled once per list content and cached by its hash; the first page waits only for the store's answer.
                 installAdBlockRules(configuration, adBlock, onReady = firstLoad)
             }
         }
@@ -370,35 +368,9 @@ private fun loadWebPage(webView: WKWebView, url: String, headers: Map<String, St
     webView.loadRequest(pageRequest)
 }
 
-/**
- * Adds the ad rule list to [configuration]: looked up by the list's hash first, compiled only when the
- * store does not hold it yet. [onReady] runs once either way (a failed compile just loads without blocking).
- */
-private fun installAdBlockRules(configuration: WKWebViewConfiguration, list: AdBlockList, onReady: () -> Unit) {
-    val identifier = "nuvio-adblock-${list.hash}"
-    val store = WKContentRuleListStore.defaultStore()
-    if (store == null) {
-        onReady()
-        return
-    }
-    fun attach(rules: WKContentRuleList?) {
-        if (rules != null) configuration.userContentController.addContentRuleList(rules)
-        onReady()
-    }
-    store.lookUpContentRuleListForIdentifier(identifier) { cached: WKContentRuleList?, _: NSError? ->
-        if (cached != null) {
-            attach(cached)
-        } else {
-            // fork:browser:adblock-lists: the full list is large; compiling it once can take a while, so the first page
-            // does not wait for it. The navigation rules (listed hops, popups) already work; the rule list joins when
-            // compiled and is found by its hash from then on.
-            onReady()
-            store.compileContentRuleListForIdentifier(identifier, list.contentRuleListJson()) { compiled: WKContentRuleList?, _: NSError? ->
-                if (compiled != null) configuration.userContentController.addContentRuleList(compiled)
-            }
-        }
-    }
-}
+/** Adds the ad rule list to [configuration] (compiled once per content, see [ForkIosAdRules]); [onReady] runs once. */
+private fun installAdBlockRules(configuration: WKWebViewConfiguration, list: AdBlockList, onReady: () -> Unit) =
+    ForkIosAdRules.install(configuration, list, onReady) // fork:browser:adblock-lists
 
 /** Cookie header value the store holds for [host], or null; the stored cookies are read asynchronously. */
 private fun readCookieHeader(store: WKWebsiteDataStore, host: String, deliver: (String?) -> Unit) {

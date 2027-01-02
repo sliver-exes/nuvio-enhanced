@@ -21,13 +21,18 @@ DIRS = ["rclone/sim", "sim/dl", "sim/svc", "sim/pinfo"]
 
 
 def static_classes():
+    """Test classes by name with their @Test count. A file may hold more than one (RcloneCloudCardsSimTest sits in
+    RcloneCloudMetaSimTest.kt), so the file is cut at every top-level `class` line."""
     found = {}
     for d in DIRS:
         for path in sorted(glob.glob(os.path.join(SRC, d, "*.kt"))):
             text = open(path, encoding="utf-8").read()
-            n = len(re.findall(r"^\s*@Test\b", text, re.M))
-            if n:
-                found[d.replace("/", ".") + "." + os.path.basename(path)[:-3]] = n
+            marks = list(re.finditer(r"^class (\w+)", text, re.M))
+            for i, m in enumerate(marks):
+                end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+                n = len(re.findall(r"^\s*@Test\b", text[m.end():end], re.M))
+                if n:
+                    found[d.replace("/", ".") + "." + m.group(1)] = n
     return found
 
 

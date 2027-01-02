@@ -106,7 +106,7 @@ internal fun ActiveDownloadRow(
     val queuedTorrents by DownloadTorrentStatsStore.queued.collectAsState()
     DownloadRow(
         artwork = {
-            DownloadThumbnail(urls = item.landscapeArtworkChain())
+            DownloadThumbnail(urls = item.landscapeArtworkChain(), item = item)
         },
         title = if (inShowPage) item.episodeDisplayTitle() else item.title,
         subtitle = null,
@@ -249,6 +249,7 @@ internal fun DownloadedEpisodeRow(
             DownloadThumbnail(
                 urls = item.landscapeArtworkChain(),
                 watchProgress = watchStatus.progress,
+                item = item,
             )
         },
         title = item.episodeDisplayTitle(),

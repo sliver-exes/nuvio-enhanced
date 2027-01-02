@@ -76,6 +76,7 @@ object DownloadsRepository {
         ArchiveSubtitleTemp.sweep()
         observeInputs()
         backfillSkipIntervals()
+        backfillArtwork() // fork:downloads:artwork
         // Extractions that were running when the app closed continue (one stored string read when there are none).
         ArchiveJobs.resumePending()
     }
@@ -146,6 +147,7 @@ object DownloadsRepository {
                     resumeFolderPaused()
                     advanceDownloadQueue()
                     backfillSkipIntervals()
+                    backfillArtwork() // fork:downloads:artwork
                 }
             }
             .launchIn(scope)
@@ -340,8 +342,9 @@ object DownloadsRepository {
         ensureLoaded()
         val before = _uiState.value.items.mapTo(HashSet()) { it.id }
         val result = enqueueFromStreamCore(
-            contentType, videoId, parentMetaId, parentMetaType, title, logo, poster, background,
-            seasonNumber, episodeNumber, episodeTitle, episodeThumbnail, stream, episodeOverview, showMeta, archivePick,
+            contentType, videoId, parentMetaId, parentMetaType, title, logo,
+            poster ?: showMeta?.poster ?: OfflineMetadataRepository[parentMetaId]?.poster, // fork:downloads:artwork
+            background, seasonNumber, episodeNumber, episodeTitle, episodeThumbnail, stream, episodeOverview, showMeta, archivePick,
         )
         ForkDownloadBannerHooks.enqueued(title, result, before, _uiState.value.items)
         return result
@@ -1174,6 +1177,21 @@ object DownloadsRepository {
         }
     }
 
+    // region fork:downloads:artwork
+
+    /** Downloads queued without artwork get it from their title's details (see [DownloadArtworkBackfill]). */
+    private fun backfillArtwork(items: List<DownloadItem> = _uiState.value.items) {
+        if (isOfflineNow()) return
+        DownloadArtworkBackfill.schedule(items) { id, art -> scope.launch { setArtwork(id, art) } }
+    }
+
+    /** Fills the artwork a record lacks; what it already has stays. */
+    internal fun setArtwork(downloadId: String, art: ResolvedArtwork) {
+        mutateItem(downloadId) { DownloadArtworkBackfill.merge(it, art) }
+    }
+
+    // endregion
+
     private fun isOfflineNow(): Boolean =
         com.nuvio.app.core.network.NetworkStatusRepository.uiState.value.condition ==
             com.nuvio.app.core.network.NetworkCondition.NoInternet
@@ -1307,6 +1325,7 @@ object DownloadsRepository {
         val previousStatuses = _uiState.value.items.associate { it.id to it.status }
         if (items.any { it.status == DownloadStatus.Completed && previousStatuses[it.id].let { status -> status != null && status != DownloadStatus.Completed } }) {
             _hasUnseenCompleted.value = true
+            backfillArtwork(items) // fork:downloads:artwork
         }
         setStoredState(DownloadsUiState(items = items))
         OfflineMetadataRepository.setDownloads(items)

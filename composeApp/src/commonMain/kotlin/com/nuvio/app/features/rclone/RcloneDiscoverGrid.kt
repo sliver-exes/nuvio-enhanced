@@ -343,7 +343,11 @@ internal fun rememberCloudGridModel(
                     // cannot find the episodes again by title.
                     group != null && !RcloneTitles.opensAsSeries(group) ->
                         group.episodes.firstOrNull()?.let { actions.onVideo(it.hit.toMetaPreview()) }
-                    hit != null -> actions.onVideo(hit.toMetaPreview())
+                    hit != null -> actions.onVideo(
+                        hit.toMetaPreview().let { base ->
+                            if (gridView == CloudGridView.Folder) RcloneSiblings.preview(hit, built.files.values, base) else base // fork:cloud:siblings
+                        },
+                    )
                     card.kind == CloudCardKind.Folder -> actions.onEnter(RclonePaths.name(card.path))
                     else -> actions.onPlaylist(card.toPreview())
                 }

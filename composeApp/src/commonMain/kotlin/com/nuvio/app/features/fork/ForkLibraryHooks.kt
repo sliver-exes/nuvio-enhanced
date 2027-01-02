@@ -68,6 +68,10 @@ internal object ForkLibraryHooks {
     fun saveTarget(meta: com.nuvio.app.features.details.MetaDetails): com.nuvio.app.features.details.MetaDetails =
         com.nuvio.app.features.rclone.RcloneTracking.saveTarget(meta)
 
+    /** `// fork:library:cloud-folder` - a cloud folder saved in the Library opens as a folder to browse; true when it did. */
+    fun openCloudFolder(id: String, showSearchTab: () -> Unit): Boolean =
+        com.nuvio.app.features.rclone.RcloneLibraryFolders.open(id, showSearchTab)
+
     private val log = Logger.withTag("ForkLibraryHooks")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 

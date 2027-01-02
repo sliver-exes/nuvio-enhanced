@@ -68,6 +68,7 @@ import com.nuvio.app.navigation.posterNavigationEntry
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.memory.PlaybackActivity
 import com.nuvio.app.fork.ForkAppHooks
+import com.nuvio.app.fork.ForkLibraryHooks
 import com.nuvio.app.core.memory.PlaybackDiagnostics
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.auth.DeviceSessionRegistration
@@ -1472,7 +1473,8 @@ internal fun MainAppContent(
                 DetailRoute(type = item.type, id = item.id, title = item.name),
             )
         }
-        val openLibraryItem: (LibraryItem) -> Unit = { item ->
+        val openLibraryItem: (LibraryItem) -> Unit = openLibraryItem@{ item ->
+            if (ForkLibraryHooks.openCloudFolder(item.id) { activateTab(AppScreenTab.Search) }) return@openLibraryItem // fork:library:cloud-folder
             val download = item.takeIf { it.type.equals("movie", ignoreCase = true) }
                 ?.let { DownloadsRepository.findPlayableDownload(parentMetaId = it.id) }
             if (download != null) libraryPlayChoice = item to download else openLibraryDetails(item)

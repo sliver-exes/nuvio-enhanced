@@ -1,5 +1,6 @@
 package com.nuvio.app.features.home.components
 
+import com.nuvio.app.fork.ForkThumbHooks
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -220,7 +221,11 @@ private fun PosterGridTile(
                     contentScale = ContentScale.Crop,
                 )
             }
-            if (item.poster == null) {
+            // A cloud file without artwork shows a frame of the video; the poster replaces it when it arrives.
+            val frame = ForkThumbHooks.cloudFrame(item) // fork:thumbs:cloud
+            if (item.poster == null && frame != null) {
+                AsyncImage(model = frame, contentDescription = item.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else if (item.poster == null) {
                 // A card without artwork (cloud folder, unmatched film, browser download) is never blank: a glyph stands in.
                 posterPlaceholderGlyph(item)?.let { glyph ->
                     Icon(

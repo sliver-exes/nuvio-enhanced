@@ -113,6 +113,7 @@ internal class GrowingFileResponder(
 
     private fun stream(connection: GrowingConnection, start: Long, endInclusive: Long) {
         val reader = file.openReader() ?: return
+        val remote = GrowingRemoteReads(file) // fork:dl:partial-remote
         try {
             val buffer = ByteArray(CHUNK_BYTES)
             var position = start
@@ -121,7 +122,7 @@ internal class GrowingFileResponder(
             while (position <= endInclusive) {
                 // Read the flag before the prefix: bytes landing in between are seen on the next turn.
                 val running = file.isRunning()
-                val available = file.availableAt(position)
+                val available = file.readableAt(position) // fork:dl:partial-remote
                 if (available > 0L) {
                     val wanted = min(min(buffer.size.toLong(), available), endInclusive - position + 1).toInt()
                     val read = reader.readAt(position, buffer, 0, wanted)
@@ -135,6 +136,17 @@ internal class GrowingFileResponder(
                         continue
                     }
                 }
+                // Not on disk: fetch it from the source when there is one (a seek past what downloaded).
+                val fetched = remote.read(position, running, buffer, 0, minOf(buffer.size.toLong(), endInclusive - position + 1).toInt()) // fork:dl:partial-remote
+                if (fetched > 0) {
+                    connection.write(buffer, 0, fetched)
+                    position += fetched
+                    file.readTo(position)
+                    watch?.firstByte("loopback server")
+                    watch = null
+                    stalledMs = 0L
+                    continue
+                }
                 // Nothing safe to send yet: the player buffers until the download catches up.
                 if (!running && stalledMs >= stoppedGraceMs) return
                 if (stalledMs >= maxStallMs) return
@@ -142,6 +154,7 @@ internal class GrowingFileResponder(
                 stalledMs += pollMs
             }
         } finally {
+            remote.close() // fork:dl:partial-remote
             reader.close()
         }
     }

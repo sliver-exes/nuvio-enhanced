@@ -9,6 +9,7 @@ import androidx.media3.datasource.TransferListener
 import com.nuvio.app.features.downloads.GrowingFileReader
 import com.nuvio.app.features.downloads.GrowingLocalFile
 import com.nuvio.app.features.downloads.GrowingReadWatch
+import com.nuvio.app.features.downloads.GrowingRemoteReads
 import com.nuvio.app.features.downloads.GrowingLocalFiles
 import java.io.EOFException
 import java.io.FileNotFoundException
@@ -29,6 +30,7 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
     private var bytesRemaining = 0L
     private var opened = false
     private var watch: GrowingReadWatch? = null
+    private var remote: GrowingRemoteReads? = null // fork:dl:partial-remote
 
     override fun open(dataSpec: DataSpec): Long {
         openedUri = dataSpec.uri
@@ -55,10 +57,15 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
         while (true) {
             // Read the flag first: bytes written between the read and the check are picked up by the next read.
             val running = file.isRunning()
-            val available = file.availableAt(position)
+            val available = file.readableAt(position) // fork:dl:partial-remote
             var toRead = if (bytesRemaining == C.LENGTH_UNSET.toLong()) length else minOf(bytesRemaining, length.toLong()).toInt()
             toRead = minOf(toRead.toLong(), available.coerceAtLeast(0L)).toInt()
-            val read = if (toRead > 0) source.readAt(position, buffer, offset, toRead) else 0
+            var read = if (toRead > 0) source.readAt(position, buffer, offset, toRead) else 0
+            if (read <= 0) {
+                // fork:dl:partial-remote: not on disk (a seek past the downloaded part): read it from the source.
+                val wanted = if (bytesRemaining == C.LENGTH_UNSET.toLong()) length else minOf(bytesRemaining, length.toLong()).toInt()
+                read = (remote ?: GrowingRemoteReads(file).also { remote = it }).read(position, running, buffer, offset, wanted)
+            }
             if (read > 0) {
                 position += read
                 file.readTo(position)
@@ -68,7 +75,7 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
                 bytesTransferred(read)
                 return read
             }
-            if (!running && file.availableAt(position) <= 0L && stoppedMs >= STOPPED_GRACE_MS) {
+            if (!running && file.readableAt(position) <= 0L && stoppedMs >= STOPPED_GRACE_MS) {
                 // A declared length that the file never reaches is a download that stopped early.
                 if (bytesRemaining != C.LENGTH_UNSET.toLong()) throw EOFException()
                 return C.RESULT_END_OF_INPUT
@@ -88,6 +95,8 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
     override fun close() {
         openedUri = null
         try {
+            remote?.close() // fork:dl:partial-remote
+            remote = null
             reader?.close()
         } finally {
             reader = null

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="download_live_queued">Queued</string>
+    <string name="download_live_downloading">Downloading</string>
+    <string name="download_live_paused">Paused</string>
+    <string name="download_live_done">Done</string>
+    <string name="download_live_failed">Failed</string>
+    <string name="browser_dialog_title">Play or download</string>
+    <string name="browser_dialog_close">Close</string>
+    <string name="browser_dialog_working">Starting…</string>
+    <string name="browser_dialog_working_play">Starting playback…</string>
+    <string name="browser_dialog_working_download">Queuing download…</string>
+    <string name="browser_dialog_open_downloads">Open Downloads</string>
+    <string name="streams_language_section">AUDIO LANGUAGE</string>
+    <string name="streams_tag_page">Page</string>
+    <string name="browser_adblock_servers_title">Ad server list</string>
+    <string name="browser_adblock_servers_body">The built-in browser also blocks ad-network servers from EasyList and the AdGuard Mobile filter.</string>
+    <string name="browser_adblock_servers_license">GPL v3 / CC BY-SA 3.0</string>
+</resources>

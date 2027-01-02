@@ -26,6 +26,8 @@ internal object TraktAddonEpisodeCache {
     private val episodes = mutableMapOf<String, StoredAddonEpisode>()
     private val loads = mutableMapOf<Int, Deferred<Unit>>()
     private val pendingSaves = mutableSetOf<Int>()
+    // fork:perf:negative-cache - shows whose addon has no usable episode list are not re-fetched on every publish
+    private val unavailableUntil = mutableMapOf<String, Long>()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
     private val mutableVersion = MutableStateFlow(0L)
 
@@ -52,9 +54,20 @@ internal object TraktAddonEpisodeCache {
         loadAsync(profileId).await()
         val key = key(profileId, contentId, season, episode)
         synchronized(lock) { episodes[key] }?.let { return it.resolution() }
+        val showKey = "$profileId|${contentId.trim()}"
+        val nowMs = now()
+        val blocked = synchronized(lock) {
+            val until = unavailableUntil[showKey]
+            if (until != null && until <= nowMs) unavailableUntil.remove(showKey)
+            until != null && until > nowMs
+        }
+        if (blocked) return AddonEpisodeResolution.Unavailable
         val resolution = resolver(contentId, season, episode, title)
         val mapped = (resolution as? AddonEpisodeResolution.Mapped)?.entry
-        if (resolution == AddonEpisodeResolution.Unavailable) return resolution
+        if (resolution == AddonEpisodeResolution.Unavailable) {
+            synchronized(lock) { unavailableUntil[showKey] = now() + UNAVAILABLE_TTL_MS }
+            return resolution
+        }
         synchronized(lock) {
             if (loads[profileId] == null) return resolution
             episodes[key] = StoredAddonEpisode(
@@ -78,6 +91,7 @@ internal object TraktAddonEpisodeCache {
             episodes.clear()
             loads.clear()
             pendingSaves.clear()
+            unavailableUntil.clear()
         }
         mutableVersion.update { it + 1 }
     }
@@ -189,5 +203,6 @@ private fun StoredAddonEpisode.resolution(): AddonEpisodeResolution =
 
 private const val STORAGE_VERSION = 1
 private const val MAX_AGE_MS = 30L * 24L * 60L * 60L * 1_000L
+private const val UNAVAILABLE_TTL_MS = 10L * 60L * 1_000L
 private const val SAVE_DELAY_MS = 1_000L
 private const val MAX_STORED_EPISODES = 5_000

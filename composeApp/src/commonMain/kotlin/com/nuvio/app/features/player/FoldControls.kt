@@ -307,9 +307,7 @@ internal fun FoldControls(
 
         Tile(onClick = null, modifier = Modifier.fillMaxWidth().heightIn(min = RowHeight)) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                if (badges.isNotEmpty()) {
-                    PlayerBadges(badges = badges, modifier = Modifier.padding(bottom = 10.dp))
-                }
+                com.nuvio.app.features.fork.ForkPlayerHooks.BadgeRow(badges = badges, modifier = Modifier.padding(bottom = 10.dp)) // fork:player:media-info
                 AnimeEnhancementBadge(status = playbackSnapshot.animeEnhancement, modifier = Modifier.padding(bottom = 10.dp))
                 PlayerChapterTitle(chapters = chapters, positionMs = displayedPositionMs)
                 TimelineRow(

@@ -58,6 +58,10 @@ import nuvio.composeapp.generated.resources.browser_forward
 import nuvio.composeapp.generated.resources.browser_go
 import nuvio.composeapp.generated.resources.browser_title
 import nuvio.composeapp.generated.resources.compose_action_reload
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
 private const val PAUSE_PAGE_MEDIA_SCRIPT =
@@ -65,11 +69,25 @@ private const val PAUSE_PAGE_MEDIA_SCRIPT =
 
 private var cachedAdBlockList: AdBlockList? = null
 
-/** The bundled ad host list, read once; an unreadable asset leaves blocking off instead of failing the browser. */
-internal suspend fun bundledAdBlockList(): AdBlockList =
-    cachedAdBlockList ?: runCatching { AdBlockList.parse(Res.readBytes(ADBLOCK_LIST_RESOURCE).decodeToString()) }
-        .getOrDefault(AdBlockList.Empty)
-        .also { cachedAdBlockList = it }
+private val adBlockLoad = Mutex()
+
+/**
+ * The bundled ad host list, read once (one caller at a time, off the main thread); an unreadable asset leaves
+ * blocking off instead of failing the browser.
+ */
+internal suspend fun bundledAdBlockList(): AdBlockList {
+    cachedAdBlockList?.let { return it }
+    return adBlockLoad.withLock {
+        cachedAdBlockList ?: withContext(Dispatchers.Default) {
+            runCatching {
+                // Both bundled lists as one set; an unreadable second list still leaves the first one working.
+                val base = Res.readBytes(ADBLOCK_LIST_RESOURCE).decodeToString()
+                val servers = runCatching { Res.readBytes(ADBLOCK_SERVERS_RESOURCE).decodeToString() }.getOrDefault("")
+                AdBlockList.parseLayered(base, servers)
+            }.getOrDefault(AdBlockList.Empty)
+        }.also { cachedAdBlockList = it }
+    }
+}
 
 /**
  * The in-app browser: a URL bar, back, forward, reload and close over the platform web view. It stays
@@ -82,6 +100,8 @@ internal fun BrowserScreen(
     modifier: Modifier = Modifier,
     /** The player is on top: the page stays alive but Back is the player's, not the browser's. */
     hidden: Boolean = false,
+    /** The title page the browser was opened from, for the artwork of its downloads (fork:poster:artwork). */
+    titleContext: WebTitleContext? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     val adBlock by produceState<AdBlockList?>(initialValue = cachedAdBlockList) { value = bundledAdBlockList() }
@@ -96,7 +116,7 @@ internal fun BrowserScreen(
     }
     val state = remember(request) { WebResolverBrowserState() }
     val scope = rememberCoroutineScope()
-    val controller = remember(state) { BrowserMirrorController(scope).also { it.attach(state) } }
+    val controller = remember(state) { BrowserMirrorController(scope, titleContext = titleContext).also { it.attach(state) } }
     DisposableEffect(state, controller) {
         state.onPageFinished = { controller.scanPage() }
         // "Open page" on a mirror row loads that page in this visible browser.

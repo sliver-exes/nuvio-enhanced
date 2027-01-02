@@ -110,6 +110,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Pause
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.nuvio.app.core.ui.glass.ambientLiquidGlass
 import com.nuvio.app.core.i18n.localizedEpisodeTitle
 import com.nuvio.app.features.downloads.DownloadItem
@@ -1344,20 +1346,22 @@ private fun EpisodeCodeBadge(
 /** Looks up an episode's download for title [metaId], updating as downloads change. */
 @Composable
 internal fun rememberEpisodeDownloadLookup(metaId: String): (MetaVideo) -> DownloadItem? {
-    val downloadsUiState by remember {
+    // fork:perf:download-lookup-scope - only this title's items reach composition, so other titles' progress ticks don't recompose details
+    val titleItemsFlow = remember(metaId) {
         DownloadsRepository.ensureLoaded()
+        val normalized = metaId.trim()
         DownloadsRepository.uiState
-    }.collectAsStateWithLifecycle()
-    val downloadIndexKey = remember(downloadsUiState.items) {
-        downloadsUiState.items.map { it.id to it.status }
+            .map { state -> state.items.filter { it.parentMetaId.trim() == normalized } }
+            .distinctUntilChanged()
     }
-    val index = remember(downloadIndexKey, metaId) {
-        EpisodeDownloadIndex.build(downloadsUiState.items, metaId)
+    val titleItems by titleItemsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val index = remember(titleItems, metaId) {
+        EpisodeDownloadIndex.build(titleItems, metaId)
     }
-    return remember(index, downloadsUiState.items) {
+    return remember(index, titleItems) {
         { video ->
             val matchId = index.find(video.season, video.episode, video.id)?.id
-            downloadsUiState.items.firstOrNull { it.id == matchId }
+            titleItems.firstOrNull { it.id == matchId }
         }
     }
 }

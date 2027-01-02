@@ -213,6 +213,18 @@ class MetalLayer: CAMetalLayer {
                 return
             }
             colorspaceLock.lock()
+            // fork:perf:colorspace-skip-unchanged — mpv writes the same space back after every resize;
+            // compare with what is pending (or applied) and skip the main-thread hop if equal.
+            let current: CGColorSpace?
+            if let pending = pendingColorspace { current = pending.value } else { current = super.colorspace }
+            if let current, let newValue, CFEqual(current, newValue) {
+                colorspaceLock.unlock()
+                return
+            }
+            if current == nil && newValue == nil {
+                colorspaceLock.unlock()
+                return
+            }
             colorspaceWrites &+= 1
             let write = colorspaceWrites
             pendingColorspace = (write, newValue)

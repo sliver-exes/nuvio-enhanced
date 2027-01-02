@@ -51,7 +51,7 @@ class SegmentResumeTest {
 
     private fun segmentItem(url: String) = downloadItem(url).copy(totalBytes = data.size.toLong())
 
-    private val plan = planDownloadSegments(0, 100, minSegmentBytes = 16)
+    private val plan = planDownloadSegments(0, 100, maxParts = 4, minSegmentBytes = 16)
 
     /** A part file holding [done] bytes of each segment in place and zeros elsewhere, like a stopped run. */
     private fun partWith(done: List<Long>, garbage: Boolean = false): File {

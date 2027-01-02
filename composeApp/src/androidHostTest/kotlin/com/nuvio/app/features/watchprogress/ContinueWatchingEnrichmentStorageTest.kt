@@ -183,7 +183,7 @@ class ContinueWatchingEnrichmentStorageTest {
         nextUp = listOf(nextUp),
         inProgress = emptyList(),
         force = force,
-    )
+    ).also { ContinueWatchingEnrichmentCache.flushNow() } // fork:perf:cw-cache-save - the write is debounced
 
     private fun item(name: String) = CachedNextUpItem(
         contentId = "show",

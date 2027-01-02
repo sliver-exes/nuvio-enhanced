@@ -19,8 +19,6 @@ import platform.Foundation.NSURLResponse
 import platform.Foundation.NSURLRequestUseProtocolCachePolicy
 import platform.Foundation.setValue
 import platform.Foundation.valueForHTTPHeaderField
-import platform.WebKit.WKContentRuleList
-import platform.WebKit.WKContentRuleListStore
 import platform.WebKit.WKDownload
 import platform.WebKit.WKDownloadDelegateProtocol
 import platform.WebKit.WKNavigation
@@ -40,6 +38,10 @@ import platform.WebKit.WKWebsiteDataStore
 import platform.darwin.NSObject
 import com.nuvio.app.features.browser.AdBlockList
 import com.nuvio.app.features.browser.BROWSER_BLANK_PAGE
+import com.nuvio.app.features.fork.ForkBrowserScripts
+import com.nuvio.app.features.fork.PopupAction
+import com.nuvio.app.features.fork.popupAction
+import platform.Foundation.NSURLRequest
 
 /** Sent when the request names no user agent, so the captured request can carry the one the page saw. */
 private const val IOS_SAFARI_USER_AGENT =
@@ -83,6 +85,16 @@ internal actual fun WebResolverWebView(
             configuration = WKWebViewConfiguration().apply {
                 websiteDataStore = WKWebsiteDataStore.defaultDataStore()
                 preferences.javaScriptCanOpenWindowsAutomatically = false
+                if (request.browser && request.adBlock != null) {
+                    // fork:browser:cosmetic: hides ad slots and in-page-push overlays.
+                    userContentController.addUserScript(
+                        WKUserScript(
+                            source = ForkBrowserScripts.COSMETIC_SCRIPT,
+                            injectionTime = WKUserScriptInjectionTime.WKUserScriptInjectionTimeAtDocumentStart,
+                            forMainFrameOnly = true,
+                        ),
+                    )
+                }
                 userContentController.addUserScript(
                     WKUserScript(
                         source = POPUP_GUARD_SCRIPT,
@@ -123,7 +135,7 @@ internal actual fun WebResolverWebView(
             if (adBlock == null) {
                 firstLoad()
             } else {
-                // The rule list is compiled once per list content and cached by its hash; the first page waits for it.
+                // The rule list is compiled once per list content and cached by its hash; the first page waits only for the store's answer.
                 installAdBlockRules(configuration, adBlock, onReady = firstLoad)
             }
         }
@@ -177,8 +189,11 @@ private class WebResolverNavigationDelegate(
             // only for a link the person tapped; any other new window (a script popup) is dropped.
             decidePolicyForNavigationAction.targetFrame == null -> {
                 decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
-                if (!browser || decidePolicyForNavigationAction.navigationType == WKNavigationTypeLinkActivated) {
+                if (!browser) {
                     webView.loadRequest(urlRequest)
+                } else if (decidePolicyForNavigationAction.navigationType == WKNavigationTypeLinkActivated) {
+                    // fork:browser:popup: a tapped target=_blank link of this site opens here; a file or another site's link only becomes a candidate.
+                    openPopup(webView, urlRequest)
                 }
             }
             else -> decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyAllow)
@@ -197,12 +212,39 @@ private class WebResolverNavigationDelegate(
         forNavigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures,
     ): WKWebView? {
-        val urlRequest = forNavigationAction.request
-        val url = urlRequest.URL?.absoluteString.orEmpty()
-        if (browser && isAllowedWebUrl(url) && adBlock?.shouldBlock(url, state.typedUrl) != true) {
-            webView.loadRequest(urlRequest)
-        }
+        if (browser) openPopup(webView, forNavigationAction.request) // fork:browser:popup
         return null
+    }
+
+    /** The one popup rule (see popupAction): same-site loads here, a file or another site's link is only a candidate, an ad is dropped. */
+    private fun openPopup(webView: WKWebView, urlRequest: NSURLRequest) {
+        val url = urlRequest.URL?.absoluteString.orEmpty()
+        when (popupAction(url, webView.URL?.absoluteString, state.typedUrl, adBlock, acceptArchives)) {
+            PopupAction.Drop -> Unit
+            PopupAction.LoadHere -> webView.loadRequest(urlRequest)
+            PopupAction.FileCandidate -> emitCandidate(webView, url, silent = false)
+            PopupAction.Candidate -> emitCandidate(webView, url, silent = true)
+        }
+    }
+
+    private fun emitCandidate(webView: WKWebView, url: String, silent: Boolean) {
+        val referer = webView.URL?.absoluteString
+        readCookieHeader(webView.configuration.websiteDataStore, NSURL.URLWithString(url)?.host.orEmpty()) { cookie ->
+            onCapture(
+                WebResolverCapture(
+                    url = url,
+                    headers = captureHeaders(
+                        pageHeaders = pageHeaders,
+                        userAgent = userAgent,
+                        referer = referer,
+                        cookie = cookie,
+                        sourceUrl = sourceUrl,
+                        targetUrl = url,
+                    ),
+                    silent = silent,
+                ),
+            )
+        }
     }
 
     override fun webView(
@@ -326,31 +368,9 @@ private fun loadWebPage(webView: WKWebView, url: String, headers: Map<String, St
     webView.loadRequest(pageRequest)
 }
 
-/**
- * Adds the ad rule list to [configuration]: looked up by the list's hash first, compiled only when the
- * store does not hold it yet. [onReady] runs once either way (a failed compile just loads without blocking).
- */
-private fun installAdBlockRules(configuration: WKWebViewConfiguration, list: AdBlockList, onReady: () -> Unit) {
-    val identifier = "nuvio-adblock-${list.hash}"
-    val store = WKContentRuleListStore.defaultStore()
-    if (store == null) {
-        onReady()
-        return
-    }
-    fun attach(rules: WKContentRuleList?) {
-        if (rules != null) configuration.userContentController.addContentRuleList(rules)
-        onReady()
-    }
-    store.lookUpContentRuleListForIdentifier(identifier) { cached: WKContentRuleList?, _: NSError? ->
-        if (cached != null) {
-            attach(cached)
-        } else {
-            store.compileContentRuleListForIdentifier(identifier, list.contentRuleListJson()) { compiled: WKContentRuleList?, _: NSError? ->
-                attach(compiled)
-            }
-        }
-    }
-}
+/** Adds the ad rule list to [configuration] (compiled once per content, see [ForkIosAdRules]); [onReady] runs once. */
+private fun installAdBlockRules(configuration: WKWebViewConfiguration, list: AdBlockList, onReady: () -> Unit) =
+    ForkIosAdRules.install(configuration, list, onReady) // fork:browser:adblock-lists
 
 /** Cookie header value the store holds for [host], or null; the stored cookies are read asynchronously. */
 private fun readCookieHeader(store: WKWebsiteDataStore, host: String, deliver: (String?) -> Unit) {

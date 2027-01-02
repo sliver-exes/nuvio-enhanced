@@ -29,6 +29,8 @@ internal data class WebResolverCapture(
     val sizeBytes: Long? = null,
     /** File name from Content-Disposition, null when the response named none. */
     val fileName: String? = null,
+    /** True for a link a popup asked for: it joins the browser's candidates without opening the file dialog. */
+    val silent: Boolean = false,
 )
 
 /** What a web view knows about a navigation response when it has to decide whether it is the file. */

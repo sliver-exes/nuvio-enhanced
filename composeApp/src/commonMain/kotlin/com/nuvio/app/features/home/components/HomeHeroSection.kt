@@ -47,6 +47,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,13 +66,13 @@ import com.nuvio.app.core.ui.heroStretchZoom
 import com.nuvio.app.core.ui.centeredVerticalBarPadding
 import com.nuvio.app.core.ui.withVerticalBar
 import com.nuvio.app.features.home.MetaPreview
-import com.nuvio.app.features.home.stableKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private const val HERO_BACKGROUND_PARALLAX = 0.055f
 private const val HERO_BACKGROUND_SCALE = 1.14f
@@ -180,34 +181,32 @@ fun HomeHeroSection(
                 }
             }
         }
-        val currentPage = pagerState.currentPage
-        val visiblePages = listOf(
-            currentPage,
-            (currentPage - 1).coerceAtLeast(0),
-            (currentPage + 1).coerceAtMost(pagerState.pageCount - 1),
-        ).distinct()
-            .mapNotNull { index ->
-                val pageOffset = heroPageOffset(pagerState, index)
-                val visibility = (1f - abs(pageOffset)).coerceIn(0f, 1f)
-                if (visibility <= 0f) {
-                    null
-                } else {
-                    HeroPageLayer(
-                        itemIndex = index % items.size,
-                        visibility = visibility,
-                        offset = pageOffset,
-                    )
+        // fork:perf:hero-scrolled-away - Boolean flips once instead of recomposing on every scroll pixel
+        val heroScrolledAway by remember(listState, heroHeightPx) {
+            derivedStateOf {
+                when {
+                    listState == null -> false
+                    listState.firstVisibleItemIndex > 0 -> true
+                    else -> listState.firstVisibleItemScrollOffset.toFloat() >= heroHeightPx * 0.6f
                 }
             }
-            .sortedBy(HeroPageLayer::visibility)
-        val currentItem = visiblePages
-            .lastOrNull()
-            ?.itemIndex
-            ?.let(items::get)
-            ?: items[currentPage % items.size]
+        }
+        val currentPage = pagerState.currentPage
+        // fork:perf:hero-layers - static 3-page layer list; offsets are read in graphicsLayer/layout lambdas only
+        val pageCount = pagerState.pageCount
+        val visiblePages = remember(currentPage, pageCount, items.size) {
+            val neighbours = listOf(
+                (currentPage - 1).coerceAtLeast(0),
+                (currentPage + 1).coerceAtMost(pageCount - 1),
+            ).filter { it != currentPage }.distinct()
+            (neighbours + currentPage).map { page ->
+                HeroPageLayer(page = page, itemIndex = page % items.size)
+            }
+        }
+        val currentItem = items[currentPage % items.size]
 
         val activeArtworkUrl = ForkHomeHeroHooks.artworkUrl(currentItem, forkHero, forkWide) // fork:streams:home-dynamic-bg
-        val forkTrailer = ForkHomeHeroHooks.rememberTrailer(forkHero, currentItem, scrollOffsetPx >= heroHeightPx * 0.6f) // fork:home:hero-trailer
+        val forkTrailer = ForkHomeHeroHooks.rememberTrailer(forkHero, currentItem, heroScrolledAway) // fork:home:hero-trailer
         LaunchedEffect(onActiveArtworkChange, activeArtworkUrl) { // fork:streams:home-dynamic-bg
             onActiveArtworkChange?.invoke(activeArtworkUrl)
         }
@@ -244,7 +243,7 @@ fun HomeHeroSection(
                         .heroStretchZoom(stretchPx),
                 ) {
                     visiblePages.forEach { layer ->
-                        key(layer.itemIndex) {
+                        key(layer.page) {
                             val layerImageUrl = ForkHomeHeroHooks.artworkUrl(items[layer.itemIndex], forkHero, forkWide) // fork:home:hero-card
                             val backdropFocus = rememberBackdropFocusState(layerImageUrl)
                             AsyncImage(
@@ -255,8 +254,9 @@ fun HomeHeroSection(
                                     .graphicsLayer {
                                         val offset = scrollOffsetPx
                                         val scrollScale = heroBackgroundScrollScale(offset)
-                                        alpha = layer.visibility * backdropFocus.revealAlpha
-                                        translationX = -layer.offset * heroWidthPx * forkMotion.parallax // fork:home:hero-card
+                                        val layerOffset = heroPageOffset(pagerState, layer.page)
+                                        alpha = heroLayerVisibility(layerOffset) * backdropFocus.revealAlpha
+                                        translationX = -layerOffset * heroWidthPx * forkMotion.parallax // fork:home:hero-card
                                         translationY = if (forkMotion.scrolls) heroBackgroundScrollTranslationY(offset) else 0f // fork:home:hero-card
                                         scaleX = forkMotion.baseScale * if (forkMotion.scrolls) scrollScale else 1f // fork:home:hero-card
                                         scaleY = forkMotion.baseScale * if (forkMotion.scrolls) scrollScale else 1f // fork:home:hero-card
@@ -333,11 +333,12 @@ fun HomeHeroSection(
                     ) {
                         visiblePages.forEach { layer ->
                             val item = items[layer.itemIndex]
-                            key(item.stableKey()) {
+                            key(layer.page) {
                                 Box(
                                     modifier = Modifier.graphicsLayer {
-                                        alpha = layer.visibility
-                                        translationX = -layer.offset * heroWidthPx * HERO_CONTENT_PARALLAX
+                                        val layerOffset = heroPageOffset(pagerState, layer.page)
+                                        alpha = heroLayerVisibility(layerOffset)
+                                        translationX = -layerOffset * heroWidthPx * HERO_CONTENT_PARALLAX
                                     },
                                 ) {
                                     HeroContentBlock(
@@ -360,9 +361,15 @@ fun HomeHeroSection(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             items.forEachIndexed { index, _ ->
-                                val activeFraction = visiblePages
-                                    .firstOrNull { it.itemIndex == index }
-                                    ?.visibility ?: 0f
+                                val activeFraction = {
+                                    var best = 0f
+                                    visiblePages.forEach { layer ->
+                                        if (layer.itemIndex == index) {
+                                            best = maxOf(best, heroLayerVisibility(heroPageOffset(pagerState, layer.page)))
+                                        }
+                                    }
+                                    best
+                                }
                                 Box(
                                     modifier = Modifier
                                         .clickable {
@@ -375,10 +382,16 @@ fun HomeHeroSection(
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.onBackground)
                                         .graphicsLayer {
-                                            alpha = 0.35f + (0.57f * activeFraction)
+                                            alpha = 0.35f + (0.57f * activeFraction())
                                         }
-                                        .width(8.dp + (24.dp * activeFraction))
-                                        .height(8.dp),
+                                        .layout { measurable, constraints ->
+                                            val widthPx = (8.dp.toPx() + 24.dp.toPx() * activeFraction()).roundToInt()
+                                            val heightPx = 8.dp.roundToPx()
+                                            val placeable = measurable.measure(
+                                                androidx.compose.ui.unit.Constraints.fixed(widthPx, heightPx),
+                                            )
+                                            layout(widthPx, heightPx) { placeable.place(0, 0) }
+                                        },
                                 )
                             }
                         }
@@ -392,10 +405,11 @@ fun HomeHeroSection(
 }
 
 private data class HeroPageLayer(
+    val page: Int,
     val itemIndex: Int,
-    val visibility: Float,
-    val offset: Float,
 )
+
+private fun heroLayerVisibility(pageOffset: Float): Float = (1f - abs(pageOffset)).coerceIn(0f, 1f)
 
 private fun heroPageOffset(
     pagerState: PagerState,

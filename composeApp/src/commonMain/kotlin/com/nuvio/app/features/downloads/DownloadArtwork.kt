@@ -31,6 +31,7 @@ import com.nuvio.app.core.ui.NuvioProgressBar
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
+import com.nuvio.app.fork.ForkThumbHooks
 
 @Composable
 internal fun DownloadPoster(
@@ -39,12 +40,13 @@ internal fun DownloadPoster(
 ) {
     val pattern = rememberLibraryPosterPattern()
     val originalPoster = item.posterArtwork()
+    val frame = ForkThumbHooks.downloadFrame(item, needed = originalPoster == null) // fork:thumbs:download
     val customPoster = remember(item.parentMetaId, item.parentMetaType, pattern) {
         item.customPosterUrl(pattern)
     }
     NuvioPosterCard(
         title = item.title,
-        imageUrl = customPoster ?: originalPoster,
+        imageUrl = customPoster ?: originalPoster ?: frame,
         fallbackImageUrl = originalPoster,
         modifier = modifier.width(NuvioTokens.Space.s48),
         showTitleBelow = false,
@@ -56,6 +58,7 @@ internal fun DownloadThumbnail(
     urls: List<String>,
     modifier: Modifier = Modifier,
     watchProgress: Float = 0f,
+    item: DownloadItem? = null,
 ) {
     val tokens = MaterialTheme.nuvio
     val cornerRadius = rememberPosterCardStyleUiState().cornerRadiusDp.dp
@@ -69,8 +72,13 @@ internal fun DownloadThumbnail(
     ) {
         var attempt by remember(urls) { mutableIntStateOf(0) }
         val imageUrl = urls.getOrNull(attempt)
+        val frame = ForkThumbHooks.downloadFrame(item, needed = imageUrl == null) // fork:thumbs:download
+        if (frame != null) {
+            // Under the artwork: a frame of the video until the real image has loaded.
+            AsyncImage(model = frame, contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        }
         if (imageUrl == null) {
-            Icon(
+            if (frame == null) Icon(
                 imageVector = Icons.Rounded.Movie,
                 contentDescription = null,
                 tint = tokens.colors.textMuted,

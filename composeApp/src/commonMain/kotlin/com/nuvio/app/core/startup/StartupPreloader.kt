@@ -19,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
@@ -46,16 +48,21 @@ object StartupPreloader {
         val started = TimeSource.Monotonic.markNow()
         step("profiles") { ProfileRepository.loadCachedProfiles() }
         withContext(Dispatchers.IO) {
-            step("library") { LibraryRepository.ensureLoaded() }
-            step("watched") { WatchedRepository.ensureLoaded() }
-            step("watchProgress") { WatchProgressRepository.ensureLoaded() }
-            step("continueWatching") { ContinueWatchingPreferencesRepository.ensureLoaded() }
-            step("playerSettings") { PlayerSettingsRepository.ensureLoaded() }
-            step("p2pSettings") { P2pSettingsRepository.ensureLoaded() }
-            step("servers") { ServerRepository.ensureLoaded() }
-            step("metaScreen") { MetaScreenSettingsRepository.ensureLoaded() }
-            step("releaseNotifications") { EpisodeReleaseNotificationsRepository.ensureLoaded() }
-            step("liveTv") { LiveTvRepository.ensureLoaded() }
+            // fork:perf:startup-parallel-preload - independent repositories load concurrently, snapshot stays last
+            coroutineScope {
+                listOf<Pair<String, () -> Unit>>(
+                    "library" to { LibraryRepository.ensureLoaded() },
+                    "watched" to { WatchedRepository.ensureLoaded() },
+                    "watchProgress" to { WatchProgressRepository.ensureLoaded() },
+                    "continueWatching" to { ContinueWatchingPreferencesRepository.ensureLoaded() },
+                    "playerSettings" to { PlayerSettingsRepository.ensureLoaded() },
+                    "p2pSettings" to { P2pSettingsRepository.ensureLoaded() },
+                    "servers" to { ServerRepository.ensureLoaded() },
+                    "metaScreen" to { MetaScreenSettingsRepository.ensureLoaded() },
+                    "releaseNotifications" to { EpisodeReleaseNotificationsRepository.ensureLoaded() },
+                    "liveTv" to { LiveTvRepository.ensureLoaded() },
+                ).map { (name, block) -> async { step(name, block) } }.awaitAll()
+            }
             step("homeSnapshot") { HomeRepository.preloadSnapshot() }
         }
         InAppLogger.info(LogTag, "preloaded in ${started.elapsedNow().inWholeMilliseconds}ms")

@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">Sťahovanie sa začalo: %1$s</string>
-    <string name="downloads_banner_start_failed">Sťahovanie sa nepodarilo spustiť: %1$s</string>
-    <string name="downloads_banner_many">Spustené sťahovania: %1$d</string>
-    <string name="downloads_banner_status_starting">Spúšťa sa…</string>
-    <string name="downloads_banner_status_progress">Sťahuje sa %1$s</string>
-    <string name="downloads_banner_status_downloading">Sťahuje sa</string>
-    <string name="downloads_banner_status_failed">Zlyhalo: %1$s</string>
-    <string name="downloads_banner_status_done">Hotovo</string>
-    <string name="downloads_banner_dismiss">Zavrieť</string>
-    <string name="downloads_banner_open">Otvoriť Sťahovania</string>
-    <string name="downloads_banner_sum_downloading">%1$d sa sťahuje</string>
-    <string name="downloads_banner_sum_failed">%1$d zlyhalo</string>
-    <string name="downloads_banner_sum_done">%1$d hotovo</string>
     <string name="streams_badge_downloading">Sťahuje sa</string>
 </resources>

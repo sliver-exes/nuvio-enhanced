@@ -1,8 +1,17 @@
 package com.nuvio.app.core.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,12 +59,33 @@ internal actual fun NuvioAsyncImage(
                 contentScale = contentScale,
             )
 
-            state.bitmap != null -> Image(
-                bitmap = state.bitmap,
-                contentDescription = contentDescription,
-                modifier = Modifier.matchParentSize(),
-                contentScale = contentScale,
-            )
+            else -> {
+                // fork:perf:frame-draw-phase — same centred, clipped placement as Image(), drawn
+                // straight from the frame state so ticks skip composition and layout.
+                val frame = state.frame
+                Spacer(
+                    Modifier
+                        .matchParentSize()
+                        .semantics { this.contentDescription = contentDescription }
+                        .clipToBounds()
+                        .drawBehind {
+                            val bitmap = frame.value ?: return@drawBehind
+                            val src = Size(bitmap.width.toFloat(), bitmap.height.toFloat())
+                            val scale = contentScale.computeScaleFactor(src, size)
+                            val dstW = (src.width * scale.scaleX).roundToInt()
+                            val dstH = (src.height * scale.scaleY).roundToInt()
+                            drawImage(
+                                image = bitmap,
+                                dstOffset = IntOffset(
+                                    ((size.width - dstW) / 2f).roundToInt(),
+                                    ((size.height - dstH) / 2f).roundToInt(),
+                                ),
+                                dstSize = IntSize(dstW, dstH),
+                                filterQuality = FilterQuality.Low,
+                            )
+                        },
+                )
+            }
         }
     }
 }

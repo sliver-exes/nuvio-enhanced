@@ -13,6 +13,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import com.nuvio.app.features.fork.ForkStreamProbeHooks
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -164,6 +165,7 @@ internal fun StreamCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     LastUsedStreamBadge()
                 }
+                ForkStreamProbeHooks.Tags(stream) // fork:streams:probe-tags
                 if (partyLabel != null) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(

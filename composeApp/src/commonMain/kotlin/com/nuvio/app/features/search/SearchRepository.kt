@@ -409,6 +409,17 @@ object SearchRepository {
         )
     }
 
+    /**
+     * `// fork:cloud:library-folder` - Discover shows Cloud on [catalogKey] (a saved Library folder was opened). Before
+     * the sources are known the key is only remembered: [refreshDiscover] then starts on it.
+     */
+    fun showCloudCatalog(catalogKey: String) {
+        DiscoverSelectionStorage.saveCatalogKey(catalogKey)
+        if (discoverSources.none { it.key == catalogKey }) return
+        selectDiscoverType(RCLONE_DISCOVER_TYPE)
+        selectDiscoverCatalog(catalogKey)
+    }
+
     fun selectDiscoverGenre(genre: String?) {
         val current = _discoverUiState.value
         val selectedCatalog = current.selectedCatalog ?: return

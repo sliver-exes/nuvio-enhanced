@@ -6,7 +6,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import com.nuvio.app.features.downloads.DownloadItem
@@ -22,7 +24,6 @@ import com.nuvio.app.navigation.NuvioNavigator
 import com.nuvio.app.navigation.StreamRoute
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.provider_downloaded
-import nuvio.composeapp.generated.resources.streams_badge_downloading
 import org.jetbrains.compose.resources.stringResource
 
 internal object ForkNscHooks {
@@ -88,19 +89,18 @@ internal object ForkNscHooks {
     /** A request that no screen took up must not leak into the next time these streams open. */
     fun clearFocus() = ForkStreamFocus.clear()
 
-    /** The badge on the stream a download came from: "Downloading" or "Downloaded". */
+    /**
+     * The live download figures for the streams of [videoId]. The holder itself never changes while the screen is
+     * open: each card reads its own derived text (see [DownloadBadgeSource.textFor]) inside its own tag row, so a
+     * tick recomposes only the rows whose text changed, never the whole streams screen.
+     */
     @Composable
-    fun rememberDownloadBadge(videoId: String): (StreamItem) -> String? {
-        val items by DownloadsRepository.uiState.collectAsState()
-        val downloading = stringResource(Res.string.streams_badge_downloading)
+    fun rememberDownloadBadge(videoId: String): DownloadBadgeSource {
+        // Driven by the once-a-second live map only: the repository itself emits far more often while a file comes in.
+        val live = rememberDownloadLive()
+        val texts = rememberLiveTexts()
         val downloaded = stringResource(Res.string.provider_downloaded)
-        return remember(items.items, videoId, downloading, downloaded) {
-            val badges = downloadBadges(items.items, videoId)
-            val label: (StreamItem) -> String? = { stream ->
-                badges[ForkStreamKeys.of(stream)]?.let { finished -> if (finished) downloaded else downloading }
-            }
-            label
-        }
+        return remember(videoId, texts, downloaded) { DownloadBadgeSource(videoId, live, texts, downloaded) }
     }
 
     /**
@@ -154,4 +154,49 @@ internal fun downloadBadges(items: List<DownloadItem>, videoId: String): Map<Str
         result[key] = (result[key] == true) || done
     }
     return result
+}
+
+/**
+ * Stream key to the download its badge shows, for [videoId]: a running one first, else a finished one, else the
+ * newest failed one. Pure, so a test can run it.
+ */
+internal fun downloadBadgeItems(items: List<DownloadItem>, videoId: String): Map<String, DownloadItem> {
+    fun rank(item: DownloadItem): Int = when {
+        item.status.isOngoing() -> 3
+        item.status == DownloadStatus.Completed -> 2
+        else -> 1
+    }
+    val result = HashMap<String, DownloadItem>()
+    items.forEach { item ->
+        val key = item.sourceStreamKey ?: return@forEach
+        if (item.videoId != videoId) return@forEach
+        val current = result[key]
+        if (current == null || rank(item) > rank(current) ||
+            (rank(item) == rank(current) && item.updatedAtEpochMs > current.updatedAtEpochMs)
+        ) {
+            result[key] = item
+        }
+    }
+    return result
+}
+
+/** A stream row's tag text for its download, from the shared once-a-second figures. */
+internal class DownloadBadgeSource(
+    private val videoId: String,
+    private val live: State<Map<String, DownloadLive>>,
+    private val texts: LiveTexts,
+    private val downloaded: String,
+    private val items: () -> List<DownloadItem> = { DownloadsRepository.uiState.value.items },
+) {
+    private val picked = derivedStateOf {
+        live.value // the tick that invalidates this
+        downloadBadgeItems(items(), videoId)
+    }
+
+    /** Pure read for one row: call it inside `derivedStateOf` so only a changed text recomposes that row. */
+    fun textFor(stream: StreamItem): String? {
+        val item = picked.value[ForkStreamKeys.of(stream)] ?: return null
+        val figures = live.value[item.id] ?: liveOf(item, null)
+        return if (figures.phase == LivePhase.Done) downloaded else formatLive(figures, texts)
+    }
 }

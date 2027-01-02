@@ -293,13 +293,43 @@ internal object RcloneDiscover {
         if (current.scope == remote && current.activeRemotes == active && catalogKey != null) {
             // Left while a live listing was loading (see pause): open the folder again.
             if (interrupted) load(current.path)
+            applyPendingFolder() // fork:cloud:library-folder
             return
         }
         interrupted = false
         _state.value = RcloneDiscoverState(scope = remote, activeRemotes = active, query = current.query)
         load("")
         if (current.query.isNotBlank()) search(current.query)
+        applyPendingFolder() // fork:cloud:library-folder
     }
+
+    // region fork:cloud:library-folder
+
+    private var pendingFolder: LibraryFolderTarget? = null
+
+    /** The Discover catalogue that lists [remote]: its own while it is active, else "All active" (the path then starts with the remote). */
+    fun catalogKeyFor(remote: String, active: List<String>): String = if (remote in active) "cloud:$remote" else ALL_KEY
+
+    /**
+     * A folder saved in the Library was tapped: the browser opens at [target] as soon as Cloud is on screen with the
+     * catalogue [LibraryFolderTarget.catalogKey]; at once when it already is.
+     */
+    fun openFolder(target: LibraryFolderTarget) {
+        pendingFolder = target
+        applyPendingFolder()
+    }
+
+    private fun applyPendingFolder() {
+        val pending = pendingFolder ?: return
+        val state = _state.value
+        // Any other scope is not ready: the catalogue change makes Search call open() for the wanted one, which comes back here.
+        if (state.activeRemotes.isEmpty() || state.scope != pending.scope) return
+        pendingFolder = null
+        interrupted = false
+        goTo(pending.path)
+    }
+
+    // endregion
 
     fun goTo(path: String) {
         load(path)

@@ -8,10 +8,11 @@ class DownloadSegmentsTest {
     private val mb = 1024L * 1024
 
     @Test
-    fun splitsABigFileIntoFourContiguousSegments() {
+    fun splitsABigFileIntoContiguousSegmentsOfAtLeastTwentyMegabytes() {
         val total = 101 * mb + 3
         val plan = planDownloadSegments(0, total)
-        assertEquals(4, plan.size)
+        assertEquals(5, plan.size)
+        assertTrue(plan.all { it.length >= 20 * mb })
         assertEquals(0L, plan.first().start)
         assertEquals(total - 1, plan.last().endInclusive)
         plan.zipWithNext().forEach { (left, right) -> assertEquals(left.endInclusive + 1, right.start) }
@@ -28,7 +29,10 @@ class DownloadSegmentsTest {
 
     @Test
     fun usesFewerSegmentsOrNoneWhenTheRestIsSmall() {
-        assertEquals(2, planDownloadSegments(0, 20 * mb).size)
+        assertEquals(emptyList(), planDownloadSegments(0, 30 * mb))
+        assertEquals(2, planDownloadSegments(0, 40 * mb).size)
+        assertEquals(8, planDownloadSegments(0, 4000 * mb).size)
+        assertEquals(16, planDownloadSegments(0, 4000 * mb, maxParts = SEGMENT_COUNT_MAX).size)
         assertEquals(emptyList(), planDownloadSegments(0, 10 * mb))
         assertEquals(emptyList(), planDownloadSegments(95 * mb, 100 * mb))
         assertEquals(emptyList(), planDownloadSegments(100 * mb, 100 * mb))
@@ -36,13 +40,13 @@ class DownloadSegmentsTest {
 
     @Test
     fun prefixStopsAtTheFirstUnfinishedSegment() {
-        val plan = planDownloadSegments(0, 40 * mb)
+        val plan = planDownloadSegments(0, 80 * mb)
         val first = plan[0].length
         assertEquals(0L, contiguousSegmentPrefix(plan, LongArray(4), 0))
         assertEquals(first + 5, contiguousSegmentPrefix(plan, longArrayOf(first, 5, 0, 0), 0))
         // A finished segment behind an unfinished one does not count.
         assertEquals(7L, contiguousSegmentPrefix(plan, longArrayOf(7, plan[1].length, plan[2].length, 0), 0))
-        assertEquals(40 * mb, contiguousSegmentPrefix(plan, LongArray(4) { plan[it].length }, 0))
+        assertEquals(80 * mb, contiguousSegmentPrefix(plan, LongArray(4) { plan[it].length }, 0))
     }
 
     @Test

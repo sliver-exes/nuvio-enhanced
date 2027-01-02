@@ -255,6 +255,8 @@ internal sealed interface RclonePlaylistRef {
         val seed: Long?,
         val hinted: Boolean = false,
         override val focus: Pair<Int, Int>? = null,
+        /** Only the videos directly in [folder], not those of its subfolders (a file opened from a folder listing). */
+        val flat: Boolean = false, // fork:cloud:siblings
     ) : RclonePlaylistRef
 }
 
@@ -268,8 +270,8 @@ internal object RclonePlaylistRefs {
     fun seriesRef(remote: String, key: String, focus: Pair<Int, Int>? = null) =
         RcloneItemRef(remote, SERIES_PREFIX + key + focusText(focus))
 
-    fun folderRef(remote: String, folder: String, seed: Long?, hinted: Boolean = false, focus: Pair<Int, Int>? = null) =
-        RcloneItemRef(remote, FOLDER_PREFIX + (if (hinted) "h" else if (seed == null) "o" else "s$seed") + "/" + folder + focusText(focus))
+    fun folderRef(remote: String, folder: String, seed: Long?, hinted: Boolean = false, focus: Pair<Int, Int>? = null, flat: Boolean = false) =
+        RcloneItemRef(remote, FOLDER_PREFIX + (if (hinted) "h" else if (flat) "f" else if (seed == null) "o" else "s$seed") + "/" + folder + focusText(focus))
 
     fun parse(ref: RcloneItemRef): RclonePlaylistRef? {
         val match = focusSuffix.find(ref.path)
@@ -284,11 +286,11 @@ internal object RclonePlaylistRefs {
             val mode = rest.substringBefore('/')
             val folder = rest.substringAfter('/', "")
             val seed = when {
-                mode == "o" || mode == "h" -> null
+                mode == "o" || mode == "h" || mode == "f" -> null // "f": fork:cloud:siblings
                 mode.startsWith("s") -> mode.drop(1).toLongOrNull() ?: return null
                 else -> return null
             }
-            return RclonePlaylistRef.Folder(ref.remote, folder, seed, hinted = mode == "h", focus = focus)
+            return RclonePlaylistRef.Folder(ref.remote, folder, seed, hinted = mode == "h", focus = focus, flat = mode == "f")
         }
         return null
     }

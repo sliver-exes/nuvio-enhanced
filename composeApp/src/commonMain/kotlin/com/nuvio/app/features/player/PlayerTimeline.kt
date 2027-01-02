@@ -98,9 +98,7 @@ internal fun PlayerTimelineDetails(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (badges.isNotEmpty()) {
-            PlayerBadges(badges = badges, modifier = Modifier.padding(vertical = 4.dp))
-        }
+        com.nuvio.app.features.fork.ForkPlayerHooks.BadgeRow(badges = badges, modifier = Modifier.padding(vertical = 4.dp)) // fork:player:media-info
         AnimeEnhancementBadge(status = animeEnhancement, modifier = Modifier.padding(vertical = 4.dp))
         if (!releaseInfo.isNullOrBlank()) {
             Text(

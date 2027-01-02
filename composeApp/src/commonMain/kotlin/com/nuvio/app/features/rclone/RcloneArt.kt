@@ -181,6 +181,7 @@ internal object RcloneArt {
 
     /** Hands the matched id to the index so the title-page streams can use it. */
     private suspend fun noteIndex(remote: String, path: String, query: ArtQuery, match: StoredMatch) {
+        if (remote.isEmpty()) return // fork:poster:artwork: a bare file name (browser download) has no index row
         RcloneIndexing.setMatch(
             remote = remote,
             path = path,

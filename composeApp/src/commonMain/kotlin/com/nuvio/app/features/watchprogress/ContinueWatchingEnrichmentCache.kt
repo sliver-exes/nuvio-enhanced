@@ -4,6 +4,12 @@ import com.nuvio.app.core.storage.ProfileScopedKey
 import com.nuvio.app.features.tracking.WatchProgressSource
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -122,14 +128,9 @@ internal object ContinueWatchingEnrichmentCache {
             return@synchronized true
         }
 
-        removeLegacyPayload(profileId)
-        val encoded = runCatching {
-            json.encodeToString(payload)
-        }.getOrNull() ?: return@synchronized false
-        ContinueWatchingEnrichmentStorage.savePayload(
-            continueWatchingEnrichmentStorageKey(profileId = profileId, source = source),
-            encoded,
-        )
+        // fork:perf:cw-cache-save - the encode and the preferences write run on a debounced worker, not the caller.
+        pendingWrites[scope] = payload
+        scheduleFlush()
         cachedPayloads[scope] = payload
         _savedVersion.value += 1
         true
@@ -144,6 +145,8 @@ internal object ContinueWatchingEnrichmentCache {
         )
         removeLegacyPayload(profileId)
         cachedPayloads.remove(CacheScope(profileId = profileId, source = source))
+        pendingWrites.remove(CacheScope(profileId = profileId, source = source))
+        removalEpoch += 1
         advanceGeneration()
     }
 
@@ -153,17 +156,21 @@ internal object ContinueWatchingEnrichmentCache {
                 continueWatchingEnrichmentStorageKey(profileId = profileId, source = source),
             )
             cachedPayloads.remove(CacheScope(profileId = profileId, source = source))
+            pendingWrites.remove(CacheScope(profileId = profileId, source = source))
         }
         removeLegacyPayload(profileId)
+        removalEpoch += 1
         advanceGeneration()
     }
 
     fun clearLocalState() = synchronized(cacheLock) {
+        writePendingNow()
         cachedPayloads.clear()
         advanceGeneration()
     }
 
     fun onProfileChanged() = synchronized(cacheLock) {
+        writePendingNow()
         cachedPayloads.clear()
         advanceGeneration()
     }
@@ -193,6 +200,65 @@ internal object ContinueWatchingEnrichmentCache {
             null
         }
     }
+
+    private val pendingWrites = mutableMapOf<CacheScope, CachedEnrichmentPayload>()
+    private var removalEpoch = 0
+    private var flushJob: Job? = null
+    private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    // Called under cacheLock.
+    private fun scheduleFlush() {
+        if (flushJob?.isActive == true) return
+        flushJob = flushScope.launch {
+            delay(FLUSH_DELAY_MS)
+            try {
+                flushPending()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A cache that cannot be written is only a slower next start; storage errors never reach the thread's handler.
+                synchronized(cacheLock) { flushJob = null }
+            }
+        }
+    }
+
+    /** Writes what the debounce still holds; for tests and shutdown paths. */
+    internal fun flushNow() = synchronized(cacheLock) { writePendingNow() }
+
+    // Called under cacheLock: memory is about to be dropped, so what was accepted must reach storage first.
+    private fun writePendingNow() {
+        val batch = pendingWrites.toMap()
+        pendingWrites.clear()
+        batch.forEach { (scope, payload) ->
+            val encoded = runCatching { json.encodeToString(payload) }.getOrNull() ?: return@forEach
+            writePayload(scope, encoded)
+        }
+    }
+
+    private fun flushPending() {
+        val (batch, epoch) = synchronized(cacheLock) {
+            flushJob = null
+            pendingWrites.toMap().also { pendingWrites.clear() } to removalEpoch
+        }
+        batch.forEach { (scope, payload) ->
+            val encoded = runCatching { json.encodeToString(payload) }.getOrNull() ?: return@forEach
+            synchronized(cacheLock) {
+                // An invalidate or clear since the batch was taken: its removal must stand.
+                if (epoch != removalEpoch) return@synchronized
+                writePayload(scope, encoded)
+            }
+        }
+    }
+
+    private fun writePayload(scope: CacheScope, encoded: String) {
+        removeLegacyPayload(scope.profileId)
+        ContinueWatchingEnrichmentStorage.savePayload(
+            continueWatchingEnrichmentStorageKey(profileId = scope.profileId, source = scope.source),
+            encoded,
+        )
+    }
+
+    private const val FLUSH_DELAY_MS = 1_500L
 
     private fun removeLegacyPayload(profileId: Int) {
         ContinueWatchingEnrichmentStorage.removePayload(legacyStorageKey(profileId))

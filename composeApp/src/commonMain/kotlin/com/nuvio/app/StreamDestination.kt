@@ -48,6 +48,8 @@ import com.nuvio.app.features.servers.ServerPlayback
 import com.nuvio.app.features.servers.serverPlaybackMessage
 import com.nuvio.app.features.usenet.BUILT_IN_USENET_GROUP_ID
 import com.nuvio.app.features.usenet.UsenetPlayback
+import com.nuvio.app.features.browser.ForkWebTitle
+import com.nuvio.app.features.browser.webTitle
 import com.nuvio.app.features.streams.StreamBehaviorHints
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamLaunch
@@ -73,6 +75,7 @@ import com.nuvio.app.features.party.matches
 import com.nuvio.app.features.party.partyMediaKey
 import com.nuvio.app.features.streams.LocalSharedStream
 import com.nuvio.app.features.streams.LocalStreamHighlight
+import com.nuvio.app.features.fork.LocalForkDownloadBadge
 import com.nuvio.app.features.streams.LocalDownloadedStream
 import com.nuvio.app.features.streams.LocalLastUsedStream
 import com.nuvio.app.features.downloads.DownloadedStreamIndex
@@ -657,7 +660,7 @@ internal fun StreamDestination(
         }
         if (sourceUrl == null && stream.isNuvioLink()) {
             // A nuvio:// link opens a page inside Nuvio; if it cannot be opened the next candidate is tried.
-            val opened = stream.externalOpenUrl?.let { url -> openExternalStreamUrl(url) } == true
+            val opened = stream.externalOpenUrl?.let { url -> ForkWebTitle.offer(launch.webTitle(effectiveVideoId, launchLogo)); openExternalStreamUrl(url) } == true // fork:poster:artwork
             if (opened) {
                 autoPlayHandled = true
                 StreamsRepository.consumeAutoPlay()
@@ -984,7 +987,7 @@ internal fun StreamDestination(
             return
         }
         if (stream.shouldOpenExternally) {
-            val opened = stream.externalOpenUrl?.let { url -> openExternalStreamUrl(url) } == true
+            val opened = stream.externalOpenUrl?.let { url -> ForkWebTitle.offer(launch.webTitle(effectiveVideoId, launchLogo)); openExternalStreamUrl(url) } == true // fork:poster:artwork
             if (opened) {
                 StreamsRepository.cancelLoading()
             }
@@ -1124,8 +1127,8 @@ internal fun StreamDestination(
         { stream -> downloadedIndex.match(stream)?.localStream }
     }
     val forkDownloadBadge = ForkNscHooks.rememberDownloadBadge(effectiveVideoId) // fork:streams:download-badge
-    val streamHighlight: (StreamItem) -> String? = remember(partySource, partySourceLabel, forkDownloadBadge) {
-        { stream -> (if (partySource?.matches(stream) == true) partySourceLabel else null) ?: forkDownloadBadge(stream) } // fork:streams:download-badge
+    val streamHighlight: (StreamItem) -> String? = remember(partySource, partySourceLabel) {
+        { stream -> if (partySource?.matches(stream) == true) partySourceLabel else null }
     }
     val sharedLabel = stringResource(Res.string.party_shared_by, party?.member(party.hostMemberId)?.displayName.orEmpty())
     val isHost = party?.isHost == true
@@ -1138,6 +1141,7 @@ internal fun StreamDestination(
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalStreamHighlight provides streamHighlight,
+            LocalForkDownloadBadge provides forkDownloadBadge, // fork:streams:download-badge
             LocalLastUsedStream provides lastUsedMatcher,
             LocalDownloadedStream provides downloadedMatcher,
             LocalSharedStream provides sharedStream,

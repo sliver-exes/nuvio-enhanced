@@ -23,6 +23,9 @@ import com.nuvio.app.features.p2p.native.nuvio_engine_event_init_sized
 import com.nuvio.app.features.p2p.native.nuvio_engine_file
 import com.nuvio.app.features.p2p.native.nuvio_engine_file_init_sized
 import com.nuvio.app.features.p2p.native.nuvio_engine_get_file
+import com.nuvio.app.features.p2p.native.nuvio_engine_get_stream_stats
+import com.nuvio.app.features.p2p.native.nuvio_engine_stream_stats
+import com.nuvio.app.features.p2p.native.nuvio_engine_stream_stats_init_sized
 import com.nuvio.app.features.p2p.native.nuvio_engine_get_file_count
 import com.nuvio.app.features.p2p.native.nuvio_engine_poll_event
 import com.nuvio.app.features.p2p.native.nuvio_engine_prepare_stream
@@ -33,6 +36,7 @@ import com.nuvio.app.features.p2p.native.nuvio_engine_stream_request
 import com.nuvio.app.features.p2p.native.nuvio_engine_stream_request_init_sized
 import com.nuvio.app.features.p2p.native.nuvio_engine_torrent_request
 import com.nuvio.app.features.p2p.native.nuvio_engine_torrent_request_init_sized
+import com.nuvio.app.fork.ForkTorrentHooks // fork:torrent:peers
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.ULongVar
@@ -173,6 +177,20 @@ private class DownloadEngineHandle(private val handle: CPointer<nuvio_engine>) {
         )
     }
 
+    /** Peers, seeds and rate of a running stream, for the download row. */
+    suspend fun streamStats(streamId: String): P2pDownloadStreamStats = native {
+        memScoped {
+            val stats = alloc<nuvio_engine_stream_stats>()
+            nuvio_engine_stream_stats_init_sized(stats.ptr, sizeOf<nuvio_engine_stream_stats>().toUInt())
+            checkStatus(nuvio_engine_get_stream_stats(handle, streamId, stats.ptr))
+            P2pDownloadStreamStats(
+                connectedPeers = stats.connected_peers.toInt(),
+                connectedSeeds = stats.connected_seeds.toInt(),
+                downloadRateBytesPerSecond = stats.download_rate_bytes_per_second.toLong(),
+            )
+        }
+    }
+
     suspend fun stopStream(streamId: String) {
         val requestId = native {
             memScoped {
@@ -305,7 +323,7 @@ internal actual object IosTorrentDownloadEngine {
         request: P2pStreamRequest,
         preparedKey: String?,
         block: suspend (String) -> T,
-    ): T = slots.withPermit {
+    ): T = ForkTorrentHooks.withSlot(preparedKey, slots) { // fork:torrent:peers
         val active = acquire()
         var hash: String? = null
         var streamId: String? = null
@@ -322,7 +340,9 @@ internal actual object IosTorrentDownloadEngine {
             }
             val stream = active.prepareStream(id, fileIndex, request.filename)
             streamId = stream.id
-            block(stream.url)
+            ForkTorrentHooks.withStatsFeed(preparedKey, sample = { // fork:torrent:peers
+                runCatching { active.streamStats(stream.id) }.getOrNull()
+            }) { block(stream.url) }
         } finally {
             withContext(NonCancellable) {
                 streamId?.let { runCatching { active.stopStream(it) } }
@@ -341,7 +361,7 @@ internal actual object IosTorrentDownloadEngine {
             if (join(hash)) return hash
             val magnet = buildP2pMagnetUri(
                 request.infoHash,
-                mergeP2pTrackers(request.trackers, fallback = P2P_PUBLIC_TRACKERS),
+                ForkTorrentHooks.magnetTrackers(request), // fork:torrent:trackers
             )
             val id = try {
                 active.addMagnet(magnet)

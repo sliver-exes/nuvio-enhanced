@@ -68,6 +68,7 @@ import com.nuvio.app.navigation.posterNavigationEntry
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.memory.PlaybackActivity
 import com.nuvio.app.fork.ForkAppHooks
+import com.nuvio.app.fork.ForkLibraryHooks
 import com.nuvio.app.core.memory.PlaybackDiagnostics
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.auth.DeviceSessionRegistration
@@ -96,6 +97,7 @@ import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.NuvioToastHost
 import com.nuvio.app.features.browser.BrowserPlayRequests
+import com.nuvio.app.features.browser.ForkWebTitle
 import com.nuvio.app.features.browser.WebLinkSettings
 import com.nuvio.app.features.browser.openStreamWebLink
 import com.nuvio.app.features.webresolver.WebResolverHost
@@ -135,7 +137,6 @@ import com.nuvio.app.features.downloads.DownloadStatus
 import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsPlatformDownloader
 import com.nuvio.app.features.downloads.DownloadsRepository
-import com.nuvio.app.features.fork.ForkDownloadBannerHooks
 import com.nuvio.app.features.downloads.GrowingLocalFiles
 import com.nuvio.app.features.archive.ArchivePlayGate
 import com.nuvio.app.features.archive.ArchivePrompt
@@ -268,6 +269,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nuvio.composeapp.generated.resources.*
@@ -361,12 +363,23 @@ internal fun MainAppContent(
             LiveTvRepository.ensureLoaded()
             LiveTvRepository.uiState
         }.collectMappedAsState { it.showInNavigation }
-        val libraryUiStateForBadge by LibraryRepository.uiState.collectAsStateWithLifecycle()
         val showLibraryBadge by remember {
             PosterCardStyleRepository.ensureLoaded()
             PosterCardStyleRepository.uiState
         }.collectMappedAsState { it.showLibraryBadge }
-        val libraryMembershipLookup = remember(libraryUiStateForBadge, showLibraryBadge) {
+        // fork:perf:library-badge-collect - collect only badge-relevant library data, and only when the badge is on
+        val libraryBadgeKey by remember(showLibraryBadge) {
+            if (showLibraryBadge) {
+                LibraryRepository.uiState
+                    .map { it.items to it.sections }
+                    .distinctUntilChanged()
+            } else {
+                flowOf(null)
+            }
+        }.collectAsStateWithLifecycle(
+            initialValue = if (showLibraryBadge) LibraryRepository.uiState.value.let { it.items to it.sections } else null,
+        )
+        val libraryMembershipLookup = remember(libraryBadgeKey, showLibraryBadge) {
             if (showLibraryBadge) LibraryRepository.membershipLookup() else LibraryMembershipLookup.NONE
         }
         val authState by AuthRepository.state.collectAsStateWithLifecycle()
@@ -1031,7 +1044,7 @@ internal fun MainAppContent(
         fun openExternalStreamUrl(url: String): Boolean = openStreamWebLink(
             url = url,
             target = WebLinkSettings.current(),
-            openInBrowser = { link -> WebResolverHost.findDirectLink(link) },
+            openInBrowser = ForkWebTitle.take().let { title -> { link: String -> WebResolverHost.findDirectLink(link, title) } }, // fork:poster:artwork
             openExternal = { link ->
                 val opened = runCatching { uriHandler.openUri(link) }.isSuccess
                 if (!opened) {
@@ -1472,7 +1485,8 @@ internal fun MainAppContent(
                 DetailRoute(type = item.type, id = item.id, title = item.name),
             )
         }
-        val openLibraryItem: (LibraryItem) -> Unit = { item ->
+        val openLibraryItem: (LibraryItem) -> Unit = openLibraryItem@{ item ->
+            if (ForkLibraryHooks.openCloudFolder(item.id) { activateTab(AppScreenTab.Search) }) return@openLibraryItem // fork:library:cloud-folder
             val download = item.takeIf { it.type.equals("movie", ignoreCase = true) }
                 ?.let { DownloadsRepository.findPlayableDownload(parentMetaId = it.id) }
             if (download != null) libraryPlayChoice = item to download else openLibraryDetails(item)
@@ -2658,15 +2672,6 @@ internal fun MainAppContent(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .zIndex(20f),
-            )
-
-            ForkDownloadBannerHooks.Host( // fork:downloads:banner
-                modifier = Modifier.align(Alignment.BottomCenter).zIndex(19f),
-                bottomExtra = if (currentRoute is TabsRoute) 72.dp else 0.dp,
-                onOpenDownloads = {
-                    activateTab(AppScreenTab.Library)
-                    navController.navigate(DownloadsRoute(downloadsTitle)) { launchSingleTop = true }
-                },
             )
 
             WebResolverHost.Content(modifier = Modifier.fillMaxSize().zIndex(30f))

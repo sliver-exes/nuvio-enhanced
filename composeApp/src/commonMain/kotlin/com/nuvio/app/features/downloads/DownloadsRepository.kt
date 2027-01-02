@@ -2,7 +2,9 @@ package com.nuvio.app.features.downloads
 
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.buildP2pMagnetUri
-import com.nuvio.app.features.fork.ForkDownloadBannerHooks
+import com.nuvio.app.features.fork.ForkDownloadGate
+import com.nuvio.app.features.fork.activeStreamDownload
+import com.nuvio.app.features.fork.activeUrlDownload
 import com.nuvio.app.features.fork.ForkStreamKeys
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.core.sync.AppForegroundMonitor
@@ -26,6 +28,8 @@ import com.nuvio.app.features.archive.pick.ArchiveEntrySubtitles
 import com.nuvio.app.features.archive.pick.ArchivePick
 import com.nuvio.app.features.archive.pick.ArchiveSubtitleTemp
 import com.nuvio.app.features.archive.ExtractedVideo
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -76,6 +80,7 @@ object DownloadsRepository {
         ArchiveSubtitleTemp.sweep()
         observeInputs()
         backfillSkipIntervals()
+        backfillArtwork() // fork:downloads:artwork
         // Extractions that were running when the app closed continue (one stored string read when there are none).
         ArchiveJobs.resumePending()
     }
@@ -146,6 +151,7 @@ object DownloadsRepository {
                     resumeFolderPaused()
                     advanceDownloadQueue()
                     backfillSkipIntervals()
+                    backfillArtwork() // fork:downloads:artwork
                 }
             }
             .launchIn(scope)
@@ -336,14 +342,23 @@ object DownloadsRepository {
         episodeOverview: String? = null,
         showMeta: MetaDetails? = null,
         archivePick: ArchivePick? = null,
-    ): DownloadEnqueueResult { // fork:downloads:banner (reports every enqueue to the in-app banner)
+    ): DownloadEnqueueResult { // fork:downloads:single-flight (one download per stream; a second tap is ignored)
         ensureLoaded()
-        val before = _uiState.value.items.mapTo(HashSet()) { it.id }
-        val result = enqueueFromStreamCore(
-            contentType, videoId, parentMetaId, parentMetaType, title, logo, poster, background,
-            seasonNumber, episodeNumber, episodeTitle, episodeThumbnail, stream, episodeOverview, showMeta, archivePick,
-        )
-        ForkDownloadBannerHooks.enqueued(title, result, before, _uiState.value.items)
+        val streamKey = ForkStreamKeys.of(stream)
+        val result = ForkDownloadGate.atomically {
+            val running = activeStreamDownload(_uiState.value.items, videoId, streamKey)
+            if (running != null) {
+                if (running.status == DownloadStatus.Paused) resumeDownload(running.id) // fork:downloads:resume-paused
+                DownloadEnqueueResult.Started
+            } else {
+                enqueueFromStreamCore(
+                    contentType, videoId, parentMetaId, parentMetaType, title, logo,
+                    poster ?: showMeta?.poster ?: OfflineMetadataRepository[parentMetaId]?.poster, // fork:downloads:artwork
+                    background, seasonNumber, episodeNumber, episodeTitle, episodeThumbnail, stream, episodeOverview, showMeta, archivePick,
+                )
+            }
+        }
+        ForkDownloadGate.flights.release(ForkDownloadGate.streamTapKey(videoId, streamKey))
         return result
     }
 
@@ -496,7 +511,7 @@ object DownloadsRepository {
         }
         currentItems.add(0, queuedItem)
         publish(currentItems)
-        persist()
+        persist(writeThrough = true) // a kill right after the tap must not lose the queued item
         advanceDownloadQueue()
         val item = _uiState.value.items.firstOrNull { it.id == downloadId } ?: queuedItem
 
@@ -514,20 +529,27 @@ object DownloadsRepository {
      * [fileName] (a Content-Disposition or URL name). A finished archive goes through [ArchiveAutoExtract]
      * like any other download.
      */
-    fun enqueueFromUrl(url: String, headers: Map<String, String>, fileName: String?): DownloadEnqueueResult { // fork:downloads:banner
+    fun enqueueFromUrl(url: String, headers: Map<String, String>, fileName: String?, artwork: UrlDownloadArtwork? = null): DownloadEnqueueResult { // fork:downloads:single-flight fork:poster:artwork
         ensureLoaded()
-        val before = _uiState.value.items.mapTo(HashSet()) { it.id }
-        val result = enqueueFromUrlCore(url, headers, fileName)
-        ForkDownloadBannerHooks.enqueued(fileName?.takeIf { it.isNotBlank() } ?: url.trim().substringAfterLast('/').substringBefore('?').ifBlank { url }, result, before, _uiState.value.items)
+        val result = ForkDownloadGate.atomically {
+            val running = activeUrlDownload(_uiState.value.items, url)
+            if (running != null) {
+                if (running.status == DownloadStatus.Paused) resumeDownload(running.id) // fork:downloads:resume-paused
+                DownloadEnqueueResult.Started
+            } else {
+                enqueueFromUrlCore(url, headers, fileName, artwork)
+            }
+        }
+        ForkDownloadGate.flights.release(ForkDownloadGate.urlTapKey(url))
         return result
     }
 
-    private fun enqueueFromUrlCore(url: String, headers: Map<String, String>, fileName: String?): DownloadEnqueueResult {
+    private fun enqueueFromUrlCore(url: String, headers: Map<String, String>, fileName: String?, artwork: UrlDownloadArtwork?): DownloadEnqueueResult {
         ensureLoaded()
         val sourceUrl = url.trim()
         if (!sourceUrl.isSupportedDownloadUrl()) return DownloadEnqueueResult.UnsupportedFormat
         val now = DownloadsClock.nowEpochMs()
-        val queuedItem = buildUrlDownloadItem(nextDownloadId(now), sourceUrl, headers, fileName, now)
+        val queuedItem = buildUrlDownloadItem(nextDownloadId(now), sourceUrl, headers, fileName, now, artwork) // fork:poster:artwork
         val currentItems = _uiState.value.items.toMutableList()
         currentItems.add(0, queuedItem)
         publish(currentItems)
@@ -1174,6 +1196,21 @@ object DownloadsRepository {
         }
     }
 
+    // region fork:downloads:artwork
+
+    /** Downloads queued without artwork get it from their title's details (see [DownloadArtworkBackfill]). */
+    private fun backfillArtwork(items: List<DownloadItem> = _uiState.value.items) {
+        if (isOfflineNow()) return
+        DownloadArtworkBackfill.schedule(items) { id, art -> scope.launch { setArtwork(id, art) } }
+    }
+
+    /** Fills the artwork a record lacks; what it already has stays. */
+    internal fun setArtwork(downloadId: String, art: ResolvedArtwork) {
+        mutateItem(downloadId) { DownloadArtworkBackfill.merge(it, art) }
+    }
+
+    // endregion
+
     private fun isOfflineNow(): Boolean =
         com.nuvio.app.core.network.NetworkStatusRepository.uiState.value.condition ==
             com.nuvio.app.core.network.NetworkCondition.NoInternet
@@ -1276,7 +1313,9 @@ object DownloadsRepository {
         if (changed) {
             publish(updated)
             val item = updated.firstOrNull { it.id == downloadId }
-            if (item == null || item.status != DownloadStatus.Downloading || shouldPersistProgress(item)) persist()
+            // A state change (done, failed, paused) is written before this returns; a progress tick is only queued.
+            if (item == null || item.status != DownloadStatus.Downloading) persist(writeThrough = true)
+            else if (shouldPersistProgress(item)) persist()
         }
     }
 
@@ -1307,6 +1346,7 @@ object DownloadsRepository {
         val previousStatuses = _uiState.value.items.associate { it.id to it.status }
         if (items.any { it.status == DownloadStatus.Completed && previousStatuses[it.id].let { status -> status != null && status != DownloadStatus.Completed } }) {
             _hasUnseenCompleted.value = true
+            backfillArtwork(items) // fork:downloads:artwork
         }
         setStoredState(DownloadsUiState(items = items))
         OfflineMetadataRepository.setDownloads(items)
@@ -1333,8 +1373,32 @@ object DownloadsRepository {
         }
     }
 
-    private fun persist() {
-        DownloadsStorage.savePayload(DownloadsCodec.encodePayload(_uiState.value.items))
+    // fork:perf:downloads-persist - the encode and the preferences write run off main. The latest snapshot
+    // wins: a write that finds a newer snapshot queued skips itself, so the file always ends on the newest list.
+    private val persistLock = SynchronizedObject()
+    private val writeLock = SynchronizedObject()
+    private var persistSequence = 0L
+    private var writtenSequence = 0L
+    private var pendingItems: List<DownloadItem>? = null
+
+    private fun persist(writeThrough: Boolean = false) {
+        val mySequence = synchronized(persistLock) {
+            persistSequence += 1
+            pendingItems = _uiState.value.items
+            persistSequence
+        }
+        val write = {
+            synchronized(writeLock) {
+                val items = synchronized(persistLock) {
+                    if (mySequence <= writtenSequence) return@synchronized null
+                    writtenSequence = persistSequence
+                    pendingItems.also { pendingItems = null }
+                } ?: return@synchronized
+                DownloadsStorage.savePayload(DownloadsCodec.encodePayload(items))
+            }
+        }
+        // Write-through (enqueue, completion) runs here so a process kill cannot lose it; the rest runs off main.
+        if (writeThrough) write() else scope.launch(Dispatchers.Default) { write() }
     }
 
     private fun nextDownloadId(nowEpochMs: Long): String {
@@ -1556,6 +1620,7 @@ internal fun buildUrlDownloadItem(
     headers: Map<String, String>,
     fileName: String?,
     now: Long,
+    artwork: UrlDownloadArtwork? = null, // fork:poster:artwork
 ): DownloadItem {
     val shownName = fileName?.trim()?.takeIf { it.isNotEmpty() }
         ?: sourceUrl.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').ifBlank { "download" }
@@ -1584,7 +1649,7 @@ internal fun buildUrlDownloadItem(
         status = DownloadStatus.Queued,
         createdAtEpochMs = now,
         updatedAtEpochMs = now,
-    )
+    ).withUrlArtwork(artwork) // fork:poster:artwork
 }
 
 private fun String.sanitizeFileName(): String =

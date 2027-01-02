@@ -32,7 +32,7 @@ internal class FileDownloadSink(private val file: File) : DownloadSink {
 
     override fun open(append: Boolean): FileOutputStream {
         val parent = file.parentFile
-        check(parent == null || parent.isDirectory || parent.mkdirs()) { "Cannot create downloads directory" }
+        check(parent == null || parent.mkdirs() || parent.isDirectory) { "Cannot create downloads directory" }
         return FileOutputStream(file, append)
     }
 
@@ -42,7 +42,7 @@ internal class FileDownloadSink(private val file: File) : DownloadSink {
 
     override fun openAt(offset: Long): FileChannel {
         val parent = file.parentFile
-        check(parent == null || parent.isDirectory || parent.mkdirs()) { "Cannot create downloads directory" }
+        check(parent == null || parent.mkdirs() || parent.isDirectory) { "Cannot create downloads directory" }
         return RandomAccessFile(file, "rw").channel.also { it.position(offset) }
     }
 }

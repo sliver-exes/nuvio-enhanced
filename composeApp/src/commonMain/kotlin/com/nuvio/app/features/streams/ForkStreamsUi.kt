@@ -57,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -322,7 +323,10 @@ internal fun rememberStreamSearchResult(
     val terms = enabled && query.isNotBlank()
     if (!terms && languages.isEmpty()) return remember(uiState) { StreamSearchResult(uiState, isEmptyBecauseOfSearch = false) }
     // Detecting languages reads every stream's text: done off the main thread, and the previous result stays until the new one lands.
+    val seeded = remember { BooleanArray(1) }
     val result by produceState(StreamSearchResult(uiState, isEmptyBecauseOfSearch = false), uiState, query, enabled, languages, languageTitles) {
+        if (seeded[0]) delay(StreamsRecomputeDebounceMs) // fork:perf:streams-debounce
+        seeded[0] = true
         value = withContext(Dispatchers.Default) { computeStreamSearchResult(uiState, query, enabled, languages, languageTitles) }
     }
     return result

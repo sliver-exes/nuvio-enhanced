@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">Preuzimanje je započelo: %1$s</string>
-    <string name="downloads_banner_start_failed">Preuzimanje nije moguće pokrenuti: %1$s</string>
-    <string name="downloads_banner_many">Pokrenuta preuzimanja: %1$d</string>
-    <string name="downloads_banner_status_starting">Pokretanje…</string>
-    <string name="downloads_banner_status_progress">Preuzimanje %1$s</string>
-    <string name="downloads_banner_status_downloading">Preuzimanje</string>
-    <string name="downloads_banner_status_failed">Neuspjeh: %1$s</string>
-    <string name="downloads_banner_status_done">Gotovo</string>
-    <string name="downloads_banner_dismiss">Odbaci</string>
-    <string name="downloads_banner_open">Otvori Preuzimanja</string>
-    <string name="downloads_banner_sum_downloading">%1$d se preuzima</string>
-    <string name="downloads_banner_sum_failed">%1$d neuspjelo</string>
-    <string name="downloads_banner_sum_done">%1$d gotovo</string>
     <string name="streams_badge_downloading">Preuzimanje</string>
 </resources>

@@ -2101,6 +2101,9 @@ private fun ExoPlayerSurface(
                     )
                 }
 
+                override suspend fun forkMediaInfoRaw() = // fork:player:media-info
+                    com.nuvio.app.features.fork.ForkExoMediaInfo.read(exoPlayer, initializedVideoDecoderName)
+
                 override fun getSubtitleTracks(): List<SubtitleTrack> {
                     val tracks = exoPlayer.extractSubtitleTracks(context)
                     InAppLogger.debug(
@@ -4237,6 +4240,11 @@ private class NuvioLibmpvView(
             }
 
             override suspend fun getMediaInfo(): PlayerMediaInfo = mediaInfo()
+
+            override suspend fun forkMediaInfoRaw(): com.nuvio.app.features.fork.ForkMediaRaw? = // fork:player:media-info
+                if (released.get()) null else withContext(mpvDispatcher) {
+                    runCatching { com.nuvio.app.features.fork.forkMpvMediaRaw(mpv::getPropertyString) }.getOrNull()
+                }
 
             override val supportsHdrToggle: Boolean = true
 

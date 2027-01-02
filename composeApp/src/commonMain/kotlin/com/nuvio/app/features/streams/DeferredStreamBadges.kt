@@ -11,6 +11,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Matches stream badges after their group is on screen, so a large badge pack no longer holds
@@ -27,6 +30,8 @@ internal class DeferredStreamBadges(
     private val lock = SynchronizedObject()
     private val pending = LinkedHashMap<String, StreamItem>()
     private var worker: Job? = null
+    // Matched but not yet published (fork:perf:badge-coalesce); guarded by [lock].
+    private val held = HashMap<String, List<StreamBadge>>()
 
     /**
      * Returns [group] with the badges already known. Streams that [matchNow] are matched here,
@@ -60,11 +65,16 @@ internal class DeferredStreamBadges(
 
     /** Stops matching until [resume]; the queued streams stay queued. */
     fun pause() {
-        synchronized(lock) {
+        val flush = synchronized(lock) {
             worker?.cancel()
             worker = null
+            takeHeld()
         }
+        if (flush != null) onMatched(flush)
     }
+
+    private fun takeHeld(): Map<String, List<StreamBadge>>? =
+        if (held.isEmpty()) null else HashMap(held).also { held.clear() }
 
     /** Matches the queued streams, if it isn't already. */
     fun resume() {
@@ -80,11 +90,14 @@ internal class DeferredStreamBadges(
             worker?.cancel()
             worker = null
             pending.clear()
+            held.clear()
         }
     }
 
     private suspend fun drain() {
         val self = currentCoroutineContext().job
+        // fork:perf:badge-coalesce - the first batch shows at once; later ones are merged and published at most every FLUSH_MS.
+        var lastFlush: TimeMark? = null
         while (true) {
             val batch = synchronized(lock) {
                 val next = pending.entries.take(BATCH_SIZE).map { it.key to it.value }
@@ -92,7 +105,10 @@ internal class DeferredStreamBadges(
                 if (next.isEmpty() && worker === self) worker = null
                 next
             }
-            if (batch.isEmpty()) return
+            if (batch.isEmpty()) {
+                synchronized(lock) { takeHeld() }?.let(onMatched)
+                return
+            }
             val matched = coroutineScope {
                 batch.map { (key, stream) ->
                     async {
@@ -107,12 +123,21 @@ internal class DeferredStreamBadges(
             currentCoroutineContext().ensureActive()
             synchronized(lock) { batch.forEach { (key, _) -> pending.remove(key) } }
             val found = matched.filter { (_, badges) -> badges.isNotEmpty() }.toMap()
-            if (found.isNotEmpty()) onMatched(found)
+            val mark = lastFlush
+            val flush = synchronized(lock) {
+                held.putAll(found)
+                if (mark == null || mark.elapsedNow() >= FLUSH_MS.milliseconds) takeHeld() else null
+            }
+            if (flush != null) {
+                onMatched(flush)
+                lastFlush = TimeSource.Monotonic.markNow()
+            }
         }
     }
 
     private companion object {
         // Streams matched before the batch's badges are shown; the list shows its first ones first.
-        const val BATCH_SIZE = 8
+        const val BATCH_SIZE = 16
+        const val FLUSH_MS = 150L
     }
 }

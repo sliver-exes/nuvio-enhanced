@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">Изтеглянето започна: %1$s</string>
-    <string name="downloads_banner_start_failed">Изтеглянето не можа да започне: %1$s</string>
-    <string name="downloads_banner_many">Започнати изтегляния: %1$d</string>
-    <string name="downloads_banner_status_starting">Стартиране…</string>
-    <string name="downloads_banner_status_progress">Изтегляне %1$s</string>
-    <string name="downloads_banner_status_downloading">Изтегляне</string>
-    <string name="downloads_banner_status_failed">Неуспешно: %1$s</string>
-    <string name="downloads_banner_status_done">Готово</string>
-    <string name="downloads_banner_dismiss">Затвори</string>
-    <string name="downloads_banner_open">Отвори Изтегляния</string>
-    <string name="downloads_banner_sum_downloading">%1$d се изтеглят</string>
-    <string name="downloads_banner_sum_failed">%1$d неуспешни</string>
-    <string name="downloads_banner_sum_done">%1$d готови</string>
     <string name="streams_badge_downloading">Изтегляне</string>
 </resources>

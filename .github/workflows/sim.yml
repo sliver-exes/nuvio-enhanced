@@ -89,3 +89,22 @@ jobs:
             composeApp/build/test-results
           if-no-files-found: ignore
           retention-days: 7
+
+  # The fork's page scripts in a real browser (Chromium): overlays hidden, captcha and challenge frames kept, a tapped
+  # target=_blank link opens in the same view. Prints PASS or FAIL per check and exits 1 on any FAIL.
+  browser:
+    name: "in-app browser scripts: real Chromium"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Install Playwright and Chromium
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install chromium --with-deps
+
+      - name: Cosmetic script and target=_blank checks
+        run: python3 scripts/browser-sim/cosmetic-check.py

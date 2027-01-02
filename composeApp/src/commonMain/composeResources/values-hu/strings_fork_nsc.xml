@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">Letöltés elindult: %1$s</string>
-    <string name="downloads_banner_start_failed">Nem sikerült elindítani a letöltést: %1$s</string>
-    <string name="downloads_banner_many">Elindított letöltések: %1$d</string>
-    <string name="downloads_banner_status_starting">Indítás…</string>
-    <string name="downloads_banner_status_progress">Letöltés %1$s</string>
-    <string name="downloads_banner_status_downloading">Letöltés</string>
-    <string name="downloads_banner_status_failed">Sikertelen: %1$s</string>
-    <string name="downloads_banner_status_done">Kész</string>
-    <string name="downloads_banner_dismiss">Bezárás</string>
-    <string name="downloads_banner_open">Letöltések megnyitása</string>
-    <string name="downloads_banner_sum_downloading">%1$d letöltés folyamatban</string>
-    <string name="downloads_banner_sum_failed">%1$d sikertelen</string>
-    <string name="downloads_banner_sum_done">%1$d kész</string>
     <string name="streams_badge_downloading">Letöltés</string>
 </resources>

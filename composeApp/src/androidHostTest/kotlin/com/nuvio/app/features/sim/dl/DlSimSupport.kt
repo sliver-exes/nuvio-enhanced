@@ -37,6 +37,9 @@ internal object DlEnv {
     val dir: File get() = File(props!!.getProperty("dir"))
     val reportFile: File? get() = props?.getProperty("report")?.let { File(it) }
 
+    /** Measured numbers (speeds, percentages) the sim prints into the log and the job summary. */
+    val numbersFile: File? get() = props?.getProperty("numbers")?.let { File(it) }
+
     fun fx(name: String): File = File(dir, name).also { check(it.exists()) { "fixture missing: $name" } }
 }
 
@@ -137,6 +140,13 @@ internal class SimRoute(val content: SimContent) {
     @Volatile var requiredCookie: String? = null
     @Volatile var requiredHeader: Pair<String, String>? = null
     @Volatile var contentType = "video/x-matroska"
+
+    /** A plain GET (no Range) is answered without Content-Length and Accept-Ranges, as hosts behind a redirect page do; a Range request still gets its 206. */
+    @Volatile var hideLengthOnPlainGet = false
+
+    /** From this request index on, a request that carries Range gets [rangeFailStatus] (a host that refuses parallel ranges); -1 = never. */
+    @Volatile var rangeFailFromIndex = -1
+    @Volatile var rangeFailStatus = 429
     val log = CopyOnWriteArrayList<SimRequest>()
     private val counter = AtomicInteger()
     fun nextIndex(): Int = counter.getAndIncrement()
@@ -146,12 +156,12 @@ internal class SimRoute(val content: SimContent) {
  * A small HTTP/1.1 server on a raw socket, so it can do what real hosts do wrong: ignore Range, throttle, cut the body,
  * announce a wrong length, answer 403/404/429/503, redirect, and want a cookie or header. One connection per request.
  */
-internal class SimServer : AutoCloseable {
-    private val socket = ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
+internal class SimServer(private val host: String = "127.0.0.1") : AutoCloseable {
+    private val socket = ServerSocket(0, 64, InetAddress.getByName(host))
     private val routes = ConcurrentHashMap<String, SimRoute>()
     val port: Int get() = socket.localPort
 
-    fun url(path: String): String = "http://127.0.0.1:$port$path"
+    fun url(path: String): String = "http://$host:$port$path"
 
     fun route(path: String, content: SimContent, configure: SimRoute.() -> Unit = {}): SimRoute =
         SimRoute(content).also { it.configure(); routes[path] = it }
@@ -237,6 +247,10 @@ internal class SimServer : AutoCloseable {
             return
         }
 
+        if (route.rangeFailFromIndex in 0..index && headers["range"] != null) {
+            plain(out, route.rangeFailStatus, "Range refused")
+            return
+        }
         val length = route.content.length
         var start = 0L
         var end = length - 1
@@ -257,8 +271,9 @@ internal class SimServer : AutoCloseable {
         val bodyLength = end - start + 1
         val common = ArrayList<Pair<String, String>>()
         common += "Content-Type" to route.contentType
-        common += "Content-Length" to (bodyLength + route.lengthDelta).toString()
-        if (route.honourRange) common += "Accept-Ranges" to "bytes"
+        val hideLength = route.hideLengthOnPlainGet && !partial
+        if (!hideLength) common += "Content-Length" to (bodyLength + route.lengthDelta).toString()
+        if (route.honourRange && !hideLength) common += "Accept-Ranges" to "bytes"
         route.etag?.let { common += "ETag" to it }
         if (partial) {
             common += "Content-Range" to "bytes $start-$end/$length"

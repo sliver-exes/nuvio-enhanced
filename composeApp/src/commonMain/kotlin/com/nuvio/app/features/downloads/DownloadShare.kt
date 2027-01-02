@@ -15,7 +15,7 @@ internal fun selectedDownloadItemIds(
         selectedIds.toList()
     } else {
         items
-            .filter { if (it.isEpisode) showKey(it.parentMetaId) in selectedIds else it.id in selectedIds }
+            .filter { it.id in selectedIds || (it.isEpisode && showKey(it.parentMetaId) in selectedIds) } // fork:dl:select-active
             .map { it.id }
     }
 

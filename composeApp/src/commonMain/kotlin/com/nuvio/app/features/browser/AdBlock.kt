@@ -5,6 +5,9 @@ import com.nuvio.app.features.webresolver.urlHost
 /** Where the bundled host list lives and who made it; shown in About and the README. */
 internal const val ADBLOCK_LIST_RESOURCE = "files/adblock/hosts.txt"
 
+/** The second bundled list: ad-network servers from EasyList and AdGuard Mobile (see its header for licences). */
+internal const val ADBLOCK_SERVERS_RESOURCE = "files/adblock/hosts-adservers.txt"
+
 /** WebKit refuses a content rule list above this many rules. */
 internal const val IOS_MAX_CONTENT_RULES = 150_000
 
@@ -16,7 +19,11 @@ private const val RULE_FORMAT = "rules-v2-url-filter"
  * domains (never a bare top-level domain), is listed: "ads.tracker.example" is blocked by "tracker.example",
  * "notracker.example" is not. The page the person typed (and its own subdomains) is never blocked.
  */
-internal class AdBlockList private constructor(private val hosts: Set<String>) {
+internal class AdBlockList private constructor(
+    private val hosts: Set<String>,
+    /** The smaller base list (AdAway) this one extends: iOS compiles it when the full list cannot be compiled. */
+    val core: AdBlockList? = null,
+) {
 
     val size: Int get() = hosts.size
 
@@ -71,6 +78,13 @@ internal class AdBlockList private constructor(private val hosts: Set<String>) {
 
     companion object {
         val Empty = AdBlockList(emptySet())
+
+        /** The [extra] list on top of the [core] list; [AdBlockList.core] of the result is the core alone. */
+        fun parseLayered(core: String, extra: String): AdBlockList {
+            val base = parse(core)
+            val all = LinkedHashSet(base.hosts).apply { addAll(parse(extra).hosts) }
+            return AdBlockList(all, core = base.takeIf { it.size > 0 && it.size < all.size })
+        }
 
         /** Reads one host per line; blank lines, `#` comments and anything that is not a plain host are skipped. */
         fun parse(text: String): AdBlockList {

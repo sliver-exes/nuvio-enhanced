@@ -1,17 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="downloads_banner_started">Rozpoczęto pobieranie: %1$s</string>
-    <string name="downloads_banner_start_failed">Nie można rozpocząć pobierania: %1$s</string>
-    <string name="downloads_banner_many">Rozpoczęte pobierania: %1$d</string>
-    <string name="downloads_banner_status_starting">Uruchamianie…</string>
-    <string name="downloads_banner_status_progress">Pobieranie %1$s</string>
-    <string name="downloads_banner_status_downloading">Pobieranie</string>
-    <string name="downloads_banner_status_failed">Niepowodzenie: %1$s</string>
-    <string name="downloads_banner_status_done">Gotowe</string>
-    <string name="downloads_banner_dismiss">Zamknij</string>
-    <string name="downloads_banner_open">Otwórz Pobrane</string>
-    <string name="downloads_banner_sum_downloading">%1$d w trakcie pobierania</string>
-    <string name="downloads_banner_sum_failed">%1$d nieudane</string>
-    <string name="downloads_banner_sum_done">%1$d gotowe</string>
     <string name="streams_badge_downloading">Pobieranie</string>
 </resources>

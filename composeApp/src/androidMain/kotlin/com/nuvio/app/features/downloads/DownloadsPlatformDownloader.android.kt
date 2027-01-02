@@ -150,7 +150,11 @@ internal actual object DownloadsPlatformDownloader {
             if (part.isFile) minOf(part.length(), store?.get(name)?.safeOffset ?: Long.MAX_VALUE)
             else final.takeIf { it.isFile }?.length() ?: 0L
         }
-        return PartialFileLocation(part.absolutePath, final.absolutePath, final.toURI().toString(), part.length(), safeBytes) {
+        return PartialFileLocation(
+            part.absolutePath, final.absolutePath, final.toURI().toString(), part.length(), safeBytes,
+            coverage = { store?.get(name)?.segmentState?.let { segmentCoverage(it.segments, it.done) } }, // fork:dl:partial-remote
+            remoteFill = true, // fork:dl:partial-remote
+        ) {
             FileGrowingReader(part.absolutePath, final.absolutePath)
         }
     }
@@ -170,6 +174,8 @@ internal actual object DownloadsPlatformDownloader {
             finalUri = final.toURI().toString(),
             partSizeBytes = document.safeBytes(),
             safeBytes = document::safeBytes,
+            coverage = { store?.get(name)?.segmentState?.let { segmentCoverage(it.segments, it.done) } }, // fork:dl:partial-remote
+            remoteFill = true, // fork:dl:partial-remote
             openReader = document::openReader,
         )
     }

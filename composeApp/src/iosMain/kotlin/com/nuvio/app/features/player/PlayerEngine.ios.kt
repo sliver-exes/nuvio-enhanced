@@ -371,6 +371,12 @@ actual fun PlatformPlayerSurface(
             override suspend fun getMediaInfo(): PlayerMediaInfo =
                 mpvMediaInfo { name -> bridge.getProperty(name).ifBlank { null } }
 
+            // fork:player:media-info: about a hundred property reads a second, so never on the main thread.
+            override suspend fun forkMediaInfoRaw() =
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    com.nuvio.app.features.fork.forkMpvMediaRaw { name -> bridge.getProperty(name).ifBlank { null } }
+                }
+
             override suspend fun getChapters(): List<PlayerChapter> =
                 mpvChapters { name -> bridge.getProperty(name).ifBlank { null } }
 

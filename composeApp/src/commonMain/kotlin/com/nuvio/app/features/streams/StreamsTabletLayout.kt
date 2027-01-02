@@ -1,6 +1,7 @@
 package com.nuvio.app.features.streams
 
 import androidx.compose.animation.core.animateFloatAsState
+import com.nuvio.app.features.fork.ForkStreamAudioFilter
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -214,9 +215,10 @@ internal fun TabletStreamsLayout(
                         ) {
                             val languageFilter = rememberStreamLanguageFilter(uiState, listOfNotNull(title, episodeTitle).filter { it.isNotBlank() })
                             val smartSettings by SmartStreamSettingsRepository.state.collectAsStateWithLifecycle()
+                            val listUiState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles) // fork:perf:search-once
                             val smartStreams = if (smartSettings.smartSorting) {
                                 rememberSmartStreams(
-                                    listState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles).uiState,
+                                    listState = listUiState.uiState,
                                     allState = uiState,
                                     debridEnabled = debridEnabled,
                                     isEpisode = isEpisode,
@@ -241,7 +243,7 @@ internal fun TabletStreamsLayout(
                                         onRefresh = onRefresh,
                                         keepEmptyTabs = true,
                                     )
-                                    StreamLanguageRow(languageFilter)
+                                    ForkStreamAudioFilter.Row(languageFilter, inSheet = smartSettings.smartSorting) // fork:streams:language-sheet
 
                                     ActiveScrapersStatusBlock(
                                         groups = uiState.groups,
@@ -253,6 +255,7 @@ internal fun TabletStreamsLayout(
                                             state = state,
                                             onPlay = { stream -> onStreamSelected(stream, resumePositionMs, resumeProgressFraction) },
                                             modifier = Modifier.padding(bottom = 8.dp),
+                                            languageFilter = languageFilter, // fork:streams:language-sheet
                                         )
                                     }
 
@@ -266,7 +269,6 @@ internal fun TabletStreamsLayout(
                                 }
                             }
 
-                            val listUiState = rememberStreamSearchResult(uiState, searchQuery, showSearchField, languageFilter.active, languageFilter.titles)
                             if (listUiState.isEmptyBecauseOfSearch) {
                                 listHeader()
                                 StreamSearchEmptyBlock(modifier = Modifier.weight(1f))

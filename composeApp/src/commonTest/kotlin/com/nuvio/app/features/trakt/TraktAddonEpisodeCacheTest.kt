@@ -86,12 +86,15 @@ class TraktAddonEpisodeCacheTest {
     }
 
     @Test
-    fun `an unavailable addon list is not remembered`() = runTest {
+    fun `an unavailable addon list is retried only after the negative ttl`() = runTest {
         unavailable = true
         assertEquals(AddonEpisodeResolution.Unavailable, TraktAddonEpisodeCache.resolve("tt12343534", 1, 26))
         assertNull(TraktAddonEpisodeCache.known("tt12343534", 1, 26))
 
         unavailable = false
+        assertEquals(AddonEpisodeResolution.Unavailable, TraktAddonEpisodeCache.resolve("tt12343534", 1, 26))
+        assertEquals(1, requests.size)
+        nowMs += 11L * 60L * 1_000L
         TraktAddonEpisodeCache.resolve("tt12343534", 1, 26)
 
         assertEquals(2, requests.size)

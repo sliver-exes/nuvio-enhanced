@@ -26,7 +26,22 @@ import kotlinx.cinterop.reinterpret
 import platform.CoreGraphics.CGImageRef
 import platform.CoreFoundation.CFDataCreate
 import platform.CoreFoundation.CFRelease
-import platform.ImageIO.CGImageSourceCreateImageAtIndex
+import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
+import platform.ImageIO.kCGImageSourceCreateThumbnailFromImageAlways
+import platform.ImageIO.kCGImageSourceCreateThumbnailWithTransform
+import platform.ImageIO.kCGImageSourceThumbnailMaxPixelSize
+import platform.CoreFoundation.CFDictionaryCreateMutable
+import platform.CoreFoundation.CFDictionarySetValue
+import platform.CoreFoundation.CFNumberCreate
+import platform.CoreFoundation.kCFBooleanTrue
+import platform.CoreFoundation.kCFNumberIntType
+import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
+import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.value
+import kotlinx.cinterop.IntVar
 import platform.ImageIO.CGImageSourceCreateWithData
 import platform.ImageIO.CGImageSourceGetCount
 import platform.UIKit.UIImage
@@ -37,7 +52,8 @@ import kotlinx.cinterop.usePinned
 
 private val gifHttpClient = HttpClient(Darwin)
 private val gifDecodeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-private const val MaxCachedGifImages = 12
+private const val MaxCachedGifImages = 4 // fork:perf:ios-gif-decode
+private const val GifMaxPixelSize = 512 // card is ~110-160 dp wide; 512 px covers 3x scale
 private const val DefaultGifFrameDelayCentiseconds = 10
 private val gifImageCache = mutableMapOf<String, UIImage>()
 private val gifImageCacheOrder = mutableListOf<String>()
@@ -197,12 +213,13 @@ private fun UIImage.Companion.gifImageWithBytes(
         val data = bytes.toCFData() ?: return null
         try {
             val source = CGImageSourceCreateWithData(data, null) ?: return null
+            val thumbnailOptions = gifThumbnailOptions()
             try {
                 val count = CGImageSourceGetCount(source).toInt()
                 val frames = mutableListOf<GifFrame>()
 
                 for (index in 0 until count) {
-                    val imageRef: CGImageRef = CGImageSourceCreateImageAtIndex(source, index.toULong(), null) ?: continue
+                    val imageRef: CGImageRef = CGImageSourceCreateThumbnailAtIndex(source, index.toULong(), thumbnailOptions) ?: continue
                     try {
                         frames.add(
                             GifFrame(
@@ -223,12 +240,32 @@ private fun UIImage.Companion.gifImageWithBytes(
                 val durationSeconds = (expanded.images.size * expanded.tickCentiseconds) / 100.0
                 UIImage.animatedImageWithImages(expanded.images, durationSeconds)
             } finally {
+                CFRelease(thumbnailOptions)
                 CFRelease(source)
             }
         } finally {
             CFRelease(data)
         }
     }.getOrNull()
+}
+
+// fork:perf:ios-gif-decode: decode frames at card size instead of full source resolution
+@OptIn(ExperimentalForeignApi::class)
+private fun gifThumbnailOptions() = (CFDictionaryCreateMutable(
+    null,
+    0L,
+    kCFTypeDictionaryKeyCallBacks.ptr,
+    kCFTypeDictionaryValueCallBacks.ptr,
+) ?: error("Unable to create GIF decode options")).also { options ->
+    CFDictionarySetValue(options, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue)
+    CFDictionarySetValue(options, kCGImageSourceCreateThumbnailWithTransform, kCFBooleanTrue)
+    memScoped {
+        val size = alloc<IntVar>()
+        size.value = GifMaxPixelSize
+        val number = CFNumberCreate(null, kCFNumberIntType, size.ptr)
+        CFDictionarySetValue(options, kCGImageSourceThumbnailMaxPixelSize, number)
+        CFRelease(number)
+    }
 }
 
 private fun expandedGifFrames(frames: List<GifFrame>): ExpandedGifFrames {

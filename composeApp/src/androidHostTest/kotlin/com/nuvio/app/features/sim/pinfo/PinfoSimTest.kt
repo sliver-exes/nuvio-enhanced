@@ -1,5 +1,3 @@
-@file:OptIn(androidx.media3.common.util.UnstableApi::class)
-
 package com.nuvio.app.features.sim.pinfo
 
 import android.app.Application
@@ -130,7 +128,11 @@ class PinfoSimTest {
             val channels = a.str("channels")!!.toInt()
             assertEquals(if (channels == 2) "Stereo" else "5.1", rows[ForkInfoKey.Channels], "$name audio $i channels")
             val lang = a["tags"]?.jsonObject?.get("language")?.jsonPrimitive?.content
-            if (lang != null) assertEquals(lang.take(2), rows[ForkInfoKey.Language]?.take(2), "$name audio $i language")
+            if (lang == null || lang == "und") {
+                assertEquals(null, rows[ForkInfoKey.Language], "$name audio $i: an undetermined language is hidden")
+            } else {
+                assertEquals(lang.take(2), rows[ForkInfoKey.Language]?.take(2), "$name audio $i language")
+            }
         }
         assertTrue(audioSections.first().selected && audioSections.drop(1).none { it.selected }, "$name: the first audio track is the selected one")
         val subSections = sections.filter { it.kind == ForkSectionKind.Subtitle }

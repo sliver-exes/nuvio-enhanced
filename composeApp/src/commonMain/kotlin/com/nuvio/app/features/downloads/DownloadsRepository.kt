@@ -1,5 +1,7 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.library.BROWSER_DOWNLOAD_ID_PREFIX
+import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.buildP2pMagnetUri
 import com.nuvio.app.features.fork.ForkDownloadGate
@@ -896,7 +898,11 @@ object DownloadsRepository {
             .filter { old -> current.none { it.id == old.id } }
         val remainingItems = current.filterNot { it.id in ids } + restored
         targets.map { it.parentMetaId }.distinct().forEach { parentId ->
-            if (remainingItems.none { it.parentMetaId == parentId }) OfflineMetadataRepository.remove(parentId)
+            if (remainingItems.none { it.parentMetaId == parentId }) {
+                OfflineMetadataRepository.remove(parentId)
+                // Its Continue Watching card would point at a file that is gone.
+                if (parentId.startsWith(BROWSER_DOWNLOAD_ID_PREFIX)) WatchProgressRepository.removeProgress(parentId)
+            }
         }
         val wasDownloading = targets.any { it.status == DownloadStatus.Downloading }
         publish(remainingItems)

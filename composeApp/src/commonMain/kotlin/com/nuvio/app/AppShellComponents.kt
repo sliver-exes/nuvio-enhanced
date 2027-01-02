@@ -426,6 +426,10 @@ internal fun TabletFloatingTopBar(
 internal fun ContinueWatchingItem.isCloudLibraryContinueWatchingItem(): Boolean =
     parentMetaType.equals(CloudLibraryContentType, ignoreCase = true)
 
+/** Cloud files and browser / link downloads have no catalogue page: "details" would only end in a load error. */
+internal fun ContinueWatchingItem.hasNoDetailsPage(): Boolean =
+    isCloudLibraryContinueWatchingItem() || parentMetaId.startsWith(com.nuvio.app.features.library.BROWSER_DOWNLOAD_ID_PREFIX)
+
 @Composable
 private fun TabletTopPillItem(
     label: String,

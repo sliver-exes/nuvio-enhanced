@@ -265,9 +265,10 @@ internal fun ActiveDownloadPosterCard(
             )
             Box(modifier = Modifier.fillMaxSize().padding(6.dp)) {
                 StatusBadge(item = item, progress = progress, modifier = Modifier.align(Alignment.TopStart))
-                if (onTogglePause != null && item.status != DownloadStatus.Failed) {
+                if (onTogglePause != null) {
+                    // A failed card shows the resume arrow: the same button retries it.
                     PauseResumeButton(
-                        showsPause = item.status != DownloadStatus.Paused,
+                        showsPause = item.status != DownloadStatus.Paused && item.status != DownloadStatus.Failed,
                         onClick = onTogglePause,
                         modifier = Modifier.align(Alignment.TopEnd),
                     )

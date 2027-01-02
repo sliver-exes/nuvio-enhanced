@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# The simulations (sim.yml), one job: Nuvio's real rclone, download/archive, and Trakt/addon/search/web-resolver code
-# against real or local test servers.
+# One shard of the simulations (sim.yml): Nuvio's real rclone, download/archive, and Trakt/addon/search/web-resolver code
+# against real or local test servers. Usage: ci-sim.sh <shard>   (a shard name from sim-shards.txt, or "all")
+# sim-shards.txt lists the test classes of every shard; a shard builds only the fixtures its classes need:
 #   1. rclone 1.76.0 (checksum verified), the fixture remotes and an rcd on localhost with --tpslimit 12
 #   2. zip and p7zip, the archive fixtures (ci-dl-sim-fixtures.sh)
 #   3. ffmpeg samples with their ffprobe JSON (the media info sim, issue 450)
-#   4. one Gradle run of the host tests under features.rclone.sim, features.sim.dl, features.sim.svc and features.sim.pinfo
-#   5. a per-test result list (name and pass, skip or fail) from the JUnit XML, in the log and the job summary
+#   4. one Gradle run of the host tests of the shard's classes
+#   5. a per-test result list (name and pass, skip or fail) from the JUnit XML, in the log and the job summary,
+#      the time per class, and build/sim-ids/<shard>.txt for the total check (sim-total.py)
 # Every rclone call carries --tpslimit 12. Needs LOCAL_PROPERTIES_BASE64. Every exit code is checked.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -13,13 +15,42 @@ root="$(pwd)"
 export LC_ALL=C.UTF-8
 export NUVIO_SIM_SVC=1
 
+shard="${1:?usage: ci-sim.sh <shard|all>}"
+pkg=com.nuvio.app.features
+if [[ "${shard}" == all ]]; then
+  mapfile -t classes < <(awk '!/^#/ && NF {print $2}' "${root}/.github/scripts/sim-shards.txt")
+else
+  mapfile -t classes < <(awk -v s="${shard}" '$1 == s {print $2}' "${root}/.github/scripts/sim-shards.txt")
+fi
+if (( ${#classes[@]} == 0 )); then
+  echo "::error::shard ${shard} has no class in .github/scripts/sim-shards.txt"
+  exit 1
+fi
+needs() {
+  local c
+  for c in "${classes[@]}"; do
+    [[ "${c}" == "$1"* ]] && return 0
+  done
+  return 1
+}
+echo "shard ${shard}: ${#classes[@]} classes"
+printf '  %s\n' "${classes[@]}"
+
+rwork="${RUNNER_TEMP:-$(mktemp -d)}/rclone-sim"
+dwork="${RUNNER_TEMP:-$(mktemp -d)}/dl-sim"
+pwork="${RUNNER_TEMP:-$(mktemp -d)}/pinfo-sim"
+svc_report=composeApp/build/sim-svc/report.txt
+rcd_pid=""
+s3_pid=""
+trap 'kill ${rcd_pid} ${s3_pid} 2>/dev/null || true' EXIT
+
 # ---- 1. rclone -------------------------------------------------------------------------------------------------------
+if needs rclone.sim.; then
 version=1.76.0
 # SHA-256 of rclone-v1.76.0-linux-amd64.zip, from https://downloads.rclone.org/v1.76.0/SHA256SUMS
 zip_sha256=b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7
 port=5572
 
-rwork="${RUNNER_TEMP:-$(mktemp -d)}/rclone-sim"
 rm -rf "${rwork}"
 mkdir -p "${rwork}"
 curl -sSfL --retry 3 -o "${rwork}/rclone.zip" "https://downloads.rclone.org/v${version}/rclone-v${version}-linux-amd64.zip"
@@ -63,7 +94,6 @@ s3_pid=$!
 
 "${rclone}" rcd --rc-addr "127.0.0.1:${port}" --rc-no-auth --tpslimit 12 --config "${rwork}/fx/rclone.conf" > "${rwork}/rcd.log" 2>&1 &
 rcd_pid=$!
-trap 'kill "${rcd_pid}" "${s3_pid}" 2>/dev/null || true' EXIT
 
 ready=0
 for _ in $(seq 1 30); do
@@ -88,10 +118,11 @@ mkdir -p build/rclone-sim
   echo "bin=${rclone}"
   echo "s3log=${rwork}/s3.log"
 } > build/rclone-sim/env.properties
+fi
 
 
 # ---- 2. downloads and archives ---------------------------------------------------------------------------------------
-dwork="${RUNNER_TEMP:-$(mktemp -d)}/dl-sim"
+if needs sim.dl.; then
 rm -rf "${dwork}"
 mkdir -p "${dwork}"
 
@@ -112,11 +143,12 @@ mkdir -p build/dl-sim
   echo "report=${dwork}/report.txt"
   echo "numbers=${dwork}/numbers.txt"
 } > build/dl-sim/env.properties
+fi
 
 
 # ---- 2b. media info samples (issue 450) ------------------------------------------------------------------------------
 # Two real files made by ffmpeg, and what ffprobe says about each; the pinfo sim compares the info sheet's rows to it.
-pwork="${RUNNER_TEMP:-$(mktemp -d)}/pinfo-sim"
+if needs sim.pinfo.; then
 rm -rf "${pwork}"
 mkdir -p "${pwork}"
 if ! command -v ffmpeg > /dev/null || ! command -v ffprobe > /dev/null; then
@@ -143,10 +175,10 @@ for f in sample.mp4 sample.mkv; do
 done
 mkdir -p build/pinfo-sim
 echo "dir=${pwork}" > build/pinfo-sim/env.properties
+fi
 
 
 # ---- 3. services -----------------------------------------------------------------------------------------------------
-svc_report=composeApp/build/sim-svc/report.txt
 rm -rf composeApp/build/sim-svc
 mkdir -p composeApp/build/sim-svc
 : > "${svc_report}"
@@ -169,18 +201,21 @@ if ! grep -Eq '^[[:space:]]*TRAKT_CLIENT_ID[[:space:]]*=[[:space:]]*[^[:space:]]
   printf '\nTRAKT_CLIENT_ID=sim-client-id\n' >> local.properties
 fi
 
-jvmargs="-Xmx5g -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC"
+jvmargs="-Xmx${SIM_GRADLE_XMX:-5g} -Xms512m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC"
 
 # -Pkotlin.incremental=false: the restored build state can break the incremental compile (run 52124849677: "Incremental
 # compilation failed: The following FqNames can't be derived from DirtyData"); this job compiles from the task inputs.
 # --rerun: never an up-to-date or cached "pass" from an earlier run; the tests read servers and fixtures that are not Gradle inputs.
 rm -rf composeApp/build/test-results
+filters=()
+groups=()
+for c in "${classes[@]}"; do
+  filters+=(--tests "${pkg}.${c}")
+  groups+=("${c##*.}=${pkg}.${c}")
+done
 gradle_status=0
 .github/scripts/retry-on-network.sh ./gradlew :composeApp:testAndroidHostTest --rerun \
-  --tests 'com.nuvio.app.features.rclone.sim.*' \
-  --tests 'com.nuvio.app.features.sim.dl.*' \
-  --tests 'com.nuvio.app.features.sim.svc.*' \
-  --tests 'com.nuvio.app.features.sim.pinfo.*' \
+  "${filters[@]}" \
   --parallel \
   -Pnuvio.android.distribution=full \
   -Pnuvio.abis=arm64-v8a \
@@ -190,8 +225,8 @@ gradle_status=0
   --stacktrace || gradle_status=$?
 
 # ---- 4. report -------------------------------------------------------------------------------------------------------
-python3 .github/scripts/sim-report.py composeApp/build/test-results \
-  rclone=com.nuvio.app.features.rclone.sim. dl=com.nuvio.app.features.sim.dl. svc=com.nuvio.app.features.sim.svc. pinfo=com.nuvio.app.features.sim.pinfo. \
+mkdir -p build/sim-ids
+SIM_IDS_OUT="build/sim-ids/${shard}.txt" python3 .github/scripts/sim-report.py composeApp/build/test-results "${groups[@]}" \
   || report_status=$?
 for f in "${rwork}/report.txt" "${dwork}/report.txt" "${svc_report}"; do
   [[ -s "${f}" ]] || continue
@@ -212,7 +247,7 @@ if [[ -s "${dwork}/numbers.txt" ]]; then
 fi
 if (( gradle_status != 0 )); then
   echo "::error::the simulation tests failed (status ${gradle_status}); rcd log tail follows."
-  tail -n 40 "${rwork}/rcd.log"
+  [[ -f "${rwork}/rcd.log" ]] && tail -n 40 "${rwork}/rcd.log"
   exit 1
 fi
 exit "${report_status:-0}"

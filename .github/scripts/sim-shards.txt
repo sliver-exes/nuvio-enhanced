@@ -1,0 +1,37 @@
+# The simulation shards (sim.yml matrix, ci-sim.sh <shard>): one line per test class, "<shard> <class under com.nuvio.app.features>".
+# Every class under composeApp/src/androidHostTest/.../rclone/sim, sim/dl, sim/svc and sim/pinfo appears exactly once
+# (sim-total.py checks that and the test count). A new sim class goes on the lightest shard; the time per class is
+# printed at the end of each shard's step, balance by that. Measured 2027-01-02 (run 53302587801, seconds of test time):
+# dl-resume 98, dl-net 88, dl-rclone 75, svc 55.
+dl-resume sim.dl.DlSimResumeTest
+dl-resume sim.dl.DlSimArchiveTest
+dl-resume sim.dl.DownloadCancelCleanupTest
+dl-net sim.dl.DlSimSegmentsTest
+dl-net sim.dl.DlSimHostsTest
+dl-rclone sim.dl.DlSimDownloadTest
+dl-rclone rclone.sim.RcloneCloud441SimTest
+dl-rclone rclone.sim.RcloneCloudAddonFallbackSimTest
+dl-rclone rclone.sim.RcloneCloudCardsSimTest
+dl-rclone rclone.sim.RcloneCloudIntegrationSimTest
+dl-rclone rclone.sim.RcloneCloudLibrarySimTest
+dl-rclone rclone.sim.RcloneCloudMetaSimTest
+dl-rclone rclone.sim.RcloneCloudSearchSimTest
+dl-rclone rclone.sim.RcloneIndexFastSimTest
+dl-rclone rclone.sim.RcloneIndexQuietNotifySimTest
+dl-rclone rclone.sim.RcloneIndexQuietSimTest
+dl-rclone rclone.sim.RcloneSecuritySimTest
+dl-rclone rclone.sim.RcloneSimTest
+dl-rclone rclone.sim.RcloneTokenRotationSimTest
+svc sim.pinfo.PinfoSimTest
+svc sim.svc.AdBlockSimTest
+svc sim.svc.AddUrl450SimTest
+svc sim.svc.AddonSearchSimTest
+svc sim.svc.BrowserInteg430SimTest
+svc sim.svc.BrowserMirrorSimArchiveTest
+svc sim.svc.BrowserMirrorSimTest
+svc sim.svc.Brx441SimTest
+svc sim.svc.ExtBrowserSimTest
+svc sim.svc.Hotfix451SimTest
+svc sim.svc.PosterDownloadSimTest
+svc sim.svc.TraktSimTest
+svc sim.svc.WebResolverSimTest

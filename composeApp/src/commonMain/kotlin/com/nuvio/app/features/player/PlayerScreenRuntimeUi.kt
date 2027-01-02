@@ -1384,6 +1384,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals() {
         addonSubtitle = selectedAddonSubtitle.takeIf { useCustomSubtitles },
         onDismiss = { showStreamInfo = false },
     )
+    com.nuvio.app.features.fork.ForkPlayerHooks.MediaInfoSheet(playerController, activeSourceUrl) // fork:player:media-info
     val switchEngineTarget = playerController?.playbackEngine?.switchTarget
     if (switchEngineTarget != null) {
         NuvioStatusModal(

@@ -3,8 +3,9 @@
 # against real or local test servers.
 #   1. rclone 1.76.0 (checksum verified), the fixture remotes and an rcd on localhost with --tpslimit 12
 #   2. zip and p7zip, the archive fixtures (ci-dl-sim-fixtures.sh)
-#   3. one Gradle run of the host tests under features.rclone.sim, features.sim.dl and features.sim.svc
-#   4. a per-test result list (name and pass, skip or fail) from the JUnit XML, in the log and the job summary
+#   3. ffmpeg samples with their ffprobe JSON (the media info sim, issue 450)
+#   4. one Gradle run of the host tests under features.rclone.sim, features.sim.dl, features.sim.svc and features.sim.pinfo
+#   5. a per-test result list (name and pass, skip or fail) from the JUnit XML, in the log and the job summary
 # Every rclone call carries --tpslimit 12. Needs LOCAL_PROPERTIES_BASE64. Every exit code is checked.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -111,6 +112,37 @@ mkdir -p build/dl-sim
 } > build/dl-sim/env.properties
 
 
+# ---- 2b. media info samples (issue 450) ------------------------------------------------------------------------------
+# Two real files made by ffmpeg, and what ffprobe says about each; the pinfo sim compares the info sheet's rows to it.
+pwork="${RUNNER_TEMP:-$(mktemp -d)}/pinfo-sim"
+rm -rf "${pwork}"
+mkdir -p "${pwork}"
+if ! command -v ffmpeg > /dev/null || ! command -v ffprobe > /dev/null; then
+  for attempt in 1 2 3; do
+    sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && break
+    echo "apt attempt ${attempt} failed"
+    sleep 5
+  done
+fi
+ffmpeg -version | head -n 1
+printf '1\n00:00:00,000 --> 00:00:02,000\nHello\n\n' > "${pwork}/sub.srt"
+ffmpeg -nostdin -v error -y \
+  -f lavfi -i testsrc2=size=1280x720:rate=24 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 10 \
+  -c:v libx264 -b:v 1500k -pix_fmt yuv420p -c:a aac -b:a 128k -ac 2 -movflags +faststart "${pwork}/sample.mp4"
+ffmpeg -nostdin -v error -y \
+  -f lavfi -i testsrc2=size=1920x800:rate=24 -f lavfi -i sine=frequency=440:sample_rate=48000 \
+  -f lavfi -i sine=frequency=880:sample_rate=48000 -i "${pwork}/sub.srt" -t 10 \
+  -map 0:v -map 1:a -map 2:a -map 3:s \
+  -c:v libx264 -b:v 2500k -pix_fmt yuv420p -c:a:0 aac -b:a:0 128k -ac:a:0 2 -c:a:1 ac3 -b:a:1 384k -ac:a:1 6 -c:s srt \
+  -metadata:s:a:0 language=eng -metadata:s:a:1 language=fra -metadata:s:s:0 language=eng "${pwork}/sample.mkv"
+for f in sample.mp4 sample.mkv; do
+  ffprobe -v error -show_format -show_streams -of json "${pwork}/${f}" > "${pwork}/${f}.ffprobe.json"
+  ls -l "${pwork}/${f}"
+done
+mkdir -p build/pinfo-sim
+echo "dir=${pwork}" > build/pinfo-sim/env.properties
+
+
 # ---- 3. services -----------------------------------------------------------------------------------------------------
 svc_report=composeApp/build/sim-svc/report.txt
 rm -rf composeApp/build/sim-svc
@@ -146,6 +178,7 @@ gradle_status=0
   --tests 'com.nuvio.app.features.rclone.sim.*' \
   --tests 'com.nuvio.app.features.sim.dl.*' \
   --tests 'com.nuvio.app.features.sim.svc.*' \
+  --tests 'com.nuvio.app.features.sim.pinfo.*' \
   --parallel \
   -Pnuvio.android.distribution=full \
   -Pnuvio.abis=arm64-v8a \
@@ -156,7 +189,7 @@ gradle_status=0
 
 # ---- 4. report -------------------------------------------------------------------------------------------------------
 python3 .github/scripts/sim-report.py composeApp/build/test-results \
-  rclone=com.nuvio.app.features.rclone.sim. dl=com.nuvio.app.features.sim.dl. svc=com.nuvio.app.features.sim.svc. \
+  rclone=com.nuvio.app.features.rclone.sim. dl=com.nuvio.app.features.sim.dl. svc=com.nuvio.app.features.sim.svc. pinfo=com.nuvio.app.features.sim.pinfo. \
   || report_status=$?
 for f in "${rwork}/report.txt" "${dwork}/report.txt" "${svc_report}"; do
   [[ -s "${f}" ]] || continue

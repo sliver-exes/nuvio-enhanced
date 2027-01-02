@@ -371,6 +371,9 @@ actual fun PlatformPlayerSurface(
             override suspend fun getMediaInfo(): PlayerMediaInfo =
                 mpvMediaInfo { name -> bridge.getProperty(name).ifBlank { null } }
 
+            override suspend fun forkMediaInfoRaw() = // fork:player:media-info
+                com.nuvio.app.features.fork.forkMpvMediaRaw { name -> bridge.getProperty(name).ifBlank { null } }
+
             override suspend fun getChapters(): List<PlayerChapter> =
                 mpvChapters { name -> bridge.getProperty(name).ifBlank { null } }
 

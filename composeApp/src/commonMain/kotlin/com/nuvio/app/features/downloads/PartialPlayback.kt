@@ -76,6 +76,12 @@ internal class GrowingLocalFile(
     private val reads = GrowingReadTracker()
 
     /**
+     * The reader a player uses: the file's own, or (fork:hotfix451) for a download with no file on disk yet that can be
+     * read from its source, one that holds nothing, so every byte comes from the source.
+     */
+    fun openReaderOrSourceOnly(): GrowingFileReader? = openReader() ?: if (openRemote != null) NoFileReader else null
+
+    /**
      * A reader (ExoPlayer's data source, the loopback server) opens this file at [position]. Returns a watch
      * to call [GrowingReadWatch.firstByte] on when the first byte is handed out, or null unless the position
      * is behind what was read before: only a backward seek is logged.
@@ -87,6 +93,12 @@ internal class GrowingLocalFile(
 
     /** A reader handed out bytes up to [end]. */
     fun readTo(end: Long) = reads.readTo(end)
+}
+
+/** A reader on a file that is not there: holds nothing. */
+internal object NoFileReader : GrowingFileReader {
+    override fun readAt(offset: Long, buffer: ByteArray, bufferOffset: Int, length: Int): Int = -1
+    override fun close() = Unit
 }
 
 /** The furthest byte a file's readers have taken, to tell a backward seek from a read that moves on. */

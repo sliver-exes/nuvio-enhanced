@@ -1,6 +1,8 @@
 package com.nuvio.app.features.trakt
 
 import com.nuvio.app.core.memory.PlaybackActivity
+import com.nuvio.app.core.sync.AppForegroundMonitor
+import com.nuvio.app.core.sync.AppVisibility
 import co.touchlab.kermit.Logger
 import com.nuvio.app.fork.ForkSyncHooks
 import com.nuvio.app.features.profiles.ProfileRepository
@@ -65,17 +67,46 @@ internal object TraktSyncRepository : TrackingProfileStore {
 
     init {
         TrackingProviderRegistry.registerProfileStore(this)
+        // fork:perf:trakt-foreground-loop - poll only while the app is visible; a tick missed in the background is caught up on return
         scope.launch {
-            while (true) {
-                delay(TRAKT_AUTOMATIC_REFRESH_INTERVAL_MS)
-                try {
-                    refresh(TrackingRefreshIntent.AUTOMATIC)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    log.w { "Periodic Trakt sync failed: ${error.message}" }
+            var loop: Job? = null
+            var seenForeground = false
+            try {
+                AppForegroundMonitor.events().collect { visibility ->
+                    when (visibility) {
+                        AppVisibility.Foreground -> {
+                            if (loop?.isActive == true) return@collect
+                            val resumed = seenForeground
+                            seenForeground = true
+                            loop = launch {
+                                if (resumed) runAutomaticRefresh()
+                                while (true) {
+                                    delay(TRAKT_AUTOMATIC_REFRESH_INTERVAL_MS)
+                                    runAutomaticRefresh()
+                                }
+                            }
+                        }
+                        AppVisibility.Background -> {
+                            loop?.cancel()
+                            loop = null
+                        }
+                    }
                 }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log.w { "Trakt foreground monitor failed: ${error.message}" }
             }
+        }
+    }
+
+    private suspend fun runAutomaticRefresh() {
+        try {
+            refresh(TrackingRefreshIntent.AUTOMATIC)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log.w { "Periodic Trakt sync failed: ${error.message}" }
         }
     }
 

@@ -210,3 +210,9 @@ See FIX3-440.md in the integration notes; markers: fork:player:rating, fork:serv
 - tracking:rating-prefs (TrackingRatings.kt, TrackingSettingsPage.kt, tracking/ForkRatingPrefs.kt, ForkRatingPrefsStorage android/ios): in-app rating switch and per-tracker switches; same `nuvio_user_ratings` / `user_ratings_*` keys as 4.3.1. Off hides the rating UI and stops writes; a tracker switched off is skipped.
 - sync:profile-clear / sync:profile-delete (ForkSyncHooks.kt): profile switch clears MetaDetailsRepository, SmartDownloadsManager and BatchDownloadCoordinator; deleting a profile removes its subtitle style.
 - ui:glass (DetailActionButtons.kt, LibraryScreen.kt, ForkStreamsHooks.glass*): glass look on the details action buttons and the Library header background.
+
+## Torrents (4.4.1, part/tor441)
+- features/fork/ForkTorrentHooks.kt: public tracker list (+ngosang/trackerslist best, credit in file), private-torrent detection (passkey announce URLs), the seeds/peers row feeder and the queued flag of torrent downloads.
+- fork:torrent:trackers: P2pMetadata.magnetForRequest (Android), TorrentDownloadEngine.ios.kt retain, P2pStreamingEngine.ios.kt startStream/openDownloadStream (iOS playback now uses the same list as Android). Private torrents get only the addon's trackers.
+- fork:torrent:private-caches: addMagnetRacingCache(allowCaches) + its two callers; a private torrent never asks public .torrent caches.
+- fork:torrent:peers: TorrentDownloadEngine.withStream (Android) and IosTorrentDownloadEngine.withStream feed DownloadTorrentStatsStore through ForkTorrentHooks.withStatsFeed/withSlot; iOS DownloadEngineHandle.streamStats reads nuvio_engine_get_stream_stats.

@@ -7,6 +7,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
 import com.nuvio.app.core.i18n.localizedP2pUnknownTorrentError
+import com.nuvio.app.fork.ForkTorrentHooks // fork:torrent:private-caches
 import com.nuvio.engine.NuvioEngine
 import com.nuvio.engine.NuvioEngineConfig
 import com.nuvio.engine.NuvioEventType
@@ -325,7 +326,7 @@ actual object P2pStreamingEngine {
             val torrentId = if (reusedTorrent) {
                 canonicalHash
             } else {
-                resolvedEngine.addMagnetRacingCache(request.infoHash, magnetUri).also { knownTorrentIds += it } // fork:p2p:bep9-race
+                resolvedEngine.addMagnetRacingCache(request.infoHash, magnetUri, ForkTorrentHooks.allowPublicCaches(request)).also { knownTorrentIds += it } // fork:p2p:bep9-race fork:torrent:private-caches
             }
             ensureCurrentGeneration(generation)
             Log.i(

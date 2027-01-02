@@ -45,6 +45,7 @@ import com.nuvio.app.features.p2p.native.nuvio_engine_stream_stats
 import com.nuvio.app.features.p2p.native.nuvio_engine_stream_stats_init_sized
 import com.nuvio.app.features.p2p.native.nuvio_engine_torrent_request
 import com.nuvio.app.features.p2p.native.nuvio_engine_torrent_request_init_sized
+import com.nuvio.app.fork.ForkTorrentHooks // fork:torrent:trackers
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.ULongVar
@@ -157,7 +158,7 @@ actual object P2pStreamingEngine {
         try {
             val magnet = buildP2pMagnetUri(
                 request.infoHash,
-                (DefaultTrackers + request.trackers).distinct(),
+                ForkTorrentHooks.magnetTrackers(request) /* fork:torrent:trackers */,
             )
             phase = "ensure_engine"
             val activeEngine = ensureEngine()
@@ -250,7 +251,7 @@ actual object P2pStreamingEngine {
                     withP2pMetadataTimeout {
                         addMagnet(
                             activeEngine,
-                            buildP2pMagnetUri(request.infoHash, (DefaultTrackers + request.trackers).distinct()),
+                            buildP2pMagnetUri(request.infoHash, ForkTorrentHooks.magnetTrackers(request) /* fork:torrent:trackers */),
                         )
                     }.also(knownTorrentIds::add)
                 }

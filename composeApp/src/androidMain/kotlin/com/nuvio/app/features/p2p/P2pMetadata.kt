@@ -6,6 +6,7 @@ import com.nuvio.app.core.network.DohClient
 import com.nuvio.app.core.network.DohEndpoint
 import com.nuvio.app.core.network.NuvioDns
 import com.nuvio.app.core.network.SharedOkHttpClient
+import com.nuvio.app.fork.ForkTorrentHooks // fork:torrent:trackers
 import com.nuvio.engine.NuvioEngine
 import java.io.IOException
 import java.net.InetAddress
@@ -38,18 +39,22 @@ internal const val MAX_TORRENT_BYTES = 4L * 1024 * 1024
 /** Magnet for [request]: the stream's own trackers first, then the public list. */
 internal fun magnetForRequest(request: P2pStreamRequest): String = buildP2pMagnetUri(
     request.infoHash,
-    mergeP2pTrackers(request.trackers, fallback = P2P_PUBLIC_TRACKERS),
+    ForkTorrentHooks.magnetTrackers(request), // fork:torrent:trackers
 )
 
 /** Adds the torrent to this engine, racing the BEP 9 metadata exchange against a `.torrent` cache. */
-internal suspend fun NuvioEngine.addMagnetRacingCache(infoHash: String, magnetUri: String): String =
+internal suspend fun NuvioEngine.addMagnetRacingCache(
+    infoHash: String,
+    magnetUri: String,
+    allowCaches: Boolean = true, // fork:torrent:private-caches
+): String =
     addTorrentWithMetadataRace(
         infoHash = infoHash,
         magnetUri = magnetUri,
         addMagnet = { addMagnet(it) },
         addTorrent = { addTorrent(it) },
         remove = { removeTorrent(it) },
-        fetchCached = ::fetchCachedTorrent,
+        fetchCached = if (allowCaches) ::fetchCachedTorrent else { _ -> null }, // fork:torrent:private-caches
         log = { Log.w(TAG, it) },
     )
 

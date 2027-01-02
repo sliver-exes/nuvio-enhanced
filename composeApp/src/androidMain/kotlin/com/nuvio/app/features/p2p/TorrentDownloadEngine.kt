@@ -1,5 +1,6 @@
 package com.nuvio.app.features.p2p
 
+import com.nuvio.app.fork.ForkTorrentHooks // fork:torrent:peers
 import com.nuvio.engine.NuvioEngine
 import com.nuvio.engine.NuvioEngineConfig
 import java.io.File
@@ -74,7 +75,7 @@ internal object TorrentDownloadEngine {
         request: P2pStreamRequest,
         preparedKey: String? = null,
         block: suspend (String) -> T,
-    ): T = slots.withPermit {
+    ): T = ForkTorrentHooks.withSlot(preparedKey, slots) { // fork:torrent:peers
         val active = acquire()
         streaming.incrementAndGet()
         var hash: String? = null
@@ -93,7 +94,11 @@ internal object TorrentDownloadEngine {
             }
             val stream = active.prepareStream(torrentId = id, fileIndex = fileIndex, filenameHint = request.filename)
             streamId = stream.id
-            block(stream.url)
+            ForkTorrentHooks.withStatsFeed(preparedKey, sample = { // fork:torrent:peers
+                runCatching { active.currentStreamStats(stream.id) }.getOrNull()?.let {
+                    P2pDownloadStreamStats(it.connectedPeers, it.connectedSeeds, it.downloadRateBytesPerSecond)
+                }
+            }) { block(stream.url) }
         } finally {
             withContext(NonCancellable) {
                 streamId?.let { runCatching { active.stopStream(it) } }
@@ -108,7 +113,7 @@ internal object TorrentDownloadEngine {
     private suspend fun retain(active: NuvioEngine, request: P2pStreamRequest): String {
         val hash = canonicalP2pInfoHash(request.infoHash)
         lock.withLock { held[hash]?.let { it.refs++; return hash } }
-        val id = active.addMagnetRacingCache(hash, magnetForRequest(request))
+        val id = active.addMagnetRacingCache(hash, magnetForRequest(request), ForkTorrentHooks.allowPublicCaches(request)) // fork:torrent:private-caches
         val duplicate = lock.withLock {
             val existing = held[hash]
             if (existing == null) {

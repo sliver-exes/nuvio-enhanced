@@ -117,15 +117,17 @@ class AndroidDownloadTransferTest {
     }
 
     @Test
-    fun otherSourceWithDifferentBytesStartsOver(): Unit = runBlocking {
+    fun otherSourceWithDifferentBytesLeavesThePartialAlone(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 0-4/11").setBody("HELLO"))
-            server.enqueue(MockResponse().setBody("HELLO WORLD"))
             val directory = temporary.newFolder()
             val partial = File(directory, "video.mkv.part").apply { writeText("hello") }
             val item = downloadItem(server.url("/video").toString()).copy(resumeFromFileName = "old.mkv", totalBytes = 11L)
-            transferAndroidDownload(item, FileDownloadSink(partial), null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
-            assertEquals("HELLO WORLD", partial.readText())
+            assertFailsWith<DownloadDifferentFileException> {
+                transferAndroidDownload(item, FileDownloadSink(partial), null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
+            }
+            assertEquals("hello", partial.readText())
+            assertEquals(1, server.requestCount)
         }
     }
 

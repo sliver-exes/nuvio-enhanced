@@ -485,7 +485,11 @@ private fun activeStateText(item: DownloadItem, fetchingInfo: Boolean): String =
         if (item.errorMessage == DOWNLOAD_FOLDER_UNAVAILABLE) Res.string.downloads_status_folder_unavailable
         else Res.string.downloads_status_paused_plain,
     )
-    DownloadStatus.Failed -> item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
+    DownloadStatus.Failed -> if (item.errorMessage == DOWNLOAD_OTHER_FILE) {
+        stringResource(Res.string.downloads_status_other_file) // fork:resume:other-file
+    } else {
+        item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
+    }
     DownloadStatus.Downloading -> stringResource(
         if (item.extracting) Res.string.downloads_status_extracting
         else if (rememberWaitingForNetwork(item.id)) Res.string.downloads_status_waiting_network

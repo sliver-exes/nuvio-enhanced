@@ -42,7 +42,11 @@ internal fun downloadStatusText(item: DownloadItem): String {
             Res.string.downloads_status_completed,
             formatBytes(item.totalBytes?.takeIf { it > 0L } ?: item.downloadedBytes),
         )
-        DownloadStatus.Failed -> item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
+        DownloadStatus.Failed -> if (item.errorMessage == DOWNLOAD_OTHER_FILE) {
+            stringResource(Res.string.downloads_status_other_file) // fork:resume:other-file
+        } else {
+            item.errorMessage ?: stringResource(Res.string.downloads_status_failed)
+        }
     }
 }
 

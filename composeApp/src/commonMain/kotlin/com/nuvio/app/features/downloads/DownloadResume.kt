@@ -68,7 +68,7 @@ internal fun classifyRangeResponse(
 }
 
 /** One answer to a small ranged probe request. */
-internal class RangeProbe(val statusCode: Int, val contentRange: String?, val bytes: ByteArray)
+internal class RangeProbe(val statusCode: Int, val contentRange: String?, val bytes: ByteArray, val validator: String? = null) // fork:resume:probe-validator
 
 internal sealed interface ResumeVerdict {
     /** The partial file is the start of the same file the new source serves: continue at [offset]. */

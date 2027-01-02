@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -29,6 +30,7 @@ internal actual fun WebResolverWebView(
     state: WebResolverBrowserState,
     onCapture: (WebResolverCapture) -> Unit,
     modifier: Modifier,
+    hidden: Boolean,
 ) {
     val latestOnCapture = rememberUpdatedState(onCapture)
     AndroidView(
@@ -237,6 +239,11 @@ internal actual fun WebResolverWebView(
                 }
                 loadUrl(request.url, request.headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
             }
+        },
+        // Zero size on the Compose node is not enough: the native view must be told, or a stale frame stays drawn over the player.
+        update = { webView ->
+            val wanted = if (hidden) View.GONE else View.VISIBLE
+            if (webView.visibility != wanted) webView.visibility = wanted
         },
         onRelease = { webView ->
             webView.stopLoading()

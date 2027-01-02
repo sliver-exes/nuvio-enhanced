@@ -114,6 +114,7 @@ internal expect fun WebResolverWebView(
     state: WebResolverBrowserState,
     onCapture: (WebResolverCapture) -> Unit,
     modifier: Modifier,
+    hidden: Boolean = false,
 )
 
 /**

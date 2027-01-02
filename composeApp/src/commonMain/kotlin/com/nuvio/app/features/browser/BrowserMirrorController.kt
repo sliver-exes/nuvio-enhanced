@@ -317,7 +317,7 @@ internal class BrowserMirrorController(
                     MirrorKind.Archive -> actions.archiveProxy(good.url, good.headers, good.fileName)?.let { it to emptyMap() }
                     else -> good.url to good.headers
                 }
-                if (target == null || !actions.play(playerLaunchFor(good, target.first, target.second, actions.profileId()))) {
+                if (target == null || !actions.play(playerLaunchFor(good, target.first, target.second, actions.profileId(), titleContext))) {
                     _state.update { it.copy(notice = MirrorNotice.CannotPlay) }
                 } else {
                     _state.update { it.copy(sheetOpen = false, notice = if (fellBack) MirrorNotice.FellBack else null) }
@@ -374,20 +374,39 @@ internal class BrowserMirrorController(
     }
 }
 
-internal fun playerLaunchFor(mirror: ProbedMirror, url: String, headers: Map<String, String>, profileId: Int): PlayerLaunch {
-    val id = "browser:${mirror.url.hashCode().toUInt().toString(36)}"
-    val title = mirror.fileName.substringBeforeLast('.', mirror.fileName).ifBlank { mirror.host }
+internal fun playerLaunchFor(
+    mirror: ProbedMirror,
+    url: String,
+    headers: Map<String, String>,
+    profileId: Int,
+    titleContext: WebTitleContext? = null,
+): PlayerLaunch {
+    val fileTitle = mirror.fileName.substringBeforeLast('.', mirror.fileName).ifBlank { mirror.host }
+    // Opened from a title page: the player and Continue Watching know the real title, its pictures and its episode.
+    val real = titleContext?.takeIf { it.metaId.isNotBlank() }
+    val syntheticId = "browser:${mirror.url.hashCode().toUInt().toString(36)}"
+    val videoId = when {
+        real == null -> syntheticId
+        real.season != null && real.episode != null -> "${real.metaId}:${real.season}:${real.episode}"
+        else -> real.metaId
+    }
     return PlayerLaunch(
         profileId = profileId,
-        title = title,
+        title = real?.title?.ifBlank { null } ?: fileTitle,
         sourceUrl = url,
         sourceHeaders = headers,
-        streamTitle = mirror.fileName.ifBlank { title },
+        streamTitle = mirror.fileName.ifBlank { fileTitle },
         providerName = "Browser",
-        contentType = "movie",
-        videoId = id,
-        parentMetaId = id,
-        parentMetaType = "movie",
+        contentType = real?.metaType ?: "movie",
+        videoId = videoId,
+        parentMetaId = real?.metaId ?: syntheticId,
+        parentMetaType = real?.metaType ?: "movie",
         sourceFilename = mirror.fileName.ifBlank { null },
+        poster = real?.poster,
+        background = real?.background,
+        logo = real?.logo,
+        seasonNumber = real?.season,
+        episodeNumber = real?.episode,
+        episodeThumbnail = real?.episodeThumbnail,
     )
 }

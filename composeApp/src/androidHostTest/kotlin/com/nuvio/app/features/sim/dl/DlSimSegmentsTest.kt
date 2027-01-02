@@ -304,6 +304,8 @@ class DlSimSegmentsTest {
     /** Hotfix 4.5.1 item 31: a paused download with next to nothing on disk still plays, every byte from the source. */
     @Test
     fun s06_aPausedDownloadWithNothingOnDiskPlaysFromTheSourceAndStaysPaused() {
+        server.close() // 127.0.0.2 is this machine but not "loopback": a loopback link is an own-engine link and never read from the source
+        server = SimServer("127.0.0.2")
         val size = 24L * 1024 * 1024
         val content = PatternContent(size)
         val route = server.route("/paused.mkv", content) { bytesPerSecond = 4L * 1024 * 1024 }

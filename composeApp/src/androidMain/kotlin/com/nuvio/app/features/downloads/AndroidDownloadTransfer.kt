@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -27,6 +28,7 @@ internal val downloadHttpClient = OkHttpClient.Builder()
     // Over HTTP/2 every download from one host shares a single TCP connection, so a second download
     // (or a segment) just splits the first one's speed. HTTP/1.1 gives each its own connection.
     .protocols(listOf(Protocol.HTTP_1_1))
+    .addNetworkInterceptor(SessionCookieInterceptor()) // fork:hosts:cookies
     .build()
 
 /** Download threads run at background priority so the player's CPU and I/O come first. */
@@ -72,6 +74,8 @@ internal suspend fun transferAndroidDownload(
     minSegmentBytes: Long = MIN_SEGMENT_BYTES,
     /** Connections per file on a host that honours Range. */
     segmentCount: Int = SEGMENT_COUNT,
+    /** fork:hosts:ramp — Auto connections: [segmentCount] is the most; the host's remembered best is where it starts, then it climbs. */
+    autoRamp: Boolean = false,
     /** Called once a partial file adopted from another source has been checked against this one. */
     onResumeVerified: () -> Unit = {},
     onHeaders: (totalBytes: Long?, validator: String?) -> Unit,
@@ -84,9 +88,27 @@ internal suspend fun transferAndroidDownload(
         try {
             require(File(item.fileName).name == item.fileName && item.fileName.isNotBlank())
             var offset = sink.length()
-            // Segments of the same source are continued in place; an adopted file never is, because
-            // only its head and tail are checked against the new source.
-            var resumeState = segmentState?.takeIf { item.resumeFromFileName == null && it.isResumable(item.totalBytes, offset) }
+            // Segments are continued in place. A file adopted from another link is checked against the new one first
+            // (fork:resume:verify): only then may its finished ranges stand; nothing is cut or thrown away before that.
+            var resumeState = segmentState?.takeIf { it.isResumable(item.totalBytes, offset) }
+            if (item.resumeFromFileName != null && offset > 0L) {
+                val finished = resumeState?.finishedRanges() ?: prefixRanges(minOf(safeOffset ?: offset, offset))
+                val verdict = checkSameFile(
+                    finished = finished,
+                    expectedTotal = item.totalBytes,
+                    previousValidator = validator,
+                    readLocal = sink::readAt,
+                    fetchRemote = { start, end -> fetchRangeProbe(client, item, start, end, activeCall) },
+                )
+                ensureActive()
+                when (verdict) {
+                    is SameFile.Yes -> if (verdict.prefixOnly) resumeState = null
+                    is SameFile.No -> throw DownloadDifferentFileException(verdict.reason)
+                    is SameFile.Unverified -> throw (verdict.statusCode?.let(::DownloadHttpException)
+                        ?: IOException("Could not check the new link: ${verdict.reason}"))
+                }
+                onResumeVerified()
+            }
             if (resumeState != null) {
                 offset = resumeState.prefix
             } else {
@@ -100,26 +122,12 @@ internal suspend fun transferAndroidDownload(
             }
             var segmentsTried = resumeState != null
             var ignoreValidator = false
-            if (offset > 0L && item.resumeFromFileName != null) {
-                // The partial file came from another source: continue it only if this one serves the same bytes.
-                val verdict = verifyResumeOverlap(
-                    localLength = offset,
-                    expectedTotal = item.totalBytes,
-                    readLocal = sink::readAt,
-                    fetchRemote = { start, end -> fetchRangeProbe(client, item, start, end, activeCall) },
-                )
-                ensureActive()
-                if (verdict !is ResumeVerdict.Resume) {
-                    offset = 0L
-                    sink.truncate(0L)
-                }
-                onResumeVerified()
-            }
 
+            var refusals = 0 // fork:hosts:refusal
             while (true) {
                 ensureActive()
                 val request = Request.Builder().url(item.sourceUrl).apply {
-                    item.sourceHeaders.forEach { (key, value) ->
+                    downloadRequestHeaders(item.sourceHeaders).forEach { (key, value) -> // fork:hosts:headers
                         if (!key.equals("Range", true) && !key.equals("If-Range", true) &&
                             !key.equals("Accept-Encoding", true)) header(key, value)
                     }
@@ -141,6 +149,7 @@ internal suspend fun transferAndroidDownload(
                 var segmentLease: DownloadHostBudget.Lease? = null
                 var validatorDrifted = false
                 var alreadyComplete = false
+                var refusedStatus = 0
                 call.execute().use { response ->
                     val outcome = classifyRangeResponse(
                         requestedOffset = offset,
@@ -163,7 +172,14 @@ internal suspend fun transferAndroidDownload(
                     } else null
                     when {
                         catchUp != null -> Unit
-                        outcome == RangeOutcome.Failed -> throw DownloadHttpException(response.code)
+                        outcome == RangeOutcome.Failed -> {
+                            // fork:hosts:refusal: a refused request is asked again after a wait, with the original link
+                            if (isHostRefusalStatus(response.code) && refusals < REFUSAL_RETRIES) {
+                                refusedStatus = response.code
+                                return@use
+                            }
+                            throw DownloadHttpException(response.code)
+                        }
                         outcome == RangeOutcome.AlreadyComplete -> {
                             alreadyComplete = true
                             return@use
@@ -223,7 +239,7 @@ internal suspend fun transferAndroidDownload(
                             if (totalBytes == null) onHeaders(probed, responseValidator)
                         }
                     }
-                    if (catchUp == null && !segmentsTried && planTotal != null && planTotal >= segmentedMinTotalBytes && rangesKnown) {
+                    if (catchUp == null && !segmentsTried && (segmentCount > 1 || item.torrent != null) && planTotal != null && planTotal >= segmentedMinTotalBytes && rangesKnown) {
                         segmentsTried = true
                         val wanted = if (item.torrent != null) {
                             torrentSegmentCount(TorrentDownloadEngine.activeTorrents)
@@ -232,11 +248,13 @@ internal suspend fun transferAndroidDownload(
                         }
                         // fork:dl:segments: a server is never asked for more connections than its share across all downloads.
                         val lease = if (item.torrent != null) null else ForkDownloadHooks.hostBudget.lease(item.sourceUrl, wanted)
+                        // fork:hosts:limit: what this host took before (it refused, or took it all) caps the connections
+                        val hostShare = if (item.torrent != null) wanted else AdaptiveHostLimits.allowed(item.sourceUrl, wanted)
                         val plan = planDownloadSegments(
                             startingBytes,
                             planTotal,
                             minSegmentBytes = minSegmentBytes,
-                            maxParts = lease?.count ?: wanted,
+                            maxParts = minOf(lease?.count ?: wanted, hostShare),
                         )
                         if (plan.isNotEmpty()) {
                             segmentPlan = plan
@@ -292,6 +310,11 @@ internal suspend fun transferAndroidDownload(
                     }
                     return@async
                 }
+                if (refusedStatus != 0) {
+                    refusals++
+                    delay(refusalBackoffMillis(refusals))
+                    continue
+                }
                 if (stateMismatch) {
                     // The source no longer matches the saved segments: keep only what is contiguous.
                     resumeState = null
@@ -341,6 +364,10 @@ internal suspend fun transferAndroidDownload(
                 resumeState = null
                 segmentsTried = true
                 val start = plan.first().start
+                // fork:hosts:ramp: Auto starts where this host did best before (1 for a new host) and climbs from there
+                val ramp = if (autoRamp && item.torrent == null) {
+                    RampPlanner(AdaptiveHostLimits.bestFor(item.sourceUrl) ?: 1, plan.size)
+                } else null
                 val outcome = try {
                     // Inside the try: a failing truncate must not leave the host lease held for the rest of the process.
                     if (start == 0L && segmentDone == null) sink.truncate(0L)
@@ -349,11 +376,18 @@ internal suspend fun transferAndroidDownload(
                         segments = plan, from = start, total = segmentTotal,
                         onProgress = onProgress, onSafeOffset = onSafeOffset,
                         onSegmentState = onSegmentState, initialDone = segmentDone,
+                        gate = ConnectionGate(ramp?.current ?: plan.size), // fork:hosts:gate
+                        ramp = ramp,
                     )
                 } finally {
                     segmentLease?.release() // fork:dl:segments
                 }
-                if (outcome.error == null) return@async
+                if (outcome.error == null) {
+                    if (outcome.refusals == 0) AdaptiveHostLimits.clean(item.sourceUrl, plan.size, segmentCount.coerceIn(2, SEGMENT_COUNT_MAX)) // fork:hosts:limit
+                    return@async
+                }
+                // fork:resume:keep-ranges: an expired link keeps the finished ranges; one connection would only be refused too
+                (outcome.error as? DownloadHttpException)?.takeIf { isExpiredLinkStatus(it.statusCode) }?.let { throw it }
                 // One connection takes over from the contiguous part that is on disk.
                 offset = outcome.prefix
             }
@@ -379,7 +413,7 @@ private fun fetchRangeProbe(
     activeCall: AtomicReference<Call?>,
 ): RangeProbe? = try {
     val request = Request.Builder().url(item.sourceUrl).apply {
-        item.sourceHeaders.forEach { (key, value) ->
+        downloadRequestHeaders(item.sourceHeaders).forEach { (key, value) -> // fork:hosts:headers
             if (!key.equals("Range", true) && !key.equals("If-Range", true) &&
                 !key.equals("Accept-Encoding", true)) header(key, value)
         }
@@ -401,7 +435,10 @@ private fun fetchRangeProbe(
             }
             buffer.copyOf(read)
         } else ByteArray(0)
-        RangeProbe(response.code, response.header("Content-Range"), bytes)
+        RangeProbe(
+            response.code, response.header("Content-Range"), bytes,
+            validator = response.header("ETag")?.takeUnless { it.startsWith("W/") } ?: response.header("Last-Modified"),
+        )
     }
 } catch (_: IOException) {
     null

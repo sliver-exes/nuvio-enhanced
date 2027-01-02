@@ -56,10 +56,11 @@ internal class AndroidDownloadStore(private val directory: File) {
             item = item.copy(status = DownloadStatus.Downloading, errorMessage = null, localFileUri = null),
             jobId = previous?.jobId ?: ((state.value.values.maxOfOrNull { it.jobId } ?: 0) + 1),
             generation = UUID.randomUUID().toString(),
-            validator = previous?.validator,
+            validator = (previous ?: adoptedFrom)?.validator,
             safeOffset = (previous ?: adoptedFrom)?.safeOffset,
-            // An adopted file comes from another source, so only its contiguous prefix is trusted.
-            segmentState = previous?.segmentState,
+            // fork:resume:keep-ranges: an adopted file keeps its finished ranges too; the transfer checks the new
+            // link against them (head, tail and the last range) before it trusts any, and drops them to the prefix if not.
+            segmentState = (previous ?: adoptedFrom)?.segmentState,
             archive = previous?.archive,
             exportTreeUri = exportTreeUri,
             partialDocumentUri = (previous ?: adoptedFrom)?.takeIf { it.exportTreeUri == exportTreeUri }?.partialDocumentUri,

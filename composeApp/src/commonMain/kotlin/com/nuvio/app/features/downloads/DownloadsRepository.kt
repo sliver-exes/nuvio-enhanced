@@ -3,6 +3,7 @@ package com.nuvio.app.features.downloads
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.p2p.buildP2pMagnetUri
 import com.nuvio.app.features.fork.ForkDownloadGate
+import com.nuvio.app.features.fork.ForkResumeHooks
 import com.nuvio.app.features.fork.activeStreamDownload
 import com.nuvio.app.features.fork.activeUrlDownload
 import com.nuvio.app.features.fork.ForkStreamKeys
@@ -549,6 +550,11 @@ object DownloadsRepository {
         val sourceUrl = url.trim()
         if (!sourceUrl.isSupportedDownloadUrl()) return DownloadEnqueueResult.UnsupportedFormat
         val now = DownloadsClock.nowEpochMs()
+        // fork:resume:attach: the same file again under a new link continues the unfinished one instead of starting over.
+        pickPartialToAttach(_uiState.value.items, urlDownloadShownName(sourceUrl, fileName), sourceUrl)?.let { partial ->
+            attachSource(partial.id, sourceUrl, sanitizeRequestHeaders(headers))
+            return DownloadEnqueueResult.Started
+        }
         val queuedItem = buildUrlDownloadItem(nextDownloadId(now), sourceUrl, headers, fileName, now, artwork) // fork:poster:artwork
         val currentItems = _uiState.value.items.toMutableList()
         currentItems.add(0, queuedItem)
@@ -791,8 +797,16 @@ object DownloadsRepository {
         ensureLoaded()
         val item = _uiState.value.items.firstOrNull { it.id == downloadId && it.status == DownloadStatus.Failed } ?: return
         if (!url.isSupportedDownloadUrl()) return
-        DownloadsPlatformDownloader.removePartialFile(item.fileName)
         val extension = url.fileExtensionFromUrl()?.takeIf { hasMediaFileName("file.$it") || hasArchiveFileName("file.$it") } ?: "mp4"
+        // fork:resume:web-retry: a partial of the same kind of file is kept and checked against the new link; the
+        // landing page of the old link never wrote one.
+        val keepPartial = item.downloadedBytes > 0L && (item.totalBytes ?: 0L) > 0L &&
+            item.fileName.substringAfterLast('.', "").equals(extension, ignoreCase = true)
+        if (keepPartial) {
+            attachSource(downloadId, url, headers)
+            return
+        }
+        DownloadsPlatformDownloader.removePartialFile(item.fileName)
         replaceItem(
             item.copy(
                 sourceUrl = url,
@@ -800,6 +814,52 @@ object DownloadsRepository {
                 fileName = "${item.fileName.substringBeforeLast('.')}.$extension",
             ),
         )
+        resumeDownload(downloadId)
+    }
+
+    /**
+     * fork:resume:attach — points an unfinished download at another link for the same file and queues it again. The file
+     * name stays, so the partial file and the finished ranges stay; the transfer checks the new link serves the same
+     * bytes before it writes anything (length, validator, a sample of what is on disk).
+     */
+    internal fun attachSource(downloadId: String, url: String, headers: Map<String, String>) {
+        ensureLoaded()
+        val item = _uiState.value.items.firstOrNull { it.id == downloadId && it.isResumable } ?: return
+        dropHandle(downloadId)?.cancel()
+        replaceItem(item.withNewSource(url, headers, DownloadsClock.nowEpochMs()))
+        persist()
+        advanceDownloadQueue()
+    }
+
+    private val reresolveGate = ReresolveGate()
+
+    /**
+     * fork:resume:refresh — looks up the current link of [downloadId]'s source and continues with it. [automatic] is the
+     * expired-link path (once per failure); otherwise it is the user's Refresh link. [onDone] gets whether a link was found.
+     */
+    internal fun refreshLink(downloadId: String, automatic: Boolean, onDone: (Boolean) -> Unit = {}) {
+        ensureLoaded()
+        val item = _uiState.value.items.firstOrNull { it.id == downloadId }?.takeIf { it.canRefreshLink() } ?: return onDone(false)
+        if (automatic && !reresolveGate.tryAcquire(downloadId, item.downloadedBytes)) return onDone(false)
+        scope.launch {
+            val stream = runCatching { ForkResumeHooks.freshStream(item) }.getOrNull()
+            val url = stream?.playableDirectUrl?.trim()?.takeIf { it.isNotBlank() }
+            val current = _uiState.value.items.firstOrNull { it.id == downloadId }
+            if (stream == null || url == null || current == null || !current.isResumable) {
+                onDone(false)
+                return@launch
+            }
+            attachSource(downloadId, url, sanitizeRequestHeaders(stream.behaviorHints.proxyHeaders?.request))
+            onDone(true)
+        }
+    }
+
+    /** fork:resume:other-file — the user confirmed: drop the partial file of a download whose new link is another file. */
+    internal fun startOver(downloadId: String) {
+        ensureLoaded()
+        val item = _uiState.value.items.firstOrNull { it.id == downloadId && it.isResumable } ?: return
+        DownloadsPlatformDownloader.removePartialFile(item.fileName)
+        replaceItem(item.copy(downloadedBytes = 0L, resumeFromFileName = null, errorMessage = null))
         resumeDownload(downloadId)
     }
 
@@ -1083,6 +1143,7 @@ object DownloadsRepository {
                 }
             },
             onFailure = { message ->
+                val failure = ForkResumeSignals.take(item.id) // fork:resume:failure
                 scope.launch {
                     dropHandle(item.id)
                     mutateOwned(owner, item.id) { current ->
@@ -1091,12 +1152,14 @@ object DownloadsRepository {
                         } else {
                             current.copy(
                                 status = DownloadStatus.Failed,
-                                errorMessage = message.ifBlank { runBlocking { getString(Res.string.download_failed) } },
+                                errorMessage = if (failure == ResumeFailure.OtherFile) DOWNLOAD_OTHER_FILE else message.ifBlank { runBlocking { getString(Res.string.download_failed) } },
                                 updatedAtEpochMs = DownloadsClock.nowEpochMs(),
                             )
                         }
                     }
                     advanceDownloadQueue()
+                    // fork:resume:failure: an expired link is looked up again; the partial file is kept for it.
+                    if (failure == ResumeFailure.ExpiredLink && owner == loadedProfileId) refreshLink(item.id, automatic = true)
                 }
             },
             onPaused = {
@@ -1613,6 +1676,11 @@ private fun buildFileName(
     }
 }
 
+/** The name a bare-link download shows: [fileName], else the last part of the link. */
+internal fun urlDownloadShownName(sourceUrl: String, fileName: String?): String =
+    fileName?.trim()?.takeIf { it.isNotEmpty() }
+        ?: sourceUrl.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').ifBlank { "download" }
+
 /** The record for a bare-link download (see [DownloadsRepository.enqueueFromUrl]); pure so a test can run it. */
 internal fun buildUrlDownloadItem(
     downloadId: String,
@@ -1622,8 +1690,7 @@ internal fun buildUrlDownloadItem(
     now: Long,
     artwork: UrlDownloadArtwork? = null, // fork:poster:artwork
 ): DownloadItem {
-    val shownName = fileName?.trim()?.takeIf { it.isNotEmpty() }
-        ?: sourceUrl.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').ifBlank { "download" }
+    val shownName = urlDownloadShownName(sourceUrl, fileName) // fork:resume:attach
     val title = shownName.substringBeforeLast('.', shownName).ifBlank { shownName }
     return DownloadItem(
         id = downloadId,

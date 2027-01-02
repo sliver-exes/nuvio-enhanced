@@ -109,7 +109,14 @@ internal object ForkIosSegments {
         if (total < SEGMENTED_MIN_TOTAL_BYTES || (known != null && known != total)) return null
         if (resumeFromBytes > 0L && (validator == null && sizeOf() != resumeFromBytes)) return null
         if (!roomFor(total, resumeFromBytes)) return null
-        val lease = ForkDownloadHooks.hostBudget.lease(url, SEGMENT_COUNT)
+        // fork:hosts:limit: what this host took before caps the connections; one connection is the ordinary path
+        DownloadsSettingsRepository.ensureLoaded()
+        val setting = DownloadsSettingsRepository.connections.value
+        if (setting.count == 1) return null // "1": no parallel ranges
+        val wanted = setting.maxConnections
+        val hostShare = AdaptiveHostLimits.allowed(url, wanted)
+        if (hostShare < 2) return null
+        val lease = ForkDownloadHooks.hostBudget.lease(url, hostShare)
         val plan = planDownloadSegments(resumeFromBytes, total, maxParts = lease.count)
         if (plan.isEmpty()) {
             lease.release()
@@ -127,6 +134,7 @@ internal object ForkIosSegments {
             allowsCellular = cellular,
             timeoutSeconds = timeoutSeconds,
             onProgress = onProgress,
+            ramp = if (setting.count == null) RampPlanner(AdaptiveHostLimits.bestFor(url) ?: 1, plan.size) else null, // fork:hosts:ramp
         )
         IosSegmentRegistry.put(request.destinationFileName, runner::coverage)
         NSFileManager.defaultManager.createFileAtPath(markerOf(tempPath), null, null)
@@ -145,6 +153,7 @@ internal object ForkIosSegments {
             NSFileManager.defaultManager.removeItemAtPath(tempPath, null)
             return null
         }
+        if (runner.hostRefusals == 0) AdaptiveHostLimits.clean(url, plan.size, wanted) // fork:hosts:limit
         return IosDownloadResult(statusCode = 200, contentRange = null, contentLength = total)
     }
 }
@@ -153,7 +162,7 @@ private const val SEGMENT_MAX_TRIES = 5 // aria2 --max-tries default 5
 private const val SEGMENT_PROGRESS_INTERVAL_SECONDS = 0.5
 
 /** A segment could not be fetched; [retryable] marks a busy server or a lost connection that a later try can cure. */
-private class SegmentFailure(message: String, val retryable: Boolean) : Exception(message)
+private class SegmentFailure(message: String, val retryable: Boolean, val hostRefusal: Boolean = false) : Exception(message)
 
 /**
  * One range of the file per data task, each written in place at its own offset. A segment that fails is asked
@@ -171,6 +180,7 @@ private class IosSegmentRunner(
     private val allowsCellular: Boolean,
     private val timeoutSeconds: Double,
     private val onProgress: (Long, Long?) -> Unit,
+    private val ramp: RampPlanner? = null,
 ) : NSObject(), NSURLSessionDataDelegateProtocol {
     private val lock = NSLock()
     private val done = LongArray(segments.size)
@@ -183,6 +193,14 @@ private class IosSegmentRunner(
     private val completion = CompletableDeferred<Unit>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var stopped = false
+
+    // fork:hosts:gate: how many segments may hold a connection at once; a refusal from the host halves it
+    private var allowed = ramp?.current ?: segments.size
+    private var running = 0
+    private val pending = ArrayList<Int>()
+    private var lastShrinkAt = 0.0
+    var hostRefusals = 0
+        private set
     private var session: NSURLSession? = null
     private var lastProgressAt = 0.0
 
@@ -213,6 +231,7 @@ private class IosSegmentRunner(
             )
             session = created
             onProgress(from, total)
+            ramp?.let { planner -> scope.launch { rampLoop(planner) } } // fork:hosts:ramp
             for (index in segments.indices) startSegment(index)
             completion.await()
             success = true
@@ -233,8 +252,11 @@ private class IosSegmentRunner(
         lock.lock()
         val position = segments[index].start + done[index]
         val skip = stopped
+        val waits = !skip && running >= allowed
+        if (waits && index !in pending) pending.add(index)
+        if (!skip && !waits) running += 1
         lock.unlock()
-        if (skip) return
+        if (skip || waits) return
         val request = NSMutableURLRequest(
             uRL = NSURL(string = url),
             cachePolicy = NSURLRequestReloadIgnoringLocalCacheData,
@@ -242,7 +264,7 @@ private class IosSegmentRunner(
         )
         request.setHTTPMethod("GET")
         request.setAllowsCellularAccess(allowsCellular)
-        headers.forEach { (key, value) ->
+        downloadRequestHeaders(headers).forEach { (key, value) -> // fork:hosts:headers
             if (!key.equals("Range", true) && !key.equals("If-Range", true) && !key.equals("Accept-Encoding", true)) {
                 request.setValue(value, forHTTPHeaderField = key)
             }
@@ -282,7 +304,8 @@ private class IosSegmentRunner(
         val position = segments[index].start + done[index]
         val type = http?.valueForHTTPHeaderField("Content-Type")
         val refusal: SegmentFailure? = when {
-            status == 429 || status == 503 || status in 500..599 -> SegmentFailure("HTTP $status", retryable = true)
+            isHostRefusalStatus(status) -> SegmentFailure("HTTP $status", retryable = true, hostRefusal = true) // fork:hosts:refusal
+            status in 500..599 -> SegmentFailure("HTTP $status", retryable = true)
             status != 206 -> SegmentFailure("the server did not honour the range request (HTTP $status)", retryable = false)
             range != position -> SegmentFailure("the server returned a different range", retryable = false)
             looksLikePageContentType(type) -> SegmentFailure("the server answered with a page, not media", retryable = false)
@@ -349,6 +372,10 @@ private class IosSegmentRunner(
     ) {
         val index = indexOf(task) ?: return
         lock.lock()
+        running = (running - 1).coerceAtLeast(0)
+        lock.unlock()
+        scope.launch { startPending() }
+        lock.lock()
         files[index]?.let { fclose(it) }
         files[index] = null
         taskIndex.remove(task.taskIdentifier)
@@ -382,14 +409,61 @@ private class IosSegmentRunner(
         lock.lock()
         tries[index] += 1
         val attempt = tries[index]
+        if (failure.hostRefusal) {
+            // fork:hosts:refusal: fewer connections at once (once per burst), a longer wait, the original link again
+            hostRefusals += 1
+            val now = NSDate().timeIntervalSince1970
+            if (allowed > 1 && now - lastShrinkAt >= 2.0) {
+                lastShrinkAt = now
+                val before = allowed
+                allowed = (allowed / 2).coerceAtLeast(1)
+                AdaptiveHostLimits.refused(url, before)
+            }
+        }
         lock.unlock()
         if (!failure.retryable || attempt >= SEGMENT_MAX_TRIES) {
             completion.completeExceptionally(failure)
             return
         }
         scope.launch {
-            delay(1_000L * attempt)
+            delay(if (failure.hostRefusal) refusalBackoffMillis(attempt) else 1_000L * attempt)
             startSegment(index)
+        }
+    }
+
+    /** Auto connections: a speed sample every two seconds; climbs while the total speed rises, stops at a refusal. */
+    private suspend fun rampLoop(planner: RampPlanner) {
+        var sampledBytes = from
+        while (true) {
+            delay(2_000L)
+            lock.lock()
+            val now = from + done.sum()
+            val shrunk = allowed < planner.current
+            val count = allowed
+            lock.unlock()
+            if (shrunk) planner.stopAt(count)
+            val target = planner.onSample((now - sampledBytes).toDouble() / 2.0)
+            sampledBytes = now
+            if (target != null) {
+                lock.lock()
+                allowed = target
+                lock.unlock()
+                startPending()
+            }
+            if (planner.settled) {
+                AdaptiveHostLimits.rememberBest(url, planner.best)
+                return
+            }
+        }
+    }
+
+    /** Starts the segments that waited for a free connection, as many as the current share allows. */
+    private fun startPending() {
+        while (true) {
+            lock.lock()
+            val next = if (!stopped && running < allowed && pending.isNotEmpty()) pending.removeAt(0) else null
+            lock.unlock()
+            startSegment(next ?: return)
         }
     }
 

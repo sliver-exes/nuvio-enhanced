@@ -49,6 +49,8 @@ import nuvio.composeapp.generated.resources.action_retry
 import nuvio.composeapp.generated.resources.compose_action_pause
 import nuvio.composeapp.generated.resources.cw_action_go_to_details
 import nuvio.composeapp.generated.resources.downloads_copy_url
+import nuvio.composeapp.generated.resources.downloads_refresh_link
+import nuvio.composeapp.generated.resources.downloads_start_over
 import nuvio.composeapp.generated.resources.downloads_share
 import nuvio.composeapp.generated.resources.web_resolver_open
 import org.jetbrains.compose.resources.stringResource
@@ -68,6 +70,10 @@ internal fun DownloadActionSheet(
     onBrowseArchive: (() -> Unit)? = null,
     /** Copies the source link; null hides the row (a link that is not worth copying). */
     onCopyUrl: (() -> Unit)? = null, // fork:dl:copy-url
+    /** Looks up a fresh link for a paused or failed download and continues it; null hides the row. */
+    onRefreshLink: (() -> Unit)? = null, // fork:resume:refresh
+    /** Offered when the new link is another file; asks before it deletes the partial download. */
+    onStartOver: (() -> Unit)? = null, // fork:resume:other-file
 ) {
     if (item == null) return
     val tokens = MaterialTheme.nuvio
@@ -132,6 +138,20 @@ internal fun DownloadActionSheet(
                     onClick = { dismissAfter(onToggleTransfer) },
                 )
             }
+            if (onRefreshLink != null && item.canRefreshLink()) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.Refresh,
+                    title = stringResource(Res.string.downloads_refresh_link),
+                    onClick = { dismissAfter(onRefreshLink) },
+                )
+            } // fork:resume:refresh
+            if (onStartOver != null && item.errorMessage == DOWNLOAD_OTHER_FILE) {
+                NuvioBottomSheetActionRow(
+                    icon = Icons.Rounded.DeleteOutline,
+                    title = stringResource(Res.string.downloads_start_over),
+                    onClick = { dismissAfter(onStartOver) },
+                )
+            } // fork:resume:other-file
             if (sourceIsWebPage) {
                 NuvioBottomSheetActionRow(
                     icon = Icons.Rounded.Language,

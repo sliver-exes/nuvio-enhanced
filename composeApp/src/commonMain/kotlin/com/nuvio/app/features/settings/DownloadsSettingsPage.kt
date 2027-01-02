@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.features.downloads.DownloadConcurrencyLimit
 import com.nuvio.app.features.downloads.DownloadPreferredResolution
 import com.nuvio.app.features.downloads.DownloadsSettingsRepository
+import com.nuvio.app.features.downloads.ConnectionsSetting
 import com.nuvio.app.features.downloads.SeekCacheSetting
 import com.nuvio.app.isIos
 import com.nuvio.app.features.archive.ArchiveSettings
@@ -60,6 +61,9 @@ import nuvio.composeapp.generated.resources.downloads_seek_cache_5gb
 import nuvio.composeapp.generated.resources.downloads_seek_cache_auto
 import nuvio.composeapp.generated.resources.downloads_seek_cache_description
 import nuvio.composeapp.generated.resources.downloads_seek_cache_off
+import nuvio.composeapp.generated.resources.downloads_connections_auto
+import nuvio.composeapp.generated.resources.downloads_connections_count
+import nuvio.composeapp.generated.resources.downloads_connections_title
 import nuvio.composeapp.generated.resources.downloads_seek_cache_title
 import nuvio.composeapp.generated.resources.downloads_show_download_button_description
 import nuvio.composeapp.generated.resources.downloads_show_download_button_title
@@ -86,11 +90,13 @@ internal fun LazyListScope.downloadsSettingsContent(
         val concurrencyLimits by DownloadsSettingsRepository.concurrencyLimits.collectAsStateWithLifecycle()
         val backgroundDownloads by DownloadsSettingsRepository.backgroundDownloads.collectAsStateWithLifecycle()
         val seekCache by DownloadsSettingsRepository.seekCache.collectAsStateWithLifecycle()
+        val connections by DownloadsSettingsRepository.connections.collectAsStateWithLifecycle() // fork:hosts:connections
         remember { ArchiveSettings.ensureLoaded() }
         val archiveSettings by ArchiveSettings.state.collectAsStateWithLifecycle()
         remember { WebLinkSettings.ensureLoaded() }
         val webLinkTarget by WebLinkSettings.state.collectAsStateWithLifecycle()
         var showSeekCacheDialog by remember { mutableStateOf(false) }
+        var showConnectionsDialog by remember { mutableStateOf(false) } // fork:hosts:connections
         val smartDownloads by DownloadsSettingsRepository.smartDownloadsPreferences.collectAsStateWithLifecycle()
         var showPicker by remember { mutableStateOf(false) }
         var showResolutionDialog by remember { mutableStateOf(false) }
@@ -178,6 +184,13 @@ internal fun LazyListScope.downloadsSettingsContent(
                     isTablet = isTablet,
                     onClick = { showSeekCacheDialog = true },
                 )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsNavigationRow(
+                    title = stringResource(Res.string.downloads_connections_title),
+                    description = connections.labelText(),
+                    isTablet = isTablet,
+                    onClick = { showConnectionsDialog = true },
+                ) // fork:hosts:connections
                 SettingsGroupDivider(isTablet = isTablet)
                 listOf(
                     DownloadConcurrencyLimit.TotalDownloads,
@@ -355,6 +368,20 @@ internal fun LazyListScope.downloadsSettingsContent(
             )
         }
 
+        if (showConnectionsDialog) {
+            SettingsChoiceDialog(
+                title = stringResource(Res.string.downloads_connections_title),
+                options = ConnectionsSetting.entries,
+                selected = connections,
+                label = { it.labelText() },
+                onSelect = {
+                    DownloadsSettingsRepository.setConnections(it)
+                    showConnectionsDialog = false
+                },
+                onDismiss = { showConnectionsDialog = false },
+            )
+        } // fork:hosts:connections
+
         if (showSeekCacheDialog) {
             SettingsChoiceDialog(
                 title = stringResource(Res.string.downloads_seek_cache_title),
@@ -380,6 +407,10 @@ internal fun LazyListScope.downloadsSettingsContent(
         }
     }
 }
+
+@Composable
+private fun ConnectionsSetting.labelText(): String =
+    count?.let { stringResource(Res.string.downloads_connections_count, it) } ?: stringResource(Res.string.downloads_connections_auto)
 
 private val SeekCacheSetting.label: StringResource
     get() = when (this) {

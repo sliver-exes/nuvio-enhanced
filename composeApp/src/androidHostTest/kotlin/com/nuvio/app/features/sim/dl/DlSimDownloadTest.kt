@@ -375,32 +375,43 @@ class DlSimDownloadTest {
     // ---- D10 status codes --------------------------------------------------------------------------------------------
 
     @Test
-    fun d10a_404And403FailAtOnceWithoutRetry() {
-        for ((status, name) in listOf(404 to "gone", 403 to "forbidden")) {
-            val route = server.route("/$name.mkv", PatternContent(1024)) { statusPlan = listOf(status) }
-            val s = scheduler()
-            s.store.begin(item(server.url("/$name.mkv"), name, "$name.mkv"))
-            val runs = blocking { runToEnd(s, "$name.mkv") }
-            val record = s.store.get("$name.mkv")!!
-            assertEquals(1, runs, "HTTP $status is not retried")
-            assertEquals(DownloadStatus.Failed, record.item.status)
-            assertTrue(record.item.errorMessage.orEmpty().contains("HTTP $status"), "message: ${record.item.errorMessage}")
-            assertEquals(1, route.log.size)
-        }
+    fun d10a_404FailsAtOnceWithoutRetry() {
+        val route = server.route("/gone.mkv", PatternContent(1024)) { statusPlan = listOf(404) }
+        val s = scheduler()
+        s.store.begin(item(server.url("/gone.mkv"), "gone", "gone.mkv"))
+        val runs = blocking { runToEnd(s, "gone.mkv") }
+        val record = s.store.get("gone.mkv")!!
+        assertEquals(1, runs, "HTTP 404 is not retried")
+        assertEquals(DownloadStatus.Failed, record.item.status)
+        assertTrue(record.item.errorMessage.orEmpty().contains("HTTP 404"), "message: ${record.item.errorMessage}")
+        assertEquals(1, route.log.size)
     }
 
     @Test
-    fun d10b_503And429AreRetriedUntilTheHostAnswers() {
-        for ((status, name) in listOf(503 to "busy", 429 to "limited")) {
-            val content = PatternContent(1024 * 1024)
+    fun d10a2_aRefusalIsWaitedOutAndTheOriginalLinkAskedAgain() {
+        // Issue 23: a 403 or 429 is a host refusing this request (a cap, a token), not the end of the link.
+        for ((status, name) in listOf(403 to "forbidden", 429 to "limited")) {
+            val content = PatternContent(1024)
             val route = server.route("/$name.mkv", content) { statusPlan = listOf(status, status, 0) }
             val s = scheduler()
             s.store.begin(item(server.url("/$name.mkv"), name, "$name.mkv"))
             val runs = blocking { runToEnd(s, "$name.mkv") }
-            assertEquals(3, runs, "two retries, then the file ($status)")
+            assertEquals(1, runs, "waited out inside one run (HTTP $status)")
             assertCompleted(s, "$name.mkv", content)
             assertEquals(3, route.log.size)
         }
+    }
+
+    @Test
+    fun d10b_503IsRetriedUntilTheHostAnswers() {
+        val content = PatternContent(1024 * 1024)
+        val route = server.route("/busy.mkv", content) { statusPlan = listOf(503, 503, 0) }
+        val s = scheduler()
+        s.store.begin(item(server.url("/busy.mkv"), "busy", "busy.mkv"))
+        val runs = blocking { runToEnd(s, "busy.mkv") }
+        assertEquals(3, runs, "two retries, then the file (503)")
+        assertCompleted(s, "busy.mkv", content)
+        assertEquals(3, route.log.size)
     }
 
     @Test
@@ -464,7 +475,8 @@ class DlSimDownloadTest {
         val record = s.store.get("sim.mkv")!!
         assertEquals(DownloadStatus.Failed, record.item.status)
         assertTrue(record.item.errorMessage.orEmpty().contains("HTTP 403"))
-        assertEquals(1, route.log.size)
+        // Every refusal is waited out and asked again before the link is given up (issue 23).
+        assertEquals(1 + com.nuvio.app.features.downloads.REFUSAL_RETRIES, route.log.size)
     }
 
     // ---- D13 wrong Content-Length ------------------------------------------------------------------------------------

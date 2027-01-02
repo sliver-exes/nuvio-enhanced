@@ -147,6 +147,25 @@ internal class SimRoute(val content: SimContent) {
     /** From this request index on, a request that carries Range gets [rangeFailStatus] (a host that refuses parallel ranges); -1 = never. */
     @Volatile var rangeFailFromIndex = -1
     @Volatile var rangeFailStatus = 429
+    /** Host behaviours of issue 23. Concurrent requests above this get [refuseStatus] (0 = no cap); a request the client cut off still counts for [lingerMs]. */
+    @Volatile var maxConcurrent = 0
+    @Volatile var refuseStatus = 403
+    @Volatile var lingerMs = 0L
+    /** A GET on this path answers 302 to [tokenRedirectTo] with a fresh signed token; the target route must have [tokenTtlMs] > 0. */
+    @Volatile var tokenRedirectTo: String? = null
+    @Volatile var tokenTtlMs = 0L
+    /** A response without Range hands out this cookie; a request with Range is refused (403) unless it sends it. */
+    @Volatile var sessionCookie: String? = null
+    @Volatile var requiredUserAgentPrefix: String? = null
+    @Volatile var rejectHead = false
+    /** Issue 22: a link that dies. Requests starting in [forbidFrom, forbidUntil) get [forbidStatus]; a body running into forbidFrom is cut there. -1 = off. */
+    @Volatile var forbidFrom = -1L
+    @Volatile var forbidUntil = Long.MAX_VALUE
+    @Volatile var forbidStatus = 403
+    val bytesServed = java.util.concurrent.atomic.AtomicLong()
+    val inFlight = AtomicInteger()
+    /** The most requests that were in flight at once. */
+    val peakInFlight = AtomicInteger()
     val log = CopyOnWriteArrayList<SimRequest>()
     private val counter = AtomicInteger()
     fun nextIndex(): Int = counter.getAndIncrement()
@@ -159,6 +178,8 @@ internal class SimRoute(val content: SimContent) {
 internal class SimServer(private val host: String = "127.0.0.1") : AutoCloseable {
     private val socket = ServerSocket(0, 64, InetAddress.getByName(host))
     private val routes = ConcurrentHashMap<String, SimRoute>()
+    private val tokens = ConcurrentHashMap<String, Long>()
+    private val tokenCounter = AtomicInteger()
     val port: Int get() = socket.localPort
 
     fun url(path: String): String = "http://$host:$port$path"
@@ -210,7 +231,9 @@ internal class SimServer(private val host: String = "127.0.0.1") : AutoCloseable
         val requestLine = input.readLine() ?: return
         val words = requestLine.split(' ')
         val method = words[0]
-        val path = words.getOrElse(1) { "/" }.substringBefore('?')
+        val target = words.getOrElse(1) { "/" }
+        val path = target.substringBefore('?')
+        val query = target.substringAfter('?', "")
         val headers = HashMap<String, String>()
         while (true) {
             val line = input.readLine() ?: break
@@ -226,6 +249,45 @@ internal class SimServer(private val host: String = "127.0.0.1") : AutoCloseable
         }
         val index = route.nextIndex()
         route.log += SimRequest(method, path, headers["range"], headers, index)
+        if (method == "HEAD" && route.rejectHead) {
+            plain(out, 403, "HEAD refused")
+            return
+        }
+        if (route.maxConcurrent > 0 && route.inFlight.get() >= route.maxConcurrent) {
+            plain(out, route.refuseStatus, "Too many connections")
+            return
+        }
+        route.peakInFlight.accumulateAndGet(route.inFlight.incrementAndGet()) { a, b -> maxOf(a, b) }
+        var aborted = false
+        try {
+            serve(client, out, route, method, path, query, headers, index)
+        } catch (e: IOException) {
+            aborted = true
+            throw e
+        } finally {
+            if (aborted && route.lingerMs > 0L) {
+                thread(isDaemon = true) { Thread.sleep(route.lingerMs); route.inFlight.decrementAndGet() }
+            } else route.inFlight.decrementAndGet()
+        }
+    }
+
+    private fun serve(client: Socket, out: OutputStream, route: SimRoute, method: String, path: String, query: String, headers: Map<String, String>, index: Int) {
+        route.requiredUserAgentPrefix?.let { prefix ->
+            if (headers["user-agent"]?.startsWith(prefix) != true) return plain(out, 403, "Forbidden")
+        }
+        if (route.tokenTtlMs > 0L) {
+            val token = query.substringAfter("tok=", "").substringBefore('&')
+            val issued = tokens[token]
+            if (issued == null || System.currentTimeMillis() - issued > route.tokenTtlMs) return plain(out, 403, "Token expired")
+        }
+        route.tokenRedirectTo?.let { target ->
+            val token = "t" + tokenCounter.incrementAndGet()
+            tokens[token] = System.currentTimeMillis()
+            return head(out, 302, "Found", listOf("Location" to "http://127.0.0.1:$port$target?tok=$token", "Content-Length" to "0"))
+        }
+        route.sessionCookie?.let { cookie ->
+            if (headers["range"] != null && headers["cookie"]?.contains(cookie) != true) return plain(out, 403, "Session required")
+        }
 
         val planned = route.statusPlan.getOrNull(index) ?: 0
         if (planned != 0) {
@@ -268,6 +330,9 @@ internal class SimServer(private val host: String = "127.0.0.1") : AutoCloseable
                 partial = true
             }
         }
+        val fb = route.forbidFrom
+        if (fb >= 0 && start >= fb && start < route.forbidUntil) return plain(out, route.forbidStatus, "Link expired")
+        val stopAt = if (fb >= 0 && start < fb && end >= fb) fb else Long.MAX_VALUE
         val bodyLength = end - start + 1
         val common = ArrayList<Pair<String, String>>()
         common += "Content-Type" to route.contentType
@@ -275,6 +340,7 @@ internal class SimServer(private val host: String = "127.0.0.1") : AutoCloseable
         if (!hideLength) common += "Content-Length" to (bodyLength + route.lengthDelta).toString()
         if (route.honourRange && !hideLength) common += "Accept-Ranges" to "bytes"
         route.etag?.let { common += "ETag" to it }
+        if (!partial) route.sessionCookie?.let { common += "Set-Cookie" to "$it; Path=/" }
         if (partial) {
             common += "Content-Range" to "bytes $start-$end/$length"
             head(out, 206, "Partial Content", common)
@@ -287,7 +353,7 @@ internal class SimServer(private val host: String = "127.0.0.1") : AutoCloseable
         val buffer = ByteArray(16 * 1024)
         var position = start
         var sent = 0L
-        while (position <= end) {
+        while (position <= end && position < stopAt) {
             var want = minOf(buffer.size.toLong(), end - position + 1).toInt()
             if (cut != null) want = minOf(want.toLong(), cut - sent).toInt()
             if (want <= 0) break
@@ -295,6 +361,7 @@ internal class SimServer(private val host: String = "127.0.0.1") : AutoCloseable
             if (n <= 0) break
             out.write(buffer, 0, n)
             out.flush()
+            route.bytesServed.addAndGet(n.toLong())
             position += n
             sent += n
             val bps = route.bytesPerSecond

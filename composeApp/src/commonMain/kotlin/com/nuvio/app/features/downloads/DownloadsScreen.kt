@@ -60,6 +60,12 @@ import com.nuvio.app.features.webresolver.WebResolverHost
 import com.nuvio.app.features.webresolver.WebResolverRequest
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_cancel
+import nuvio.composeapp.generated.resources.action_no
+import nuvio.composeapp.generated.resources.action_yes
+import nuvio.composeapp.generated.resources.downloads_refresh_link_done
+import nuvio.composeapp.generated.resources.downloads_refresh_link_failed
+import nuvio.composeapp.generated.resources.downloads_start_over_confirm_message
+import nuvio.composeapp.generated.resources.downloads_start_over_confirm_title
 import nuvio.composeapp.generated.resources.action_close
 import nuvio.composeapp.generated.resources.action_delete
 import nuvio.composeapp.generated.resources.action_delete_confirm_message
@@ -118,6 +124,7 @@ fun DownloadsScreen(
     var selectedShowId by rememberSaveable { mutableStateOf<String?>(null) }
     var actionsItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteItemId by rememberSaveable { mutableStateOf<String?>(null) }
+    var startOverItemId by rememberSaveable { mutableStateOf<String?>(null) } // fork:resume:other-file
     var selection by remember(selectedShowId) { mutableStateOf(DownloadSelection()) }
     var confirmSelectionDelete by remember { mutableStateOf(false) }
     val speeds = DownloadSpeedStore.tracker.speeds
@@ -148,6 +155,8 @@ fun DownloadsScreen(
     val shareFailedText = stringResource(Res.string.downloads_share_failed)
     val clipboardManager = LocalClipboardManager.current // fork:dl:copy-url
     val urlCopiedText = stringResource(Res.string.downloads_url_copied) // fork:dl:copy-url
+    val linkRefreshedText = stringResource(Res.string.downloads_refresh_link_done) // fork:resume:refresh
+    val linkRefreshFailedText = stringResource(Res.string.downloads_refresh_link_failed) // fork:resume:refresh
 
     PlatformBackHandler(enabled = selectedShowId != null) {
         selectedShowId = null
@@ -286,7 +295,32 @@ fun DownloadsScreen(
             }
         }, // fork:dl:copy-url
         onBrowseArchive = { actionsItem?.let(ArchiveBrowseRequests::open) },
+        onRefreshLink = {
+            actionsItem?.let { item ->
+                DownloadsRepository.refreshLink(item.id, automatic = false) { found ->
+                    NuvioToastController.show(if (found) linkRefreshedText else linkRefreshFailedText)
+                }
+            }
+        }, // fork:resume:refresh
+        onStartOver = { startOverItemId = actionsItem?.id }, // fork:resume:other-file
     )
+
+    val startOverItem = startOverItemId?.let { id -> uiState.items.firstOrNull { it.id == id } } // fork:resume:other-file
+    if (startOverItem != null) {
+        NuvioStatusModal(
+            title = stringResource(Res.string.downloads_start_over_confirm_title),
+            message = stringResource(Res.string.downloads_start_over_confirm_message),
+            isVisible = true,
+            destructive = true,
+            confirmText = stringResource(Res.string.action_yes),
+            dismissText = stringResource(Res.string.action_no),
+            onConfirm = {
+                DownloadsRepository.startOver(startOverItem.id)
+                startOverItemId = null
+            },
+            onDismiss = { startOverItemId = null },
+        )
+    }
 
     val deleteItem = deleteItemId?.let { id -> uiState.items.firstOrNull { it.id == id } }
     if (deleteItem != null) {

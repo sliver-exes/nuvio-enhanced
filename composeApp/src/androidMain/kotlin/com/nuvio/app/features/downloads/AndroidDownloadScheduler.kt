@@ -477,6 +477,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
         var lastBytes = 0L
         val dropBudget = DropRetryBudget()
         val waitId = transfer.item.id
+        val connectionsSetting = DownloadsSettingsRepository.run { ensureLoaded(); connections.value } // fork:hosts:connections
         val progress: (Long, Long?) -> Unit = { bytes, total ->
             lastBytes = bytes
             if (bytes > bytesAtDrop && drops > 0) {
@@ -499,6 +500,8 @@ internal class AndroidDownloadScheduler(val context: Context) {
                     // Written through while paused: a pause cancels the run, whose last report is the one that counts.
                     onSafeOffset = { offset -> updateActive(transfer, allowPaused = true) { it.copy(safeOffset = offset) } },
                     segmentState = store.get(transfer.item.fileName)?.segmentState,
+                    segmentCount = connectionsSetting.maxConnections, // fork:hosts:connections
+                    autoRamp = connectionsSetting.count == null,
                     onSegmentState = { state -> updateActive(transfer, allowPaused = true) { it.copy(segmentState = state) } },
                     onResumeVerified = {
                         updateActive(transfer) { it.copy(item = it.item.copy(resumeFromFileName = null)) }
@@ -645,6 +648,11 @@ internal class AndroidDownloadScheduler(val context: Context) {
     }
 
     fun fail(transfer: AndroidDownloadTransfer, error: Exception) {
+        // fork:resume:failure: the repository tells an expired link and another file from any other failure
+        when {
+            error is DownloadHttpException -> ForkResumeSignals.markStatus(transfer.item.id, error.statusCode)
+            error is DownloadDifferentFileException -> ForkResumeSignals.mark(transfer.item.id, ResumeFailure.OtherFile)
+        }
         // A segmented run that fell back to one connection cut the file to its prefix; report that, not the old sum.
         val onDisk = File(directory, "${transfer.item.fileName}.part").takeIf { it.isFile }?.length()
         // Storage-full failures cannot write the record either; the state must still become Failed.
@@ -689,6 +697,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
 internal fun shouldRetryAndroidDownload(error: Exception, retries: Int): Boolean =
     retries < 4 && when (error) {
         is DownloadNotMediaException -> false
+        is DownloadDifferentFileException -> false // fork:resume
         is DownloadStorageFullException -> false
         is DownloadHttpException -> error.statusCode == 408 || error.statusCode == 429 || error.statusCode in 500..599
         // A full disk stays full; retrying only reopens a huge partial file four more times.

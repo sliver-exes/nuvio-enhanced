@@ -32,7 +32,7 @@ class DownloadSegmentsTest {
         assertEquals(emptyList(), planDownloadSegments(0, 30 * mb))
         assertEquals(2, planDownloadSegments(0, 40 * mb).size)
         assertEquals(8, planDownloadSegments(0, 4000 * mb).size)
-        assertEquals(16, planDownloadSegments(0, 4000 * mb, maxParts = SEGMENT_COUNT_MAX).size)
+        assertEquals(32, planDownloadSegments(0, 4000 * mb, maxParts = SEGMENT_COUNT_MAX).size)
         assertEquals(emptyList(), planDownloadSegments(0, 10 * mb))
         assertEquals(emptyList(), planDownloadSegments(95 * mb, 100 * mb))
         assertEquals(emptyList(), planDownloadSegments(100 * mb, 100 * mb))

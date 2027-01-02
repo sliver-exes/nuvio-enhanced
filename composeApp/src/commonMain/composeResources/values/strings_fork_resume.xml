@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_status_other_file">The new link is another file. The partial download is kept.</string>
+    <string name="downloads_refresh_link">Refresh link</string>
+    <string name="downloads_refresh_link_done">Link refreshed, continuing</string>
+    <string name="downloads_refresh_link_failed">Could not find a new link for this source</string>
+    <string name="downloads_start_over">Start over</string>
+    <string name="downloads_start_over_confirm_title">Start over?</string>
+    <string name="downloads_start_over_confirm_message">The partial download is deleted and the file is downloaded again from the new link.</string>
+    <string name="downloads_connections_title">Connections per download</string>
+    <string name="downloads_connections_auto">Auto</string>
+    <string name="downloads_connections_count">%1$d</string>
+</resources>

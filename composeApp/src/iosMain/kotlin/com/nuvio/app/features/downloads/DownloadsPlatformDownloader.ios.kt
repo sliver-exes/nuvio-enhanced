@@ -345,6 +345,8 @@ internal actual object DownloadsPlatformDownloader {
         }
         prepareDownloadSubtitles(request.item.id, request)
         request.item.resumeFromFileName?.let {
+            // fork:resume:attach: a new link for the same file name: resume data belongs to the old link, the .part stays
+            if (it == request.destinationFileName) IosBackgroundDownloadCoordinator.discardResumeData(it)
             adoptPartialFile(it, request.destinationFileName)
             // Report the real adopted length at once; a replaced background download can have shown more.
             val adoptedBytes = resolveDownloadsBaseDirectory().withAccess { directory ->
@@ -1183,6 +1185,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             }
 
             if (statusCode !in 200..299) {
+                ForkResumeSignals.markStatus(downloadId, statusCode) // fork:resume:failure
                 finishWithFailure(
                     downloadId,
                     runBlocking { getString(Res.string.network_request_failed_http, statusCode) },
@@ -1489,7 +1492,7 @@ private class IosBackgroundDownloadCoordinatorImpl : NSObject(), NSURLSessionDow
             timeoutInterval = DOWNLOAD_RESOURCE_TIMEOUT_SECONDS,
         )
         nativeRequest.setHTTPMethod("GET")
-        request.sourceHeaders.forEach { (key, value) -> nativeRequest.setValue(value, forHTTPHeaderField = key) }
+        downloadRequestHeaders(request.sourceHeaders).forEach { (key, value) -> nativeRequest.setValue(value, forHTTPHeaderField = key) } // fork:hosts:headers
         if (rangeStart != null && rangeStart > 0L) {
             nativeRequest.setValue("bytes=$rangeStart-", forHTTPHeaderField = "Range")
             // A changed file answers 200 with the whole body, which the finish handler already restarts from byte 0.
@@ -1626,7 +1629,7 @@ private suspend fun fetchRangeProbe(request: DownloadPlatformRequest, start: Lon
     )
     nativeRequest.setHTTPMethod("GET")
     nativeRequest.setAllowsCellularAccess(mobileDataAllowed())
-    request.sourceHeaders.forEach { (key, value) -> nativeRequest.setValue(value, forHTTPHeaderField = key) }
+    downloadRequestHeaders(request.sourceHeaders).forEach { (key, value) -> nativeRequest.setValue(value, forHTTPHeaderField = key) } // fork:hosts:headers
     nativeRequest.setValue("bytes=$start-$endInclusive", forHTTPHeaderField = "Range")
     val answer = CompletableDeferred<RangeProbe?>()
     val task = NSURLSession.sharedSession.dataTaskWithRequest(nativeRequest) { data, response, error ->
@@ -1637,7 +1640,8 @@ private suspend fun fetchRangeProbe(request: DownloadPlatformRequest, start: Lon
             val size = data?.length?.toInt() ?: 0
             val bytes = ByteArray(size)
             if (size > 0) bytes.usePinned { memcpy(it.addressOf(0), data!!.bytes, data.length) }
-            answer.complete(RangeProbe(http.statusCode.toInt(), http.valueForHTTPHeaderField("Content-Range"), bytes))
+            val etag = http.valueForHTTPHeaderField("ETag")?.takeUnless { it.startsWith("W/") }
+            answer.complete(RangeProbe(http.statusCode.toInt(), http.valueForHTTPHeaderField("Content-Range"), bytes, etag ?: http.valueForHTTPHeaderField("Last-Modified")))
         }
     }
     task.resume()
@@ -1834,17 +1838,25 @@ private fun startLegacyDownload(
             ForkIosSegments.discardInterruptedRun(tempPath) // fork:dl:segments
             var resumeFromBytes = fileSizeOrNull(tempPath)?.coerceAtLeast(0L) ?: 0L
             if (resumeFromBytes > 0L && request.item.resumeFromFileName != null) {
-                // The partial file came from another source: continue it only if this one serves the same bytes.
-                val verdict = verifyResumeOverlap(
-                    localLength = resumeFromBytes,
+                // The partial file came from another link: continue it only if this one serves the same bytes (fork:resume:verify).
+                val verdict = checkSameFile(
+                    finished = prefixRanges(resumeFromBytes),
                     expectedTotal = request.item.totalBytes,
+                    previousValidator = readResumeValidator(tempPath),
                     readLocal = { offset, length -> readLocalBytes(tempPath, offset, length) },
                     fetchRemote = { start, end -> fetchRangeProbe(request, start, end) },
                 )
-                if (verdict !is ResumeVerdict.Resume) {
-                    InAppLogger.info("Downloads/iOS", "Other source differs, starting over: ${(verdict as? ResumeVerdict.Restart)?.reason}")
-                    removePathIfExists(tempPath)
-                    resumeFromBytes = 0L
+                when (verdict) {
+                    is SameFile.Yes -> Unit
+                    is SameFile.No -> {
+                        InAppLogger.info("Downloads/iOS", "Other link serves another file, partial kept: ${verdict.reason}")
+                        ForkResumeSignals.mark(request.item.id, ResumeFailure.OtherFile)
+                        throw DownloadDifferentFileException(verdict.reason)
+                    }
+                    is SameFile.Unverified -> {
+                        verdict.statusCode?.let { ForkResumeSignals.markStatus(request.item.id, it) }
+                        error(verdict.statusCode?.let { getString(Res.string.network_request_failed_http, it) } ?: "Could not check the new link")
+                    }
                 }
             }
             // fork:dl:segments: many connections at once when the server honours Range; null falls through to one connection
@@ -1936,7 +1948,23 @@ private fun startLegacyDownload(
                 )
             }
 
+            // fork:hosts:refusal: a refused request is asked again after a wait (the original link, a fresh redirect)
+            var refusals = 0
+            while (!alreadyComplete && isHostRefusalStatus(result.statusCode) && refusals < REFUSAL_RETRIES) {
+                refusals += 1
+                delay(refusalBackoffMillis(refusals))
+                result = performLegacyDownloadRequest(
+                    request = request,
+                    rangeStart = if (attemptedRangeRequest) resumeFromBytes else null,
+                    resumeFromBytes = resumeFromBytes,
+                    tempPath = tempPath,
+                    handle = handle,
+                    onProgress = onProgress,
+                    requestTimeoutSeconds = requestTimeoutSeconds,
+                )
+            }
             if (!alreadyComplete && result.statusCode !in 200..299) {
+                ForkResumeSignals.markStatus(request.item.id, result.statusCode) // fork:resume:failure
                 error(getString(Res.string.network_request_failed_http, result.statusCode))
             }
 

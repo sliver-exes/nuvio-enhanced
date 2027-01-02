@@ -63,7 +63,7 @@ internal fun peekArchiveVideo(item: DownloadItem, client: OkHttpClient): Archive
 
 private fun archiveRequest(item: DownloadItem, validator: String?, start: Long, endInclusive: Long): Request =
     Request.Builder().url(item.sourceUrl).apply {
-        item.sourceHeaders.forEach { (key, value) ->
+        downloadRequestHeaders(item.sourceHeaders).forEach { (key, value) -> // fork:hosts:headers
             if (!key.equals("Range", true) && !key.equals("If-Range", true) && !key.equals("Accept-Encoding", true)) {
                 header(key, value)
             }

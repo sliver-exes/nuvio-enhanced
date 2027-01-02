@@ -49,7 +49,7 @@ internal class HttpRangeSource private constructor(
         val chunk = if (sequentialReads >= 2) SEQUENTIAL_CHUNK else COLD_CHUNK
         val end = minOf(length - 1, offset + maxOf(count.toLong(), chunk) - 1)
         val request = Request.Builder().url(url).apply {
-            headers.forEach { (key, value) ->
+            com.nuvio.app.features.downloads.downloadRequestHeaders(headers).forEach { (key, value) -> // fork:hosts:headers
                 if (!key.equals("Range", true) && !key.equals("If-Range", true) && !key.equals("Accept-Encoding", true)) {
                     header(key, value)
                 }
@@ -96,7 +96,7 @@ internal class HttpRangeSource private constructor(
         fun open(baseClient: OkHttpClient, url: String, headers: Map<String, String>): HttpRangeSource? = try {
             val client = baseClient.newBuilder().callTimeout(OPEN_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS).build()
             val request = Request.Builder().url(url).apply {
-                headers.forEach { (key, value) ->
+                com.nuvio.app.features.downloads.downloadRequestHeaders(headers).forEach { (key, value) -> // fork:hosts:headers
                     if (!key.equals("Range", true) && !key.equals("If-Range", true) && !key.equals("Accept-Encoding", true)) {
                         header(key, value)
                     }

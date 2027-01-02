@@ -150,6 +150,7 @@ import com.nuvio.app.features.library.executeTrackingMembershipOperation
 import com.nuvio.app.features.library.showTrackingMembershipRewriteFeedback
 import com.nuvio.app.features.library.toLibraryItem
 import com.nuvio.app.features.library.toggleLibraryWithFeedback
+import com.nuvio.app.features.player.ExternalPlayerPlatform
 import com.nuvio.app.features.player.PlayerSettingsRepository
 import com.nuvio.app.features.shuffle.EpisodeShuffleRepository
 import com.nuvio.app.features.shuffle.EpisodeShuffleSheet
@@ -1226,7 +1227,7 @@ fun MetaDetailsScreen(
                         onPlayFromStart = onPlayFromStart
                             ?.takeIf { (activeResumePositionMs ?: 0L) > 0L }
                             ?.let { handler -> { runPlayAction(handler, 0L) } },
-                        onPlayExternally = onPlayExternally?.let { handler -> { runPlayAction(handler, activeResumePositionMs) } },
+                        onPlayExternally = onPlayExternally?.takeIf { ExternalPlayerPlatform.hasUsablePlayer() }?.let { handler -> { runPlayAction(handler, activeResumePositionMs) } },
                         onTrailer = (selectHeroTrailer(meta.trailers) ?: meta.trailers.firstOrNull())
                             ?.let { trailer -> { resolveTrailer(trailer) } }, // fork:streams:trailer-action
                     )

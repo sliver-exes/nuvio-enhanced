@@ -27,6 +27,9 @@ internal actual object ExternalPlayerPlatform {
 
     actual fun defaultPlayerId(): String? = AndroidSystemPlayerId
 
+    // The system chooser is always there.
+    actual fun hasUsablePlayer(): Boolean = true
+
     actual fun availablePlayers(): List<ExternalPlayerApp> {
         val systemDefault = ExternalPlayerApp(
             AndroidSystemPlayerId,

@@ -61,6 +61,8 @@ sealed interface ExternalPlayerIntentResult {
 internal expect object ExternalPlayerPlatform {
     fun defaultPlayerId(): String?
     fun availablePlayers(): List<ExternalPlayerApp>
+    /** True when "open in external player" can reach a player on this device (iOS: one of the known apps is installed). */
+    fun hasUsablePlayer(): Boolean
     fun open(
         request: ExternalPlayerPlaybackRequest,
         playerId: String?,

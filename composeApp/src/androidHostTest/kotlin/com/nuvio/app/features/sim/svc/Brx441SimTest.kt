@@ -236,4 +236,39 @@ class Brx441SimTest {
         scheduler.probe(stream("${remote.base}/files/a.mp4"))
         assertEquals(1, remote.requestsTo("GET", "/files/a.mp4").size, "the second look is cached")
     }
+
+    @Test
+    fun x9_a_link_that_refuses_head_and_a_bare_request_is_not_tagged_but_a_real_block_is() = runBlocking {
+        val remote = adnet
+        val agent = java.util.concurrent.atomic.AtomicReference<String?>()
+        // Refuses HEAD, any request without the link's own Referer, and the library's own agent; serves the real playback request.
+        remote.on("HEAD", "/v/hub.mkv") { SimReply(403, "no head") }
+        remote.on("GET", "/v/hub.mkv") { request ->
+            agent.set(request.header("user-agent"))
+            when {
+                request.header("referer") != "https://hub.example/" -> SimReply(403, "hotlink")
+                request.header("user-agent")?.startsWith("Mozilla/") != true -> SimReply(403, "agent")
+                else -> simFile(mp4).invoke(request)
+            }
+        }
+        remote.on("GET", "/v/real.mkv") { SimReply(403, "always") }
+        remote.on("GET", "/v/gone.mkv") { SimReply(404, "gone") }
+        val scheduler = StreamProbeScheduler(now = { System.currentTimeMillis() })
+        val hub = StreamItem(
+            name = "S", url = "${remote.base}/v/hub.mkv", addonName = "A", addonId = "A",
+            behaviorHints = com.nuvio.app.features.streams.StreamBehaviorHints(
+                proxyHeaders = com.nuvio.app.features.streams.StreamProxyHeaders(request = mapOf("Referer" to "https://hub.example/")),
+            ),
+        )
+        val hubResult = scheduler.probe(hub)
+        assertEquals(StreamLinkKind.File, hubResult?.kind, "the playback request gets a file: no tag")
+        assertTrue(agent.get()!!.startsWith("Mozilla/"), "the probe sent a browser agent, as the player does")
+        assertEquals(0, remote.requests.count { it.method == "HEAD" }, "never HEAD")
+        val real = scheduler.probe(stream("${remote.base}/v/real.mkv"))
+        assertEquals(StreamLinkKind.Dead, real?.kind, "a link that refuses every ask is tagged")
+        assertEquals(403, real?.httpStatus)
+        assertEquals(3, remote.requestsTo("GET", "/v/real.mkv").size, "browser agent, player fallback agent, then the backoff ask")
+        assertEquals(404, scheduler.probe(stream("${remote.base}/v/gone.mkv"))?.httpStatus)
+        assertEquals(1, remote.requestsTo("GET", "/v/gone.mkv").size, "a 404 is not asked again")
+    }
 }

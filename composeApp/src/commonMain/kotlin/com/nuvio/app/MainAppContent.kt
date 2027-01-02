@@ -414,7 +414,9 @@ internal fun MainAppContent(
     LaunchedEffect(playerOpen) { AccentMotion.playerOpen = playerOpen }
     // A browser hidden for playback comes back once the player route is left.
     val playerRouteOnTop = currentRoute is PlayerRoute
-    LaunchedEffect(playerRouteOnTop) { WebResolverHost.onPlayerRouteChanged(playerRouteOnTop) }
+    // A minimized player is still playing above the app: the browser stays out of its way until it is closed.
+    val playerHeld = playerRouteOnTop || hostedPlayerRoute != null
+    LaunchedEffect(playerHeld) { WebResolverHost.onPlayerRouteChanged(playerHeld) }
     if (playerOpen) {
         LockPlayerToLandscape()
         HidePlayerSystemBars()
@@ -1150,9 +1152,14 @@ internal fun MainAppContent(
         // Play from the in-app browser's file sheet: the browser sits above the app, so it steps aside (alive, hidden) and the player opens.
         DisposableEffect(navController) {
             BrowserPlayRequests.handler = { launch ->
-                WebResolverHost.hideBrowserForPlayback()
-                val launchId = PlayerLaunchStore.put(launch)
-                navController.navigate(PlayerRoute(launchId = launchId, title = launch.title))
+                if (playerSettingsUiState.externalPlayerEnabled) {
+                    // Same as every other way in: the external player gets the file and the browser stays where it is.
+                    coroutineScope.launch { openExternalPlayback(launch) }
+                } else {
+                    WebResolverHost.hideBrowserForPlayback()
+                    val launchId = PlayerLaunchStore.put(launch)
+                    navController.navigate(PlayerRoute(launchId = launchId, title = launch.title))
+                }
             }
             onDispose { BrowserPlayRequests.handler = null }
         }

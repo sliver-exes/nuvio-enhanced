@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
@@ -160,7 +161,7 @@ internal fun BrowserScreen(
         if (state.canGoBack) state.goBack() else onClose()
     }
 
-    Box(modifier = modifier.fillMaxSize().background(tokens.colors.background)) {
+    Box(modifier = modifier.fillMaxSize().clipToBounds().background(tokens.colors.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
@@ -236,6 +237,7 @@ internal fun BrowserScreen(
                     state = state,
                     onCapture = { capture -> controller.onCapture(capture) },
                     modifier = Modifier.fillMaxWidth().weight(1f),
+                    hidden = hidden,
                 )
             } else {
                 Box(modifier = Modifier.fillMaxWidth().weight(1f))

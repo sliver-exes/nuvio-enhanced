@@ -10,6 +10,7 @@ import android.widget.FrameLayout
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -58,6 +59,7 @@ internal actual fun WebResolverWebView(
     state: WebResolverBrowserState,
     onCapture: (WebResolverCapture) -> Unit,
     modifier: Modifier,
+    hidden: Boolean,
 ) {
     val latestOnCapture = rememberUpdatedState(onCapture)
     AndroidView(
@@ -294,12 +296,13 @@ internal actual fun WebResolverWebView(
                 loadUrl(request.url, request.headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) })
             }
         },
+        // Zero size on the Compose node is not enough: the native view must be told, or a stale frame stays drawn over the player.
         update = { webView ->
             // Hidden under the player: the native view is really invisible (not just zero-sized) and a fullscreen video is left.
-            if (state.hidden) {
+            if (hidden || state.hidden) {
                 state.exitFullscreen?.invoke()
-                webView.visibility = View.INVISIBLE
-            } else {
+                if (webView.visibility != View.INVISIBLE) webView.visibility = View.INVISIBLE
+            } else if (webView.visibility != View.VISIBLE) {
                 webView.visibility = View.VISIBLE
             }
         },

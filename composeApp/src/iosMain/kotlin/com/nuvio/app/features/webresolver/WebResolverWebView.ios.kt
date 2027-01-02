@@ -63,6 +63,7 @@ internal actual fun WebResolverWebView(
     state: WebResolverBrowserState,
     onCapture: (WebResolverCapture) -> Unit,
     modifier: Modifier,
+    hidden: Boolean,
 ) {
     val latestOnCapture = rememberUpdatedState(onCapture)
     val userAgent = request.headers.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
@@ -151,7 +152,12 @@ internal actual fun WebResolverWebView(
     UIKitView(
         factory = { webView },
         modifier = modifier,
-        update = { view -> view.hidden = state.hidden },
+        // Zero size on the Compose node is not enough: the native view must be told, or a stale frame stays drawn over the player.
+        update = { view ->
+            val off = hidden || state.hidden
+            view.setHidden(off)
+            view.setAlpha(if (off) 0.0 else 1.0)
+        },
     )
 }
 

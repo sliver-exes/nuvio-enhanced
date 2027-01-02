@@ -121,7 +121,7 @@ class AppDiagnosticsTest {
         InAppLogger.clear()
         InAppLogger.info("Network", "current line")
         InAppLogger.restore(listOf("09:00:00 [Warn] [App/Exit] earlier", "", "09:00:01 [Info] [Player/Memory] earlier 2"))
-        val lines = InAppLogger.lines.value
+        val lines = InAppLogger.lines()
         assertEquals("09:00:00 [Warn] [App/Exit] earlier", lines[0])
         assertEquals("09:00:01 [Info] [Player/Memory] earlier 2", lines[1])
         assertTrue(lines[2].endsWith("current line"))
@@ -141,7 +141,7 @@ class AppDiagnosticsTest {
             InAppLogger.sink = null
         }
         assertEquals(listOf("one"), seen)
-        assertEquals(2, InAppLogger.entries.value.size)
+        assertEquals(2, InAppLogger.snapshot().size)
         InAppLogger.clear()
     }
 }

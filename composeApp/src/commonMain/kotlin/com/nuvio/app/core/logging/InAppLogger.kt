@@ -1,9 +1,10 @@
 package com.nuvio.app.core.logging
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.onSubscription
 
 private const val DEFAULT_MAX_LOG_LINES = 3_000
 private const val MAX_LOG_MESSAGE_CHARS = 2_000
@@ -37,18 +38,23 @@ object InAppLogger {
     val maxRetainedEntries: Int = DEFAULT_MAX_LOG_LINES
 
     private val maxLines = DEFAULT_MAX_LOG_LINES
-    private val _entries = MutableStateFlow<List<InAppLogEntry>>(emptyList())
-    private val _lines = MutableStateFlow<List<String>>(emptyList())
 
-    val entries: StateFlow<List<InAppLogEntry>> = _entries.asStateFlow()
+    // fork:perf:logger-ring - appends are O(1) under a lock; the list copy is built only when someone reads
+    // it (the debug page, a dump) instead of twice per log line.
+    private val lock = SynchronizedObject()
+    private val buffer = ArrayDeque<InAppLogEntry>()
+    private val _entries = MutableStateFlow<List<InAppLogEntry>>(emptyList())
+
+    /** Live entries for the debug page. Publishes a copy per change only while it is being collected. */
+    val entries: Flow<List<InAppLogEntry>> = _entries.onSubscription { publish() }
 
     /** Called with every new entry, after it is stored. Must not throw; failures are ignored. */
     var sink: ((InAppLogEntry) -> Unit)? = null
 
-    /**
-     * Backward-compatible text-only view for existing callers.
-     */
-    val lines: StateFlow<List<String>> = _lines.asStateFlow()
+    fun snapshot(): List<InAppLogEntry> = synchronized(lock) { buffer.toList() }
+
+    /** Text-only view of [snapshot]. */
+    fun lines(): List<String> = synchronized(lock) { buffer.map { it.line } }
 
     fun debug(tag: String, message: String) = log(InAppLogLevel.Debug, tag, message)
     fun info(tag: String, message: String) = log(InAppLogLevel.Info, tag, message)
@@ -100,11 +106,12 @@ object InAppLogger {
             )
         }
         if (restored.isEmpty()) return
-        _entries.update { current ->
-            val updated = (restored + current).takeLast(maxLines)
-            syncLines(updated)
-            updated
+        synchronized(lock) {
+            val merged = (restored + buffer).takeLast(maxLines)
+            buffer.clear()
+            buffer.addAll(merged)
         }
+        publishIfObserved()
     }
 
     fun logMpv(platform: String, prefix: String, level: String, message: String) {
@@ -200,27 +207,27 @@ object InAppLogger {
         return if (message.isBlank()) type else "$type: $message"
     }
 
-    fun dump(): String = entries.value.joinToString(separator = "\n") { it.line }
+    fun dump(): String = lines().joinToString(separator = "\n")
 
     fun clear() {
+        synchronized(lock) { buffer.clear() }
         _entries.value = emptyList()
-        syncLines(emptyList())
     }
 
     private fun appendEntry(entry: InAppLogEntry) {
-        _entries.update { current ->
-            val updated = if (current.size < maxLines) {
-                current + entry
-            } else {
-                current.drop(current.size - maxLines + 1) + entry
-            }
-            syncLines(updated)
-            updated
+        synchronized(lock) {
+            if (buffer.size >= maxLines) buffer.removeFirst()
+            buffer.addLast(entry)
         }
+        publishIfObserved()
     }
 
-    private fun syncLines(entries: List<InAppLogEntry>) {
-        _lines.value = entries.map { it.line }
+    private fun publishIfObserved() {
+        if (_entries.subscriptionCount.value > 0) publish()
+    }
+
+    private fun publish() {
+        _entries.value = snapshot()
     }
 
     private fun deriveCategory(tag: String): String {

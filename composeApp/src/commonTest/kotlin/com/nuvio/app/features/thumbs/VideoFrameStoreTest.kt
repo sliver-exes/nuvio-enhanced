@@ -16,13 +16,13 @@ import okio.FileSystem
 import okio.Path.Companion.toPath
 
 class VideoFrameStoreTest {
-    private val dir = (FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "frames-${kotlin.random.Random.nextLong().toString(16).removePrefix("-")}").also {
-        FileSystem.SYSTEM.createDirectories(it)
+    private val dir = (videoFrameTempDirectory() / "frames-${kotlin.random.Random.nextLong().toString(16).removePrefix("-")}").also {
+        videoFrameFileSystem().createDirectories(it)
     }
 
     @AfterTest
     fun clean() {
-        FileSystem.SYSTEM.deleteRecursively(dir)
+        videoFrameFileSystem().deleteRecursively(dir)
     }
 
     private val jpeg = byteArrayOf(1, 2, 3)
@@ -38,7 +38,7 @@ class VideoFrameStoreTest {
         assertEquals(first, store.frameFor("a", "/v/a.mp4"))
         assertEquals(first, store.cached("a"))
         assertEquals(1, grabs)
-        assertEquals(jpeg.toList(), FileSystem.SYSTEM.read(first.removePrefix("file://").toPath()) { readByteArray() }.toList())
+        assertEquals(jpeg.toList(), videoFrameFileSystem().read(first.removePrefix("file://").toPath()) { readByteArray() }.toList())
     }
 
     @Test
@@ -80,8 +80,8 @@ class VideoFrameStoreTest {
     @Test
     fun theOldestFramesGoWhenTooManyAreKept() = runTest {
         val store = VideoFrameStore({ dir.toString() }, { _, _, _, _ -> jpeg }, keepFiles = 3)
-        (1..6).forEach { FileSystem.SYSTEM.write(dir / "old$it.jpg") { write(jpeg) } }
+        (1..6).forEach { videoFrameFileSystem().write(dir / "old$it.jpg") { write(jpeg) } }
         store.frameFor("new", "/v/n.mp4")
-        assertEquals(3, FileSystem.SYSTEM.list(dir).count { it.name.endsWith(".jpg") })
+        assertEquals(3, videoFrameFileSystem().list(dir).count { it.name.endsWith(".jpg") })
     }
 }

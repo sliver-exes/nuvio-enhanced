@@ -86,3 +86,7 @@ private fun NSData.toBytes(): ByteArray {
     result.usePinned { pinned -> memcpy(pinned.addressOf(0), bytes, length) }
     return result
 }
+
+internal actual fun videoFrameFileSystem(): okio.FileSystem = okio.FileSystem.SYSTEM
+
+internal actual fun videoFrameTempDirectory(): okio.Path = okio.FileSystem.SYSTEM_TEMPORARY_DIRECTORY

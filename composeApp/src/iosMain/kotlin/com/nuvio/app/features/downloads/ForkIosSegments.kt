@@ -128,6 +128,7 @@ internal object ForkIosSegments {
             headers = request.sourceHeaders,
             tempPath = tempPath,
             segments = plan,
+            downloadId = request.item.id,
             from = resumeFromBytes,
             total = total,
             validator = if (resumeFromBytes > 0L) validator else null,
@@ -174,6 +175,7 @@ private class IosSegmentRunner(
     private val headers: Map<String, String>,
     private val tempPath: String,
     private val segments: List<DownloadSegment>,
+    private val downloadId: String,
     private val from: Long,
     private val total: Long,
     private val validator: String?,
@@ -190,6 +192,8 @@ private class IosSegmentRunner(
     private val finished = BooleanArray(segments.size)
     private val taskIndex = HashMap<ULong, Int>()
     private val tasks = arrayOfNulls<NSURLSessionDataTask>(segments.size)
+    // fork:follow452: player-first, like the Android segments: a pause per 64 KB while the player reads the source
+    private val pacers = Array(segments.size) { YieldPacer { StreamingPriority.downloadShouldYield(downloadId) } }
     private val completion = CompletableDeferred<Unit>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var stopped = false
@@ -342,6 +346,7 @@ private class IosSegmentRunner(
     ) {
         val index = indexOf(dataTask) ?: return
         var cancel = false
+        var pause = 0L
         lock.lock()
         try {
             val file = files[index]
@@ -357,12 +362,25 @@ private class IosSegmentRunner(
                     fflush(file)
                     done[index] += count
                     tries[index] = 0
+                    pause = pacers[index].pauseAfter(count.toInt())
                 }
             }
         } finally {
             lock.unlock()
         }
-        if (cancel) dataTask.cancel() else reportProgress()
+        if (cancel) {
+            dataTask.cancel()
+        } else {
+            reportProgress()
+            if (pause > 0L) {
+                // A suspended task takes no more data off the wire (NSURLSessionTask.suspend), so the connection backs off.
+                dataTask.suspend()
+                scope.launch {
+                    delay(pause)
+                    dataTask.resume()
+                }
+            }
+        }
     }
 
     override fun URLSession(

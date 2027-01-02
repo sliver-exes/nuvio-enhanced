@@ -93,7 +93,11 @@ class LocalPartialPlaybackTest {
     fun backgroundSessionDownloadIsOfferedOnItsReportedBytesWithoutAPart() {
         // No .part yet, bytes held by the platform's background session.
         assertEquals(true, item().canPlayPartially({ true }) { null })
-        assertEquals(false, item(downloaded = 10 * mb).canPlayPartially({ true }) { null })
+        // fork:follow452: a link plays at any progress (from its source); only a non-link keeps the 5% rule
+        assertEquals(true, item(downloaded = 1 * mb).canPlayPartially({ true }) { null })
+        assertEquals(true, item(downloaded = 0L).canPlayPartially({ true }) { null })
+        assertEquals(false, item(downloaded = 10 * mb, torrent = DownloadTorrentSource(infoHash = "h")).canPlayPartially({ true }) { null })
+        assertEquals(false, item(total = null).canPlayPartially({ true }) { null }, "size unknown: nothing to range over")
         assertEquals(true, item(status = DownloadStatus.Paused).canPlayPartially({ true }) { null }, "paused: from the source")
     }
 
@@ -112,5 +116,18 @@ class LocalPartialPlaybackTest {
         assertEquals(partialPlayBucket(0L), partialPlayBucket(4 * mb - 1))
         assertEquals(partialPlayBucket(4 * mb) , partialPlayBucket(4 * mb + 1))
         assertEquals(partialPlayBucket(0L) + 1, partialPlayBucket(4 * mb))
+    }
+
+    @Test
+    fun backgroundSessionLinkStaysInSessionAndPlaysFromSourceAtOnePercent() {
+        // fork:follow452: no move to the in-app transfer, so no bytes are dropped; the prefix is read from disk, the rest from the link
+        val link = item(downloaded = 10 * mb)
+        assertTrue(link.playsFromSourceInBackgroundSession())
+        assertTrue(!item(torrent = DownloadTorrentSource(infoHash = "h")).playsFromSourceInBackgroundSession())
+        val source = assertNotNull(link.localPartialSource(part(size = 0, safe = 0), isRunning = { false }))
+        val growing = assertNotNull(source.growing)
+        assertNotNull(growing.openRemote)
+        assertEquals(false, growing.isRunning())
+        assertEquals(0L, growing.safeBytes())
     }
 }

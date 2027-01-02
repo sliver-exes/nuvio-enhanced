@@ -152,6 +152,7 @@ import com.nuvio.app.features.archive.ArchivePrompts
 import com.nuvio.app.features.downloads.StreamingPriority
 import com.nuvio.app.features.downloads.findPartialPlayableDownload
 import com.nuvio.app.features.downloads.localPartialSource
+import com.nuvio.app.features.downloads.playsFromSourceInBackgroundSession
 import com.nuvio.app.features.downloads.offlineProviderName
 import com.nuvio.app.features.downloads.offlineStreamTitle
 import com.nuvio.app.features.home.ContinueWatchingRewatchMarks
@@ -978,14 +979,16 @@ internal fun MainAppContent(
                 // Read before the switch: afterwards the download is no longer in the background session.
                 val inBackgroundSession = running.status == DownloadStatus.Downloading &&
                     DownloadsPlatformDownloader.isBackgroundSessionTransfer(running.id)
-                if (running.status == DownloadStatus.Downloading) DownloadsPlatformDownloader.prepareForLocalPlayback(running.id)
+                // fork:follow452: a link stays in the background session and plays from its source (nothing is dropped)
+                val staysInSession = inBackgroundSession && running.playsFromSourceInBackgroundSession()
+                if (running.status == DownloadStatus.Downloading && !staysInSession) DownloadsPlatformDownloader.prepareForLocalPlayback(running.id)
                 running.localPartialSource(
                     location = DownloadsPlatformDownloader.partialFileLocation(running.fileName),
                     isRunning = {
-                        DownloadsRepository.uiState.value.items
+                        !staysInSession && DownloadsRepository.uiState.value.items
                             .firstOrNull { it.id == running.id }?.status == DownloadStatus.Downloading
                     },
-                    awaitingTransfer = inBackgroundSession,
+                    awaitingTransfer = inBackgroundSession && !staysInSession,
                 )?.also { local -> local.growing?.let { GrowingLocalFiles.put(local.url, it) } }
             }
             val sourceUrl = sourceUrlOverride ?: partial?.url ?: DownloadsRepository.resolvePlayableUri(item)

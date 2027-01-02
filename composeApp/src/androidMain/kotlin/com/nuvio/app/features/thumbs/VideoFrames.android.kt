@@ -88,3 +88,7 @@ private fun grabBlocking(source: String, headers: Map<String, String>, maxWidthP
         }
     }
 }
+
+internal actual fun videoFrameFileSystem(): okio.FileSystem = okio.FileSystem.SYSTEM
+
+internal actual fun videoFrameTempDirectory(): okio.Path = okio.FileSystem.SYSTEM_TEMPORARY_DIRECTORY

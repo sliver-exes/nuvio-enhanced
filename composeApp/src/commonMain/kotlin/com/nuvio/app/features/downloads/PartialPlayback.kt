@@ -213,6 +213,15 @@ private fun DownloadItem.hasPlayableStatus(remote: Boolean): Boolean = when (sta
     DownloadStatus.Completed -> false
 }
 
+/**
+ * fork:follow452: a download the platform runs in a background session (iOS) is played WITHOUT moving it to the in-app
+ * transfer when its source serves ranges. The bytes a background task has fetched sit in a system temp file the app cannot
+ * read until the task ends (URLSession download tasks deliver the file only in didFinishDownloadingToURL), and moving the
+ * download drops them; so the player reads the .part prefix from disk and everything else from the source, and the session
+ * carries on untouched. Other downloads keep the old rule (5% of the file, then the in-app transfer).
+ */
+internal fun DownloadItem.playsFromSourceInBackgroundSession(): Boolean = isRemoteCapable()
+
 /** A plain http(s) link the player may read ranges of: not a torrent, not a loopback (cloud) address. */
 private fun DownloadItem.isRemoteCapable(): Boolean =
     torrent == null && !isLoopbackDownloadUrl(sourceUrl) &&
@@ -244,7 +253,10 @@ internal fun DownloadItem.canPlayPartially(
     location: () -> PartialFileLocation? = { DownloadsPlatformDownloader.partialFileLocation(fileName) },
 ): Boolean {
     if (extracting) return false
-    if (status == DownloadStatus.Downloading && inBackgroundSession()) return PartialPlayback.isPlayable(downloadedBytes, totalBytes)
+    if (status == DownloadStatus.Downloading && inBackgroundSession()) {
+        // fork:follow452: a link plays from its source while the session keeps downloading, at any progress
+        return if (playsFromSourceInBackgroundSession()) totalBytes?.let { it > 0L } == true else PartialPlayback.isPlayable(downloadedBytes, totalBytes)
+    }
     val place = location()
     // fork:hotfix451: the 5% rule only guards a download that cannot be read from its source
     val remote = isRemoteCapable() && (place == null || place.remoteFill)

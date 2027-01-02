@@ -38,3 +38,25 @@ internal object StreamingPriority {
     const val YIELD_PAUSE_MS = 25L
     private const val YIELD_WINDOW_MS = 2_000L
 }
+
+/**
+ * The player-first pause of one download connection when the transfer cannot sleep between reads itself (iOS: NSURLSession
+ * hands the data over in chunks of any size). For every [CHUNK_BYTES] received while the player is being served from the
+ * source it asks for [StreamingPriority.YIELD_PAUSE_MS] of waiting, the same 25 ms per 64 KB the Android segments use. // fork:follow452
+ */
+internal class YieldPacer(private val shouldYield: () -> Boolean) {
+    private var sinceLastPause = 0L
+
+    /** How long the connection waits after receiving [bytes]; 0 when it goes on at once. */
+    fun pauseAfter(bytes: Int): Long {
+        sinceLastPause += bytes
+        val blocks = sinceLastPause / CHUNK_BYTES
+        if (blocks == 0L) return 0L
+        sinceLastPause -= blocks * CHUNK_BYTES // a big delivery owes one pause per 64 KB, a small one waits for the rest
+        return if (shouldYield()) StreamingPriority.YIELD_PAUSE_MS * blocks else 0L
+    }
+
+    companion object {
+        const val CHUNK_BYTES = 64L * 1024L
+    }
+}

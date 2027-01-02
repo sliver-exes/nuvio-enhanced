@@ -21,6 +21,12 @@ import okio.Path.Companion.toPath
 /** Where the frame images are kept (a cache folder the system may clear); null when the platform has none. */
 internal expect fun videoFrameCacheDir(): String?
 
+/** The platform file system (okio exposes SYSTEM only on the JVM and native source sets, not in commonMain). */
+internal expect fun videoFrameFileSystem(): FileSystem
+
+/** The platform temporary directory, for tests. */
+internal expect fun videoFrameTempDirectory(): okio.Path
+
 /**
  * One JPEG of the video at [source] (a file path, a file or content address, or an http address read with [headers]),
  * at most [maxWidthPx] wide, taken [atMs] into it at most (a shorter video: a tenth of its length). Blocking; the
@@ -52,7 +58,7 @@ internal class VideoFrameStore(
     /** The address of the frame for [key] when it is already on disk; never reads a video. */
     fun cached(key: String): String? {
         val file = fileFor(key) ?: return null
-        return if (FileSystem.SYSTEM.exists(file.toPath())) "file://$file" else null
+        return if (videoFrameFileSystem().exists(file.toPath())) "file://$file" else null
     }
 
     /** Where a frame is read from; [headers] go with an http address. */
@@ -74,12 +80,12 @@ internal class VideoFrameStore(
         // The disk check runs off the main thread: a card entering the screen must not wait for the file system.
         val file = fileFor(key) ?: return null
         val path = file.toPath()
-        if (withContext(Dispatchers.Default) { FileSystem.SYSTEM.exists(path) }) return "file://$file"
+        if (withContext(Dispatchers.Default) { videoFrameFileSystem().exists(path) }) return "file://$file"
         if (hasFailed(key)) return null
         return try {
             gate.withPermit {
                 withContext(Dispatchers.Default) {
-                    if (FileSystem.SYSTEM.exists(path)) return@withContext "file://$file"
+                    if (videoFrameFileSystem().exists(path)) return@withContext "file://$file"
                     if (!admit()) return@withContext null
                     val source = open()
                     val bytes = source?.let {
@@ -91,8 +97,8 @@ internal class VideoFrameStore(
                         return@withContext null
                     }
                     val tmp = "$file.tmp".toPath()
-                    FileSystem.SYSTEM.write(tmp) { write(bytes) }
-                    FileSystem.SYSTEM.atomicMove(tmp, path)
+                    videoFrameFileSystem().write(tmp) { write(bytes) }
+                    videoFrameFileSystem().atomicMove(tmp, path)
                     prune()
                     "file://$file"
                 }
@@ -110,7 +116,7 @@ internal class VideoFrameStore(
         if (pruned) return
         pruned = true
         try {
-            val fs = FileSystem.SYSTEM
+            val fs = videoFrameFileSystem()
             val files = fs.list((dir() ?: return).toPath()).filter { it.name.endsWith(".jpg") }
             if (files.size <= keepFiles) return
             files.sortedBy { fs.metadataOrNull(it)?.lastModifiedAtMillis ?: 0L }

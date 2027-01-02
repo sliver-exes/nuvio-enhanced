@@ -38,6 +38,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -56,7 +59,26 @@ object StreamsRepository {
     // Set when cancelLoading cut a search short; the next load of the same request must not auto-play again. // fork:streams:resume-after-cancel
     private var interruptedRequestKey: String? = null
 
+    /** The slot of the page on screen, so its own-download rows can follow the downloads while it is open. // fork:follow452 */
+    private class LiveSlot(val token: String, val type: String, val videoId: String, val parentMetaId: String?, val season: Int?, val episode: Int?)
+    @kotlin.concurrent.Volatile
+    private var liveSlot: LiveSlot? = null
+
     init {
+        // fork:follow452: the downloaded group (progress, finished, deleted) is rebuilt as the downloads change.
+        scope.launch {
+            DownloadsRepository.uiState.map { it.items }.distinctUntilChanged().conflate().collect {
+                val slot = liveSlot ?: return@collect
+                val group = try {
+                    findDownloadedStreamGroup(slot.type, slot.videoId, slot.parentMetaId, slot.season, slot.episode)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return@collect
+                }
+                _uiState.update { current -> if (liveSlot === slot) current.withDownloadedGroup(slot.token, group) else current }
+            }
+        }
         // A release that just failed for good, or played, is relabelled and moved in the list on screen.
         scope.launch {
             UsenetPlayback.outcomeChanges.drop(1).collect {
@@ -188,6 +210,7 @@ object StreamsRepository {
         }
 
         val downloadedGroup = findDownloadedStreamGroup(type, videoId, parentMetaId, season, episode) // fork:streams:downloaded-rclone-groups
+        liveSlot = LiveSlot(requestToken, type, videoId, parentMetaId, season, episode) // fork:follow452
         val rcloneResult = launchRcloneGroup(type, videoId, parentMetaId, season, episode, requestToken)
 
         if (RcloneItemRef.isRcloneId(parentMetaId ?: videoId)) {
@@ -832,6 +855,7 @@ object StreamsRepository {
         deferredBadges?.cancel()
         deferredBadges = null
         activeRequestKey = null
+        liveSlot = null // fork:follow452
         interruptedRequestKey = null // fork:streams:resume-after-cancel
         _uiState.value = StreamsUiState()
     }
@@ -946,6 +970,23 @@ object StreamsRepository {
             isLoading = false,
         )
     }
+}
+
+/**
+ * [this] with the downloaded group replaced by [group] (null removes it), for the request [token] only. The group
+ * sits first; a page left with nothing to list says so, one that gets its first row drops the empty message. // fork:follow452
+ */
+internal fun StreamsUiState.withDownloadedGroup(token: String, group: AddonStreamGroup?): StreamsUiState {
+    if (requestToken != token || isDirectAutoPlayFlow) return this
+    if (groups.firstOrNull { it.isLocalDownload } == group) return this
+    val rest = groups.filterNot { it.isLocalDownload }
+    val updated = listOfNotNull(group) + rest
+    return copy(
+        groups = updated,
+        activeAddonIds = if (group != null) activeAddonIds + DOWNLOADED_ADDON_ID else activeAddonIds - DOWNLOADED_ADDON_ID,
+        emptyStateReason = if (emptyStateReason != null || group == null) updated.toEmptyStateReason(anyLoading = isAnyLoading) else null,
+        selectedFilter = if (group == null && selectedFilter == DOWNLOADED_ADDON_ID) null else selectedFilter,
+    )
 }
 
 private const val SMART_AUTOPLAY_UNLIMITED_WAIT_MS = 60_000L // fork:streams:smart-autoplay

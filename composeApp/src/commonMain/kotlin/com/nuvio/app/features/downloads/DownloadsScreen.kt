@@ -157,14 +157,11 @@ fun DownloadsScreen(
     val shareFailedText = stringResource(Res.string.downloads_share_failed)
     val clipboardManager = LocalClipboardManager.current // fork:dl:copy-url
     val urlCopiedText = stringResource(Res.string.downloads_url_copied) // fork:dl:copy-url
-<<<<<<< HEAD
     val linkRefreshedText = stringResource(Res.string.downloads_refresh_link_done) // fork:resume:refresh
     val linkRefreshFailedText = stringResource(Res.string.downloads_refresh_link_failed) // fork:resume:refresh
-=======
     var addLinkUrl by remember { mutableStateOf<String?>(null) } // fork:downloads:add-link
     val sharedLink by ForkAddLinkRequests.pending.collectAsStateWithLifecycle() // fork:downloads:add-link
     LaunchedEffect(sharedLink) { sharedLink?.let { addLinkUrl = it; ForkAddLinkRequests.consume(it) } } // fork:downloads:add-link
->>>>>>> origin/part/addurl450
 
     PlatformBackHandler(enabled = selectedShowId != null) {
         selectedShowId = null
@@ -320,7 +317,6 @@ fun DownloadsScreen(
         onStartOver = { startOverItemId = actionsItem?.id }, // fork:resume:other-file
     )
 
-<<<<<<< HEAD
     val startOverItem = startOverItemId?.let { id -> uiState.items.firstOrNull { it.id == id } } // fork:resume:other-file
     if (startOverItem != null) {
         NuvioStatusModal(
@@ -337,9 +333,7 @@ fun DownloadsScreen(
             onDismiss = { startOverItemId = null },
         )
     }
-=======
     addLinkUrl?.let { ForkAddLinkSheet(initialUrl = it, onDismiss = { addLinkUrl = null }) } // fork:downloads:add-link
->>>>>>> origin/part/addurl450
 
     val deleteItem = deleteItemId?.let { id -> uiState.items.firstOrNull { it.id == id } }
     if (deleteItem != null) {

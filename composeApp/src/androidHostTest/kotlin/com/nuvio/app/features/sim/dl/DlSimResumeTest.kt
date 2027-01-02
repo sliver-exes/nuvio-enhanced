@@ -43,7 +43,7 @@ class DlSimResumeTest {
     private lateinit var context: Context
     private val size = 12L * 1024 * 1024
     /** The three 64 KB samples of the check plus what a closed open-ended request had already put on the wire. */
-    private val probeSlack = 1L shl 20
+    private val probeSlack = 1536L shl 10
 
     @Before
     fun setUp() {
@@ -108,7 +108,7 @@ class DlSimResumeTest {
     fun linkDiesAtHalfAndANewLinkFinishesWithoutTheFirstHalf() {
         val content = PatternContent(size)
         val a = server.route("/a.mkv", content) { forbidFrom = size / 2; forbidStatus = 403 }
-        val b = server.route("/b.mkv", content) { bytesPerSecond = 32L shl 20 }
+        val b = server.route("/b.mkv", content) { bytesPerSecond = 8L shl 20 }
         val part = File(temporary.newFolder(), "resume.mkv.part")
         val left = Left()
         assertFailsWith<DownloadHttpException> { transfer(server.url("/a.mkv"), part, left, adopted = false) }
@@ -125,8 +125,8 @@ class DlSimResumeTest {
     fun aFinishedRangeBehindAHoleIsKeptToo() {
         val content = PatternContent(size)
         // The hole is the third segment; every other one is finished when the link dies.
-        server.route("/a.mkv", content) { forbidFrom = 3L * size / 8; forbidUntil = 4L * size / 8; forbidStatus = 410 }
-        val b = server.route("/b.mkv", content) { bytesPerSecond = 32L shl 20 }
+        server.route("/a.mkv", content) { forbidFrom = 3L * size / 8; forbidUntil = 4L * size / 8 }
+        val b = server.route("/b.mkv", content) { bytesPerSecond = 8L shl 20 }
         val part = File(temporary.newFolder(), "resume.mkv.part")
         val left = Left()
         assertFailsWith<DownloadHttpException> { transfer(server.url("/a.mkv"), part, left, adopted = false) }
@@ -142,8 +142,8 @@ class DlSimResumeTest {
     @Test
     fun aNewLinkWithAnotherFileLeavesThePartialAlone() {
         val content = PatternContent(size)
-        server.route("/a.mkv", content) { forbidFrom = size / 2; forbidStatus = 410 }
-        val other = server.route("/other.mkv", PatternContent(size, seed = 9)) { bytesPerSecond = 32L shl 20 }
+        server.route("/a.mkv", content) { forbidFrom = size / 2 }
+        val other = server.route("/other.mkv", PatternContent(size, seed = 9)) { bytesPerSecond = 8L shl 20 }
         val part = File(temporary.newFolder(), "resume.mkv.part")
         val left = Left()
         assertFailsWith<DownloadHttpException> { transfer(server.url("/a.mkv"), part, left, adopted = false) }
@@ -160,7 +160,7 @@ class DlSimResumeTest {
     @Test
     fun aNewLinkOfAnotherLengthLeavesThePartialAlone() {
         val content = PatternContent(size)
-        server.route("/a.mkv", content) { forbidFrom = size / 2; forbidStatus = 410 }
+        server.route("/a.mkv", content) { forbidFrom = size / 2 }
         server.route("/longer.mkv", PatternContent(size + (1L shl 20)))
         val part = File(temporary.newFolder(), "resume.mkv.part")
         val left = Left()

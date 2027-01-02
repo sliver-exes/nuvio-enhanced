@@ -243,8 +243,8 @@ class ForkResumeTest {
 
     @Test
     fun refusedStatusesAreTheOnesAFewerConnectionsTryCanCure() {
-        listOf(401, 403, 429, 503).forEach { assertTrue(isHostRefusalStatus(it)) }
-        listOf(200, 206, 404, 410, 416, 500).forEach { assertFalse(isHostRefusalStatus(it)) }
+        listOf(401, 403, 429).forEach { assertTrue(isHostRefusalStatus(it)) }
+        listOf(200, 206, 404, 410, 416, 500, 503).forEach { assertFalse(isHostRefusalStatus(it)) }
         assertEquals(listOf(1000L, 2000L, 4000L, 8000L, 8000L), (1..5).map(::refusalBackoffMillis))
     }
 

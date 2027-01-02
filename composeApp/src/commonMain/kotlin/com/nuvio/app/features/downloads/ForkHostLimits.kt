@@ -15,9 +15,9 @@ internal fun downloadRequestHeaders(headers: Map<String, String>): Map<String, S
     if (headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) headers
     else headers + ("User-Agent" to BROWSER_USER_AGENT)
 
-/** Statuses a busy or protective host answers a parallel request with; a later try with fewer connections can succeed. */
+/** Statuses a protective host answers a request with (a cap, a token); a later try with fewer connections can succeed. 5xx keep their own retries. */
 internal fun isHostRefusalStatus(statusCode: Int): Boolean =
-    statusCode == 401 || statusCode == 403 || statusCode == 429 || statusCode == 503
+    statusCode == 401 || statusCode == 403 || statusCode == 429
 
 /** Seconds-ish wait before the [attempt]th retry of a refused request: 1, 2, 4, 8, 8 ... */
 internal fun refusalBackoffMillis(attempt: Int): Long = 1_000L shl (attempt - 1).coerceIn(0, 3)

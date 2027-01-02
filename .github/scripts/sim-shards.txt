@@ -30,6 +30,7 @@ svc sim.svc.BrowserInteg430SimTest
 svc sim.svc.BrowserMirrorSimArchiveTest
 svc sim.svc.BrowserMirrorSimTest
 svc sim.svc.Brx441SimTest
+svc sim.svc.Probe452SimTest
 svc sim.svc.ExtBrowserSimTest
 svc sim.svc.Hotfix451SimTest
 svc sim.svc.PosterDownloadSimTest

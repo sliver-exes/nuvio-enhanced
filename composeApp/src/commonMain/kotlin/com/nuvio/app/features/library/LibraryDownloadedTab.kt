@@ -42,7 +42,7 @@ internal class DownloadedTab(
     private val showQueue: MutableState<Boolean>,
     private val pendingDeletion: MutableState<List<String>?>,
 ) {
-    /** A browser download has no catalogue page to open: it plays like a row of the Downloads list. */
+    /** A browser download has no catalogue page to open: a finished file plays like a row of the Downloads list, an unfinished one opens that list. */
     fun posterClick(base: ((LibraryItem) -> Unit)?): ((LibraryItem) -> Unit)? {
         if (!active) return base
         return { item ->

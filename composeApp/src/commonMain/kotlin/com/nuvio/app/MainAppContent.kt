@@ -97,6 +97,7 @@ import com.nuvio.app.core.ui.NuvioStatusModal
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.core.ui.NuvioToastHost
 import com.nuvio.app.features.browser.BrowserPlayRequests
+import com.nuvio.app.features.browser.ForkWebTitle
 import com.nuvio.app.features.browser.WebLinkSettings
 import com.nuvio.app.features.browser.openStreamWebLink
 import com.nuvio.app.features.webresolver.WebResolverHost
@@ -1043,7 +1044,7 @@ internal fun MainAppContent(
         fun openExternalStreamUrl(url: String): Boolean = openStreamWebLink(
             url = url,
             target = WebLinkSettings.current(),
-            openInBrowser = { link -> WebResolverHost.findDirectLink(link) },
+            openInBrowser = ForkWebTitle.take().let { title -> { link: String -> WebResolverHost.findDirectLink(link, title) } }, // fork:poster:artwork
             openExternal = { link ->
                 val opened = runCatching { uriHandler.openUri(link) }.isSuccess
                 if (!opened) {

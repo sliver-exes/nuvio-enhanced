@@ -529,7 +529,7 @@ object DownloadsRepository {
      * [fileName] (a Content-Disposition or URL name). A finished archive goes through [ArchiveAutoExtract]
      * like any other download.
      */
-    fun enqueueFromUrl(url: String, headers: Map<String, String>, fileName: String?): DownloadEnqueueResult { // fork:downloads:single-flight
+    fun enqueueFromUrl(url: String, headers: Map<String, String>, fileName: String?, artwork: UrlDownloadArtwork? = null): DownloadEnqueueResult { // fork:downloads:single-flight fork:poster:artwork
         ensureLoaded()
         val result = ForkDownloadGate.atomically {
             val running = activeUrlDownload(_uiState.value.items, url)
@@ -537,19 +537,19 @@ object DownloadsRepository {
                 if (running.status == DownloadStatus.Paused) resumeDownload(running.id) // fork:downloads:resume-paused
                 DownloadEnqueueResult.Started
             } else {
-                enqueueFromUrlCore(url, headers, fileName)
+                enqueueFromUrlCore(url, headers, fileName, artwork)
             }
         }
         ForkDownloadGate.flights.release(ForkDownloadGate.urlTapKey(url))
         return result
     }
 
-    private fun enqueueFromUrlCore(url: String, headers: Map<String, String>, fileName: String?): DownloadEnqueueResult {
+    private fun enqueueFromUrlCore(url: String, headers: Map<String, String>, fileName: String?, artwork: UrlDownloadArtwork?): DownloadEnqueueResult {
         ensureLoaded()
         val sourceUrl = url.trim()
         if (!sourceUrl.isSupportedDownloadUrl()) return DownloadEnqueueResult.UnsupportedFormat
         val now = DownloadsClock.nowEpochMs()
-        val queuedItem = buildUrlDownloadItem(nextDownloadId(now), sourceUrl, headers, fileName, now)
+        val queuedItem = buildUrlDownloadItem(nextDownloadId(now), sourceUrl, headers, fileName, now, artwork) // fork:poster:artwork
         val currentItems = _uiState.value.items.toMutableList()
         currentItems.add(0, queuedItem)
         publish(currentItems)
@@ -1620,6 +1620,7 @@ internal fun buildUrlDownloadItem(
     headers: Map<String, String>,
     fileName: String?,
     now: Long,
+    artwork: UrlDownloadArtwork? = null, // fork:poster:artwork
 ): DownloadItem {
     val shownName = fileName?.trim()?.takeIf { it.isNotEmpty() }
         ?: sourceUrl.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').ifBlank { "download" }
@@ -1648,7 +1649,7 @@ internal fun buildUrlDownloadItem(
         status = DownloadStatus.Queued,
         createdAtEpochMs = now,
         updatedAtEpochMs = now,
-    )
+    ).withUrlArtwork(artwork) // fork:poster:artwork
 }
 
 private fun String.sanitizeFileName(): String =

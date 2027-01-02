@@ -1,5 +1,7 @@
 package com.nuvio.app
 
+import com.nuvio.app.features.browser.ForkWebTitle
+import com.nuvio.app.features.browser.webTitle
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -133,6 +135,7 @@ internal fun PlayerDestination(
             }
         },
         onOpenExternalUrl = { url ->
+            ForkWebTitle.offer(launch.webTitle()) // fork:poster:artwork
             openExternalStreamUrl(url)
         },
         onOpenMetaDetails = { preview ->

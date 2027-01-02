@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -90,7 +91,11 @@ internal fun rememberStreamLanguageFilter(uiState: StreamsUiState, titles: List<
     // Chip order is per tab and per request: counted once, then only appended to while streams load.
     val order = remember(uiState.requestToken, uiState.selectedFilter) { StreamLanguageOrder() }
     // Reading every stream's text happens off the main thread; the last state stays on screen until the next one lands.
+    val seeded = remember { BooleanArray(1) }
     val state by produceState(StreamLanguageFilterState(options = emptyList(), saved = saved, active = emptySet(), titles = titles), streams, saved, titles, order) {
+        // fork:perf:streams-debounce - a burst of emissions (badge batches) restarts this, so only the last one is computed; the first run is immediate.
+        if (seeded[0]) delay(StreamsRecomputeDebounceMs)
+        seeded[0] = true
         value = withContext(Dispatchers.Default) {
             val next = streamLanguageFilterState(streams, saved, titles)
             val ordered = stableLanguageOrder(order.codes, next.options)
@@ -137,3 +142,6 @@ internal fun StreamLanguageRow(
         }
     }
 }
+
+/** fork:perf:streams-debounce */
+internal const val StreamsRecomputeDebounceMs = 120L

@@ -4,10 +4,10 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -98,13 +101,25 @@ fun DetailActionButtons(
         label = "detail_action_menu_progress",
     )
     val hasSecondaryActions = secondaryActions.isNotEmpty()
+    var overflowMenuOpen by remember { mutableStateOf(false) }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .widthIn(max = if (isTablet) 520.dp else 420.dp)
             .fillMaxWidth()
             .height(buttonHeight),
     ) {
+        // The row never outgrows its width: what does not fit next to play moves into the more menu.
+        val plan = planDetailActions(
+            availableWidthDp = maxWidth.value,
+            buttonDp = iconButtonSize.value,
+            actionCount = secondaryActions.size,
+            pinnedCount = if (pinnedAction != null) 1 else 0,
+        )
+        val inlineActions = secondaryActions.take(plan.inlineCount)
+        val overflowActions = secondaryActions.drop(plan.inlineCount)
+        // Everything fits: "more" expands the row in place. Otherwise the fitting actions stay visible.
+        val rowProgress = if (plan.fitsInline) menuProgress else 1f
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -115,6 +130,7 @@ fun DetailActionButtons(
             Surface(
                 modifier = Modifier
                     .weight(1f)
+                    .widthIn(min = MIN_PLAY_WIDTH_DP.dp)
                     .height(buttonHeight),
                 shape = playShape,
                 color = if (playEnabled) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
@@ -169,21 +185,21 @@ fun DetailActionButtons(
             }
 
             if (hasSecondaryActions) {
-                Spacer(modifier = Modifier.width(12.dp))
-                secondaryActions.forEachIndexed { index, action ->
+                Spacer(modifier = Modifier.width(DETAIL_ACTION_GAP_DP.dp))
+                inlineActions.forEachIndexed { index, action ->
                     Box(
                         modifier = Modifier
-                            .width(iconButtonSize * menuProgress)
+                            .width(iconButtonSize * rowProgress)
                             .height(iconButtonSize)
                             .graphicsLayer {
                                 clip = true
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (actionsExpanded || menuProgress > 0.01f) {
+                        if (actionsExpanded || rowProgress > 0.01f) {
                             DetailIconAction(
                                 action = action,
-                                progress = menuProgress,
+                                progress = rowProgress,
                                 size = iconButtonSize,
                                 onClick = {
                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -199,48 +215,49 @@ fun DetailActionButtons(
                         }
                     }
 
-                    if (index != secondaryActions.lastIndex) {
-                        Spacer(modifier = Modifier.width(12.dp * menuProgress))
+                    if (index != inlineActions.lastIndex) {
+                        Spacer(modifier = Modifier.width(DETAIL_ACTION_GAP_DP.dp * rowProgress))
                     }
                 }
-                Spacer(modifier = Modifier.width(12.dp * menuProgress))
+                Spacer(modifier = Modifier.width(DETAIL_ACTION_GAP_DP.dp * rowProgress))
             }
 
             if (hasSecondaryActions) {
-                val moreGlass = ForkStreamsHooks.glassActive(!actionsExpanded) // fork:ui:glass
-                Surface(
-                    modifier = Modifier.size(iconButtonSize)
-                        .then(ForkStreamsHooks.glassModifier(moreGlass, CircleShape, 0.5f)), // fork:ui:glass
-                    shape = CircleShape,
-                    color = if (actionsExpanded) {
-                        MaterialTheme.colorScheme.onBackground
-                    } else {
-                        ForkStreamsHooks.glassColor(moreGlass, backdropControlColor(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f))) // fork:ui:glass
-                    },
-                    contentColor = if (actionsExpanded) {
-                        MaterialTheme.colorScheme.background
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(iconButtonSize)
-                            .clickable(role = Role.Button) {
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                actionsExpanded = !actionsExpanded
-                            },
-                        contentAlignment = Alignment.Center,
+                // Same round button as every other action; only the icon turns while the row is open.
+                Box(modifier = Modifier.wrapContentSize()) {
+                    DetailIconAction(
+                        action = DetailSecondaryAction(
+                            label = actionsMenuLabel,
+                            icon = rememberVectorPainter(Icons.Default.MoreHoriz),
+                        ),
+                        progress = 1f,
+                        size = iconButtonSize,
+                        iconRotation = if (plan.fitsInline) 90f * menuProgress else 0f,
+                        onClick = {
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (plan.fitsInline) actionsExpanded = !actionsExpanded else overflowMenuOpen = true
+                        },
+                    )
+                    DropdownMenu(
+                        expanded = overflowMenuOpen && overflowActions.isNotEmpty(),
+                        onDismissRequest = { overflowMenuOpen = false },
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreHoriz,
-                            contentDescription = actionsMenuLabel,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .graphicsLayer {
-                                    rotationZ = 90f * menuProgress
+                        overflowActions.forEach { action ->
+                            DropdownMenuItem(
+                                text = { Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = action.icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(action.iconSize),
+                                    )
                                 },
-                        )
+                                onClick = {
+                                    overflowMenuOpen = false
+                                    action.onClick()
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -313,6 +330,7 @@ private fun DetailIconAction(
     modifier: Modifier = Modifier,
     size: Dp,
     onLongClick: (() -> Unit)? = null,
+    iconRotation: Float = 0f,
 ) {
     val glass = ForkStreamsHooks.glassActive(!action.isActive) // fork:ui:glass
     Surface(
@@ -347,7 +365,9 @@ private fun DetailIconAction(
             Icon(
                 painter = action.icon,
                 contentDescription = action.label,
-                modifier = Modifier.size(action.iconSize),
+                modifier = Modifier
+                    .size(action.iconSize)
+                    .graphicsLayer { rotationZ = iconRotation },
             )
         }
     }

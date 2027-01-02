@@ -58,6 +58,8 @@ private val iosExternalPlayerSpecs = listOf(
 internal actual object ExternalPlayerPlatform {
     actual fun defaultPlayerId(): String? = null
 
+    actual fun hasUsablePlayer(): Boolean = canProbeAnyPlayer()
+
     actual fun availablePlayers(): List<ExternalPlayerApp> {
         val detected = iosExternalPlayerSpecs.filter { spec -> spec.isDetected() }
         return detected.ifEmpty { iosExternalPlayerSpecs }

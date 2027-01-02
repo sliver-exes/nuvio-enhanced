@@ -20,6 +20,11 @@ internal object ForkStreamAudioFilter {
         if (!inSheet) StreamLanguageRow(state)
     }
 
+    /** The sheet's Reset also clears the audio languages (the section counts in the button badge like the others). */
+    fun reset() {
+        if (StreamLanguagePreference.saved.value.isNotEmpty()) StreamLanguagePreference.set(emptySet())
+    }
+
     /** The "Audio language" section of the filter sheet, next to the file-size filter. Nothing without languages. */
     @Composable
     fun Section(state: StreamLanguageFilterState?) {

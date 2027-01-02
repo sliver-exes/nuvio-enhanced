@@ -138,7 +138,7 @@ internal object ForkIosSegments {
             lease.release()
         }
         if (failure != null) {
-            InAppLogger.warn("Downloads/iOS", "segmented transfer stopped (${failure.message}); one connection continues from the prefix")
+            InAppLogger.warn("Downloads/iOS", "segmented transfer stopped (${InAppLogger.redactUrlsIn(failure.message.orEmpty())}); one connection continues from the prefix")
             return null
         }
         if (sizeOf() != total) {

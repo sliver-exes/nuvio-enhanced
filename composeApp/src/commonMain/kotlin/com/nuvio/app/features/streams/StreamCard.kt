@@ -92,9 +92,8 @@ internal fun StreamCard(
     val labelBadges = stream.badges.filter { it.isLabelBadge() }
     val hasBadges = badgeImages.isNotEmpty() || labelBadges.isNotEmpty() ||
         (showFileSizeBadges && stream.behaviorHints.videoSize != null)
-    Box(modifier = modifier) { // fork:streams:probe-tags
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 68.dp)
             .shadow(
@@ -166,6 +165,7 @@ internal fun StreamCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     LastUsedStreamBadge()
                 }
+                ForkStreamProbeHooks.Tags(stream) // fork:streams:probe-tags
                 if (partyLabel != null) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -229,8 +229,6 @@ internal fun StreamCard(
                 )
             }
         }
-    }
-    ForkStreamProbeHooks.Tags(stream, Modifier.align(Alignment.TopEnd)) // fork:streams:probe-tags
     }
 }
 

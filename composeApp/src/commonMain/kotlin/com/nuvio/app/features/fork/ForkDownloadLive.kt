@@ -62,17 +62,21 @@ internal data class LiveTexts(
     val speedTemplate: String,
 )
 
-/** "Downloading 42% · 3.2 MB/s", "Queued", "Done", "Failed: reason". */
+/** "Downloading 42% · 3.2 MB/s", "Queued", "Done", "Failed". The reason is free text: see [liveFailReason]. */
 internal fun formatLive(live: DownloadLive, texts: LiveTexts): String = when (live.phase) {
     LivePhase.Queued -> texts.queued
     LivePhase.Done -> texts.done
-    LivePhase.Failed -> live.reason?.takeIf { it.isNotBlank() }?.let { "${texts.failed}: $it" } ?: texts.failed
+    LivePhase.Failed -> texts.failed
     LivePhase.Paused -> listOfNotNull(texts.paused, live.percent?.let { "$it%" }).joinToString(" ")
     LivePhase.Downloading -> listOfNotNull(
         listOfNotNull(texts.downloading, live.percent?.let { "$it%" }).joinToString(" "),
         live.speedBytesPerSecond?.let { formatDownloadSpeed(it, texts.speedTemplate) },
     ).joinToString(" · ")
 }
+
+/** The reason of a failed download, shown on its own line (never inside a tag), null when none was kept. */
+internal fun liveFailReason(live: DownloadLive): String? =
+    if (live.phase == LivePhase.Failed) live.reason?.trim()?.takeIf { it.isNotEmpty() } else null
 
 /**
  * Per download id, the newest figures: one entry per item, a finished one wins over a running one of the same

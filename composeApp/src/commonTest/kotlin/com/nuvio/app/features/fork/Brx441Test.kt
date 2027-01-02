@@ -156,7 +156,7 @@ class Brx441Test {
         assertTrue(text.startsWith("Downloading 42% · ") && text.endsWith("/s"), text)
         assertEquals("Queued", formatLive(liveOf(download("2", DownloadStatus.Queued), null), texts))
         assertEquals("Done", formatLive(liveOf(download("3", DownloadStatus.Completed, bytes = 10, total = 10), null), texts))
-        assertEquals("Failed: no space", formatLive(liveOf(download("4", DownloadStatus.Failed, error = "no space"), null), texts))
+        assertEquals("Failed", formatLive(liveOf(download("4", DownloadStatus.Failed, error = "no space"), null), texts))
         assertEquals("Downloading", formatLive(liveOf(download("5", DownloadStatus.Downloading), null), texts), "size and speed unknown")
     }
 
@@ -282,5 +282,63 @@ class Brx441Test {
         clock = 11 * 60_000L
         scheduler.probe(s)
         assertEquals(2, calls)
+    }
+
+    // ---- FIX-450 ---------------------------------------------------------------------------------------------------
+
+    @Test
+    fun aTappedBlankLinkIsTurnedIntoASameWindowLinkButAScriptPopupStaysACandidate() {
+        val script = ForkBrowserScripts.COSMETIC_SCRIPT
+        assertTrue("addEventListener('click',tapped,true)" in script, "taps on target=_blank anchors are rewritten")
+        assertTrue("ev.isTrusted" in script && "'_self'" in script, "only a real tap, to the same window")
+        // A script window.open to another site still never becomes a page; an ad host stays dropped.
+        assertEquals(PopupAction.Candidate, popup("https://hoster.example/page"))
+        assertEquals(PopupAction.Drop, popup("https://adnet.example/click"))
+    }
+
+    @Test
+    fun theCosmeticScriptNeverHidesChallengeFramesOrFormBoxes() {
+        val script = ForkBrowserScripts.COSMETIC_SCRIPT
+        for (host in listOf("hcaptcha\\.com", "recaptcha", "challenges\\.cloudflare\\.com", "turnstile")) {
+            assertTrue(host in script, "allowlisted: $host")
+        }
+        assertTrue("if(c.safe||" in script, "a safe box returns before any hide rule")
+        assertTrue("input:not([type=hidden])" in script, "a box with a form field is left alone")
+        assertTrue("late&&!c.wanted&&(c.nl>0||c.close)" in script, "a late box needs links or a close control, not only a frame")
+    }
+
+    @Test
+    fun aDownloadBadgeChangesOnlyTheRowOfItsStream() {
+        val a = direct("https://cdn.example/a.mkv", "A")
+        val b = direct("https://cdn.example/b.mkv", "B")
+        val keyA = ForkStreamKeys.of(a)
+        var items = listOf(download("da", DownloadStatus.Downloading, key = keyA, bytes = 100, total = 1000))
+        val live = androidx.compose.runtime.mutableStateOf(liveMap(items) { null })
+        val source = DownloadBadgeSource("v", live, texts, "Downloaded") { items }
+        val rowA = androidx.compose.runtime.derivedStateOf { source.textFor(a) }
+        val rowB = androidx.compose.runtime.derivedStateOf { source.textFor(b) }
+        assertEquals("Downloading 10%", rowA.value)
+        assertNull(rowB.value, "a stream without a download has no tag")
+        items = items.map { it.copy(downloadedBytes = 500) }
+        live.value = liveMap(items) { null }
+        assertEquals("Downloading 50%", rowA.value, "one tick moves the text of that stream's row")
+        assertNull(rowB.value)
+    }
+
+    @Test
+    fun aFailedLiveTagIsShortAndItsReasonIsSeparate() {
+        val failed = liveOf(download("4", DownloadStatus.Failed, error = "java.net.SocketTimeoutException: https://x.example/f"), null)
+        assertEquals("Failed", formatLive(failed, texts))
+        assertEquals("java.net.SocketTimeoutException: https://x.example/f", liveFailReason(failed))
+        assertNull(liveFailReason(liveOf(download("5", DownloadStatus.Downloading), null)))
+    }
+
+    @Test
+    fun aLayeredListKeepsItsCoreForTheFallback() {
+        val list = AdBlockList.parseLayered("core.example\n", "extra.example\n")
+        assertEquals(2, list.size)
+        assertEquals(1, list.core?.size)
+        assertTrue(list.shouldBlock("https://sub.extra.example/x", null))
+        assertNull(AdBlockList.parseLayered("core.example\n", "").core, "nothing to fall back to when the core is the whole list")
     }
 }

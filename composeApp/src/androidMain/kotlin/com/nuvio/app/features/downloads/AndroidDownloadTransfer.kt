@@ -341,8 +341,9 @@ internal suspend fun transferAndroidDownload(
                 resumeState = null
                 segmentsTried = true
                 val start = plan.first().start
-                if (start == 0L && segmentDone == null) sink.truncate(0L)
                 val outcome = try {
+                    // Inside the try: a failing truncate must not leave the host lease held for the rest of the process.
+                    if (start == 0L && segmentDone == null) sink.truncate(0L)
                     downloadSegments(
                         item = item, sink = sink, client = client, validator = segmentValidator,
                         segments = plan, from = start, total = segmentTotal,

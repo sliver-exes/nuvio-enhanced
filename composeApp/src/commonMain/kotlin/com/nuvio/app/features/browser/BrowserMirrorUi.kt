@@ -36,6 +36,7 @@ import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.fork.DownloadLive
 import com.nuvio.app.features.fork.LivePhase
 import com.nuvio.app.features.fork.formatLive
+import com.nuvio.app.features.fork.liveFailReason
 import com.nuvio.app.features.fork.liveForUrl
 import com.nuvio.app.features.fork.rememberDownloadLive
 import com.nuvio.app.features.fork.rememberLiveTexts
@@ -67,6 +68,7 @@ import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.features.downloads.formatBytes
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.browser_mirror_archive_no_range
@@ -204,7 +206,9 @@ internal fun BrowserMirrorSheet(controller: BrowserMirrorController) {
                 color = tokens.colors.textSecondary,
             )
         }
-        val items = DownloadsRepository.uiState.value.items
+        // The list is re-read when a download is queued (the count changes) and on every tick of the live figures.
+        val itemCount by remember { DownloadsRepository.uiState.map { it.items.size } }.collectAsState(0)
+        val items = remember(live, itemCount) { DownloadsRepository.uiState.value.items }
         val idle = state.busy == null
         LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = NuvioTokens.Space.s48 * 8)) {
             files.firstOrNull()?.let { best ->
@@ -295,6 +299,15 @@ private fun MirrorRow(
                 )
                 // The picked link shows its own progress here, in place, as a tag of the same look as the stream tags.
                 live?.let { ForkTag(it.first, modifier = Modifier.padding(top = NuvioTokens.Space.s4)) }
+                live?.second?.let(::liveFailReason)?.let { reason ->
+                    Text(
+                        text = reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.colors.textDisabled,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (mirror.alive && mirror.kind == MirrorKind.Archive && !mirror.supportsRange && live == null) {
                     Text(
                         text = stringResource(Res.string.browser_mirror_archive_no_range),

@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Fake download page</title>
+<style>body{font-family:sans-serif;margin:0;padding:16px 16px 140px}.btn{display:block;margin:12px 0;padding:14px;background:#2563eb;color:#fff;text-align:center;border-radius:8px;text-decoration:none}
+#bar{position:fixed;left:0;right:0;bottom:0;height:64px;background:#111;display:flex;align-items:center;justify-content:center}#bar a{color:#fff}</style></head>
+<body>
+<h1>Kill.Boksoon.2023.2160p</h1>
+<a class="btn" id="tbox" href="/files/movie.zip">Download [TBOX Server]</a>
+<a class="btn" id="file" href="http://127.0.0.2:8082/files/movie.mkv">Download File [21.05 GB]</a>
+<a class="btn" id="blank" target="_blank" href="http://127.0.0.2:8082/host.html">Server 2 (opens a hoster page)</a>
+<p>Resume is supported. Please use a download manager.</p>
+<div id="bar"><a id="barlink" href="http://127.0.0.2:8082/files/movie2.mp4">Download mirror 2</a></div>
+<div id="cookie" style="position:fixed;left:8px;right:8px;top:8px;padding:12px;background:#fff8e1;border:1px solid #ccc">We use cookies. <a href="/privacy">Privacy</a></div>
+<script>
+// overlay 1: labelled ad with a link to another site (added after load)
+setTimeout(function(){var d=document.createElement('div');d.id='ad1';
+d.style.cssText='position:fixed;left:12px;right:12px;bottom:80px;z-index:99999;background:#eef;padding:12px;border-radius:16px;min-height:120px';
+d.innerHTML='<span>Ad</span><h3>Today\'s highlights</h3><p>Tap to see what\'s popular right now</p><a href="http://127.0.0.2:8082/ad">Learn more</a><button>×</button>';
+document.body.appendChild(d);},800);
+// overlay 2: dark card, a button with a script handler, no link, a close control
+setTimeout(function(){var d=document.createElement('div');d.id='ad2';
+d.style.cssText='position:fixed;left:6px;right:6px;bottom:10px;z-index:99998;background:#000;color:#0ff;padding:16px;border-radius:20px;min-height:150px';
+d.innerHTML='<h2>Discover more</h2><p>FRESH PICKS UPDATED EVERY DAY</p><button onclick="window.open(\'http://127.0.0.2:8082/pop\')">Open</button><button aria-label="close">x</button>';
+document.body.appendChild(d);},1500);
+// overlay 3: the same inside a shadow root
+setTimeout(function(){var h=document.createElement('div');h.id='ad3';
+h.style.cssText='position:fixed;left:12px;right:12px;top:200px;z-index:99997;min-height:100px';
+var r=h.attachShadow({mode:'open'});r.innerHTML='<div style="background:#fee;padding:12px;min-height:100px"><small>Sponsored</small><a href="http://127.0.0.2:8082/ad3">Win a prize</a></div>';
+document.body.appendChild(h);},2200);
+// a captcha box (class named like one) and a late fixed box holding only a cross-site frame: both must stay
+setTimeout(function(){var d=document.createElement('div');d.id='captcha';d.className='cf-turnstile';
+d.style.cssText='position:fixed;left:12px;right:12px;top:120px;z-index:99990;background:#fff;padding:12px;min-height:80px';
+d.innerHTML='<iframe src="http://127.0.0.2:8082/host.html" style="width:100%;height:70px;border:0"></iframe>';
+document.body.appendChild(d);},1000);
+setTimeout(function(){var d=document.createElement('div');d.id='verify';
+d.style.cssText='position:fixed;left:12px;right:12px;top:300px;z-index:99989;background:#fff;padding:12px;min-height:80px';
+d.innerHTML='<iframe src="http://127.0.0.2:8082/host.html" style="width:100%;height:70px;border:0"></iframe>';
+document.body.appendChild(d);},1200);
+// ad slot by selector
+var ins=document.createElement('ins');ins.className='adsbygoogle';ins.id='slot';ins.style.cssText='display:block;height:90px;background:#ccc';ins.textContent='slot';document.body.insertBefore(ins,document.body.firstChild);
+</script></body></html>

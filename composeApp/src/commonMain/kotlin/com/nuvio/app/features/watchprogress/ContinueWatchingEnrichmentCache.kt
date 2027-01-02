@@ -211,7 +211,14 @@ internal object ContinueWatchingEnrichmentCache {
         if (flushJob?.isActive == true) return
         flushJob = flushScope.launch {
             delay(FLUSH_DELAY_MS)
-            flushPending()
+            try {
+                flushPending()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A cache that cannot be written is only a slower next start; storage errors never reach the thread's handler.
+                synchronized(cacheLock) { flushJob = null }
+            }
         }
     }
 

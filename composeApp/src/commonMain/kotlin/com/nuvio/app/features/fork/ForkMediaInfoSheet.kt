@@ -155,7 +155,7 @@ private fun ForkMediaInfoSheet(controller: PlayerEngineController?, sourceHost: 
                         onClick = onDismiss,
                         modifier = Modifier.size(36.dp).background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp)),
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(Res.string.action_close), tint = Color.White, modifier = Modifier.size(18.dp))
                     }
                 }
                 HorizontalDivider(color = Color.White.copy(alpha = 0.1f))

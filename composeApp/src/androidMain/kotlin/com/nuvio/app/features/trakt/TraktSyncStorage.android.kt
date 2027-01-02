@@ -2,6 +2,7 @@ package com.nuvio.app.features.trakt
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.storage.ProfileScopedKey
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -44,16 +45,23 @@ internal actual object TraktSyncStorage {
         }
         inFlight[key] = payload
         writer.execute {
-            runCatching {
+            try {
                 dir.mkdirs()
                 val target = dir.resolve(fileName(key))
                 val temporary = dir.resolve(".${target.name}.tmp")
-                temporary.writeText(payload)
+                java.io.FileOutputStream(temporary).use { out ->
+                    out.write(payload.toByteArray(Charsets.UTF_8))
+                    out.fd.sync() // on disk before the rename, so a power cut cannot leave an empty file
+                }
                 if (!temporary.renameTo(target)) {
                     temporary.copyTo(target, overwrite = true)
                     temporary.delete()
                 }
-                if (legacy?.contains(key) == true) legacy.edit().remove(key).apply()
+                // The old preference value goes only once the new file reads back whole.
+                if (legacy?.contains(key) == true && target.readText() == payload) legacy.edit().remove(key).apply()
+            } catch (e: Exception) {
+                // The previous file (and the legacy value) stay; the next save tries again.
+                InAppLogger.warn("TraktSyncStorage", "writing $key failed: ${e.javaClass.simpleName}")
             }
             inFlight.remove(key, payload)
         }

@@ -58,6 +58,10 @@ import nuvio.composeapp.generated.resources.browser_forward
 import nuvio.composeapp.generated.resources.browser_go
 import nuvio.composeapp.generated.resources.browser_title
 import nuvio.composeapp.generated.resources.compose_action_reload
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
 private const val PAUSE_PAGE_MEDIA_SCRIPT =
@@ -65,16 +69,25 @@ private const val PAUSE_PAGE_MEDIA_SCRIPT =
 
 private var cachedAdBlockList: AdBlockList? = null
 
-/** The bundled ad host list, read once; an unreadable asset leaves blocking off instead of failing the browser. */
-internal suspend fun bundledAdBlockList(): AdBlockList =
-    cachedAdBlockList ?: runCatching {
-        // Both bundled lists as one set; an unreadable second list still leaves the first one working.
-        val base = Res.readBytes(ADBLOCK_LIST_RESOURCE).decodeToString()
-        val servers = runCatching { Res.readBytes(ADBLOCK_SERVERS_RESOURCE).decodeToString() }.getOrDefault("")
-        AdBlockList.parse(base + "\n" + servers)
+private val adBlockLoad = Mutex()
+
+/**
+ * The bundled ad host list, read once (one caller at a time, off the main thread); an unreadable asset leaves
+ * blocking off instead of failing the browser.
+ */
+internal suspend fun bundledAdBlockList(): AdBlockList {
+    cachedAdBlockList?.let { return it }
+    return adBlockLoad.withLock {
+        cachedAdBlockList ?: withContext(Dispatchers.Default) {
+            runCatching {
+                // Both bundled lists as one set; an unreadable second list still leaves the first one working.
+                val base = Res.readBytes(ADBLOCK_LIST_RESOURCE).decodeToString()
+                val servers = runCatching { Res.readBytes(ADBLOCK_SERVERS_RESOURCE).decodeToString() }.getOrDefault("")
+                AdBlockList.parseLayered(base, servers)
+            }.getOrDefault(AdBlockList.Empty)
+        }.also { cachedAdBlockList = it }
     }
-        .getOrDefault(AdBlockList.Empty)
-        .also { cachedAdBlockList = it }
+}
 
 /**
  * The in-app browser: a URL bar, back, forward, reload and close over the platform web view. It stays

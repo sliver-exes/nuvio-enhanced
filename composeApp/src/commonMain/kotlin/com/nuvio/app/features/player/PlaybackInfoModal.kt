@@ -343,7 +343,7 @@ private fun PlaybackInfoContent(
 }
 
 @Composable
-private fun SectionHeader(title: String) {
+internal fun SectionHeader(title: String) { // fork:player:media-info - shared with the media info sheet
     Text(
         text = title.uppercase(),
         color = Color(0xFFFF8A00),
@@ -354,7 +354,7 @@ private fun SectionHeader(title: String) {
 }
 
 @Composable
-private fun InfoRow(label: String, value: String) {
+internal fun InfoRow(label: String, value: String) { // fork:player:media-info - shared with the media info sheet
     Row(
         modifier = Modifier
             .fillMaxWidth()

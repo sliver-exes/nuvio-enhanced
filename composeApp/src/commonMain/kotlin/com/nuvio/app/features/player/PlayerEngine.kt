@@ -85,6 +85,8 @@ interface PlayerEngineController {
     fun updateNowPlayingMetadata(info: PlayerNowPlayingInfo) {}
     fun clearNowPlayingInfo() {}
     suspend fun getMediaInfo(): PlayerMediaInfo = PlayerMediaInfo()
+    /** The file's and tracks' facts as the engine reports them, for the media info sheet; null when unknown. */
+    suspend fun forkMediaInfoRaw(): com.nuvio.app.features.fork.ForkMediaRaw? = null // fork:player:media-info
     /** The loaded file's chapters, unsorted; empty when the engine cannot read them. */
     suspend fun getChapters(): List<PlayerChapter> = emptyList()
     fun selectDiscTitle(index: Int) {}

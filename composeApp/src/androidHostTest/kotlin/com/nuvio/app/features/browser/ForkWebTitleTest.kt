@@ -112,7 +112,8 @@ class ForkWebTitleTest {
         BrowserDownloadArtwork.nameLookup = { name -> RcloneArt.lookup("", name, name)?.posterUrl }
         val art = runBlocking { BrowserDownloadArtwork.resolve("Kill.Boksoon.2023.2160p.NF.WEB-DL.DDP5.1.HEVC-GROUP.zip", null) }
         assertTrue(assertNotNull(art).poster!!.endsWith("/kb.jpg"), "poster: ${art.poster}")
-        assertTrue(asked.single().contains("Kill%20Boksoon") || asked.single().contains("Kill+Boksoon"), "searched by the parsed title: ${asked.single()}")
+        val query = java.net.URLDecoder.decode(asked.first(), "UTF-8")
+        assertTrue(query.contains("query=Kill Boksoon"), "searched by the parsed title: ${asked.first()}")
     }
 
     private fun fakeRepo() = object {

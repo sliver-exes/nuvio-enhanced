@@ -38,6 +38,7 @@ import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.core.ui.rememberHeroStretchState
 import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
 import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
+import com.nuvio.app.core.media.isEpisodicType
 import com.nuvio.app.core.ui.collectMappedAsState
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.ManagedAddon
@@ -186,7 +187,7 @@ fun HomeScreen(
         TrackingSettingsRepository.ensureLoaded()
         TrackingSettingsRepository.uiState
     }.collectAsStateWithLifecycle()
-    val accountRewatchRuns = SimklSyncRepository.state.collectAsStateWithLifecycle().value.snapshot.rewatchRuns
+    val accountRewatchRuns by SimklSyncRepository.state.collectMappedAsState { it.snapshot.rewatchRuns } // fork:perf:home-simkl-state
     val optimisticRewatchRuns by ContinueWatchingRewatchMarks.state.collectAsStateWithLifecycle()
     val simklRewatchRuns = remember(accountRewatchRuns, optimisticRewatchRuns) {
         mergeOptimisticRewatchRuns(
@@ -260,8 +261,15 @@ fun HomeScreen(
         )
     }
 
+    val nextUpProgressSeedEntries = remember(watchProgressUiState.entries) { // fork:perf:home-seed-filter
+        val nowEpochMs = WatchProgressClock.nowEpochMs()
+        watchProgressUiState.entries.filter { entry ->
+            WatchProgressRepository.shouldUseAsNextUpSeed(entry, nowEpochMs)
+        }
+    }
+
     val allNextUpSeedCandidates = remember(
-        watchProgressUiState.entries,
+        nextUpProgressSeedEntries,
         watchProgressUiState.hiddenContentIds,
         nextUpWatchedItems,
         progressProviderOwnsCompletedHistory,
@@ -269,7 +277,7 @@ fun HomeScreen(
         simklRewatchRuns,
     ) {
         buildHomeNextUpSeedCandidates(
-            progressEntries = watchProgressUiState.entries,
+            progressEntries = nextUpProgressSeedEntries,
             watchedItems = nextUpWatchedItems,
             providerOwnsCompletedHistory = progressProviderOwnsCompletedHistory,
             preferFurthestEpisode = continueWatchingPreferences.upNextFromFurthestEpisode,
@@ -1025,7 +1033,7 @@ fun HomeScreen(
         enabledHomeItems.withDuplicateSafeLazyKeys(HomeCatalogSettingsItem::key)
     }
     val resolvedBadgeInputs = remember(activeProfileId, effectiveWatchProgressSource) {
-        mutableStateOf<Triple<WatchedUiState, List<WatchProgressEntry>, String>?>(null)
+        mutableStateOf<Triple<WatchedUiState, List<Pair<String, String>>, String>?>(null) // fork:perf:home-badge-inputs
     }
     ScreenActivityEffect(
         activeProfileId,
@@ -1034,7 +1042,11 @@ fun HomeScreen(
         watchProgressUiState.entries,
     ) { active ->
         if (!active) return@ScreenActivityEffect
-        val inputs = Triple(watchedUiState, watchProgressUiState.entries, CurrentDateProvider.todayIsoDate())
+        // fork:perf:home-badge-inputs: only completed episodes feed the resolver, so position ticks must not re-run it
+        val completedEpisodeIds = watchProgressUiState.entries
+            .filter { it.parentMetaType.isEpisodicType() && it.isEpisode && it.isEffectivelyCompleted }
+            .map { it.parentMetaId to it.videoId }
+        val inputs = Triple(watchedUiState, completedEpisodeIds, CurrentDateProvider.todayIsoDate())
         if (resolvedBadgeInputs.value == inputs) return@ScreenActivityEffect
         if (
             resolveWatchedBadgesBulk(

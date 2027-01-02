@@ -122,6 +122,24 @@ class Hotfix451SimTest {
 
     private fun item(id: String): DownloadItem? = DownloadsRepository.uiState.value.items.firstOrNull { it.id == id }
 
+    /** Runs the transfer the repository started, as the system's job does, then lets the repository see it finish. */
+    private fun driveToCompleted(id: String, name: String): DownloadItem {
+        val scheduler = DownloadsPlatformDownloader.scheduler(context)
+        runBlocking {
+            withTimeout(90_000) {
+                var runs = 0
+                while (runs < 10) {
+                    val transfer = scheduler.store.get(name) ?: break
+                    if (!scheduler.isActive(transfer)) break
+                    runs++
+                    if (!scheduler.execute(transfer) { }) break
+                }
+            }
+        }
+        waitFor("the repository to record the finished download") { item(id)?.status == DownloadStatus.Completed }
+        return checkNotNull(item(id))
+    }
+
     private fun gridPosters(): Map<String, String?> =
         buildDownloadedSections(emptyList(), emptyList(), DownloadsRepository.uiState.value.items) { DownloadsRepository.getOfflineMetadata(it) }
             .flatMap { it.items }.associate { it.name to it.poster }
@@ -163,5 +181,47 @@ class Hotfix451SimTest {
         }
         assertNull(item(holiday.id)?.poster?.takeIf { it.isNotBlank() })
         assertFalse(asked.any { it.contains("Holiday") }, "never sent to the lookup: $asked")
+    }
+
+    private val labels = com.nuvio.app.features.downloads.ForkOwnSource.Labels("Downloaded", "Direct link", "Downloading")
+
+    private fun ownRows(metaId: String, videoId: String = metaId) =
+        com.nuvio.app.features.downloads.ForkOwnSource.streams(
+            DownloadsRepository.uiState.value.items, metaId, videoId, null, null, "movie", labels,
+            localUriOf = { DownloadsRepository.playableLocalFileUri(it) },
+        )
+
+    @Test
+    fun h3_a_url_download_shows_its_row_and_deleting_it_removes_the_row() {
+        serve("/own/a.mkv", simFile(fakeMkv(20_000), "video/x-matroska"))
+        DownloadsPlatformDownloader.initialize(context)
+        val before = DownloadsRepository.uiState.value.items.map { it.id }.toSet()
+        DownloadsRepository.enqueueFromUrl("${server.base}/own/a.mkv", emptyMap(), "Avengers-Doomsday.2026.4K-2160p.WEBRip.mkv")
+        val added = DownloadsRepository.uiState.value.items.first { it.id !in before }
+        assertTrue(ownRows(added.parentMetaId).any { it.url == "${server.base}/own/a.mkv" }, "the link row is listed at once: ${ownRows(added.parentMetaId)}")
+        val done = driveToCompleted(added.id, added.fileName)
+        val rows = ownRows(done.parentMetaId)
+        assertTrue(rows.any { it.url?.startsWith("file:") == true || it.url?.startsWith("content:") == true }, "the finished file plays locally: ${rows.map { it.url }}")
+        assertTrue(rows.any { it.url == "${server.base}/own/a.mkv" }, "and the link stays")
+        DownloadsRepository.cancelDownloads(listOf(added.id))
+        waitFor("the record to be gone") { item(added.id) == null }
+        assertTrue(ownRows(added.parentMetaId).isEmpty(), "deleted: no row")
+    }
+
+    @Test
+    fun h4_a_matched_download_opens_the_real_title_with_its_row_on_top() {
+        serve("/own/b.mkv", simFile(fakeMkv(20_000), "video/x-matroska"))
+        DownloadsPlatformDownloader.initialize(context)
+        val before = DownloadsRepository.uiState.value.items.map { it.id }.toSet()
+        DownloadsRepository.enqueueFromUrl("${server.base}/own/b.mkv", emptyMap(), "Kill.Boksoon.2023.2160p.REPACK.NF.WEB-DL.DDP5.1.Atmos.HEVC-xxx.mkv")
+        val added = DownloadsRepository.uiState.value.items.first { it.id !in before }
+        ForkNameArtwork.gapMs = 0
+        ForkNameArtwork.schedule(DownloadsRepository.uiState.value.items) { id, art -> DownloadsRepository.setArtwork(id, art) }
+        waitFor("the record tied to its title") { item(added.id)?.linkedMetaId == "tt0000001" }
+        val target = com.nuvio.app.features.downloads.ForkOwnSource.target(checkNotNull(item(added.id)))
+        assertEquals("tt0000001", target.metaId, "details opens the real title")
+        assertEquals("movie", target.type)
+        assertEquals("Kill Boksoon", target.title)
+        assertTrue(ownRows("tt0000001").any { it.url == "${server.base}/own/b.mkv" }, "its row is on the real title's page: ${ownRows("tt0000001")}")
     }
 }

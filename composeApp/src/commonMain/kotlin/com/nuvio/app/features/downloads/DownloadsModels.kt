@@ -118,6 +118,10 @@ data class DownloadItem(
     val providerAddonId: String? = null,
     /** Stable identity of the stream this came from (url, infoHash and file, or name); Downloads opens the list on it. */
     val sourceStreamKey: String? = null, // fork:streams:source-key
+    /** The real title the file name of a direct-link download matched (id, type, name); null when nothing matched. fork:hotfix451 */
+    val linkedMetaId: String? = null,
+    val linkedMetaType: String? = null,
+    val linkedTitle: String? = null,
     val bingeGroup: String? = null,
     val sourceUrl: String,
     /** Set when the file comes from a torrent, which the P2P engine serves while the download runs. */

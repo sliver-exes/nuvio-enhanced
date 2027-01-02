@@ -41,6 +41,7 @@ internal class GrowingRemoteReads(private val file: GrowingLocalFile) {
         val holeEnd = coverage.nextStartAtOrAfter(position) ?: total
         val count = minOf(wanted.toLong(), holeEnd - position).toInt()
         if (count <= 0) return 0
+        StreamingPriority.playerReadsSource(file.downloadId) // fork:hotfix451
         return try {
             val source = reader ?: open()?.also { reader = it } ?: run { failures = MAX_FAILURES; return 0 }
             val read = source.readAt(position, buffer, offset, count)

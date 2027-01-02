@@ -80,6 +80,7 @@ import com.nuvio.app.features.streams.LocalDownloadedStream
 import com.nuvio.app.features.streams.LocalLastUsedStream
 import com.nuvio.app.features.downloads.DownloadedStreamIndex
 import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.ForkOwnSource
 import com.nuvio.app.features.fork.ForkNscHooks
 import com.nuvio.app.features.downloads.downloadedStreamIndexFlow
 import com.nuvio.app.features.streams.matches
@@ -102,6 +103,7 @@ internal fun StreamDestination(
     openExternalPlayback: suspend (PlayerLaunch) -> Boolean,
     openExternalStreamUrl: (String) -> Boolean,
     onLandscapeLoadingChanged: (Boolean) -> Unit,
+    openDownload: (com.nuvio.app.features.downloads.DownloadItem) -> Unit = {}, // fork:hotfix451
 ) {
     val onBack = rememberGuardedPopBackStack(navController, route)
     val launch = remember(route.launchId) {
@@ -804,6 +806,11 @@ internal fun StreamDestination(
         saveForReuse: Boolean = true,
         archiveProbed: Boolean = false,
     ) {
+        // fork:hotfix451: the row of a download still coming down plays the growing file, as the Downloads list does
+        ForkOwnSource.runningRecordId(stream)?.let { recordId ->
+            DownloadsRepository.uiState.value.items.firstOrNull { it.id == recordId }?.let(openDownload)
+            return
+        }
         val zipUrl = stream.playableDirectUrl
         // A downloaded copy (the Downloaded badge or row) that is really an archive never plays as the raw file: it goes
         // to Extract-to-play or direct play (single video), or to the archive browser (several files).

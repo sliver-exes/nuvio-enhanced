@@ -33,6 +33,21 @@ internal object ForkNameArtwork {
     /** Test seam: the lookup the backfill uses. The app uses [posterFor]. */
     internal var lookup: suspend (fileName: String) -> String? = { name -> posterFor(name) }
 
+    /** Test seam: the catalogue title a name matched (id, type, name). The app uses [linkFor]. */
+    internal var linkLookup: suspend (fileName: String) -> NameLink? = { name -> linkFor(name) }
+
+    /**
+     * The catalogue title [fileName] matched, or null: same lookup and threshold as [posterFor] (answered from the
+     * lookup's cache once the poster was found), and only a title with an IMDb id, which the addons are asked by.
+     */
+    suspend fun linkFor(fileName: String): NameLink? {
+        val name = fileName.trim().takeIf { it.isNotEmpty() } ?: return null
+        if (!isSearchable(name)) return null
+        val info = RcloneArt.lookup(remote = "", path = name, name = name) ?: return null
+        val imdb = info.imdb?.takeIf { it.startsWith("tt") } ?: return null
+        return NameLink(imdb, if (info.media == com.nuvio.app.features.rclone.ArtMedia.Movie) "movie" else "series", info.title)
+    }
+
     /**
      * The poster for a release-style [fileName], or null: a name that is not title-like, a title the services do not
      * know, or a match below the cloud matcher's threshold. Network only through the cloud lookup.
@@ -76,6 +91,10 @@ internal object ForkNameArtwork {
      * A download the catalogue backfill cannot serve (a link, a cloud file, or no title id) that has no artwork at all.
      * Torrents and catalogue titles keep their own id-based path ([DownloadArtworkBackfill]).
      */
+    /** A direct-link record not yet tied to the title its name matched (fork:hotfix451). */
+    fun needsLink(item: DownloadItem): Boolean =
+        item.parentMetaId.startsWith(BROWSER_DOWNLOAD_ID_PREFIX) && item.linkedMetaId.isNullOrBlank() && nameOf(item) != null
+
     fun needsName(item: DownloadItem): Boolean =
         item.poster.isNullOrBlank() && item.background.isNullOrBlank() && item.episodeThumbnail.isNullOrBlank() &&
             (item.parentMetaId.isBlank() || item.parentMetaId.startsWith(BROWSER_DOWNLOAD_ID_PREFIX) || RcloneItemRef.isRcloneId(item.parentMetaId) ||
@@ -93,20 +112,22 @@ internal object ForkNameArtwork {
         apply: (downloadId: String, artwork: ResolvedArtwork) -> Unit,
         tried: MutableSet<String> = HashSet(),
         gap: Long = 0L,
+        link: suspend (String) -> NameLink? = { null },
     ) {
-        val pending = items.filter { needsName(it) && tried.add(it.id) }
-        val byName = HashMap<String, String?>()
+        val pending = items.filter { (needsName(it) || needsLink(it)) && tried.add(it.id) }
+        val byName = HashMap<String, Pair<String?, NameLink?>>()
         var first = true
         for (item in pending) {
             val name = nameOf(item) ?: continue
             val key = RcloneNameParser.normalizeTitle(name)
-            val poster = if (key in byName) {
-                byName[key]
+            val (poster, found) = if (key in byName) {
+                byName.getValue(key)
             } else {
                 if (!first && gap > 0) delay(gap)
                 first = false
                 try {
-                    lookup(name).also { byName[key] = it }
+                    val p = lookup(name)
+                    (p to if (p != null) link(name) else null).also { byName[key] = it }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -114,7 +135,9 @@ internal object ForkNameArtwork {
                     continue
                 }
             }
-            if (poster != null) apply(item.id, ResolvedArtwork(poster = poster, background = null, episodeThumbnail = null))
+            val art = poster.takeIf { needsName(item) }
+            val tie = found.takeIf { needsLink(item) }
+            if (art != null || tie != null) apply(item.id, ResolvedArtwork(poster = art, background = null, episodeThumbnail = null, link = tie))
         }
     }
 
@@ -124,13 +147,13 @@ internal object ForkNameArtwork {
             later = items to apply // fork:hotfix451: a record that completes while a pass runs is not left until the next launch
             return
         }
-        if (items.none { needsName(it) && it.id !in tried }) return
+        if (items.none { (needsName(it) || needsLink(it)) && it.id !in tried }) return
         job = scope.launch {
-            resolve(items, lookup, apply, tried, gapMs)
+            resolve(items, lookup, apply, tried, gapMs, linkLookup)
             while (true) {
                 val (next, nextApply) = later ?: break
                 later = null
-                resolve(next, lookup, nextApply, tried, gapMs)
+                resolve(next, lookup, nextApply, tried, gapMs, linkLookup)
             }
         }
     }

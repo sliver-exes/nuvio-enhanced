@@ -309,6 +309,8 @@ private suspend fun fetchSegment(
                         drops = 0
                         dropBudget.reset()
                         waitMark.progressed()
+                        // fork:hotfix451: the player reading this file from the source gets the bandwidth first
+                        if (StreamingPriority.downloadShouldYield(item.id)) delay(StreamingPriority.YIELD_PAUSE_MS)
                     }
                 }
                 failures = 0

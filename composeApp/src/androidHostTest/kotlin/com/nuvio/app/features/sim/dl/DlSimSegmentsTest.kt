@@ -12,6 +12,8 @@ import com.nuvio.app.features.downloads.GrowingLocalFile
 import com.nuvio.app.features.downloads.SEGMENT_COUNT
 import com.nuvio.app.features.downloads.SEGMENT_COUNT_MAX
 import com.nuvio.app.features.downloads.SegmentState
+import com.nuvio.app.features.downloads.canPlayPartially
+import com.nuvio.app.features.downloads.localPartialSource
 import com.nuvio.app.features.downloads.contiguousSegmentPrefix
 import com.nuvio.app.features.downloads.downloadItem
 import com.nuvio.app.features.downloads.registerAmpleStorage
@@ -296,6 +298,94 @@ class DlSimSegmentsTest {
             say("play at 50%: head and finished ranges from disk (0 source requests), tail and gap seeks filled from the source ($reads ranged requests in total), all byte exact")
         } finally {
             player.close()
+        }
+    }
+
+    /** Hotfix 4.5.1 item 31: a paused download with next to nothing on disk still plays, every byte from the source. */
+    @Test
+    fun s06_aPausedDownloadWithNothingOnDiskPlaysFromTheSourceAndStaysPaused() {
+        server.close() // 127.0.0.2 is this machine but not "loopback": a loopback link is an own-engine link and never read from the source
+        server = SimServer("127.0.0.2")
+        val size = 24L * 1024 * 1024
+        val content = PatternContent(size)
+        val route = server.route("/paused.mkv", content) { bytesPerSecond = 4L * 1024 * 1024 }
+        val paused = item(server.url("/paused.mkv"), "paused", "paused.mkv")
+            .copy(status = DownloadStatus.Paused, totalBytes = size, downloadedBytes = size / 100)
+        assertTrue(paused.canPlayPartially({ false }) { null }, "Play is offered at 1%")
+        val source = assertNotNull(paused.localPartialSource(null), "a source to play")
+        val player = assertNotNull(GrowingFileServer.start(assertNotNull(source.growing), "paused.mkv"), "the loopback server starts")
+        try {
+            fun expected(start: Long, end: Long) = ByteArray((end - start + 1).toInt()) { content.byteAt(start + it) }
+            for ((start, end) in listOf(0L to 65_535L, 9_000_000L to 9_100_000L, size - 200_000 to size - 1)) {
+                val reply = httpGet(player.url, "bytes=$start-$end")
+                assertEquals(206, reply.status, "status for $start-$end")
+                assertBytesEqual("bytes $start-$end", expected(start, end), reply.body)
+            }
+            assertTrue(route.log.count { it.range != null } >= 3, "every read came from the source")
+            assertEquals(DownloadStatus.Paused, paused.status, "playing does not resume it")
+            say("paused at 1%: head, middle and tail played byte exact from the source, ${route.log.count { it.range != null }} ranged requests, 0 errors")
+        } finally {
+            player.close()
+        }
+    }
+
+    /** Hotfix 4.5.1 item 31: a running download plays while its bytes keep arriving, and a seek into a gap is filled from the source. */
+    @Test
+    fun s07_aRunningDownloadPlaysWhileBytesArriveAndASeekIntoAGapIsFilledFromTheSource() {
+        val size = 24L * 1024 * 1024
+        val content = PatternContent(size)
+        val route = server.route("/running.mkv", content) { bytesPerSecond = 2L * 1024 * 1024 }
+        val dir = temporary.newFolder()
+        val part = File(dir, "running.mkv.part")
+        val final = File(dir, "running.mkv")
+        val state = AtomicReference<SegmentState?>()
+        val downloaded = AtomicLong()
+        runBlocking {
+            withTimeout(60_000) {
+                val run = CoroutineScope(Dispatchers.Default).async {
+                    transferAndroidDownload(
+                        item = item(server.url("/running.mkv"), "running", "running.mkv"),
+                        sink = FileDownloadSink(part),
+                        validator = null,
+                        segmentedMinTotalBytes = 8L shl 20,
+                        minSegmentBytes = 1L shl 20,
+                        onSegmentState = { state.set(it) },
+                        onHeaders = { _, _ -> },
+                        onProgress = { bytes, _ -> downloaded.set(bytes) },
+                    )
+                }
+                assertTrue(waitUntil(40_000) { downloaded.get() >= size / 10 && state.get() != null }, "the download never reached 10%")
+                val file = GrowingLocalFile(
+                    partPath = part.absolutePath,
+                    finalPath = final.absolutePath,
+                    totalBytes = size,
+                    safeBytes = { state.get()?.let { contiguousSegmentPrefix(it.segments, it.done.toLongArray(), it.from) } ?: 0L },
+                    openReader = { FileGrowingReader(part.absolutePath, final.absolutePath) },
+                    isRunning = { true },
+                    coverage = { state.get()?.let { segmentCoverage(it.segments, it.done) } },
+                    openRemote = remoteRangeOpener(server.url("/running.mkv"), emptyMap()),
+                    downloadId = "running",
+                )
+                val player = assertNotNull(GrowingFileServer.start(file, "running.mkv"), "the loopback server starts")
+                try {
+                    fun expected(start: Long, end: Long) = ByteArray((end - start + 1).toInt()) { content.byteAt(start + it) }
+                    val before = downloaded.get()
+                    val head = httpGet(player.url, "bytes=0-65535")
+                    assertBytesEqual("head", expected(0, 65_535), head.body)
+                    // A seek into a gap that has not downloaded: filled from the source while the download goes on.
+                    val gapStart = size - 300_000
+                    val requests = route.log.count { it.range != null }
+                    val gap = httpGet(player.url, "bytes=$gapStart-${size - 1}")
+                    assertEquals(206, gap.status)
+                    assertBytesEqual("gap", expected(gapStart, size - 1), gap.body)
+                    assertTrue(route.log.count { it.range != null } > requests, "the gap came from the source")
+                    assertTrue(waitUntil(20_000) { downloaded.get() > before }, "the download kept receiving bytes while the player read")
+                    say("running at 10%: head from disk, a gap seek from the source, and the download went on (${before} -> ${downloaded.get()} bytes), byte exact")
+                } finally {
+                    player.close()
+                    run.cancelAndJoin()
+                }
+            }
         }
     }
 }

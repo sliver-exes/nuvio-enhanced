@@ -35,7 +35,7 @@ internal class GrowingFileDataSource(private val file: GrowingLocalFile) : BaseD
     override fun open(dataSpec: DataSpec): Long {
         openedUri = dataSpec.uri
         transferInitializing(dataSpec)
-        reader = file.openReader() ?: throw FileNotFoundException(file.finalPath)
+        reader = file.openReaderOrSourceOnly() ?: throw FileNotFoundException(file.finalPath) // fork:hotfix451
         position = dataSpec.position
         bytesRemaining = when {
             dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length

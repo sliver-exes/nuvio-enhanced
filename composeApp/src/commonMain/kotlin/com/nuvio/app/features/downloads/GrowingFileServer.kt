@@ -112,7 +112,7 @@ internal class GrowingFileResponder(
     }
 
     private fun stream(connection: GrowingConnection, start: Long, endInclusive: Long) {
-        val reader = file.openReader() ?: return
+        val reader = file.openReaderOrSourceOnly() ?: return // fork:hotfix451
         val remote = GrowingRemoteReads(file) // fork:dl:partial-remote
         try {
             val buffer = ByteArray(CHUNK_BYTES)

@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.fork.ForkPlayGateHooks
 import com.nuvio.app.features.streams.otherSeasonCount
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,6 +57,9 @@ internal fun PlayerStreamList(
     sharedStream: SharedStream? = null,
     onToggleOtherSeasons: (() -> Unit)? = null,
 ) {
+    val playGate = ForkPlayGateHooks.rememberGate() // fork:streams:play-check
+    ForkPlayGateHooks.Dialog(playGate)
+    val selectGated = ForkPlayGateHooks.gated(playGate, onStreamSelected)
     val debridSettings by remember {
         DebridSettingsRepository.ensureLoaded()
         DebridSettingsRepository.uiState
@@ -142,7 +146,7 @@ internal fun PlayerStreamList(
                             badgePlacement = streamBadgeSettings.badgePlacement,
                             isCurrent = true,
                             currentLabel = shared.label,
-                            onClick = { onStreamSelected(shared.stream) },
+                            onClick = { selectGated(shared.stream) },
                         )
                     }
                 }
@@ -160,7 +164,7 @@ internal fun PlayerStreamList(
                         badgePlacement = streamBadgeSettings.badgePlacement,
                         isCurrent = index == currentStreamIndex,
                         currentLabel = currentLabel,
-                        onClick = { onStreamSelected(stream) },
+                        onClick = { selectGated(stream) },
                     )
                 }
                 if (onToggleOtherSeasons != null && streamsUiState.otherSeasonCount > 0) {

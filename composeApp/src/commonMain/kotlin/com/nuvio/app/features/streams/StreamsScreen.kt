@@ -99,6 +99,7 @@ import com.nuvio.app.features.fork.ForkKeyIndex
 import com.nuvio.app.features.fork.ForkDownloadHooks
 import com.nuvio.app.features.fork.ForkStreamAudioFilter
 import com.nuvio.app.features.fork.ForkNscHooks
+import com.nuvio.app.features.fork.ForkPlayGateHooks
 import com.nuvio.app.features.downloads.isTorrentDownloadCandidate
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -183,8 +184,13 @@ fun StreamsScreen(
         pick?.onPicked?.invoke(stream, pick.offerMatch && matchRest)
         onBack()
     }
+    val playGate = ForkPlayGateHooks.rememberGate() // fork:streams:play-check
+    ForkPlayGateHooks.Dialog(playGate)
+    val tracked = ForkNscHooks.trackPlayed(videoId, onStreamSelected) // fork:streams:focus-track
     val selectStream: (StreamItem, Long?, Float?) -> Unit =
-        if (pick != null) { stream, _, _ -> pickStream(stream) } else ForkNscHooks.trackPlayed(videoId, onStreamSelected) // fork:streams:focus-track
+        if (pick != null) { stream, _, _ -> pickStream(stream) } else { stream, position, fraction ->
+            playGate.request(stream) { tracked(stream, position, fraction) }
+        }
     val uiState by StreamsRepository.uiState.collectAsStateWithLifecycle()
     val streamDisplaySettings by remember {
         StreamBadgeSettingsRepository.ensureLoaded()

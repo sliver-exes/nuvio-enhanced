@@ -16,10 +16,10 @@
     <string name="streams_tag_blocked">Blocked</string>
     <string name="streams_tag_gone">Gone</string>
     <string name="streams_tag_unplayable">Can\'t play</string>
-    <string name="streams_probe_warn_blocked">This link is blocked by the server, it may not play</string>
-    <string name="streams_probe_warn_gone">This link is gone, it may not play</string>
-    <string name="streams_probe_warn_other">This link may not play</string>
-    <string name="streams_probe_play_anyway">Play anyway</string>
+    <string name="streams_probe_warn_blocked">This link may not play (blocked by the server). Playing anyway in a moment…</string>
+    <string name="streams_probe_warn_gone">This link may not play (it is gone). Playing anyway in a moment…</string>
+    <string name="streams_probe_warn_other">This link may not play. Playing anyway in a moment…</string>
+    <string name="streams_check_working">Checking the link…</string>
     <string name="browser_adblock_servers_title">Ad server list</string>
     <string name="browser_adblock_servers_body">The built-in browser also blocks ad-network servers from EasyList and the AdGuard Mobile filter.</string>
     <string name="browser_adblock_servers_license">GPL v3 / CC BY-SA 3.0</string>

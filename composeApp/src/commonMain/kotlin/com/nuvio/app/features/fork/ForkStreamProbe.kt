@@ -1,7 +1,6 @@
 package com.nuvio.app.features.fork
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import com.nuvio.app.core.ui.NuvioTokens
 import androidx.compose.foundation.background
@@ -10,9 +9,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -22,10 +19,15 @@ import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.streams.StreamBadgeChipDefaults
 import com.nuvio.app.features.streams.StreamBadgeChipSize
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Modifier
 import com.nuvio.app.features.browser.MirrorProbeHttp
 import com.nuvio.app.features.browser.MirrorReply
@@ -34,7 +36,6 @@ import com.nuvio.app.features.downloads.BROWSER_USER_AGENT
 import com.nuvio.app.features.downloads.isHostRefusalStatus
 import com.nuvio.app.features.downloads.refusalBackoffMillis
 import com.nuvio.app.features.player.sanitizePlaybackHeaders
-import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.browser.platformMirrorProbeHttp
 import com.nuvio.app.features.browser.signatureKind
 import com.nuvio.app.features.streams.StreamItem
@@ -53,13 +54,6 @@ import nuvio.composeapp.generated.resources.streams_tag_page
 import nuvio.composeapp.generated.resources.streams_tag_blocked
 import nuvio.composeapp.generated.resources.streams_tag_gone
 import nuvio.composeapp.generated.resources.streams_tag_unplayable
-import nuvio.composeapp.generated.resources.streams_probe_warn_blocked
-import nuvio.composeapp.generated.resources.streams_probe_warn_gone
-import nuvio.composeapp.generated.resources.streams_probe_warn_other
-import nuvio.composeapp.generated.resources.streams_probe_play_anyway
-import org.jetbrains.compose.resources.getString
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /** What a cheap look at a stream's direct link found. The three FILE / PAGE / DEAD outcomes of MirrorProbe, plus "no answer". */
@@ -77,11 +71,11 @@ internal const val STREAM_PROBE_BYTES = 2048
 /** Links probed at once, from a list of many rows. */
 internal const val STREAM_PROBE_CONCURRENCY = 2
 
-private const val STREAM_PROBE_TIMEOUT_MS = 15_000L
+/** One link, asked on a tap: short. A slow or silent host is inconclusive and plays. */
+private const val STREAM_PROBE_TIMEOUT_MS = 8_000L
 
 /** The player's second User-Agent, asked when a host refuses a browser one (PlayerPlaybackNetworking.FALLBACK_USER_AGENT). */
 internal const val STREAM_PROBE_FALLBACK_UA = "NuvioPlayer/1.0"
-private const val STREAM_PROBE_DEBOUNCE_MS = 400L
 private const val STREAM_PROBE_TTL_MS = 10 * 60_000L
 private const val STREAM_PROBE_CACHE_MAX = 400
 
@@ -179,13 +173,10 @@ internal class StreamProbeScheduler(
     private val gate = Semaphore(concurrency)
     private val lock = SynchronizedObject()
     private val cache = LinkedHashMap<String, Pair<Long, StreamLinkProbe>>()
-    private val warned = HashSet<String>()
+    private val revisionFlow = MutableStateFlow(0)
 
-    /** True once for a link: the first tap on a tagged card warns, the next one plays. */
-    fun firstWarning(url: String): Boolean = synchronized(lock) {
-        if (warned.size >= STREAM_PROBE_CACHE_MAX) warned.clear()
-        warned.add(url)
-    }
+    /** Bumped whenever a verdict is remembered, so a card can show its chip the moment a check fails. */
+    val revision: StateFlow<Int> get() = revisionFlow
 
     fun cached(url: String): StreamLinkProbe? = synchronized(lock) {
         val hit = cache[url] ?: return@synchronized null
@@ -210,6 +201,7 @@ internal class StreamProbeScheduler(
             if (cache.size >= STREAM_PROBE_CACHE_MAX) cache.remove(cache.keys.first())
             cache[url] = now() to result
         }
+        revisionFlow.value += 1
         return result
     }
 }
@@ -233,78 +225,49 @@ internal object ForkStreamProbeHooks {
     }
 
     /**
-     * The probe chips of a card, drawn in its top-right corner ([modifier] places them): "Page" for a web page, and for a
-     * link playback cannot get past a plain word ("Blocked", "Gone", "Can't play") with the code in the chip when it
-     * fits. The probe starts only when the card is composed (a visible row) and stays for 400 ms, so a fast scroll probes
-     * nothing. Nothing is hidden: a tagged link is marked, never dropped.
+     * The chips of a card, for its badge row: "Page" for a web page, and, only for a link whose own check failed this session,
+     * a plain word ("Blocked", "Gone", "Can't play") with the code. Nothing is probed here: the list never checks links,
+     * a tap does (see [StreamPlayGate]). Nothing is hidden: a marked link is marked, never dropped.
      */
     @Composable
-    fun CornerTags(stream: StreamItem, modifier: Modifier = Modifier) {
-        val url = stream.url?.trim()
-        val probe by produceState<StreamLinkProbe?>(initialValue = url?.let(scheduler::cached), stream.url) {
-            if (value != null || url == null || !isProbeableStreamLink(stream)) return@produceState
-            delay(STREAM_PROBE_DEBOUNCE_MS)
-            value = scheduler.probe(stream)
-        }
-        val tags = streamTags(stream.isPageByShape(), probe)
+    fun BadgeChips(stream: StreamItem) {
+        val tags = rememberStreamTags(stream)
         if (tags.isEmpty()) return
-        Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4)) {
-            val pageText = stringResource(Res.string.streams_tag_page)
-            val blockedText = stringResource(Res.string.streams_tag_blocked)
-            val goneText = stringResource(Res.string.streams_tag_gone)
-            val unplayableText = stringResource(Res.string.streams_tag_unplayable)
-            tags.forEach { tag ->
-                val text = when (tag) {
-                    is StreamTag.Page -> pageText
-                    is StreamTag.Status -> {
-                        val word = when (streamTagWord(tag.code)) {
-                            StreamTagWord.Blocked -> blockedText
-                            StreamTagWord.Gone -> goneText
-                            StreamTagWord.Unplayable -> unplayableText
-                        }
-                        "$word · ${tag.code}"
+        val pageText = stringResource(Res.string.streams_tag_page)
+        val blockedText = stringResource(Res.string.streams_tag_blocked)
+        val goneText = stringResource(Res.string.streams_tag_gone)
+        val unplayableText = stringResource(Res.string.streams_tag_unplayable)
+        tags.forEach { tag ->
+            val text = when (tag) {
+                is StreamTag.Page -> pageText
+                is StreamTag.Status -> {
+                    val word = when (streamTagWord(tag.code)) {
+                        StreamTagWord.Blocked -> blockedText
+                        StreamTagWord.Gone -> goneText
+                        StreamTagWord.Unplayable -> unplayableText
                     }
+                    "$word \u00b7 ${tag.code}"
                 }
-                ForkTag(text)
             }
+            ForkTag(text)
         }
     }
 
-    /**
-     * Wraps a card's tap: a card the probe really tagged shows one small toast ("This link is blocked by the server, it
-     * may not play", with "Play anyway") on the first tap; the toast action, or a second tap, plays. An untagged card
-     * plays as before, at once.
-     */
+    /** True when a chip shows for [stream], so its badge row is drawn. */
     @Composable
-    fun guardedClick(stream: StreamItem, onClick: () -> Unit): () -> Unit {
-        val scope = rememberCoroutineScope()
-        val current by rememberUpdatedState(onClick)
-        return remember(stream) {
-            {
-                val url = stream.url?.trim()
-                val status = url?.let(scheduler::cached)?.takeIf { it.kind == StreamLinkKind.Dead }?.httpStatus
-                if (url == null || status == null || !scheduler.firstWarning(url)) {
-                    current()
-                } else {
-                    scope.launch {
-                        val message = getString(
-                            when (streamTagWord(status)) {
-                                StreamTagWord.Blocked -> Res.string.streams_probe_warn_blocked
-                                StreamTagWord.Gone -> Res.string.streams_probe_warn_gone
-                                StreamTagWord.Unplayable -> Res.string.streams_probe_warn_other
-                            },
-                        )
-                        NuvioToastController.show(
-                            message = message,
-                            durationMillis = 6_000L,
-                            actionLabel = getString(Res.string.streams_probe_play_anyway),
-                            onAction = { current() },
-                        )
-                    }
-                }
-            }
-        }
+    fun hasBadgeChips(stream: StreamItem): Boolean = rememberStreamTags(stream).isNotEmpty()
+
+    @Composable
+    private fun rememberStreamTags(stream: StreamItem): List<StreamTag> {
+        val url = stream.url?.trim()
+        val probe by remember(url) {
+            scheduler.revision.map { url?.let(scheduler::cached) }.distinctUntilChanged()
+        }.collectAsState(url?.let(scheduler::cached))
+        return remember(stream.shouldOpenExternally, probe) { streamTags(stream.isPageByShape(), probe) }
     }
+
+    /** The one shared scheduler: its session memory is read by the chips and by the play gate. */
+    internal fun sharedScheduler(): StreamProbeScheduler = scheduler
 }
 
 internal enum class StreamTagWord { Blocked, Gone, Unplayable }

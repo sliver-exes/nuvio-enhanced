@@ -3,6 +3,9 @@ package com.nuvio.app.core.ui
 import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Stable
 import com.nuvio.app.core.ui.background.appBackgroundCover
@@ -19,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -195,9 +199,13 @@ fun NuvioScreenHeader(
     topPadding: Dp? = null,
     onBack: (() -> Unit)? = null,
     coverAbove: Boolean = true,
+    /** Measure the full title and tell the actions how much width is left (LocalHeaderActionsBudget) so they can fold into a menu. */
+    reserveTitleForActions: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val tokens = MaterialTheme.nuvio
+    val textMeasurer = rememberTextMeasurer()
+    val titleStyle = MaterialTheme.typography.displayLarge
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val resolvedTopPadding = topPadding ?: if (includeStatusBarPadding) statusBarTop else NuvioTokens.Space.none
     val screenMetrics = LocalNuvioScreenMetrics.current
@@ -208,11 +216,27 @@ fun NuvioScreenHeader(
         }
     }
     val sideBleed = screenMetrics?.horizontalPadding ?: NuvioTokens.Space.none
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .nuvioScreenSideBleed(),
     ) {
+        val density = LocalDensity.current
+        val actionsBudget: Dp? = if (reserveTitleForActions) {
+            // The title shrinks to 60% at most (autoSize below); keep that much room so it is never cut.
+            val titleWidth = with(density) {
+                textMeasurer.measure(
+                    text = title,
+                    style = titleStyle.copy(fontSize = titleStyle.fontSize * 0.6f),
+                    maxLines = 1,
+                ).size.width.toDp()
+            }
+            val backWidth = if (onBack != null) HEADER_BACK_BUTTON_WIDTH else NuvioTokens.Space.none
+            (maxWidth - sideBleed * 2 - NuvioTokens.Space.s12 - backWidth - titleWidth - HEADER_TITLE_SLACK)
+                .coerceAtLeast(NuvioTokens.Space.none)
+        } else {
+            null
+        }
         Row(
             modifier = Modifier
                 .matchParentSize()
@@ -262,14 +286,25 @@ fun NuvioScreenHeader(
                     )
                 }
             }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
-                verticalAlignment = Alignment.CenterVertically,
-                content = actions,
-            )
+            CompositionLocalProvider(LocalHeaderActionsBudget provides actionsBudget) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s4),
+                    verticalAlignment = Alignment.CenterVertically,
+                    content = actions,
+                )
+            }
         }
     }
 }
+
+/**
+ * Width a screen header leaves for its actions after the full title (at its smallest auto-size) has its room.
+ * Null = the header did not measure one (reserveTitleForActions off): show everything.
+ */
+val LocalHeaderActionsBudget = compositionLocalOf<Dp?> { null }
+
+private val HEADER_BACK_BUTTON_WIDTH = 48.dp + NuvioTokens.Space.s8
+private val HEADER_TITLE_SLACK = 4.dp
 
 @Composable
 fun NuvioSectionLabel(

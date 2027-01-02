@@ -2,9 +2,6 @@ package com.nuvio.app.features.library
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,13 +31,11 @@ internal fun LibraryListManagementButton() {
     if (context == null) return
     val provider = context.source.providerId?.let(TrackingProviderRegistry::libraryProvider) ?: return
     val manager = provider.listManager ?: return
-    IconButton(onClick = controller::create) {
-        Icon(
-            imageVector = Icons.Rounded.Add,
-            contentDescription = stringResource(Res.string.library_create_list),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+    LibraryHeaderIconButton(
+        label = stringResource(Res.string.library_create_list),
+        icon = Icons.Rounded.Add,
+        onClick = controller::create,
+    )
     state?.let { dialog ->
         LibraryListManagementDialog(
             state = dialog,

@@ -101,7 +101,8 @@ home/components/ForkPosterGrid.kt). Grep `fork:library:` for all of them.
 | | fork:library:server-item | `isServerItem` private -> internal | LibraryTrackerMirror reads it |
 | | fork:library:tracker-mirror | mirrorToTrackers after local save, onLibraryLoaded (one-time copy), localItemsSnapshot() | Trakt/Simkl mirror (settings flags wired by O4) |
 | library/LibraryScreen.kt | fork:library:downloaded-tab | LibraryViewMode private enum removed (public one in LibraryDisplaySettings has Downloaded); `uiState` shadowed by DownloadedTab state; `showsLibrarySections` guards; Downloaded chip; title; empty texts; click/long-click/active-download params into librarySections + vertical grid; dialogs | Downloaded tab |
-| | fork:library:browser-icon | ForkLibraryHooks.BrowserButton before Downloads button; params onBrowserClick, onOpenDownload | globe icon |
+| | fork:library:browser-icon | ForkLibraryHooks.browserAction feeds the header icon list; params onBrowserClick, onOpenDownload | globe icon |
+| | fork:library:header-fit | header icons are 40 dp buttons (22 dp icons) in LibraryHeaderActions; what does not fit beside the full title folds into a more menu; NuvioScreenHeader reserveTitleForActions + LocalHeaderActionsBudget (core/ui/Components.kt) | title was cut to "Down..." by six 48 dp icons |
 | | fork:library:rclone-link | params onConnectRcloneClick; rclone.Row(this) above Cloud content; title when rclone is configured | Cloud tab rclone row |
 | | fork:library:tracker-sources | `else ->` branches of the LibrarySourceMode whens (AniList, WeTrakr, PublicMetaDB) | upstream whens are not exhaustive for our modes |
 | home/components/PosterGrid.kt | fork:library:poster-grid | PosterGridRow params selectedIds/dimmedIds/cellOverride; tile isSelected + ForkPosterGridDecor (glyph, tick, release badge); blank release info = none | cloud + download cards |

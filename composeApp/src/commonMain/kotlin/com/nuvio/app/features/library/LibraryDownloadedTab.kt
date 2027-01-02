@@ -2,6 +2,7 @@ package com.nuvio.app.features.library
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -24,8 +25,9 @@ import com.nuvio.app.features.downloads.DownloadsQueueDialog
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.downloads.DownloadsUiState
 import com.nuvio.app.features.downloads.OfflineMetadataRepository
-import com.nuvio.app.features.downloads.OpenDownloadsFolderButton
+import com.nuvio.app.features.downloads.rememberOpenDownloadsFolder
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.downloads_open_directory
 import nuvio.composeapp.generated.resources.downloads_show_active_queued
 import org.jetbrains.compose.resources.stringResource
 
@@ -90,17 +92,15 @@ internal class DownloadedTab(
 
     /** Header buttons of the tab: the downloads folder, and the active / queued list while something is downloading. */
     @Composable
-    fun HeaderActions() {
-        if (!active) return
-        OpenDownloadsFolderButton()
-        if (downloads.activeItems.isNotEmpty()) {
-            IconButton(onClick = { showQueue.value = true }, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Schedule,
-                    contentDescription = stringResource(Res.string.downloads_show_active_queued),
-                    modifier = Modifier.size(22.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    fun headerActions(): List<LibraryHeaderAction> {
+        if (!active) return emptyList()
+        val folderLabel = stringResource(Res.string.downloads_open_directory)
+        val queueLabel = stringResource(Res.string.downloads_show_active_queued)
+        val openFolder = rememberOpenDownloadsFolder()
+        return buildList {
+            add(LibraryHeaderAction("folder", folderLabel, Icons.Rounded.Folder, openFolder))
+            if (downloads.activeItems.isNotEmpty()) {
+                add(LibraryHeaderAction("queue", queueLabel, Icons.Rounded.Schedule) { showQueue.value = true })
             }
         }
     }

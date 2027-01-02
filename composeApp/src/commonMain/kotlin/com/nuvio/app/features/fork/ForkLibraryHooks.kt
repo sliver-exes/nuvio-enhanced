@@ -7,7 +7,8 @@ import com.nuvio.app.features.library.LibraryItem
 import com.nuvio.app.features.library.LibraryLocalSnapshot
 import com.nuvio.app.features.library.LibraryMirrorResult
 import com.nuvio.app.features.library.LibraryRepository
-import com.nuvio.app.features.library.LibraryBrowserButton
+import com.nuvio.app.features.library.LibraryHeaderAction
+import com.nuvio.app.features.library.libraryBrowserAction
 import com.nuvio.app.features.library.LibrarySourceMode
 import com.nuvio.app.features.library.LibraryStorage
 import com.nuvio.app.features.library.LibraryUiState
@@ -171,11 +172,9 @@ internal object ForkLibraryHooks {
 
     // region fork:library:browser-icon
 
-    /** The globe beside Downloads in the Library top bar: opens the in-app browser. */
+    /** The globe in the Library top bar: opens the in-app browser (null when the screen has no browser). */
     @Composable
-    fun BrowserButton(onClick: (() -> Unit)?) {
-        if (onClick != null) LibraryBrowserButton(onClick = onClick)
-    }
+    internal fun browserAction(onClick: (() -> Unit)?): LibraryHeaderAction? = onClick?.let { libraryBrowserAction(it) }
 
     // endregion
 

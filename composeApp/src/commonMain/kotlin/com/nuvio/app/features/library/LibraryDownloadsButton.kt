@@ -3,6 +3,7 @@ package com.nuvio.app.features.library
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.Icon
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.accentBrush
 import com.nuvio.app.core.ui.gradientMask
@@ -39,7 +41,7 @@ internal fun LibraryDownloadsButton(onClick: () -> Unit) {
     }.collectAsStateWithLifecycle()
     val hasUnseenCompleted by DownloadsRepository.hasUnseenCompleted.collectAsStateWithLifecycle()
 
-    IconButton(onClick = onClick) {
+    IconButton(onClick = onClick, modifier = Modifier.size(LIBRARY_HEADER_BUTTON_DP.dp)) {
         when {
             downloads.items.any { it.isActive } -> FlowingDownloadIcon()
             hasUnseenCompleted -> DownloadIcon(
@@ -91,7 +93,7 @@ private fun DownloadIcon(
     Icon(
         imageVector = Icons.Rounded.Download,
         contentDescription = stringResource(Res.string.compose_settings_root_downloads_title),
-        modifier = modifier,
+        modifier = modifier.size(LIBRARY_HEADER_ICON_DP.dp),
         tint = tint,
     )
 }

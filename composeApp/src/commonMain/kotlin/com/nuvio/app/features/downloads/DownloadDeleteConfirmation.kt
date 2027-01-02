@@ -42,6 +42,15 @@ internal fun DownloadDeleteConfirmation(
     )
 }
 
+/** Opens the downloads folder, or toasts that it could not be opened. */
+@Composable
+internal fun rememberOpenDownloadsFolder(): () -> Unit {
+    val failedText = stringResource(Res.string.downloads_open_directory_failed)
+    return {
+        if (!DownloadsPlatformDownloader.openDownloadsDirectory()) NuvioToastController.show(failedText)
+    }
+}
+
 @Composable
 internal fun OpenDownloadsFolderButton(
     modifier: Modifier = Modifier,
@@ -49,11 +58,9 @@ internal fun OpenDownloadsFolderButton(
     buttonSize: Dp = 40.dp,
     iconSize: Dp = 22.dp,
 ) {
-    val failedText = stringResource(Res.string.downloads_open_directory_failed)
+    val openFolder = rememberOpenDownloadsFolder()
     IconButton(
-        onClick = {
-            if (!DownloadsPlatformDownloader.openDownloadsDirectory()) NuvioToastController.show(failedText)
-        },
+        onClick = openFolder,
         modifier = modifier.size(buttonSize),
     ) {
         Icon(

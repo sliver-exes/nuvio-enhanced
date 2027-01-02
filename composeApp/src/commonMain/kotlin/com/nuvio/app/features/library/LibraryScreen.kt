@@ -365,54 +365,39 @@ fun LibraryScreen(
                                 }
                             },
                             modifier = Modifier.padding(horizontal = 16.dp),
+                            reserveTitleForActions = true,
                             actions = {
-                                if (sourceMode.showsLibrarySections) { // fork:library:downloaded-tab
-                                    if (sourceMode == LibraryViewMode.Saved) LibraryListManagementButton()
-                                    val targetLayout = if (displaySettings.layoutMode == LibraryLayoutMode.HORIZONTAL) {
-                                        LibraryLayoutMode.VERTICAL
-                                    } else {
-                                        LibraryLayoutMode.HORIZONTAL
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            LibraryDisplaySettingsRepository.setLayoutMode(targetLayout)
-                                        },
-                                    ) {
-                                        Crossfade(
-                                            targetState = targetLayout,
-                                            animationSpec = tween(durationMillis = 140),
-                                            label = "libraryLayoutAction",
-                                        ) { animatedTargetLayout ->
-                                            Icon(
-                                                imageVector = if (animatedTargetLayout == LibraryLayoutMode.VERTICAL) {
-                                                    Icons.Rounded.GridView
-                                                } else {
-                                                    Icons.Rounded.ViewAgenda
+                                val headerActions = buildList {
+                                    if (sourceMode.showsLibrarySections) { // fork:library:downloaded-tab
+                                        val showVertical = displaySettings.layoutMode == LibraryLayoutMode.HORIZONTAL
+                                        add(
+                                            LibraryHeaderAction(
+                                                key = "layout",
+                                                label = stringResource(
+                                                    if (showVertical) Res.string.library_layout_show_vertical else Res.string.library_layout_show_horizontal,
+                                                ),
+                                                icon = if (showVertical) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda,
+                                                onClick = {
+                                                    LibraryDisplaySettingsRepository.setLayoutMode(
+                                                        if (showVertical) LibraryLayoutMode.VERTICAL else LibraryLayoutMode.HORIZONTAL,
+                                                    )
                                                 },
-                                                contentDescription = if (animatedTargetLayout == LibraryLayoutMode.VERTICAL) {
-                                                    stringResource(Res.string.library_layout_show_vertical)
-                                                } else {
-                                                    stringResource(Res.string.library_layout_show_horizontal)
-                                                },
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                                if (onCalendarClick != null) {
-                                    IconButton(onClick = onCalendarClick) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.CalendarMonth,
-                                            contentDescription = stringResource(Res.string.calendar_title),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            ),
                                         )
                                     }
+                                    if (onCalendarClick != null) {
+                                        add(LibraryHeaderAction("calendar", stringResource(Res.string.calendar_title), Icons.Rounded.CalendarMonth, onCalendarClick))
+                                    }
+                                    addAll(downloadedTab.headerActions()) // fork:library:downloaded-tab
+                                    ForkLibraryHooks.browserAction(onBrowserClick)?.let(::add) // fork:library:browser-icon
                                 }
-                                downloadedTab.HeaderActions() // fork:library:downloaded-tab
-                                ForkLibraryHooks.BrowserButton(onBrowserClick) // fork:library:browser-icon
-                                if (onDownloadsClick != null) {
-                                    LibraryDownloadsButton(onClick = onDownloadsClick)
-                                }
+                                val showAdd = sourceMode.showsLibrarySections && sourceMode == LibraryViewMode.Saved
+                                LibraryHeaderActions(
+                                    actions = headerActions,
+                                    pinnedCount = (if (showAdd) 1 else 0) + (if (onDownloadsClick != null) 1 else 0),
+                                    leading = { if (showAdd) LibraryListManagementButton() },
+                                    trailing = { if (onDownloadsClick != null) LibraryDownloadsButton(onClick = onDownloadsClick) },
+                                )
                             },
                         )
                         LibrarySourceSwitch(

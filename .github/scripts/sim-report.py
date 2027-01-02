@@ -2,6 +2,8 @@
 """Print one line per simulation test (pass, skip or fail) from the JUnit XML, then the counts per group.
 
 Usage: sim-report.py <test-results dir> <group>=<class prefix> ...
+With SIM_IDS_OUT set it also writes "<state> <class>.<test>" for every test (the shard's list for sim-total.py).
+After the groups it prints the test time per class, slowest first (what the shard split is balanced by).
 Exit 1 when a test failed or a group ran no test at all (a filter that matched nothing must not look green).
 The same table goes to the job summary.
 """
@@ -13,6 +15,8 @@ import xml.etree.ElementTree as ET
 
 def main(root, groups):
     rows = {name: [] for name, _ in groups}
+    ids = []
+    seconds = {}
     for path in sorted(glob.glob(os.path.join(root, "**", "*.xml"), recursive=True)):
         try:
             suite = ET.parse(path).getroot()
@@ -29,6 +33,8 @@ def main(root, groups):
                     else:
                         state = "pass"
                     rows[name].append((state, cls.rsplit(".", 1)[-1] + "." + case.get("name", "")))
+                    ids.append(f"{state} {cls}.{case.get('name', '')}")
+                    seconds[cls] = seconds.get(cls, 0.0) + float(case.get("time") or 0)
     lines = []
     bad = False
     for name, _ in groups:
@@ -42,7 +48,16 @@ def main(root, groups):
             print(f"::error::simulation group {name} ran no test")
         if counts["skip"]:
             print(f"::warning::simulation group {name} skipped {counts['skip']} test(s)")
+    lines.append(f"== total: {len(ids)} tests, {sum(1 for i in ids if i.startswith('pass '))} pass, "
+                 f"{sum(1 for i in ids if i.startswith('skip '))} skip, {sum(1 for i in ids if i.startswith('fail '))} fail, "
+                 f"{sum(seconds.values()):.0f} s of test time")
+    lines.append("== test time per class (s)")
+    lines += [f"{sec:7.1f} {cls.rsplit('.', 1)[-1]}" for cls, sec in sorted(seconds.items(), key=lambda kv: -kv[1])]
     print("\n".join(lines))
+    ids_out = os.environ.get("SIM_IDS_OUT")
+    if ids_out:
+        with open(ids_out, "w", encoding="utf-8") as out:
+            out.write("\n".join(sorted(ids)) + "\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as out:

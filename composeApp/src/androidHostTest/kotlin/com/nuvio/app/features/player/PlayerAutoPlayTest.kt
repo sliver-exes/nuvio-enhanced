@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,8 +47,12 @@ class PlayerAutoPlayTest {
         isLoading = false, isPlaying = false, positionMs = 1_190_000L, durationMs = 1_200_000L,
     )
 
+    @Before
+    fun pinNetworkOnline() = PinnedNetwork.pin()
+
     @After
     fun cleanup() {
+        PinnedNetwork.release()
         playerVisible.value = false
         compose.waitForIdle()
         scope.cancel()

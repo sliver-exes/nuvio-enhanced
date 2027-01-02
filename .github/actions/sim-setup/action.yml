@@ -1,0 +1,47 @@
+name: Sim job setup
+description: >-
+  What every simulation shard needs before its Gradle run: Java 21, the NDK, Gradle, the Check build state (restore
+  only, nothing is saved here) and the Robolectric jars. Needs the source checked out first.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Java
+      uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 21
+
+    - name: Install the NDK (retry, checksum)
+      shell: bash
+      run: ./.github/scripts/ci-install-ndk.sh
+
+    - name: Set up Gradle
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        cache-read-only: true
+
+    # The build state Check saved for this ref, else main's: the compile starts warm.
+    - name: Restore build state
+      uses: actions/cache/restore@v5
+      with:
+        path: |
+          build
+          androidApp/build
+          composeApp/build
+          baselineprofile/build
+          .gradle
+          .kotlin
+          ~/.gradle/caches/build-cache-1
+        key: sim-${{ github.sha }}
+        restore-keys: |
+          check-${{ github.ref }}-
+          check-refs/heads/main-
+
+    - name: Cache Robolectric jars
+      uses: actions/cache@v5
+      with:
+        path: ~/.m2/repository/org/robolectric
+        key: robolectric-${{ hashFiles('composeApp/build.gradle.kts') }}
+        restore-keys: |
+          robolectric-

@@ -1,10 +1,13 @@
 name: simulation
 run-name: "sim: ${{ github.event.head_commit.message }}"
 
-# Nuvio's real code against real or local servers, in one job: rclone (a real rclone v1.76.0 rcd with fixture remotes),
+# Nuvio's real code against real or local servers: rclone (a real rclone v1.76.0 rcd with fixture remotes),
 # downloads and archives (a local HTTP test server and archives made in CI), and Trakt, addons, search and the web resolver
-# (mock servers the tests start). The log and the job summary list every test with pass, skip or fail. Under 15 minutes:
-# it restores the Check build state (never saves one) and runs only the sim tests. See .github/scripts/ci-sim.sh.
+# (mock servers the tests start). The tests run in parallel shards (one job each, its own compile: the sim tests were
+# 5 minutes of a 13 to 15 minute single job, the compile and Gradle start the other 8). Each shard restores the Check
+# build state (never saves one) and runs its classes from .github/scripts/sim-shards.txt with only the fixtures they need
+# (.github/scripts/ci-sim.sh). The log and the job summary list every test with pass, skip or fail; the "total" job
+# checks that every test ran once and passed.
 
 on:
   push:
@@ -27,9 +30,14 @@ defaults:
 
 jobs:
   sim:
-    name: "rclone, downloads and archives, Trakt and services: host tests"
+    name: "sim ${{ matrix.shard }}"
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The classes of each shard: .github/scripts/sim-shards.txt. The total job checks that every class runs once.
+        shard: [dl-resume, dl-net, dl-rclone, svc]
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
 
@@ -37,58 +45,59 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v6
 
-      - name: Set up Java
-        uses: actions/setup-java@v5
+      - name: Set up Java, NDK, Gradle, build state
+        uses: ./.github/actions/sim-setup
+
+      - name: Fixtures, servers, simulation tests (${{ matrix.shard }})
+        run: ./.github/scripts/ci-sim.sh "${{ matrix.shard }}"
+
+      - name: Upload the test list
+        if: always()
+        uses: actions/upload-artifact@v7
         with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Install the NDK (retry, checksum)
-        run: ./.github/scripts/ci-install-ndk.sh
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-read-only: true
-
-      # The build state Check saved for this ref, else main's: the compile starts warm. Restore only, nothing is saved here.
-      - name: Restore build state
-        uses: actions/cache/restore@v5
-        with:
-          path: |
-            build
-            androidApp/build
-            composeApp/build
-            baselineprofile/build
-            .gradle
-            .kotlin
-            ~/.gradle/caches/build-cache-1
-          key: sim-${{ github.sha }}
-          restore-keys: |
-            check-${{ github.ref }}-
-            check-refs/heads/main-
-
-      - name: Cache Robolectric jars
-        uses: actions/cache@v5
-        with:
-          path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ hashFiles('composeApp/build.gradle.kts') }}
-          restore-keys: |
-            robolectric-
-
-      - name: Fixtures, servers, simulation tests
-        run: ./.github/scripts/ci-sim.sh
+          name: sim-ids-${{ matrix.shard }}
+          path: build/sim-ids/${{ matrix.shard }}.txt
+          if-no-files-found: ignore
+          retention-days: 1
 
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: sim-test-reports
+          name: sim-test-reports-${{ matrix.shard }}
           path: |
             composeApp/build/reports/tests
             composeApp/build/test-results
           if-no-files-found: ignore
           retention-days: 7
+
+  # Every simulation test ran exactly once across the shards, and passed: the count equals the @Test methods in the sources.
+  total:
+    name: "sim total"
+    needs: sim
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: The shards all succeeded
+        if: needs.sim.result != 'success'
+        run: |
+          echo "::error::the sim shards finished as ${{ needs.sim.result }}"
+          exit 1
+
+      - name: Download the test lists
+        uses: actions/download-artifact@v8
+        with:
+          pattern: sim-ids-*
+          path: sim-ids
+          merge-multiple: true
+
+      - name: Count every test once
+        run: python3 .github/scripts/sim-total.py sim-ids
 
   # The fork's page scripts in a real browser (Chromium): overlays hidden, captcha and challenge frames kept, a tapped
   # target=_blank link opens in the same view. Prints PASS or FAIL per check and exits 1 on any FAIL.

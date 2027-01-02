@@ -66,7 +66,7 @@ internal fun LazyListScope.debugLogsSettingsContent(
 @Composable
 private fun DebugLogsSection(isTablet: Boolean) {
     val clipboardManager = LocalClipboardManager.current
-    val logEntries by InAppLogger.entries.collectAsState()
+    val logEntries by InAppLogger.entries.collectAsState(initial = emptyList())
     var selectedCategory by rememberSaveable { mutableStateOf(ALL_FILTER_VALUE) }
     var selectedLevel by rememberSaveable { mutableStateOf(ALL_FILTER_VALUE) }
 

@@ -33,7 +33,7 @@ class BackgroundJobErrorsTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + loggingExceptionHandler("Downloads"))
         scope.launch { throw IllegalStateException("notification failed") }.join()
 
-        val entry = InAppLogger.entries.value.single { it.tag == "Downloads" }
+        val entry = InAppLogger.snapshot().single { it.tag == "Downloads" }
         assertEquals(InAppLogLevel.Error, entry.level)
         assertEquals("Downloads", entry.tag)
         assertTrue("IllegalStateException: notification failed" in entry.message)

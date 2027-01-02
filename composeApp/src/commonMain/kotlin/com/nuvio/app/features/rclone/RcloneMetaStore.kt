@@ -2,6 +2,8 @@ package com.nuvio.app.features.rclone
 
 import com.nuvio.app.features.downloads.StoredOfflineMeta
 import com.nuvio.app.features.library.LibraryClock
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,7 +35,11 @@ internal object RcloneMetaStore {
     internal var clock: () -> Long = { LibraryClock.nowEpochMs() }
 
     private val store: RcloneTextStore get() = testStore ?: RcloneDiskCache.store
-    private val records = MutableStateFlow<Map<String, CloudMetaRecord>>(emptyMap())
+    // fork:perf:rclone-meta-index - records live in a locked map with an imdb index: a put no longer copies
+    // two maps and freshByImdb is a lookup instead of a scan of every record.
+    private val lock = SynchronizedObject()
+    private val records = HashMap<String, CloudMetaRecord>()
+    private val byImdb = HashMap<String, CloudMetaRecord>()
     private val metas = MutableStateFlow<Map<String, StoredOfflineMeta>>(emptyMap())
 
     /** Everything known now; the grid maps cards to this and recomposes as it grows. */
@@ -42,7 +48,7 @@ internal object RcloneMetaStore {
     private fun fileFor(cardId: String) = "rclone/meta/cloud-${RcloneListCache.fnv1a64(cardId)}.json"
 
     private fun record(cardId: String): CloudMetaRecord? {
-        records.value[cardId]?.let { return it }
+        synchronized(lock) { records[cardId] }?.let { return it }
         val text = store.read(fileFor(cardId)) ?: return null
         val found = runCatching { json.decodeFromString<CloudMetaRecord>(text) }.getOrNull()?.takeIf { it.id == cardId } ?: return null
         remember(found)
@@ -50,7 +56,11 @@ internal object RcloneMetaStore {
     }
 
     private fun remember(record: CloudMetaRecord) {
-        records.update { it + (record.id to record) }
+        synchronized(lock) {
+            records[record.id]?.imdb?.let { old -> if (byImdb[old]?.id == record.id) byImdb.remove(old) }
+            records[record.id] = record
+            record.imdb?.let { if ((byImdb[it]?.at ?: Long.MIN_VALUE) <= record.at) byImdb[it] = record }
+        }
         metas.update { it + (record.id to record.meta) }
     }
 
@@ -59,7 +69,7 @@ internal object RcloneMetaStore {
     fun put(cardId: String, meta: StoredOfflineMeta) = put(cardId, meta, null)
 
     internal fun put(cardId: String, meta: StoredOfflineMeta, imdb: String?) {
-        val record = CloudMetaRecord(cardId, clock(), imdb ?: records.value[cardId]?.imdb, meta)
+        val record = CloudMetaRecord(cardId, clock(), imdb ?: synchronized(lock) { records[cardId]?.imdb }, meta)
         remember(record)
         store.write(fileFor(cardId), json.encodeToString(CloudMetaRecord.serializer(), record))
     }
@@ -70,11 +80,11 @@ internal object RcloneMetaStore {
 
     /** A fresh record fetched by [imdb] for any card (a second file of the same title). */
     internal fun freshByImdb(imdb: String): StoredOfflineMeta? =
-        records.value.values.firstOrNull { it.imdb == imdb && clock() - it.at < TTL_MS }?.meta
+        synchronized(lock) { byImdb[imdb] }?.takeIf { clock() - it.at < TTL_MS }?.meta
 
     /** For tests: forgets what is held in memory (the files stay), as a restart would. */
     internal fun forgetMemory() {
-        records.value = emptyMap()
+        synchronized(lock) { records.clear(); byImdb.clear() }
         metas.value = emptyMap()
     }
 }

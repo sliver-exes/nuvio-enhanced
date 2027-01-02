@@ -28,6 +28,8 @@ import com.nuvio.app.features.archive.pick.ArchiveEntrySubtitles
 import com.nuvio.app.features.archive.pick.ArchivePick
 import com.nuvio.app.features.archive.pick.ArchiveSubtitleTemp
 import com.nuvio.app.features.archive.ExtractedVideo
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1367,8 +1369,30 @@ object DownloadsRepository {
         }
     }
 
+    // fork:perf:downloads-persist - the encode and the preferences write run off main. The latest snapshot
+    // wins: a write that finds a newer snapshot queued skips itself, so the file always ends on the newest list.
+    private val persistLock = SynchronizedObject()
+    private val writeLock = SynchronizedObject()
+    private var persistSequence = 0L
+    private var writtenSequence = 0L
+    private var pendingItems: List<DownloadItem>? = null
+
     private fun persist() {
-        DownloadsStorage.savePayload(DownloadsCodec.encodePayload(_uiState.value.items))
+        val mySequence = synchronized(persistLock) {
+            persistSequence += 1
+            pendingItems = _uiState.value.items
+            persistSequence
+        }
+        scope.launch(Dispatchers.Default) {
+            synchronized(writeLock) {
+                val items = synchronized(persistLock) {
+                    if (mySequence <= writtenSequence) return@synchronized null
+                    writtenSequence = persistSequence
+                    pendingItems.also { pendingItems = null }
+                } ?: return@synchronized
+                DownloadsStorage.savePayload(DownloadsCodec.encodePayload(items))
+            }
+        }
     }
 
     private fun nextDownloadId(nowEpochMs: Long): String {
